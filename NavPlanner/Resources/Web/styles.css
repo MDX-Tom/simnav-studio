@@ -4908,12 +4908,16 @@ html[data-theme="day"] .offline-progress {
 }
 
 .nav-label span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   padding: 0;
   border-radius: 0;
   font-size: calc(9px - var(--device-font-size-reduction));
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
+  line-height: 1;
   box-shadow: none;
   background: transparent;
   border: 0;
@@ -4967,8 +4971,11 @@ html[data-theme="day"] .offline-progress {
 
 .nav-airway-badge {
   position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   height: 12px;
-  line-height: 10px;
+  line-height: 1;
   box-sizing: border-box;
   padding: 0 4px;
   background: rgba(66, 145, 204, 0.82);
@@ -5413,7 +5420,6 @@ html[data-theme="day"] .offline-progress {
   height: 7px !important;
   border: 1px solid rgba(52, 69, 82, 0.82);
   background: rgba(242, 247, 250, 0.76);
-  transform: rotate(45deg);
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.72);
   box-sizing: border-box;
 }

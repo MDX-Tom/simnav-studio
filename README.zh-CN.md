@@ -170,6 +170,8 @@ Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完�
 
 1. 在计划页填写起飞机场和到达机场，再打开 **查询** 页。
 2. 直接查询该航线最近最多 10 个航班，或手动搜索航班号 / flightId。Apple 与 Local Web 都会先通过同一 FR24 后端在后台尝试，无需填写官方 API。
+   若 FR24 拒绝机场的首选 schedule code，共享后端会继续尝试对应的 IATA/ICAO 候选，并保留起飞或到达任一已成功的查询分支，而不是丢弃整条航线结果。
+   手动航班号查询会直接读取 FR24 flight list，起降机场可以留空；选择记录并拟合时再按该记录的实际机场自动回填。
 3. 只有 FR24 实际要求验证时，才手动打开 **FR24 验证页**并正常完成 FR24 / Cloudflare 验证。Apple 与 macOS Local Web 使用 App 自有 WebKit 会话，不启动 Edge、Chrome 或用户默认浏览器；Windows/Linux Local Web 才从实际环境选择私有 Chrome/Chromium/Edge 会话。Local Web 随后自动同步并关闭验证页；schedule、history 和 playback 继续由共享 Swift 后端处理，不再创建浏览器数据页。
 4. 下载并绘制轨迹、导入 GPX 或账户授权导出的 FR24 CSV/KML、查看高度 / 速度剖面，或把当前轨迹拟合到本地航路引擎。
 

@@ -170,6 +170,8 @@ The calculation model is local-first and works offline. Online weather is an enh
 
 1. Fill departure and arrival airports in Plan, then open **Query**.
 2. Query up to 10 recent flights for the route, or search a flight number / flightId manually. Apple and Local Web first use the shared FR24 backend in the background; no official API credential is requested.
+   If FR24 rejects an airport's preferred schedule code, the shared backend retries its equivalent IATA/ICAO candidates and keeps a successful departure or arrival branch instead of discarding the whole route result.
+   A manual flight-number search reads FR24's flight list directly, so departure and arrival may remain blank; actual airports from the selected record are filled before track matching.
 3. Only if FR24 actually requests verification, explicitly open **FR24 Verification** and complete the normal FR24 / Cloudflare check. Apple and macOS Local Web use an App-owned WebKit session, so they do not launch Edge, Chrome, or the user's default browser. Windows/Linux Local Web use a private Chrome/Chromium/Edge session selected from the actual environment. Local Web transfers the verified session and closes the page automatically. Schedule, history, and playback continue through the shared Swift backend rather than browser data tabs.
 4. Download and draw a track, import GPX or an authorized FR24 CSV/KML export, inspect altitude / speed profiles, or match the current track against the local route engine.
 

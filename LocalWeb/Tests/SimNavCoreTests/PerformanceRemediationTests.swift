@@ -318,6 +318,31 @@ final class PerformanceRemediationTests: XCTestCase {
         XCTAssertTrue(swapTail.contains("removeNavOverlayLayerAfterPaint"))
     }
 
+    func testHeldMapSnapshotsPreserveFinalWaypointAndLabelGeometry() throws {
+        let root = workspaceRoot().appendingPathComponent("NavPlanner/Resources/Web", isDirectory: true)
+        let source = try String(contentsOf: root.appendingPathComponent("app.js"), encoding: .utf8)
+        let styles = try String(contentsOf: root.appendingPathComponent("styles.css"), encoding: .utf8)
+        let html = try String(contentsOf: root.appendingPathComponent("map.html"), encoding: .utf8)
+
+        XCTAssertTrue(source.contains("const airwayHeight = compact ? 9 : 12"))
+        XCTAssertTrue(source.contains("kind = \"box\";"))
+        XCTAssertFalse(source.contains("kind = \"waypoint\";"))
+        XCTAssertTrue(source.contains("airwayAnchors: simulatorDebugAlignmentSummary(airwayAnchorErrors)"))
+        XCTAssertTrue(source.contains("held.airwayAnchors.maxPx <= 1"))
+        XCTAssertTrue(source.contains("held.waypointSnapshotShapeMismatches === 0"))
+        XCTAssertTrue(source.contains("runHeldMapInteraction: (options = {})"))
+        XCTAssertTrue(source.contains("navLabelSnapshotMode === mode && navLabelSnapshotReady"))
+        XCTAssertTrue(source.contains("deactivateNavLabelSnapshot({ rebuild: false })"))
+        XCTAssertTrue(source.contains("generation !== mapZoomInteractionGeneration"))
+        XCTAssertTrue(source.contains("clearZoomingClassDebounced(mapZoomInteractionGeneration)"))
+        XCTAssertTrue(styles.contains(".nav-airway-badge {"))
+        XCTAssertTrue(styles.contains("display: flex;"))
+        XCTAssertFalse(styles.contains("transform: rotate(45deg);"))
+        XCTAssertTrue(html.contains("例如 CA1519"))
+        XCTAssertFalse(source.contains("TV9943"))
+        XCTAssertFalse(html.contains("TV9943"))
+    }
+
     func testCapturedTrackMatchesPreserveBaselineAndWarmResponseIsMemoized() throws {
         let root = workspaceRoot()
         let databaseURL = try XCTUnwrap(

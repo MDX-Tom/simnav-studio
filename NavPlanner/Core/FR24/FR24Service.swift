@@ -413,8 +413,8 @@ final class FR24Service: @unchecked Sendable {
     private struct FR24RouteCacheKey: Hashable {
         let departureCodes: [String]
         let arrivalCodes: [String]
-        let departureScheduleCode: String
-        let arrivalScheduleCode: String
+        let departureScheduleCodes: [String]
+        let arrivalScheduleCodes: [String]
         let limit: Int
         let flightNumber: String
         let callsign: String
@@ -909,23 +909,33 @@ final class FR24Service: @unchecked Sendable {
         let clampedLimit = limit <= 0 ? 0 : max(1, min(limit, 100))
         do {
             let flights: [[String: Any]]
-            if let browserFetcher, shouldUseBrowserDataRequests {
-                let page = try browserFetcher.performFlightHistoryPageRequest(flightToken: token)
-                FR24SessionStore.recordSuccessfulAccess(userDefaults: userDefaults)
-                flights = parseFlightHistoryPage(
-                    page,
-                    flightToken: token,
+            do {
+                flights = try flightNumberHistory(
                     routeAirports: routeAirports,
+                    flightToken: token,
                     limit: clampedLimit
                 )
-            } else {
-                flights = try routeFlights(
-                    routeAirports: routeAirports,
-                    limit: clampedLimit == 0 ? 100 : clampedLimit,
-                    flightNumber: token,
-                    callsign: "",
-                    lookbackHours: 720
-                )
+            } catch {
+                if let browserFetcher, shouldUseBrowserDataRequests {
+                    let page = try browserFetcher.performFlightHistoryPageRequest(flightToken: token)
+                    FR24SessionStore.recordSuccessfulAccess(userDefaults: userDefaults)
+                    flights = parseFlightHistoryPage(
+                        page,
+                        flightToken: token,
+                        routeAirports: routeAirports,
+                        limit: clampedLimit
+                    )
+                } else if hasCompleteScheduleRoute(routeAirports) {
+                    flights = try routeFlights(
+                        routeAirports: routeAirports,
+                        limit: clampedLimit == 0 ? 100 : clampedLimit,
+                        flightNumber: token,
+                        callsign: "",
+                        lookbackHours: 720
+                    )
+                } else {
+                    throw error
+                }
             }
             return [
                 "route": routeAirports,
@@ -946,6 +956,60 @@ final class FR24Service: @unchecked Sendable {
                 "access": accessStatusPayload()
             ]
         }
+    }
+
+    private func flightNumberHistory(
+        routeAirports: [String: Any],
+        flightToken: String,
+        limit: Int
+    ) throws -> [[String: Any]] {
+        let requestedLimit = limit == 0 ? 100 : max(1, min(limit, 100))
+        let payload = try webGet(path: "/common/v1/flight/list.json", params: [
+            ("query", flightToken),
+            ("fetchBy", "flight"),
+            ("page", "1"),
+            ("limit", String(requestedLimit))
+        ])
+        let departure = routeAirports["departure"] as? [String: Any] ?? [:]
+        let arrival = routeAirports["arrival"] as? [String: Any] ?? [:]
+        var seen = Set<String>()
+        var flights: [[String: Any]] = []
+        for rawFlight in flightListFlights(payload) {
+            var flight = normalizeOfficialFlight(rawFlight, departure: departure, arrival: arrival)
+            let number = normalizedFlightToken(Self.stringValue(flight["flight"]))
+            let callsign = normalizedFlightToken(Self.stringValue(flight["callsign"]))
+            guard number == flightToken || (number.isEmpty && callsign == flightToken) else {
+                continue
+            }
+            flight["history_url"] = "https://www.flightradar24.com/data/flights/\(flightToken.lowercased())"
+            flight["source_provider"] = "Flightradar24 flight list"
+            let identifier = Self.stringValue(flight["fr24_id"])
+            let dedupeKey = identifier.isEmpty
+                ? "\(number)|\(Self.intValue(flight["timestamp"]) ?? flights.count)"
+                : identifier
+            guard seen.insert(dedupeKey).inserted else { continue }
+            flights.append(flight)
+            if limit > 0, flights.count >= limit { break }
+        }
+        return sortedFlights(flights)
+    }
+
+    private func flightListFlights(_ payload: [String: Any]) -> [[String: Any]] {
+        guard let result = payload["result"] as? [String: Any],
+              let response = result["response"] as? [String: Any],
+              let data = response["data"] as? [[String: Any]] else {
+            return []
+        }
+        return data
+    }
+
+    private func hasCompleteScheduleRoute(_ routeAirports: [String: Any]) -> Bool {
+        guard let departure = routeAirports["departure"] as? [String: Any],
+              let arrival = routeAirports["arrival"] as? [String: Any] else {
+            return false
+        }
+        return !scheduleCodeCandidates(for: departure).isEmpty
+            && !scheduleCodeCandidates(for: arrival).isEmpty
     }
 
     func manualHistoryPayload(
@@ -1674,8 +1738,8 @@ final class FR24Service: @unchecked Sendable {
         let cacheKey = FR24RouteCacheKey(
             departureCodes: Self.stringArray(departure["codes"]).map { $0.uppercased() }.sorted(),
             arrivalCodes: Self.stringArray(arrival["codes"]).map { $0.uppercased() }.sorted(),
-            departureScheduleCode: scheduleCode(for: departure),
-            arrivalScheduleCode: scheduleCode(for: arrival),
+            departureScheduleCodes: scheduleCodeCandidates(for: departure),
+            arrivalScheduleCodes: scheduleCodeCandidates(for: arrival),
             limit: limit,
             flightNumber: normalizedFlightToken(flightNumber),
             callsign: normalizedFlightToken(callsign),
@@ -1747,8 +1811,11 @@ final class FR24Service: @unchecked Sendable {
         let arrivalCodes = Set(Self.stringArray(arrival["codes"]).map { $0.uppercased() })
         let flightFilter = normalizedFlightToken(flightNumber)
         let callsignFilter = normalizedFlightToken(callsign)
-        let departureScheduleCode = scheduleCode(for: departure)
-        let arrivalScheduleCode = scheduleCode(for: arrival)
+        let departureScheduleCodes = scheduleCodeCandidates(for: departure)
+        let arrivalScheduleCodes = scheduleCodeCandidates(for: arrival)
+        guard !departureScheduleCodes.isEmpty, !arrivalScheduleCodes.isEmpty else {
+            throw serviceError("Departure or arrival schedule code could not be resolved.")
+        }
         let queryTime = now()
         let stepHours = 24
         var flights: [[String: Any]] = []
@@ -1758,32 +1825,57 @@ final class FR24Service: @unchecked Sendable {
             let timestamp = Int(queryTime.addingTimeInterval(TimeInterval(-offsetHours * 3600)).timeIntervalSince1970)
             var offsetHadSuccess = false
             var offsetHTTP400Count = 0
+            var offsetFirstError: Error?
             let modeInfos = [
-                (mode: "departures", airportCode: departureScheduleCode),
-                (mode: "arrivals", airportCode: arrivalScheduleCode)
+                (mode: "departures", airportCodes: departureScheduleCodes),
+                (mode: "arrivals", airportCodes: arrivalScheduleCodes)
             ]
             let branchResults = FR24ScheduleBranchResultBox()
             DispatchQueue.concurrentPerform(iterations: modeInfos.count) { index in
                 let modeInfo = modeInfos[index]
-                var params = [
-                    ("code", modeInfo.airportCode),
-                    ("plugin[]", "schedule"),
-                    ("plugin-setting[schedule][mode]", modeInfo.mode)
-                ]
-                if offsetHours == 0 {
-                    params.append(("page", "1"))
-                    params.append(("limit", "100"))
-                } else {
-                    params.append(("plugin-setting[schedule][timestamp]", String(timestamp)))
+                let candidates = offsetHours == 0
+                    ? modeInfo.airportCodes
+                    : Array(modeInfo.airportCodes.prefix(1))
+                var branchError: Error?
+                for (candidateIndex, airportCode) in candidates.enumerated() {
+                    var params = [
+                        ("code", airportCode),
+                        ("plugin[]", "schedule"),
+                        ("plugin-setting[schedule][mode]", modeInfo.mode)
+                    ]
+                    if offsetHours == 0 {
+                        params.append(("page", "1"))
+                        params.append(("limit", "100"))
+                    } else {
+                        params.append(("plugin-setting[schedule][timestamp]", String(timestamp)))
+                    }
+                    do {
+                        branchResults.store(.success(try webGet(
+                            path: "/common/v1/airport.json",
+                            params: params,
+                            expectedPaginationHTTP400: offsetHours > 0
+                        )), at: index)
+                        branchError = nil
+                        break
+                    } catch {
+                        branchError = error
+                        let canRetryAlternateCode = offsetHours == 0
+                            && error.localizedDescription.contains("HTTP 400")
+                            && candidateIndex + 1 < candidates.count
+                        if canRetryAlternateCode {
+                            NSLog(
+                                "NavPlanner FR24 schedule retry mode=%@ rejected_code=%@ fallback_code=%@",
+                                modeInfo.mode,
+                                airportCode,
+                                candidates[candidateIndex + 1]
+                            )
+                            continue
+                        }
+                        break
+                    }
                 }
-                do {
-                    branchResults.store(.success(try webGet(
-                        path: "/common/v1/airport.json",
-                        params: params,
-                        expectedPaginationHTTP400: offsetHours > 0
-                    )), at: index)
-                } catch {
-                    branchResults.store(.failure(error), at: index)
+                if let branchError {
+                    branchResults.store(.failure(branchError), at: index)
                 }
             }
             for (index, modeInfo) in modeInfos.enumerated() {
@@ -1793,16 +1885,16 @@ final class FR24Service: @unchecked Sendable {
                     payload = value
                     offsetHadSuccess = true
                 case let .failure(error):
+                    if offsetFirstError == nil {
+                        offsetFirstError = error
+                    }
                     if error.localizedDescription.contains("HTTP 400") {
                         offsetHTTP400Count += 1
                     }
-                    if offsetHours == 0, flights.isEmpty {
-                        throw error
-                    }
                     continue
                 case .none:
-                    if offsetHours == 0, flights.isEmpty {
-                        throw serviceError("FR24 schedule branch did not return a result.")
+                    if offsetFirstError == nil {
+                        offsetFirstError = serviceError("FR24 schedule branch did not return a result.")
                     }
                     continue
                 }
@@ -1851,7 +1943,7 @@ final class FR24Service: @unchecked Sendable {
                     if flights.count >= limit {
                         NSLog(
                             "NavPlanner FR24 schedule code=%@ mode=%@ offset=%d raw=%d appended=%d total=%d",
-                            modeInfo.airportCode,
+                            modeInfo.airportCodes.joined(separator: "/"),
                             modeInfo.mode,
                             offsetHours,
                             rawFlights.count,
@@ -1863,13 +1955,16 @@ final class FR24Service: @unchecked Sendable {
                 }
                 NSLog(
                     "NavPlanner FR24 schedule code=%@ mode=%@ offset=%d raw=%d appended=%d total=%d",
-                    modeInfo.airportCode,
+                    modeInfo.airportCodes.joined(separator: "/"),
                     modeInfo.mode,
                     offsetHours,
                     rawFlights.count,
                     appendedFromPayload,
                     flights.count
                 )
+            }
+            if offsetHours == 0, !offsetHadSuccess, flights.isEmpty {
+                throw offsetFirstError ?? serviceError("FR24 schedule branches did not return a result.")
             }
             if offsetHours > 0, !offsetHadSuccess, offsetHTTP400Count == 2 {
                 NSLog(
@@ -1884,20 +1979,19 @@ final class FR24Service: @unchecked Sendable {
         return sortedFlights(flights)
     }
 
-    private func scheduleCode(for airport: [String: Any]) -> String {
-        let schedule = Self.stringValue(airport["schedule_code"])
-        if !schedule.isEmpty {
-            return schedule
+    private func scheduleCodeCandidates(for airport: [String: Any]) -> [String] {
+        let rawCandidates = [
+            Self.stringValue(airport["schedule_code"]),
+            Self.stringValue(airport["iata"]),
+            Self.stringValue(airport["icao"]),
+            Self.stringValue(airport["ident"])
+        ] + Self.stringArray(airport["codes"])
+        var seen = Set<String>()
+        return rawCandidates.compactMap { rawValue in
+            let value = rawValue.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            guard !value.isEmpty, seen.insert(value).inserted else { return nil }
+            return value
         }
-        let iata = Self.stringValue(airport["iata"])
-        if !iata.isEmpty {
-            return iata
-        }
-        let ident = Self.stringValue(airport["ident"])
-        if !ident.isEmpty {
-            return ident
-        }
-        return Self.stringValue(airport["icao"])
     }
 
     private func extractScheduleFlights(_ payload: [String: Any]) -> [[String: Any]] {
@@ -2059,13 +2153,13 @@ final class FR24Service: @unchecked Sendable {
             "aircraft": Self.stringValue(Self.firstDeepValue(rawFlight, paths: [
                 ["flight", "aircraft", "model", "code"],
                 ["flight", "aircraft", "model", "text"],
+                ["aircraft", "model", "code"],
+                ["aircraft", "model", "text"],
                 ["aircraft_type"],
                 ["aircraft"],
                 ["aircraft_code"],
                 ["type"],
-                ["model"],
-                ["aircraft", "model", "code"],
-                ["aircraft", "model", "text"]
+                ["model"]
             ])),
             "aircraft_registration": Self.stringValue(Self.firstDeepValue(rawFlight, paths: [
                 ["flight", "aircraft", "identification", "registration"],
@@ -2094,6 +2188,12 @@ final class FR24Service: @unchecked Sendable {
                 ["destination_name"],
                 ["arrival_name"],
                 ["airport", "destination", "name"]
+            ])),
+            "status": Self.stringValue(Self.firstDeepValue(rawFlight, paths: [
+                ["flight", "status", "text"],
+                ["status", "text"],
+                ["flight_status"],
+                ["status_text"]
             ])),
             "timestamp": actualDeparture ?? scheduledDeparture ?? actualArrival ?? scheduledArrival ?? 0,
             "source_provider": "Flightradar24 web"

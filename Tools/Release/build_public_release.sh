@@ -572,7 +572,6 @@ notes = """## 🚀 $PRODUCT_NAME v$VERSION
   * \x60web-bundle/$WEB_ZIP_FILENAME\x60：Local Web 正式平台 ZIP，解压根目录为 \x60$WEB_ROOT_DIRNAME/\x60，内含与 IPA/DMG 相同 SHA-256 的 \x60app/NavPlanner/Resources/Database/navdata.sqlite\x60。macOS/Linux 使用 Hummingbird 与同一 Swift 核心；Windows 包含经宿主 smoke 的原生 SwiftNIO \x60.exe\x60 时直接运行且不启动 Linux/WSL/Docker，未包含时使用 Docker Desktop fallback。三者都只发布到 \x60127.0.0.1\x60。
   * \x60SHA256SUMS.txt\x60：仅列出 iOS IPA、macOS DMG 和 Web ZIP 三个公开下载工件的校验和；ZIP 内的包级清单仍用于解压后自检。
 
-⚠️ 公开源码仓库不包含导航数据库。发布候选会把本机 \x60database/e_dfd_PMDG_release.s3db\x60 作为 \x60Database/navdata.sqlite\x60 同字节放入 IPA、DMG 与 Web；本次输入库 AIRAC 为 \x60$DATABASE_AIRAC\x60，SHA-256 为 \x60$DATABASE_SHA\x60。当前示例数据库的随附 notice 将其用途限制为地面娱乐飞行模拟软件，并要求取得 Navigraph 的书面许可后才能再分发；未取得许可前，不得发布任何包含该库的工件。详细安装与发布边界见 [README](https://github.com/MDX-Tom/simnav-studio/blob/main/README.md#install-the-ipa-and-dmg-from-releases) 和 [public release packaging](https://github.com/MDX-Tom/simnav-studio/blob/main/Tools/Release/README.md)。
 
 * * *
 ### English
@@ -623,7 +622,6 @@ Key capabilities:
   * \x60web-bundle/$WEB_ZIP_FILENAME\x60: the formal Local Web deployment ZIP. It extracts to \x60$WEB_ROOT_DIRNAME/\x60 and includes \x60app/NavPlanner/Resources/Database/navdata.sqlite\x60 with the same SHA-256 as the IPA/DMG copy. macOS/Linux use Hummingbird with the shared Swift core; Windows runs the host-smoked native SwiftNIO \x60.exe\x60 directly without Linux/WSL/Docker when that bundle is included, and otherwise uses the Docker Desktop fallback. Every launcher publishes only to \x60127.0.0.1\x60.
   * \x60SHA256SUMS.txt\x60: checksums for exactly the iOS IPA, macOS DMG, and Web ZIP download artifacts; the ZIP retains its package-level checksum list for post-extraction verification.
 
-⚠️ The public source repository does not contain a navigation database. The release candidate bundles the local \x60database/e_dfd_PMDG_release.s3db\x60 byte-for-byte as \x60Database/navdata.sqlite\x60 in the IPA, DMG, and Web package; this input database is AIRAC \x60$DATABASE_AIRAC\x60 with SHA-256 \x60$DATABASE_SHA\x60. The accompanying notice limits the current example database to ground-based recreational flight-simulation software and requires written permission from Navigraph for redistribution; do not publish any artifact containing it without that permission. See the [README](https://github.com/MDX-Tom/simnav-studio/blob/main/README.md#install-the-ipa-and-dmg-from-releases) and [public release packaging guide](https://github.com/MDX-Tom/simnav-studio/blob/main/Tools/Release/README.md) for installation and publication boundaries.
 """
 with open(sys.argv[2], "w", encoding="utf-8") as handle:
     handle.write(notes)

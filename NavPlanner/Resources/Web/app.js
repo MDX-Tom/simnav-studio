@@ -522,7 +522,7 @@ const TRANSLATIONS = {
   "query.statusInitial": { "zh-Hans": "填好起飞和到达机场后，可查询该航线的最新 FR24 航班。", en: "Enter departure and arrival first, then search recent FR24 flights on this route." },
   "query.manualHistoryTitle": { "zh-Hans": "手动航班历史", en: "Manual Flight History" },
   "query.manualHistoryHint": { "zh-Hans": "可输入航班号查询 FR24 历史页，或输入 flightId 直接生成可下载 / 匹配的单条历史记录。", en: "Enter a flight number to query its FR24 history page, or a flightId to create a downloadable/matchable single history record." },
-  "query.manualHistoryPlaceholder": { "zh-Hans": "航班号或 flightId，例如 TV9943", en: "Flight number or flightId, e.g. TV9943" },
+  "query.manualHistoryPlaceholder": { "zh-Hans": "航班号或 flightId，例如 CA1519", en: "Flight number or flightId, e.g. CA1519" },
   "query.manualHistorySearch": { "zh-Hans": "查历史", en: "Search History" },
   "query.manualHistoryMissing": { "zh-Hans": "请输入航班号或 flightId。", en: "Enter a flight number or flightId." },
   "query.manualHistoryLoading": { "zh-Hans": "正在查询手动航班历史...", en: "Searching manual flight history..." },
@@ -2845,7 +2845,10 @@ function navSymbolSnapshotItem(element, metrics, buffer) {
   if (element.classList.contains("nav-symbol-small-waypoint")) {
     kind = "small-waypoint";
   } else if (element.classList.contains("nav-symbol-waypoint")) {
-    kind = "waypoint";
+    // Leaflet owns the marker element's transform for geographic placement,
+    // so the final DOM waypoint is an axis-aligned square. Preserve that exact
+    // final-state geometry in the held-gesture Canvas snapshot.
+    kind = "box";
   } else {
     const imageUrl = navSymbolSnapshotBackgroundUrl(style.backgroundImage);
     if (imageUrl) {
@@ -2887,16 +2890,6 @@ function navSymbolSnapshotDrawItem(context, item, x, y) {
     context.fill();
   } else if (kind === "image" && image) {
     context.drawImage(image, x, y, width, height);
-  } else if (kind === "waypoint") {
-    const boxWidth = navLabelSnapshotNumber(style.width, width);
-    const boxHeight = navLabelSnapshotNumber(style.height, height);
-    context.translate(x + width / 2, y + height / 2);
-    context.rotate(Math.PI / 4);
-    if (style.boxShadow !== "none") {
-      context.fillStyle = "rgba(255, 255, 255, 0.72)";
-      context.fillRect(-boxWidth / 2 - 1, -boxHeight / 2 - 1, boxWidth + 2, boxHeight + 2);
-    }
-    navLabelSnapshotDrawBox(context, style, -boxWidth / 2, -boxHeight / 2, boxWidth, boxHeight);
   } else {
     navLabelSnapshotDrawBox(context, style, x, y, width, height);
   }
@@ -3250,9 +3243,20 @@ function scheduleNavLabelZoomSnapshot() {
 }
 
 function activateNavLabelSnapshot(mode = "pan") {
-  const canReuseActiveSnapshot = Boolean(navLabelSnapshotMode && navLabelSnapshotReady);
+  const modeChanged = Boolean(navLabelSnapshotMode && navLabelSnapshotMode !== mode);
+  if (modeChanged) {
+    // A quick pinch→pan or pan→pinch transition can begin before the previous
+    // idle debounce clears. A zoom snapshot contains reprojected sprites,
+    // while a pan snapshot contains start-frame sprites that move with the
+    // Leaflet pane; reusing one as the other produces a large held-state jump.
+    deactivateNavLabelSnapshot({ rebuild: false });
+    markNavLabelSnapshotDirty();
+  }
+  const canReuseActiveSnapshot = Boolean(
+    navLabelSnapshotMode === mode && navLabelSnapshotReady
+  );
   if (!canReuseActiveSnapshot
-    && (navLabelSnapshotDirty || !navLabelSnapshotReady)
+    && (modeChanged || navLabelSnapshotDirty || !navLabelSnapshotReady)
     && !renderNavLabelSnapshot({ force: true })) {
     return false;
   }
@@ -10573,7 +10577,9 @@ function addNavLabel(lat, lon, text, className, options = {}) {
   const airwayWidth = isAirwayLabel
     ? Math.max(compact ? 20 : 28, Math.min(compact ? 36 : 50, String(text).length * (compact ? 4.1 : 5.4) + (compact ? 5 : 8)))
     : null;
-  const airwayHeight = compact ? 10 : 18;
+  // Keep the Leaflet icon box identical to the visible badge box. The old
+  // 18px/12px desktop mismatch anchored every airway badge 3px too high.
+  const airwayHeight = compact ? 9 : 12;
   const marker = L.marker([lat, lon], {
     pane: "navLabelPane",
     interactive: Boolean(options.interactive),
@@ -11910,7 +11916,11 @@ async function refreshNavOverlay() {
 }
 
 const refreshNavOverlayDebounced = debounce(refreshNavOverlay, NAV_OVERLAY_REFRESH_DELAY_MS);
-const clearZoomingClassDebounced = debounce(() => {
+let mapZoomInteractionGeneration = 0;
+const clearZoomingClassDebounced = debounce((generation) => {
+  if (generation !== mapZoomInteractionGeneration) {
+    return;
+  }
   if (navLabelSnapshotMode === "zoom") {
     deactivateNavLabelSnapshot();
   } else {
@@ -11930,6 +11940,7 @@ map.getContainer().addEventListener("wheel", () => {
 map.getContainer().addEventListener("dblclick", () => markRouteViewportIntent("manual"), { passive: true });
 
 map.on("zoomstart", (event) => {
+  mapZoomInteractionGeneration += 1;
   if (
     performance.now() >= state.programmaticMapViewUntil
     && (event?.originalEvent || performance.now() < state.recentMapGestureUntil)
@@ -11950,7 +11961,7 @@ map.on("zoom", () => {
   scheduleVectorMapSync();
 });
 map.on("zoomend", () => {
-  clearZoomingClassDebounced();
+  clearZoomingClassDebounced(mapZoomInteractionGeneration);
   finishVectorMapZoomMirror();
 });
 map.on("movestart", () => {
@@ -16698,6 +16709,7 @@ function simulatorDebugMapAlignmentSnapshot(label = "") {
   });
 
   const liveLabelErrors = [];
+  const airwayAnchorErrors = [];
   Array.from(map.getPane("navLabelPane")?.querySelectorAll(".nav-label") || []).forEach((labelElement) => {
     const marker = labelElement._plannerNavLabelMarker;
     const visual = labelElement.querySelector(".nav-airway-badge, span");
@@ -16718,6 +16730,12 @@ function simulatorDebugMapAlignmentSnapshot(label = "") {
       (localLeft - point.x - offsetX) * scaleX,
       (localTop - point.y - offsetY) * scaleY,
     ));
+    if (labelElement.classList.contains("nav-airway-label")) {
+      airwayAnchorErrors.push(Math.hypot(
+        (localLeft + rect.width / scaleX / 2 - point.x) * scaleX,
+        (localTop + rect.height / scaleY / 2 - point.y) * scaleY,
+      ));
+    }
   });
 
   const snapshotLabelErrors = [];
@@ -16735,6 +16753,12 @@ function simulatorDebugMapAlignmentSnapshot(label = "") {
         actualX - mapRect.left - (point.x + item.offsetX) * scaleX,
         actualY - mapRect.top - (point.y + item.offsetY) * scaleY,
       ));
+      if (item.element.closest(".nav-airway-label")) {
+        airwayAnchorErrors.push(Math.hypot(
+          actualX + item.width * scaleX / 2 - mapRect.left - point.x * scaleX,
+          actualY + item.height * scaleY / 2 - mapRect.top - point.y * scaleY,
+        ));
+      }
     });
   }
 
@@ -16772,6 +16796,10 @@ function simulatorDebugMapAlignmentSnapshot(label = "") {
     liveLabels: simulatorDebugAlignmentSummary(liveLabelErrors),
     snapshotLabels: simulatorDebugAlignmentSummary(snapshotLabelErrors),
     snapshotSymbols: simulatorDebugAlignmentSummary(snapshotSymbolErrors),
+    airwayAnchors: simulatorDebugAlignmentSummary(airwayAnchorErrors),
+    waypointSnapshotShapeMismatches: navSymbolSnapshotItems.filter((item) => (
+      item.element.classList.contains("nav-symbol-waypoint") && item.kind !== "box"
+    )).length,
   };
 }
 
@@ -16835,7 +16863,9 @@ async function runSimulatorHeldMapInteractionProbe(options = {}) {
       && held.snapshotLabels.samples > 0
       && held.snapshotLabels.maxPx <= 1
       && held.snapshotSymbols.samples > 0
-      && held.snapshotSymbols.maxPx <= 1;
+      && held.snapshotSymbols.maxPx <= 1
+      && held.airwayAnchors.maxPx <= 1
+      && held.waypointSnapshotShapeMismatches === 0;
     return { type, passed, before, held };
   } finally {
     if (type === "zoom") {
@@ -17014,7 +17044,7 @@ async function runSimulatorSyntheticFR24PlannedFlight(options = {}) {
   const arrival = String(options.arrival || "NGQ").trim().toUpperCase();
   const scheduledDeparture = Math.floor(Date.now() / 1000) + 7 * 24 * 3600;
   const flight = {
-    flight: String(options.flight || "TV9943"),
+    flight: String(options.flight || "CA1519"),
     callsign: String(options.callsign || "TBA9943"),
     origin_iata: departure,
     dest_iata: arrival,
@@ -18106,6 +18136,7 @@ async function applySimulatorDebugLaunch() {
 window.navplannerPerformanceProbe = Object.freeze({
   runWorkflowStress: (options = {}) => runSimulatorWorkflowStress(options),
   runFR24Stress: (options = {}) => runSimulatorFR24Stress(options),
+  runHeldMapInteraction: (options = {}) => runSimulatorHeldMapInteractionProbe(options),
   snapshot: () => ({
     navOverlay: cloneJSON(state.navOverlayBuildMetrics),
     navOverlayLabels: cloneJSON(state.navOverlayLabelStats),
