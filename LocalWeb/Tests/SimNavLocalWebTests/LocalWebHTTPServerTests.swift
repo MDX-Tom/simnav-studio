@@ -145,7 +145,7 @@ final class LocalWebHTTPServerTests: XCTestCase {
             XCTAssertTrue(html.contains(#"window.location.protocol === "navplanner:""#))
             XCTAssertTrue(html.contains(#"window.location.protocol === "file:""#))
             XCTAssertTrue(html.contains(#"usesAppleResourceBridge ? "navplanner://app/" : "/""#))
-            XCTAssertTrue(html.contains("20260822-fr24-map-alignment-v113"))
+            XCTAssertTrue(html.contains("20260828-unused-code-cleanup-v114"))
             XCTAssertTrue(html.contains(#"href="/app-icons/style2-day-medium.png""#))
             XCTAssertTrue(html.contains(#"id="darkMapToggle" type="checkbox""#))
             XCTAssertFalse(html.contains(#"id="darkMapToggle" type="checkbox" checked"#))

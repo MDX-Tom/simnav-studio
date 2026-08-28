@@ -110,12 +110,10 @@ const TRANSLATIONS = {
   "plan.departureRunway": { "zh-Hans": "起飞跑道", en: "Departure Runway" },
   "plan.arrivalRunway": { "zh-Hans": "到达跑道", en: "Arrival Runway" },
   "plan.route": { "zh-Hans": "航路", en: "Route" },
-  "plan.routePlaceholder": { "zh-Hans": "", en: "" },
   "plan.buildRoute": { "zh-Hans": "计算并绘制", en: "Calculate & Draw" },
   "plan.recalculate": { "zh-Hans": "重新计算", en: "Recalculate" },
   "plan.resetAndReplan": { "zh-Hans": "重置并重新规划", en: "Reset & Replan" },
   "plan.resettingForReplan": { "zh-Hans": "正在清理旧航路、剖面与 FR24 结果并重新规划...", en: "Clearing the previous route, profiles, and FR24 results, then replanning..." },
-  "plan.matchTrack": { "zh-Hans": "匹配轨迹", en: "Match Track" },
   "plan.stopTask": { "zh-Hans": "停止当前任务", en: "Stop Current Task" },
   "plan.stopTaskShort": { "zh-Hans": "停止", en: "Stop" },
   "plan.autoRouteHint": { "zh-Hans": "留空航路以自动规划整条航路，或在航点间输入'***'以自动规划航路片段", en: "Leave Route blank to auto-plan the whole route, or enter '***' between waypoints to auto-plan that segment." },
@@ -197,7 +195,6 @@ const TRANSLATIONS = {
   "settings.mapSelection": { "zh-Hans": "地图选择", en: "Map Selection" },
   "settings.mapSelectionMode": { "zh-Hans": "地图模式", en: "Map mode" },
   "settings.mapSelectionHint": { "zh-Hans": "在线地图作为增强底图；离线地图读取本机资源，断网时本地航路、程序和 nav-overlay 仍可使用。", en: "Online maps are enhanced base maps. Offline maps read local resources; routes, procedures, and nav-overlay remain local-first when offline." },
-  "settings.offlineMaps": { "zh-Hans": "离线地图", en: "Offline Maps" },
   "settings.mapCache": { "zh-Hans": "在线地图缓存", en: "Online Map Cache" },
   "settings.resetAll": { "zh-Hans": "重置与清理", en: "Reset & Cleanup" },
   "settings.resetAllHint": { "zh-Hans": "恢复外观、UI 缩放、语言、重量单位、修正海压单位、图标和地图设置默认值，并清理在线地图缓存与 FR24 轨迹缓存；不会删除导航数据库或离线地图包。", en: "Restore appearance, UI zoom, language, weight unit, altimeter unit, icon, and map settings to defaults, and clear online map plus FR24 track caches. Navigation databases and offline map packages are kept." },
@@ -221,8 +218,6 @@ const TRANSLATIONS = {
   "appIcon.highSaturation": { "zh-Hans": "高饱和", en: "High sat." },
   "appIcon.default": { "zh-Hans": "默认", en: "Default" },
   "appIcon.soft": { "zh-Hans": "柔和", en: "Soft" },
-  "appIcon.highContrast": { "zh-Hans": "高对比", en: "High contrast" },
-  "appIcon.balanced": { "zh-Hans": "均衡", en: "Balanced" },
   "appIcon.style1": { "zh-Hans": "风格1", en: "Style 1" },
   "appIcon.style2": { "zh-Hans": "风格2", en: "Style 2" },
   "appIcon.style3": { "zh-Hans": "风格3", en: "Style 3" },
@@ -243,7 +238,6 @@ const TRANSLATIONS = {
   "database.unavailable": { "zh-Hans": "数据库不可用", en: "Database unavailable" },
   "database.revision": { "zh-Hans": "修订 {revision}", en: "Rev {revision}" },
   "database.loaded": { "zh-Hans": "本地导航数据库已就绪。", en: "Local navigation database is ready." },
-  "database.iosOnly": { "zh-Hans": "当前运行环境无法选择本地数据库。", en: "This runtime cannot select a local database." },
   "database.cancelled": { "zh-Hans": "已取消选择数据库文件。", en: "Database file selection cancelled." },
   "database.importFailed": { "zh-Hans": "导入数据库失败。", en: "Database import failed." },
   "database.switched": { "zh-Hans": "已切换本地导航数据库。", en: "Local navigation database switched." },
@@ -390,14 +384,12 @@ const TRANSLATIONS = {
   "cache.loading": { "zh-Hans": "正在统计缓存大小...", en: "Calculating cache size..." },
   "cache.clear": { "zh-Hans": "清理缓存", en: "Clear Cache" },
   "cache.refresh": { "zh-Hans": "刷新缓存", en: "Refresh Cache" },
-  "cache.settingsHint": { "zh-Hans": "仅清理在线增强底图缓存，不影响本地导航数据库、离线地图包和航路叠加层。", en: "Only clears online enhanced base-map cache. Local navigation databases, offline map packages, and route overlays are not affected." },
   "cache.unread": { "zh-Hans": "缓存状态尚未读取。", en: "Cache status has not been read." },
   "cache.summary": { "zh-Hans": "在线地图缓存位于 App Caches；后台请求 {pending} 个，失败冷却 {failed} 个。", en: "Online map cache is stored in App Caches; {pending} background requests, {failed} failure cooldowns." },
   "cache.status": { "zh-Hans": "地图缓存：{size}，{count} 个文件。", en: "Map cache: {size}, {count} files." },
   "cache.clearConfirm": { "zh-Hans": "确认清理在线地图缓存？离线地图包和航路数据不会被删除。", en: "Clear the online map cache? Offline map packages and route data will not be deleted." },
   "cache.cleared": { "zh-Hans": "已清理在线地图缓存。", en: "Online map cache cleared." },
   "common.refreshStatus": { "zh-Hans": "刷新状态", en: "Refresh Status" },
-  "common.refresh": { "zh-Hans": "刷新", en: "Refresh" },
   "common.noData": { "zh-Hans": "无数据。", en: "No data." },
   "common.noOptions": { "zh-Hans": "无可选项。", en: "No options." },
   "common.none": { "zh-Hans": "无", en: "None" },
@@ -506,10 +498,7 @@ const TRANSLATIONS = {
   "route.resolveStopped": { "zh-Hans": "航路解析已停止。", en: "Route resolve stopped." },
   "route.operationStopped": { "zh-Hans": "{label}已停止。", en: "{label} stopped." },
   "track.operation": { "zh-Hans": "轨迹匹配", en: "track match" },
-  "track.searching": { "zh-Hans": "正在查找可匹配的历史轨迹...", en: "Searching for a matchable historical track..." },
-  "track.matchedFallback": { "zh-Hans": "轨迹航路已匹配。", en: "Track route matched." },
   "track.importMatchedFallback": { "zh-Hans": "导入轨迹已匹配。", en: "Imported track matched." },
-  "track.matchedStatus": { "zh-Hans": "{message} 已匹配 {distance}nm。", en: "{message} Matched {distance}nm." },
   "track.stopped": { "zh-Hans": "轨迹匹配已停止。", en: "Track match stopped." },
   "query.title": { "zh-Hans": "FR24 航班查询", en: "FR24 Flight Query" },
   "query.search": { "zh-Hans": "查询", en: "Search" },
@@ -518,7 +507,6 @@ const TRANSLATIONS = {
   "query.importGPXCancelled": { "zh-Hans": "已取消选择轨迹文件。", en: "Track file selection cancelled." },
   "query.importGPXDrawn": { "zh-Hans": "已导入并绘制 {filename}，共 {count} 个点。", en: "Imported and drawn {filename} with {count} points." },
   "query.matchImported": { "zh-Hans": "拟合当前轨迹", en: "Match Current Track" },
-  "query.hint": { "zh-Hans": "", en: "" },
   "query.statusInitial": { "zh-Hans": "填好起飞和到达机场后，可查询该航线的最新 FR24 航班。", en: "Enter departure and arrival first, then search recent FR24 flights on this route." },
   "query.manualHistoryTitle": { "zh-Hans": "手动航班历史", en: "Manual Flight History" },
   "query.manualHistoryHint": { "zh-Hans": "可输入航班号查询 FR24 历史页，或输入 flightId 直接生成可下载 / 匹配的单条历史记录。", en: "Enter a flight number to query its FR24 history page, or a flightId to create a downloadable/matchable single history record." },
@@ -612,7 +600,6 @@ const TRANSLATIONS = {
   "calculate.fuelSummary": { "zh-Hans": "预计航程 {distance}nm，总时间 {time}，最低 T/OFF FUEL {fuel}。", en: "Estimated {distance}nm, total time {time}, minimum T/OFF FUEL {fuel}." },
   "calculate.noFuel": { "zh-Hans": "等待计划页航路。", en: "Waiting for Plan route." },
   "calculate.tod": { "zh-Hans": "下高点", en: "TOD" },
-  "calculate.procedureConstraint": { "zh-Hans": "程序高度限制", en: "Procedure altitude constraint" },
   "query.cache": { "zh-Hans": "FR24 轨迹缓存", en: "FR24 Track Cache" },
   "query.cacheStatus": { "zh-Hans": "正在读取缓存...", en: "Reading cache..." },
   "query.cacheInitial": { "zh-Hans": "GPX、playback JSON 和 meta JSON 缓存在 App Caches 中。", en: "GPX, playback JSON, and meta JSON are stored in App Caches." },
@@ -652,8 +639,6 @@ const TRANSLATIONS = {
   "query.accessMethodManagedBrowser": { "zh-Hans": "SimNav 内置验证会话", en: "built-in SimNav verification session" },
   "query.accessMethodWeb": { "zh-Hans": "App 内 Web 会话", en: "in-app Web session" },
   "query.accessMethodNone": { "zh-Hans": "未配置访问方式", en: "no access method configured" },
-  "query.accessSyncedState": { "zh-Hans": "已同步", en: "synced" },
-  "query.accessUnsyncedState": { "zh-Hans": "未同步", en: "not synced" },
   "query.accessStateAvailable": { "zh-Hans": "最近访问成功", en: "recently available" },
   "query.accessStateChallenge": { "zh-Hans": "需要验证，查询会自动重试", en: "verification required; queries retry automatically" },
   "query.accessStateExpired": { "zh-Hans": "成功记录已过期，等待重新探测", en: "success record expired; awaiting a new probe" },
@@ -661,8 +646,6 @@ const TRANSLATIONS = {
   "query.accessStateVerifying": { "zh-Hans": "正在验证凭据", en: "verifying credentials" },
   "query.accessStateUnknown": { "zh-Hans": "尚未配置或探测", en: "not configured or probed" },
   "query.accessWarmup": { "zh-Hans": "会话正在生效，{seconds}s 后自动查询...", en: "Session is warming up; querying automatically in {seconds}s..." },
-  "query.accessConfigured": { "zh-Hans": "已配置", en: "configured" },
-  "query.accessMissing": { "zh-Hans": "未配置", en: "missing" },
   "query.accessOpenBrowser": { "zh-Hans": "打开 FR24 验证页", en: "Open FR24 Verification" },
   "query.accessSyncBrowser": { "zh-Hans": "同步浏览器会话", en: "Sync Browser Session" },
   "query.accessProbe": { "zh-Hans": "验证 / 重试", en: "Verify / Retry" },
@@ -677,7 +660,6 @@ const TRANSLATIONS = {
   "query.accessSyncing": { "zh-Hans": "正在同步并验证 FR24 浏览器会话...", en: "Syncing and verifying the FR24 browser session..." },
   "query.accessSynced": { "zh-Hans": "FR24 浏览器会话已同步。", en: "The FR24 browser session was synced." },
   "query.accessSyncMissing": { "zh-Hans": "浏览器中还没有可用的 FR24 会话。请先正常完成 FR24 / Cloudflare 验证。", en: "No usable FR24 session is available in the browser yet. Complete FR24 / Cloudflare verification normally first." },
-  "query.accessRequiredForSearch": { "zh-Hans": "请先打开 FR24 验证页，正常完成验证后同步浏览器会话。", en: "Open FR24 verification first, complete it normally, then sync the browser session." },
   "query.accessManual": { "zh-Hans": "兼容模式：FR24 Web 会话（Apple App）", en: "Compatibility: FR24 Web Session (Apple App)" },
   "query.accessCookie": { "zh-Hans": "FR24 Web Cookie", en: "FR24 Web Cookie" },
   "query.accessFrPl": { "zh-Hans": "_frPl", en: "_frPl" },
@@ -712,7 +694,6 @@ const TRANSLATIONS = {
   "query.scheduleActual": { "zh-Hans": "计划 {scheduled} / 实际 {actual}", en: "Scheduled {scheduled} / Actual {actual}" },
   "query.duration": { "zh-Hans": "时长 {duration}", en: "Duration {duration}" },
   "query.cacheHit": { "zh-Hans": "使用缓存", en: "Cache hit" },
-  "query.cacheMiss": { "zh-Hans": "新下载", en: "Downloaded" },
   "query.actualRoute": { "zh-Hans": "实际起降 {route}", en: "Actual route {route}" },
   "error.requestFailed": { "zh-Hans": "请求失败。", en: "Request failed." },
   "error.invalidJson": { "zh-Hans": "响应不是有效的 JSON。", en: "Response is not valid JSON." },
@@ -810,7 +791,6 @@ function formatCount(value) {
 }
 
 const state = {
-  selectedAirport: null,
   airportMarkers: new Map(),
   airportSlotMarkerKeys: {
     departure: null,
@@ -908,7 +888,6 @@ const state = {
   mapPopupSuppressUntil: 0,
   refreshingNavPopup: false,
   activeSelectionProcedure: null,
-  selectionHighlightLayer: null,
   offlineMapStatus: null,
   offlineMapManagerTab: "manage",
   offlineMapPollTimer: 0,
@@ -920,7 +899,6 @@ const state = {
   fr24CurrentDrawnKey: null,
   fr24SearchFlights: [],
   fr24SearchRenderOptions: {},
-  fr24CacheItems: [],
   fr24HistoryByKey: new Map(),
   fr24CacheStatus: null,
   fr24AccessStatus: null,
@@ -929,7 +907,6 @@ const state = {
   fr24AccessProbeVersion: 0,
   fr24LastProbeStartedAt: 0,
   fr24VerificationAutoSyncVersion: 0,
-  fr24QueryBusy: false,
   fr24QueryRequestVersion: 0,
   fr24BusyByKey: new Map(),
   fr24TrackPayload: null,
@@ -974,7 +951,6 @@ const state = {
   calculateOnlineWeatherError: "",
   calculateWeatherLayout: null,
   calculateSpeedLayout: null,
-  calculateWeatherDragging: false,
   calculateResizeFrame: null,
   calculateResizeObserver: null,
   drawingUndoStack: [],
@@ -1028,7 +1004,6 @@ const state = {
   uiZoomLevel: uiZoomRuntime.normalizeLevel(savedUIZoomLevel),
   uiZoomLayoutFrame: 0,
   languageMode: normalizeLanguageMode(savedLanguageMode),
-  effectiveLanguage: resolveLanguageMode(savedLanguageMode),
   appIconChoice: normalizeAppIconChoice(savedAppIconChoice),
   databaseStatus: null,
   databaseListStatus: null,
@@ -5627,11 +5602,9 @@ async function resetAllSettingsAndCaches() {
     state.darkMapEnabled = false;
     state.uiZoomLevel = 0;
     state.languageMode = "system";
-    state.effectiveLanguage = resolveLanguageMode("system");
     state.weightUnit = "lb";
     state.pressureUnit = "in";
     state.appIconChoice = "style2-day-medium";
-    state.fr24CacheItems = [];
     state.fr24CacheFlights.clear();
     updateMapCacheSummary(mapCachePayload);
     updateFR24CacheSummary(fr24CachePayload);
@@ -8391,7 +8364,6 @@ function applyLanguageMode(mode, { persist = true, refresh = true } = {}) {
   const normalized = normalizeLanguageMode(mode);
   const effectiveLanguage = resolveLanguageMode(normalized);
   state.languageMode = normalized;
-  state.effectiveLanguage = effectiveLanguage;
   document.documentElement.lang = effectiveLanguage;
   document.documentElement.dataset.languageMode = normalized;
   document.documentElement.dataset.language = effectiveLanguage;
@@ -9525,7 +9497,6 @@ function procedureItemLatLng(item) {
  */
 function clearSelectionWaypointHighlight() {
   selectionHighlightLayerGroup.clearLayers();
-  state.selectionHighlightLayer = null;
   elements.selectionInfo
     ?.querySelectorAll(".selection-table-row.active")
     .forEach((row) => row.classList.remove("active"));
@@ -9573,7 +9544,7 @@ function highlightSelectionWaypoint(item, rowElement) {
     return;
   }
   rowElement?.classList.add("active");
-  state.selectionHighlightLayer = addWaypointHighlightMarker(latlng, selectionHighlightLayerGroup).outer;
+  addWaypointHighlightMarker(latlng, selectionHighlightLayerGroup);
   if (!map.getBounds().pad(-0.08).contains(latlng)) {
     map.panTo(latlng, { animate: true, duration: 0.35 });
   }
@@ -13224,7 +13195,6 @@ async function loadAirportIntoPanel(ident, slot, options = {}) {
   ) {
     clearProcedureOverview({ announce: false });
   }
-  state.selectedAirport = payload.airport;
   state[`${prefix}Airport`] = payload.airport;
   state.airportProcedureData[prefix] = payload.procedures;
   state.airportPayloads[prefix] = payload;
@@ -14086,7 +14056,6 @@ function cancelFR24CardProgress(key) {
 }
 
 function setFR24QueryBusy(isBusy) {
-  state.fr24QueryBusy = Boolean(isBusy);
   [
     elements.fr24SearchButton,
     elements.fr24ImportGPXButton,
@@ -14524,7 +14493,6 @@ function renderFR24CacheFlights(items = []) {
   if (!elements.fr24CacheList) {
     return;
   }
-  state.fr24CacheItems = items;
   state.fr24CacheFlights.clear();
   if (!items.length) {
     elements.fr24CacheList.innerHTML = `<div class="query-empty">${escapeHtml(t("query.cacheEmpty"))}</div>`;

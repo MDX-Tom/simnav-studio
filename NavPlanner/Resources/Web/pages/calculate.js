@@ -1836,21 +1836,6 @@ export function createCalculatePage(context) {
     return clampNumber(total * 0.42, 0, 100);
   }
 
-  function cloudBandBounds(sample, band, coverage) {
-    const wave = Math.sin((sample.distanceNm * 0.026 + band.phase) * Math.PI) * band.waveFt;
-    if (band.key === "cloudLow") {
-      const lower = clampNumber(Math.max(sample.terrainFt + 700, 1400 + wave * 0.2), 800, 9200);
-      const upper = clampNumber(lower + 1100 + coverage * 55 + (sample.rainMmH || 0) * 90, lower + 800, 13200);
-      return { lower, upper };
-    }
-    const center = band.centerFt + wave + (coverage - 45) * band.coverLiftFt;
-    const thickness = band.minThicknessFt + coverage * band.thicknessScaleFt;
-    return {
-      lower: clampNumber(center - thickness / 2, band.minFt, band.maxFt - 600),
-      upper: clampNumber(center + thickness / 2, band.minFt + 600, band.maxFt),
-    };
-  }
-
   function smoothSvgPathForPoints(points, { omitMove = false } = {}) {
     const safePoints = points.filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y));
     if (!safePoints.length) {
