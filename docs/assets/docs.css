@@ -54,6 +54,8 @@
   --pb-canvas-subtle: #f8fafc;
   --pb-card: #ffffff;
   --pb-card-border: #cbd5e1;
+  --pb-shadow: rgba(15, 23, 42, 0.065);
+  --pb-shadow-active: rgba(0, 102, 95, 0.24);
   --pb-ink: #0f172a;
   --pb-muted: #475569;
   --pb-edge: #64748b;
@@ -73,17 +75,17 @@
   --pb-teal-badge: #ccfbf1;
 
   --pb-violet-fill: #f5f3ff;
-  --pb-violet-stroke: #c4b5fd;
+  --pb-violet-stroke: #a78bfa;
   --pb-violet-ink: #4c1d95;
   --pb-violet-badge: #ede9fe;
 
   --pb-amber-fill: #fffbeb;
-  --pb-amber-stroke: #fcd34d;
+  --pb-amber-stroke: #f59e0b;
   --pb-amber-ink: #78350f;
   --pb-amber-badge: #fef3c7;
 
   --pb-rose-fill: #fff1f2;
-  --pb-rose-stroke: #fda4af;
+  --pb-rose-stroke: #fb7185;
   --pb-rose-ink: #881337;
   --pb-rose-badge: #ffe4e6;
 
@@ -144,6 +146,8 @@ html[data-theme="dark"] {
   --pb-canvas-subtle: #111c33;
   --pb-card: #1e293b;
   --pb-card-border: #334155;
+  --pb-shadow: rgba(2, 6, 23, 0.34);
+  --pb-shadow-active: rgba(45, 212, 191, 0.3);
   --pb-ink: #e2e8f0;
   --pb-muted: #94a3b8;
   --pb-edge: #94a3b8;
@@ -163,7 +167,7 @@ html[data-theme="dark"] {
   --pb-teal-badge: #115e59;
 
   --pb-violet-fill: #2e1065;
-  --pb-violet-stroke: #8b5cf6;
+  --pb-violet-stroke: #a78bfa;
   --pb-violet-ink: #ede9fe;
   --pb-violet-badge: #4c1d95;
 
@@ -173,7 +177,7 @@ html[data-theme="dark"] {
   --pb-amber-badge: #78350f;
 
   --pb-rose-fill: #4c0519;
-  --pb-rose-stroke: #f43f5e;
+  --pb-rose-stroke: #fb7185;
   --pb-rose-ink: #ffe4e6;
   --pb-rose-badge: #881337;
 
@@ -191,6 +195,19 @@ html[data-theme="dark"] .theme-light,
 html[data-theme="light"] .theme-dark,
 html:not([data-theme]) .theme-dark {
   display: none !important;
+}
+
+/* Instant Theme / Language Switch: suppress transition churn only on transitioning controls
+   (scoped to avoid universal * invalidation across thousands of text/SVG nodes) */
+html.is-switching :is(a, .ctrl-btn, .gallery-card, .code-copy-btn, .diagram-btn, .diagram-zoom, .search input) {
+  transition: none !important;
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
 }
 
 /* Base Reset */
@@ -215,7 +232,6 @@ body {
   background: var(--bg);
   font: 16px/1.78 var(--font-sans);
   overflow-wrap: anywhere;
-  transition: background-color 180ms ease, color 180ms ease;
 }
 
 body.portal {
@@ -547,7 +563,12 @@ html[data-theme="dark"] .choices a:first-child {
   white-space: nowrap;
 }
 
-/* 8-Figure PaperBanana Preview Gallery */
+/* 8-Figure PaperBanana Preview Gallery (below-the-fold rendering deferred) */
+main.portal #diagrams {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 760px;
+}
+
 .gallery-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(245px, 1fr));
@@ -565,6 +586,8 @@ html[data-theme="dark"] .choices a:first-child {
   text-decoration: none;
   color: var(--ink);
   box-shadow: var(--shadow-sm);
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 270px;
   transition: transform 150ms ease, box-shadow 150ms ease, border-color 150ms ease;
 }
 
@@ -652,6 +675,7 @@ main.layout {
   scrollbar-width: thin;
   border-right: 1px solid var(--rule);
   padding-right: 14px;
+  contain: layout style;
 }
 
 .rail-heading,
@@ -762,6 +786,12 @@ section {
   border-top: 2px solid var(--ink);
   padding-top: 20px;
   margin-bottom: 52px;
+}
+
+/* Defer layout/paint for below-the-fold articles (article 1 stays eager for LCP) */
+.reading > article:nth-of-type(n + 2) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 1500px;
 }
 
 .kicker,
@@ -1004,6 +1034,7 @@ li {
   max-width: 100%;
   margin: 12px 0;
   scrollbar-width: thin;
+  contain: layout style;
 }
 
 table {
@@ -1151,6 +1182,12 @@ figure.architecture {
   border-radius: 12px;
   overflow: hidden;
   box-shadow: var(--shadow-sm);
+  contain: layout style;
+}
+
+.reading article figure.diagram ~ figure.diagram {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 560px;
 }
 
 .diagram-toolbar {
@@ -1226,15 +1263,128 @@ figure.architecture {
   border-radius: 6px;
 }
 
-/* Interactive SVG Node & Edge Highlighting */
+/* Shared PaperBanana Inline SVG Typography & Vector Primitives
+   (Defined once here; build_docs.py strips duplicate per-SVG <style> blocks) */
+svg.pb-svg {
+  font-family: var(--font-sans);
+}
+
+svg.pb-svg .t-tag {
+  font-size: 10.6px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  font-family: var(--font-mono);
+  fill: var(--pb-teal-ink);
+}
+
+svg.pb-svg .t-title {
+  font-size: 19.5px;
+  font-weight: 750;
+  fill: var(--pb-ink);
+  letter-spacing: -0.01em;
+}
+
+svg.pb-svg[data-figure="fig-01"] .t-title {
+  font-size: 21px;
+}
+
+svg.pb-svg .t-sub {
+  font-size: 12.2px;
+  font-weight: 450;
+  fill: var(--pb-muted);
+}
+
+svg.pb-svg .t-badge {
+  font-size: 11px;
+  font-weight: 650;
+  font-family: var(--font-mono);
+  fill: var(--pb-muted);
+}
+
+svg.pb-svg .t-num {
+  font-size: 11px;
+  font-weight: 750;
+  font-family: var(--font-mono);
+}
+
+svg.pb-svg .t-zone {
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+svg.pb-svg .t-card-title {
+  font-size: 13px;
+  font-weight: 700;
+  fill: var(--pb-ink);
+}
+
+svg.pb-svg .t-detail {
+  font-size: 11px;
+  font-weight: 450;
+  fill: var(--pb-muted);
+}
+
+svg.pb-svg .t-mono {
+  font-size: 10.6px;
+  font-weight: 600;
+  font-family: var(--font-mono);
+  fill: var(--pb-teal-ink);
+}
+
+svg.pb-svg .t-pill {
+  font-size: 10.5px;
+  font-weight: 650;
+  font-family: var(--font-mono);
+  fill: var(--pb-ink);
+}
+
+svg.pb-svg .t-mini-badge {
+  font-size: 10px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+}
+
+svg.pb-svg .t-bus {
+  font-size: 12px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  fill: var(--pb-teal-ink);
+}
+
+svg.pb-svg .t-legend {
+  font-size: 11.2px;
+  font-weight: 550;
+  fill: var(--pb-muted);
+}
+
+svg.pb-svg .pb-sh {
+  fill: var(--pb-shadow);
+  pointer-events: none;
+}
+
+svg.pb-svg .pb-ic {
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+svg.pb-svg .pb-edge path {
+  fill: none;
+  stroke-width: 1.55;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Interactive SVG Node & Edge Highlighting (zero CSS filter rasterization) */
 svg.pb-svg [data-node] {
   cursor: pointer;
-  transition: opacity 180ms ease, filter 180ms ease;
+  transition: opacity 140ms ease;
 }
 
 svg.pb-svg [data-from],
 svg.pb-svg [data-to] {
-  transition: opacity 180ms ease, stroke-width 180ms ease;
+  transition: opacity 140ms ease;
 }
 
 svg.pb-svg.pb-has-active [data-node] {
@@ -1252,16 +1402,15 @@ svg.pb-svg.pb-has-active [data-node].is-neighbor {
 
 svg.pb-svg.pb-has-active [data-node].is-active {
   opacity: 1;
-  filter: drop-shadow(0 0 8px rgba(0, 102, 95, 0.35));
 }
 
-html[data-theme="dark"] svg.pb-svg.pb-has-active [data-node].is-active {
-  filter: drop-shadow(0 0 10px rgba(45, 212, 191, 0.45));
+svg.pb-svg.pb-has-active [data-node].is-active > .pb-sh {
+  fill: var(--pb-shadow-active);
 }
 
 svg.pb-svg.pb-has-active [data-node].is-active > rect:first-of-type {
   stroke: var(--teal) !important;
-  stroke-width: 2.2 !important;
+  stroke-width: 2.4 !important;
 }
 
 svg.pb-svg.pb-has-active .is-linked {
@@ -1288,6 +1437,7 @@ svg.pb-svg.pb-has-active g.is-linked path {
   font-size: 13.5px;
   line-height: 1.5;
   min-height: 44px;
+  contain: layout style;
 }
 
 .diagram-inspector-main {
@@ -1385,6 +1535,7 @@ figure.diagram figcaption {
   color: #e2e8f0;
   border-bottom: 1px solid #334155;
   flex-shrink: 0;
+  contain: layout style;
 }
 
 .pb-lb-title {
@@ -1419,10 +1570,14 @@ figure.diagram figcaption {
 }
 
 .pb-lb-zoom {
-  min-width: 48px;
+  display: inline-block;
+  width: 52px;
+  height: 1.4em;
+  line-height: 1.4em;
   text-align: center;
-  font: 600 12.5px/1.2 var(--font-mono);
+  font: 600 12.5px/1.4 var(--font-mono);
   color: #7dd6c2;
+  contain: layout style size;
 }
 
 .pb-lb-viewport {
@@ -1435,6 +1590,7 @@ figure.diagram figcaption {
   cursor: grab;
   touch-action: none;
   padding: 20px;
+  contain: layout style paint;
 }
 
 .pb-lb-viewport.is-dragging {
@@ -1443,13 +1599,16 @@ figure.diagram figcaption {
 
 .pb-lb-canvas {
   transform-origin: center center;
-  will-change: transform;
   max-width: 94vw;
   max-height: calc(100vh - 130px);
   background: var(--pb-bg);
   border-radius: 10px;
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
   padding: 10px;
+}
+
+.pb-lightbox:not([hidden]) .pb-lb-canvas {
+  will-change: transform;
 }
 
 .pb-lb-canvas svg,
@@ -1473,6 +1632,7 @@ figure.diagram figcaption {
   gap: 12px;
   flex-wrap: wrap;
   flex-shrink: 0;
+  contain: layout style;
 }
 
 .pb-lb-footer code {
@@ -1539,8 +1699,30 @@ main.resources {
 }
 
 .resources section,
-.resources article {
-  scroll-margin-top: 175px;
+.resources article,
+.reader-layout article {
+  scroll-margin-top: 176px;
+}
+
+/* Defer layout/paint for below-the-fold reference sections (section 1 stays eager) */
+.resources > section:nth-of-type(n + 2) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 720px;
+}
+
+.cli-card {
+  contain: layout style;
+}
+
+/* Containment fallback for older engines lacking content-visibility: auto */
+@supports not (content-visibility: auto) {
+  .reading > article:nth-of-type(n + 2),
+  .resources > section:nth-of-type(n + 2),
+  main.portal #diagrams,
+  .gallery-card,
+  .reading article figure.diagram ~ figure.diagram {
+    contain: layout style paint;
+  }
 }
 
 .resources h2 {
@@ -1649,7 +1831,8 @@ main.resources {
   }
 
   .resources section,
-  .resources article {
+  .resources article,
+  .reader-layout article {
     scroll-margin-top: 72px;
   }
 }

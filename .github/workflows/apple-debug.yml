@@ -7,6 +7,8 @@ on:
       - NavPlanner.xcodeproj/**
       - Config/**
       - Tools/Parity/**
+      - Tools/Docs/**
+      - docs/**
       - .github/workflows/apple-debug.yml
 permissions:
   contents: read
@@ -29,6 +31,8 @@ jobs:
           while IFS= read -r -d '' mjs_file; do
             node --check "$mjs_file"
           done < <(find Tools -type f -name '*.mjs' -print0)
+          node --check docs/assets/docs.js
+          python3 Tools/Docs/audit_docs.py
       - name: Build both Apple targets
         run: |
           for destination in 'generic/platform=iOS Simulator' 'generic/platform=macOS,variant=Mac Catalyst'; do

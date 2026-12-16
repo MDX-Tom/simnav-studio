@@ -796,7 +796,7 @@ final class LocalWebHTTPServerTests: XCTestCase {
             .appendingPathComponent("NavPlanner/Resources/Web/map.html")
             .standardizedFileURL
         let skippedDirectories = Set([
-            ".build", ".git", "build", "codex", "database", "releases"
+            ".build", ".git", "build", "database", "releases"
         ])
         let enumerator = FileManager.default.enumerator(
             at: root,

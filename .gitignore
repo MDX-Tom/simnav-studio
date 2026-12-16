@@ -46,17 +46,12 @@ __pycache__/
 ExportOptions.local.plist
 AuthKey_*.p8
 
-# Local Codex handoff notes and long-form implementation logs.
-codex/
-
-codex/Docs/Obsolete/
 # Local navigation-database inputs and bundled build resources.
 /database/
 NavPlanner/Resources/Database/*
 !NavPlanner/Resources/Database/.gitkeep
 
-# Local Codex workspace state and editable diagrams (kept locally, never committed)
-.codex/
+# Local agent instructions and editable diagrams (kept locally, never committed)
 *.drawio
 *.drawio.xml
 AGENTS.md

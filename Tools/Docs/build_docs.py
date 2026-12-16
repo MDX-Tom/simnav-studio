@@ -63,6 +63,9 @@ XML_DECL_RE = re.compile(r"^\s*<\?xml[^>]*\?>\s*", re.IGNORECASE)
 DOCTYPE_RE = re.compile(r"^\s*<!DOCTYPE[^>]*>\s*", re.IGNORECASE)
 ID_ATTR_RE = re.compile(r'\bid="([^"]+)"')
 CROSS_LINK_RE = re.compile(r'href="([a-z0-9-]+\.html)(#[^"]+)?"')
+SVG_STYLE_RE = re.compile(r"<style\b[^>]*>.*?</style>\s*", re.S)
+SVG_NODE_TAG_RE = re.compile(r'(<g\b[^>]*\bdata-node="[^"]+"[^>]*)(>)')
+SVG_GALLERY_ATTR_RE = re.compile(r'\s+data-(?:node|label|source|desc|from|to)(?:-[a-z]+)?="[^"]*"')
 
 
 def make_placeholder_svg(fig_id: str) -> str:
@@ -130,8 +133,41 @@ def load_svgs(figures_dir: Path, allow_placeholders: bool) -> dict[str, str]:
     return svgs
 
 
-def expand_inline_svgs(html: str, svgs: dict[str, str], suffix: str = "") -> str:
-    """Replace <!-- INLINE_SVG:fig-XX --> markers with scoped inline SVG markup."""
+def prepare_inline_svg(svg_text: str, fig_id: str, *, interactive: bool) -> str:
+    """Optimize scoped SVG for inline HTML embedding:
+    - Strip duplicate <style> blocks (shared styles live once in docs/assets/docs.css;
+      standalone docs/figures/fig-*.svg files retain their own <style>).
+    - Ensure data-figure attribute is present on <svg> for per-figure typography rules.
+    - For interactive chapter/reader diagrams, add static tabindex/role on [data-node] groups
+      so docs.js avoids runtime attribute mutation loops on DOMContentLoaded.
+    - For static gallery thumbnails (index.html), strip unused data-* inspector metadata.
+    """
+    out = SVG_STYLE_RE.sub("", svg_text, count=1)
+    if 'data-figure="' not in out[:300]:
+        out = out.replace("<svg ", f'<svg data-figure="{escape(fig_id)}" ', 1)
+    if interactive:
+        def _add_a11y(m: re.Match[str]) -> str:
+            head = m.group(1)
+            extra = ""
+            if 'tabindex="' not in head:
+                extra += ' tabindex="0"'
+            if 'role="' not in head:
+                extra += ' role="button"'
+            return f"{head}{extra}{m.group(2)}"
+        out = SVG_NODE_TAG_RE.sub(_add_a11y, out)
+    else:
+        out = SVG_GALLERY_ATTR_RE.sub("", out)
+    return out
+
+
+def expand_inline_svgs(
+    html: str,
+    svgs: dict[str, str],
+    suffix: str = "",
+    *,
+    interactive: bool = True,
+) -> str:
+    """Replace <!-- INLINE_SVG:fig-XX --> markers with scoped, build-optimized inline SVG markup."""
     def _replace(match: re.Match[str]) -> str:
         fig_id = match.group(1)
         svg = svgs[fig_id]
@@ -139,7 +175,7 @@ def expand_inline_svgs(html: str, svgs: dict[str, str], suffix: str = "") -> str
             # Ensure even gallery thumbnails or duplicate embeds never share an ID.
             prefix = f"{FIGURES_BY_ID[fig_id]['prefix']}{suffix}"
             svg = scope_svg_ids(svg, prefix)
-        return svg
+        return prepare_inline_svg(svg, fig_id, interactive=interactive)
 
     return INLINE_SVG_TOKEN_RE.sub(_replace, html)
 
@@ -189,11 +225,11 @@ def render_topbar(active_file: str) -> str:
         '  <div class="topbar-inner">\n'
         f'    <nav aria-label="Documentation navigation">{"".join(links)}</nav>\n'
         '    <div class="topbar-controls">\n'
-        '      <button type="button" id="langToggle" class="ctrl-btn" data-lang-toggle aria-label="Switch language">'
+        '      <button type="button" id="langToggle" class="ctrl-btn" data-lang-toggle aria-pressed="false" aria-label="Switch language">'
         '<span class="zh">EN</span><span class="en">中文</span></button>\n'
-        '      <button type="button" id="themeToggle" class="ctrl-btn" data-theme-toggle aria-label="Toggle color theme">'
-        '<span class="theme-light"><span class="zh">暗色</span><span class="en">Dark</span></span>'
-        '<span class="theme-dark"><span class="zh">亮色</span><span class="en">Light</span></span></button>\n'
+        '      <button type="button" id="themeToggle" class="ctrl-btn" data-theme-toggle aria-pressed="false" aria-label="Toggle color theme">'
+        '<span class="theme-light"><span class="zh">☾ 暗色</span><span class="en">☾ Dark</span></span>'
+        '<span class="theme-dark"><span class="zh">☀ 亮色</span><span class="en">☀ Light</span></span></button>\n'
         "    </div>\n"
         "  </div>\n"
         "</header>"
@@ -210,6 +246,17 @@ def render_shell(
     body_class: str = "",
 ) -> str:
     cls_attr = f' class="{escape(body_class)}"' if body_class else ""
+    prepaint_script = (
+        "<script>(function(){try{"
+        "var r=document.documentElement,q=new URLSearchParams(location.search),"
+        "pt=q.get('theme'),pl=q.get('lang'),"
+        "st=localStorage.getItem('simnav-docs-theme'),sl=localStorage.getItem('simnav-docs-lang');"
+        "var th=(pt==='dark'||pt==='light')?pt:(st==='dark'||st==='light')?st:r.dataset.theme;"
+        "var lg=(pl==='en'||pl==='zh')?pl:(sl==='en'||sl==='zh')?sl:r.dataset.lang;"
+        "if(th&&th!==r.dataset.theme)r.dataset.theme=th;"
+        "if(lg&&lg!==r.dataset.lang){r.dataset.lang=lg;r.lang=lg==='en'?'en':'zh-CN';}"
+        "}catch(e){}})();</script>"
+    )
     return f"""<!doctype html>
 <html lang="zh-CN" data-lang="zh" data-theme="light">
 <head>
@@ -217,6 +264,7 @@ def render_shell(
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="description" content="{escape(description)}">
   <title data-zh="{escape(title_zh)}" data-en="{escape(title_en)}">{escape(title_zh)}</title>
+  {prepaint_script}
   <link rel="stylesheet" href="assets/docs.css">
   <script defer src="assets/docs.js"></script>
 </head>
@@ -248,7 +296,7 @@ def render_portal(svgs: dict[str, str]) -> str:
     for meta in FIGURES_META:
         fig_id = meta["id"]
         fig_num = fig_id.split("-")[1]
-        svg_thumb = svgs[fig_id]
+        svg_thumb = prepare_inline_svg(svgs[fig_id], fig_id, interactive=False)
         gallery_cards.append(
             f'<a class="gallery-card" href="{meta["chapter"]}#{meta["anchor"]}">\n'
             f'  <div class="gallery-thumb" aria-hidden="true">{svg_thumb}</div>\n'
@@ -334,13 +382,15 @@ def render_portal(svgs: dict[str, str]) -> str:
 
 def render_chapter(chapter: dict, idx: int, svgs: dict[str, str]) -> str:
     slug = chapter["slug"]
-    toc_links = []
-    for sec in chapter["sections"]:
-        toc_links.append(
-            f'<a href="#{sec["id"]}"><span>{sec["num"]}</span>'
-            f'{bi(sec["title_zh"], sec["title_en"])}</a>'
-        )
-    toc_html = "\n".join(toc_links)
+    rail_links = []
+    compact_links = []
+    for sec_idx, sec in enumerate(chapter["sections"]):
+        cur = ' aria-current="location"' if sec_idx == 0 else ""
+        label = f'<span>{sec["num"]}</span>{bi(sec["title_zh"], sec["title_en"])}'
+        rail_links.append(f'<a href="#{sec["id"]}"{cur}>{label}</a>')
+        compact_links.append(f'<a href="#{sec["id"]}">{label}</a>')
+    rail_toc_html = "\n".join(rail_links)
+    compact_toc_html = "\n".join(compact_links)
 
     articles = []
     for sec in chapter["sections"]:
@@ -385,7 +435,7 @@ def render_chapter(chapter: dict, idx: int, svgs: dict[str, str]) -> str:
     <p class="rail-heading">{bi(f"第 {chapter['num']} 册目录", f"VOLUME {chapter['num']} TOC")}</p>
     <h2>{bi(chapter["short_zh"], chapter["short_en"])}</h2>
     <nav>
-      {toc_html}
+      {rail_toc_html}
     </nav>
     <div class="rail-extra">
       <a href="reader.html#{slug}-{chapter['sections'][0]['id']}"><span>≡</span>{bi("在合订本中读", "Open in Reader")}</a>
@@ -397,7 +447,7 @@ def render_chapter(chapter: dict, idx: int, svgs: dict[str, str]) -> str:
     <p class="fine">{bi(chapter["summary_zh"], chapter["summary_en"])}</p>
     <details class="compact">
       <summary>{bi("展开本册目录", "Chapter Contents")}</summary>
-      {toc_html}
+      {compact_toc_html}
     </details>
     {"".join(articles)}
     <footer class="site-footer" aria-label="Chapter pagination">
@@ -421,17 +471,18 @@ def render_reader(svgs: dict[str, str]) -> str:
     articles = []
     quick_jumps = []
 
-    for ch in CHAPTERS:
+    for ch_idx, ch in enumerate(CHAPTERS):
         slug = ch["slug"]
         first_anchor = f"{slug}-{ch['sections'][0]['id']}"
         quick_jumps.append(f'<a href="#{first_anchor}">{bi(ch["num"] + " " + ch["short_zh"], ch["num"] + " " + ch["short_en"])}</a>')
-        ch_links = []
-        for sec in ch["sections"]:
+        ch_rail_links = []
+        ch_compact_links = []
+        for sec_idx, sec in enumerate(ch["sections"]):
             anchor = f"{slug}-{sec['id']}"
-            ch_links.append(
-                f'<a href="#{anchor}"><span>{sec["num"]}</span>'
-                f'{bi(sec["title_zh"], sec["title_en"])}</a>'
-            )
+            cur = ' aria-current="location"' if (ch_idx == 0 and sec_idx == 0) else ""
+            label = f'<span>{sec["num"]}</span>{bi(sec["title_zh"], sec["title_en"])}'
+            ch_rail_links.append(f'<a href="#{anchor}"{cur}>{label}</a>')
+            ch_compact_links.append(f'<a href="#{anchor}">{label}</a>')
             rewritten_body = rewrite_reader_links(sec["body"], slug)
             rewritten_body = expand_inline_svgs(rewritten_body, svgs)
             keywords = f"{ch['short_zh']} {ch['short_en']} {sec['title_zh']} {sec['title_en']} {slug} {sec['id']}"
@@ -450,9 +501,9 @@ def render_reader(svgs: dict[str, str]) -> str:
                 f"</footer>\n"
                 f"</article>"
             )
-        block = f'<h2>{bi(ch["num"] + " · " + ch["short_zh"], ch["num"] + " · " + ch["short_en"])}</h2>\n' + "\n".join(ch_links)
-        rail_blocks.append(block)
-        compact_blocks.append(block)
+        heading = f'<h2>{bi(ch["num"] + " · " + ch["short_zh"], ch["num"] + " · " + ch["short_en"])}</h2>\n'
+        rail_blocks.append(heading + "\n".join(ch_rail_links))
+        compact_blocks.append(heading + "\n".join(ch_compact_links))
 
     total_sections = len(articles)
     body = f"""<main class="layout reader-layout">

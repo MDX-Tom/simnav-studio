@@ -138,6 +138,7 @@ ENV_VARS = [
     ("SIMNAV_WINDOWS_NATIVE_BUNDLE", "Release", "未设置", "将已 smoke 的 Windows SwiftNIO 产物注入正式 Web 发布包", "Injects smoked Windows SwiftNIO bundle into public Web ZIP"),
     ("NAVPLANNER_CAPTURE_FILTER", "Screenshots", "全部 40 张", "过滤 capture_readme_screenshots.sh 定向重拍指定子集", "Filters capture_readme_screenshots.sh to a subset"),
     ("NAVPLANNER_IPHONE_UDID / IPAD_UDID", "Screenshots", "自动探测", "显式指定截图回归目标 iPhone / iPad 模拟器 UDID", "Explicit iPhone / iPad simulator UDIDs for screenshot regression"),
+    ("NAVPLANNER_SCREENSHOT_OUT_DIR", "Screenshots", "${TMPDIR:-/tmp}/simnav-readme-screenshots", "覆盖 README 截图脚本的原始 PNG、联系表与日志归档目录（默认在仓库外临时目录）", "Overrides archive directory for README screenshot raw PNGs, contact sheets & logs (defaults outside repo)"),
 ]
 
 SQLITE_SCHEMA = [

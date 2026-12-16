@@ -16,8 +16,10 @@ device_id() {
 }
 IPHONE_UDID="${NAVPLANNER_IPHONE_UDID:-$(device_id iPhone)}"
 IPAD_UDID="${NAVPLANNER_IPAD_UDID:-$(device_id iPad)}"
-mkdir -p "$ROOT_DIR/codex/ux-tests"
-RUN_DIR="$(mktemp -d "$ROOT_DIR/codex/ux-tests/readme-$(date +%Y%m%d)-XXXXXXXX")"
+DEFAULT_OUT_BASE="${TMPDIR:-/tmp}"
+OUT_BASE="${NAVPLANNER_SCREENSHOT_OUT_DIR:-${DEFAULT_OUT_BASE%/}/simnav-readme-screenshots}"
+mkdir -p "$OUT_BASE"
+RUN_DIR="$(mktemp -d "$OUT_BASE/readme-XXXXXX")"
 DERIVED_DATA_DIR="${NAVPLANNER_SCREENSHOT_DERIVED_DATA:-$RUN_DIR/DerivedData}"
 APP_PATH="$DERIVED_DATA_DIR/Build/Products/Debug-iphonesimulator/NavPlanner.app"
 BUNDLE_ID="com.mdxtom.simnavstudio"

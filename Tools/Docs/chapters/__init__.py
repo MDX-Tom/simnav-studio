@@ -210,7 +210,11 @@ def code_block(
         cap_html = f'<p class="tabnote">{bi(caption[0], caption[1])}</p>\n'
     return (
         f"{cap_html}"
+        f'<div class="code-block">'
         f'<pre><code class="language-{escape(lang)}">{escape(code.strip())}</code></pre>'
+        f'<button type="button" class="code-copy-btn" data-code-copy aria-label="Copy code">'
+        f'{bi("复制", "Copy")}</button>'
+        f"</div>"
     )
 
 
@@ -310,15 +314,17 @@ def workflow_pair(
         en_day = f"../Media/workflows/en/day/{slug}-{device}.webp"
         en_night = f"../Media/workflows/en/night/{slug}-{device}.webp"
         label = "iPhone" if device == "iphone" else "iPad / macOS"
+        w, h = (720, 1565) if device == "iphone" else (1400, 1050)
+        attrs = f'width="{w}" height="{h}" loading="lazy" decoding="async"'
         return (
             f'<figure class="shot-card">'
             f'<span class="zh">'
-            f'<img class="theme-light" src="{zh_day}" alt="{escape(alt_zh)}（{label} 亮色）" loading="lazy">'
-            f'<img class="theme-dark" src="{zh_night}" alt="{escape(alt_zh)}（{label} 暗色）" loading="lazy">'
+            f'<img class="theme-light" src="{zh_day}" alt="{escape(alt_zh)}（{label} 亮色）" {attrs}>'
+            f'<img class="theme-dark" src="{zh_night}" alt="{escape(alt_zh)}（{label} 暗色）" {attrs}>'
             f"</span>"
             f'<span class="en">'
-            f'<img class="theme-light" src="{en_day}" alt="{escape(alt_en)} ({label} light)" loading="lazy">'
-            f'<img class="theme-dark" src="{en_night}" alt="{escape(alt_en)} ({label} dark)" loading="lazy">'
+            f'<img class="theme-light" src="{en_day}" alt="{escape(alt_en)} ({label} light)" {attrs}>'
+            f'<img class="theme-dark" src="{en_night}" alt="{escape(alt_en)} ({label} dark)" {attrs}>'
             f"</span>"
             f'<figcaption>{label} · {bi(alt_zh, alt_en)}</figcaption>'
             f"</figure>"

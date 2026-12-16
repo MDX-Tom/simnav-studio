@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="description" content="Apple WKWebView vs. Local Web Hummingbird/SwiftNIO dual transports, SimNavRuntimeRouter dispatch, LocalDataStore multi-lane concurrency &amp; UUID invalidation, loopback Host/Origin/CSRF security gates, and five separated cache domains.">
   <title data-zh="第 2 册 · 系统架构、三端同源与安全边界 · SimNav Studio" data-en="Vol. 2 · System Architecture, Tri-Platform Parity &amp; Security · SimNav Studio">第 2 册 · 系统架构、三端同源与安全边界 · SimNav Studio</title>
+  <script>(function(){try{var r=document.documentElement,q=new URLSearchParams(location.search),pt=q.get('theme'),pl=q.get('lang'),st=localStorage.getItem('simnav-docs-theme'),sl=localStorage.getItem('simnav-docs-lang');var th=(pt==='dark'||pt==='light')?pt:(st==='dark'||st==='light')?st:r.dataset.theme;var lg=(pl==='en'||pl==='zh')?pl:(sl==='en'||sl==='zh')?sl:r.dataset.lang;if(th&&th!==r.dataset.theme)r.dataset.theme=th;if(lg&&lg!==r.dataset.lang){r.dataset.lang=lg;r.lang=lg==='en'?'en':'zh-CN';}}catch(e){}})();</script>
   <link rel="stylesheet" href="assets/docs.css">
   <script defer src="assets/docs.js"></script>
 </head>
@@ -13,8 +14,8 @@
   <div class="topbar-inner">
     <nav aria-label="Documentation navigation"><a href="index.html" class="back-home"><span class="zh">文档目录</span><span class="en">Docs Home</span></a><a href="overview.html"><span class="zh">01 全景</span><span class="en">01 Overview</span></a><a href="architecture.html" aria-current="page"><span class="zh">02 架构</span><span class="en">02 Architecture</span></a><a href="map-engine.html"><span class="zh">03 地图</span><span class="en">03 Map</span></a><a href="planner-calc.html"><span class="zh">04 航路</span><span class="en">04 Planner</span></a><a href="ecosystem.html"><span class="zh">05 生态</span><span class="en">05 Ecosystem</span></a><a href="development.html"><span class="zh">06 开发</span><span class="en">06 Dev</span></a><a href="validation-release.html"><span class="zh">07 发布</span><span class="en">07 Release</span></a><a href="reader.html"><span class="zh">合订本</span><span class="en">Reader</span></a><a href="reference.html"><span class="zh">速查索引</span><span class="en">Reference</span></a></nav>
     <div class="topbar-controls">
-      <button type="button" id="langToggle" class="ctrl-btn" data-lang-toggle aria-label="Switch language"><span class="zh">EN</span><span class="en">中文</span></button>
-      <button type="button" id="themeToggle" class="ctrl-btn" data-theme-toggle aria-label="Toggle color theme"><span class="theme-light"><span class="zh">暗色</span><span class="en">Dark</span></span><span class="theme-dark"><span class="zh">亮色</span><span class="en">Light</span></span></button>
+      <button type="button" id="langToggle" class="ctrl-btn" data-lang-toggle aria-pressed="false" aria-label="Switch language"><span class="zh">EN</span><span class="en">中文</span></button>
+      <button type="button" id="themeToggle" class="ctrl-btn" data-theme-toggle aria-pressed="false" aria-label="Toggle color theme"><span class="theme-light"><span class="zh">☾ 暗色</span><span class="en">☾ Dark</span></span><span class="theme-dark"><span class="zh">☀ 亮色</span><span class="en">☀ Light</span></span></button>
     </div>
   </div>
 </header>
@@ -23,7 +24,7 @@
     <p class="rail-heading"><span class="zh">第 02 册目录</span><span class="en">VOLUME 02 TOC</span></p>
     <h2><span class="zh">系统架构</span><span class="en">Architecture</span></h2>
     <nav>
-      <a href="#sec-01"><span>01</span><span class="zh">Apple 原生外壳与跨平台 Local Web 如何共享唯一内核？</span><span class="en">How Apple Native Shell & Cross-Platform Local Web Share One Core</span></a>
+      <a href="#sec-01" aria-current="location"><span>01</span><span class="zh">Apple 原生外壳与跨平台 Local Web 如何共享唯一内核？</span><span class="en">How Apple Native Shell & Cross-Platform Local Web Share One Core</span></a>
 <a href="#sec-02"><span>02</span><span class="zh">SimNavRuntimeRouter、RuntimeFileBody 与前端装配顺序</span><span class="en">SimNavRuntimeRouter, RuntimeFileBody & Web Assembly Order</span></a>
 <a href="#sec-03"><span>03</span><span class="zh">三队列读写隔离与切库 UUID 身份失效</span><span class="en">Three-Lane Read Isolation & Database-Switch UUID Invalidation</span></a>
 <a href="#sec-04"><span>04</span><span class="zh">回环绑定、Host/Origin 校验、CSRF Token 与流式上传上限</span><span class="en">Loopback Binding, Host/Origin Checks, CSRF Token & Upload Caps</span></a>
@@ -57,343 +58,234 @@
       <button type="button" class="diagram-btn diagram-zoom" data-diagram-zoom aria-label="Zoom diagram"><span class="zh">放大查看 ⤢</span><span class="en">Zoom ⤢</span></button>
     </div>
   </div>
-  <div class="diagram-stage" data-diagram-stage><svg id="f2-fig-02-platforms" class="pb-svg" viewBox="0 0 1280 760" width="1280" height="760" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Tri-Platform Shared Runtime &amp; Localhost Security Transport">
+  <div class="diagram-stage" data-diagram-stage><svg data-figure="fig-02" id="f2-fig-02-platforms" class="pb-svg" viewBox="0 0 1280 760" width="1280" height="760" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Tri-Platform Shared Runtime &amp; Localhost Security Transport">
 <defs>
-  <filter id="f2-sh" x="-6%" y="-8%" width="112%" height="122%">
-    <feDropShadow dx="0" dy="2" stdDeviation="3.0" flood-color="#0f172a" flood-opacity="0.07"/>
-  </filter>
-  <marker id="f2-arr" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-    <path d="M 1.2 1.8 L 8.4 5 L 1.2 8.2 z" fill="var(--pb-edge)"/>
-  </marker>
-  <marker id="f2-arr-s" viewBox="0 0 10 10" refX="1.8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
-    <path d="M 8.8 1.8 L 1.6 5 L 8.8 8.2 z" fill="var(--pb-edge)"/>
-  </marker>
-  <marker id="f2-arr-teal" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-    <path d="M 1.2 1.8 L 8.4 5 L 1.2 8.2 z" fill="var(--pb-edge-accent)"/>
-  </marker>
-  <marker id="f2-arr-teal-s" viewBox="0 0 10 10" refX="1.8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
-    <path d="M 8.8 1.8 L 1.6 5 L 8.8 8.2 z" fill="var(--pb-edge-accent)"/>
-  </marker>
-  <marker id="f2-arr-violet" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-    <path d="M 1.2 1.8 L 8.4 5 L 1.2 8.2 z" fill="var(--pb-violet-stroke)"/>
-  </marker>
-  <marker id="f2-arr-rose" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-    <path d="M 1.2 1.8 L 8.4 5 L 1.2 8.2 z" fill="var(--pb-rose-stroke)"/>
-  </marker>
-  <marker id="f2-arr-amber" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-    <path d="M 1.2 1.8 L 8.4 5 L 1.2 8.2 z" fill="var(--pb-amber-stroke)"/>
-  </marker>
+<marker id="f2-arr-teal" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+<path d="M1.2 1.8L8.4 5L1.2 8.2z" fill="var(--pb-edge-accent)"/>
+</marker>
+<marker id="f2-arr-rose" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+<path d="M1.2 1.8L8.4 5L1.2 8.2z" fill="var(--pb-rose-stroke)"/>
+</marker>
+<marker id="f2-arr-amber" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+<path d="M1.2 1.8L8.4 5L1.2 8.2z" fill="var(--pb-amber-stroke)"/>
+</marker>
 </defs>
-<style>
-  :where(svg.pb-svg) {
-    --pb-bg: #ffffff;
-    --pb-canvas-subtle: #f8fafc;
-    --pb-card: #ffffff;
-    --pb-card-border: #cbd5e1;
-    --pb-ink: #0f172a;
-    --pb-muted: #475569;
-    --pb-edge: #64748b;
-    --pb-edge-accent: #0f766e;
-    --pb-pill-bg: #ffffff;
-    --pb-pill-border: #cbd5e1;
-    --pb-blue-fill: #eff6ff;
-    --pb-blue-stroke: #93c5fd;
-    --pb-blue-ink: #1e3a8a;
-    --pb-blue-badge: #dbeafe;
-    --pb-teal-fill: #f0fdfa;
-    --pb-teal-stroke: #5eead4;
-    --pb-teal-ink: #115e59;
-    --pb-teal-badge: #ccfbf1;
-    --pb-violet-fill: #f5f3ff;
-    --pb-violet-stroke: #a78bfa;
-    --pb-violet-ink: #4c1d95;
-    --pb-violet-badge: #ede9fe;
-    --pb-amber-fill: #fffbeb;
-    --pb-amber-stroke: #f59e0b;
-    --pb-amber-ink: #78350f;
-    --pb-amber-badge: #fef3c7;
-    --pb-rose-fill: #fff1f2;
-    --pb-rose-stroke: #fb7185;
-    --pb-rose-ink: #881337;
-    --pb-rose-badge: #ffe4e6;
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Noto Sans CJK SC", "Segoe UI", sans-serif;
-  }
-  svg.pb-svg[data-theme="dark"],
-  html[data-theme="dark"] svg.pb-svg {
-    --pb-bg: #0f172a;
-    --pb-canvas-subtle: #111c33;
-    --pb-card: #1e293b;
-    --pb-card-border: #334155;
-    --pb-ink: #e2e8f0;
-    --pb-muted: #94a3b8;
-    --pb-edge: #94a3b8;
-    --pb-edge-accent: #2dd4bf;
-    --pb-pill-bg: #1e293b;
-    --pb-pill-border: #475569;
-    --pb-blue-fill: #172554;
-    --pb-blue-stroke: #3b82f6;
-    --pb-blue-ink: #dbeafe;
-    --pb-blue-badge: #1e3a8a;
-    --pb-teal-fill: #042f2e;
-    --pb-teal-stroke: #14b8a6;
-    --pb-teal-ink: #ccfbf1;
-    --pb-teal-badge: #115e59;
-    --pb-violet-fill: #2e1065;
-    --pb-violet-stroke: #a78bfa;
-    --pb-violet-ink: #ede9fe;
-    --pb-violet-badge: #4c1d95;
-    --pb-amber-fill: #451a03;
-    --pb-amber-stroke: #f59e0b;
-    --pb-amber-ink: #fef3c7;
-    --pb-amber-badge: #78350f;
-    --pb-rose-fill: #4c0519;
-    --pb-rose-stroke: #fb7185;
-    --pb-rose-ink: #ffe4e6;
-    --pb-rose-badge: #881337;
-  }
-  html[data-lang="en"] svg.pb-svg .zh,
-  svg.pb-svg[data-lang="en"] .zh { display: none !important; }
-  html[data-lang="zh"] svg.pb-svg .en,
-  svg.pb-svg[data-lang="zh"] .en { display: none !important; }
-  :root:not([data-lang]) svg.pb-svg:not([data-lang]) .en,
-  svg.pb-svg:root:not([data-lang]) .en { display: none; }
-
-  svg.pb-svg .t-tag { font-size: 10.6px; font-weight: 700; letter-spacing: 0.05em; font-family: ui-monospace, "SF Mono", Menlo, monospace; fill: var(--pb-teal-ink); }
-  svg.pb-svg .t-title { font-size: 19.5px; font-weight: 750; fill: var(--pb-ink); letter-spacing: -0.01em; }
-  svg.pb-svg .t-sub { font-size: 12.2px; font-weight: 450; fill: var(--pb-muted); }
-  svg.pb-svg .t-badge { font-size: 11px; font-weight: 650; font-family: ui-monospace, "SF Mono", Menlo, monospace; fill: var(--pb-muted); }
-  svg.pb-svg .t-num { font-size: 11px; font-weight: 750; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
-  svg.pb-svg .t-zone { font-size: 13.5px; font-weight: 700; }
-  svg.pb-svg .t-card-title { font-size: 13px; font-weight: 700; fill: var(--pb-ink); }
-  svg.pb-svg .t-detail { font-size: 11px; font-weight: 450; fill: var(--pb-muted); }
-  svg.pb-svg .t-mono { font-size: 10.6px; font-weight: 600; font-family: ui-monospace, "SF Mono", Menlo, monospace; fill: var(--pb-teal-ink); }
-  svg.pb-svg .t-pill { font-size: 10.5px; font-weight: 650; font-family: ui-monospace, "SF Mono", Menlo, monospace; fill: var(--pb-ink); }
-  svg.pb-svg .t-mini-badge { font-size: 10px; font-weight: 700; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
-  svg.pb-svg .t-bus { font-size: 12px; font-weight: 700; font-family: ui-monospace, "SF Mono", Menlo, monospace; fill: var(--pb-teal-ink); }
-  svg.pb-svg .t-legend { font-size: 11.2px; font-weight: 550; fill: var(--pb-muted); }
-</style>
-
-<!-- Canvas Background -->
 <rect x="0" y="0" width="1280" height="760" rx="16" fill="var(--pb-bg)"/>
 <rect x="0" y="0" width="1280" height="80" rx="16" fill="var(--pb-canvas-subtle)"/>
 <rect x="0" y="64" width="1280" height="16" fill="var(--pb-canvas-subtle)"/>
 <line x1="28" y1="80" x2="1252" y2="80" stroke="var(--pb-card-border)" stroke-width="1"/>
-
-<!-- Header Block -->
 <rect x="28" y="16" width="172" height="22" rx="11" fill="var(--pb-teal-badge)" stroke="var(--pb-teal-stroke)" stroke-width="0.9"/>
-<text class="t-tag zh" x="114.0" y="30.8" text-anchor="middle">FIG 02 · 三端与安全</text><text class="t-tag en" x="114.0" y="30.8" text-anchor="middle">FIG 02 · PLATFORMS</text>
+<text class="t-tag zh" x="114" y="30.8" text-anchor="middle">FIG 02 · 三端与安全</text><text class="t-tag en" x="114" y="30.8" text-anchor="middle">FIG 02 · PLATFORMS</text>
 <text class="t-title zh" x="216" y="34">三端同源运行时与 Local Web 回环安全传输架构</text><text class="t-title en" x="216" y="34">Tri-Platform Shared Runtime &amp; Localhost Security Transport</text>
 <text class="t-sub zh" x="28" y="62">Apple 进程内 WKWebView 与跨平台 Hummingbird / SwiftNIO 共用唯一 SimNavRuntimeRouter 与流式句柄</text><text class="t-sub en" x="28" y="62">In-process Apple WKWebView, macOS/Linux Hummingbird, and Windows SwiftNIO sharing SimNavRuntimeRouter &amp; RuntimeFileBody</text>
 <rect x="1062" y="17" width="190" height="24" rx="12" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1"/>
-<text class="t-badge" x="1157.0" y="32.8" text-anchor="middle">3 Platforms · 1 Router</text>
-
-<!-- Diagram Body -->
+<text class="t-badge" x="1157" y="32.8" text-anchor="middle">3 Platforms · 1 Router</text>
 <g class="pb-zone">
-  <rect x="28" y="96" width="312" height="594" rx="14" fill="var(--pb-blue-fill)" stroke="var(--pb-blue-stroke)" stroke-width="1.35"/>
-  <rect x="42" y="107" width="28" height="20" rx="6" fill="var(--pb-blue-badge)" stroke="var(--pb-blue-stroke)" stroke-width="0.9"/>
-  <text class="t-num" x="56" y="121" text-anchor="middle" fill="var(--pb-blue-ink)">01</text>
-  <text class="t-zone zh" x="78" y="121.5" fill="var(--pb-blue-ink)">三端宿主与网络适配器</text><text class="t-zone en" x="78" y="121.5" fill="var(--pb-blue-ink)">Tri-Platform Hosts &amp; Adapters</text>
+<rect x="28" y="96" width="312" height="594" rx="14" fill="var(--pb-blue-fill)" stroke="var(--pb-blue-stroke)" stroke-width="1.35"/>
+<rect x="42" y="107" width="28" height="20" rx="6" fill="var(--pb-blue-badge)" stroke="var(--pb-blue-stroke)" stroke-width="0.9"/>
+<text class="t-num" x="56" y="121" text-anchor="middle" fill="var(--pb-blue-ink)">01</text>
+<text class="t-zone zh" x="78" y="121.5" fill="var(--pb-blue-ink)">三端宿主与网络适配器</text><text class="t-zone en" x="78" y="121.5" fill="var(--pb-blue-ink)">Tri-Platform Hosts &amp; Adapters</text>
 </g>
-<g class="pb-card" data-node="plat-apple" data-label-zh="iOS / iPadOS / Catalyst" data-label-en="iOS / iPadOS / Catalyst" data-source="NavPlanner/Core/WebBridge/NavPlannerSchemeHandler.swift" data-desc-zh="Apple 原生容器通过自定义 URL Scheme 进程内直连共享路由，零端口监听并支持系统快捷指令。" data-desc-en="Apple native container routes navplanner:// in-process with zero open TCP ports and native AppIntents.">
-  <rect x="44" y="138" width="280" height="168" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f2-sh)"/>
-  <rect x="44" y="148" width="4" height="148" rx="2" fill="var(--pb-blue-stroke)"/>
-  <rect x="58" y="150" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
-  <g transform="translate(62,154)" fill="none" stroke="var(--pb-blue-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="2" width="10" height="12" rx="2"/><line x1="6.5" y1="11.5" x2="9.5" y2="11.5"/></g>
-  <text class="t-card-title zh" x="90" y="166">iOS / iPadOS / Catalyst</text><text class="t-card-title en" x="90" y="166">iOS / iPadOS / Catalyst</text>
-  <line x1="58" y1="180" x2="310" y2="180" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-  <text class="t-detail zh" x="59" y="196">AppRootView → MapWebView</text><text class="t-detail en" x="59" y="196">AppRootView → MapWebView</text>
-  <text class="t-detail zh" x="59" y="213.5">NavPlannerSchemeHandler</text><text class="t-detail en" x="59" y="213.5">NavPlannerSchemeHandler</text>
-  <text class="t-detail zh" x="59" y="231.0">自定义协议 navplanner://app/</text><text class="t-detail en" x="59" y="231.0">Custom navplanner://app/ scheme</text>
-  <text class="t-detail zh" x="59" y="248.5">MapBridgeScriptHandler 原生桥</text><text class="t-detail en" x="59" y="248.5">MapBridgeScriptHandler native bridge</text>
-  <text class="t-detail zh" x="59" y="266.0">AppIntents: PlanFlightRouteIntent</text><text class="t-detail en" x="59" y="266.0">AppIntents: PlanFlightRouteIntent</text>
+<g class="pb-card" data-node="plat-apple" data-label-zh="iOS / iPadOS / Catalyst" data-label-en="iOS / iPadOS / Catalyst" data-source="NavPlanner/Core/WebBridge/NavPlannerSchemeHandler.swift" data-desc-zh="Apple 原生容器通过自定义 URL Scheme 进程内直连共享路由，零端口监听并支持系统快捷指令。" data-desc-en="Apple native container routes navplanner:// in-process with zero open TCP ports and native AppIntents." tabindex="0" role="button">
+<path class="pb-sh" d="M54 140.5h260a10 10 0 0 1 10 10v148a10 10 0 0 1 -10 10h-260a10 10 0 0 1 -10 -10v-148a10 10 0 0 1 10 -10z"/><rect x="44" y="138" width="280" height="168" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<rect x="44" y="148" width="4" height="148" rx="2" fill="var(--pb-blue-stroke)"/>
+<rect x="58" y="150" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
+<g class="pb-ic" transform="translate(62,154)" stroke="var(--pb-blue-ink)"><rect x="3" y="2" width="10" height="12" rx="2"/><line x1="6.5" y1="11.5" x2="9.5" y2="11.5"/></g>
+<text class="t-card-title zh" x="90" y="166">iOS / iPadOS / Catalyst</text><text class="t-card-title en" x="90" y="166">iOS / iPadOS / Catalyst</text>
+<line x1="58" y1="180" x2="310" y2="180" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+<text class="t-detail zh" x="59" y="196">AppRootView → MapWebView</text><text class="t-detail en" x="59" y="196">AppRootView → MapWebView</text>
+<text class="t-detail zh" x="59" y="213.5">NavPlannerSchemeHandler</text><text class="t-detail en" x="59" y="213.5">NavPlannerSchemeHandler</text>
+<text class="t-detail zh" x="59" y="231">自定义协议 navplanner://app/</text><text class="t-detail en" x="59" y="231">Custom navplanner://app/ scheme</text>
+<text class="t-detail zh" x="59" y="248.5">MapBridgeScriptHandler 原生桥</text><text class="t-detail en" x="59" y="248.5">MapBridgeScriptHandler native bridge</text>
+<text class="t-detail zh" x="59" y="266">AppIntents: PlanFlightRouteIntent</text><text class="t-detail en" x="59" y="266">AppIntents: PlanFlightRouteIntent</text>
 </g>
-<g class="pb-card" data-node="plat-hb" data-label-zh="macOS / Linux · Hummingbird" data-label-en="macOS / Linux · Hummingbird" data-source="LocalWeb/Sources/SimNavLocalWeb/LocalWebHTTPServer.swift" data-desc-zh="macOS 与 Linux 本地服务使用 Hummingbird HTTP 引擎与独立阻塞工作池承载高并发请求。" data-desc-en="macOS/Linux Local Web uses Hummingbird with a dedicated blocking pool for SQLite and tile I/O.">
-  <rect x="44" y="328" width="280" height="162" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f2-sh)"/>
-  <rect x="44" y="338" width="4" height="142" rx="2" fill="var(--pb-blue-stroke)"/>
-  <rect x="58" y="340" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
-  <g transform="translate(62,344)" fill="none" stroke="var(--pb-blue-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="4.5" rx="1.2"/><rect x="2" y="9" width="12" height="4.5" rx="1.2"/><circle cx="4.5" cy="4.75" r="0.6" fill="currentColor"/><circle cx="4.5" cy="11.25" r="0.6" fill="currentColor"/></g>
-  <text class="t-card-title zh" x="90" y="356">macOS / Linux · Hummingbird</text><text class="t-card-title en" x="90" y="356">macOS / Linux · Hummingbird</text>
-  <line x1="58" y1="370" x2="310" y2="370" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-  <text class="t-detail zh" x="59" y="386">LocalWebHTTPServer.swift</text><text class="t-detail en" x="59" y="386">LocalWebHTTPServer.swift</text>
-  <text class="t-detail zh" x="59" y="403.5">独立阻塞工作池执行 SQLite/I/O</text><text class="t-detail en" x="59" y="403.5">Dedicated blocking pool for I/O</text>
-  <text class="t-detail zh" x="59" y="421.0">不阻塞 NIO EventLoop 并发响应</text><text class="t-detail en" x="59" y="421.0">Keeps EventLoop non-blocking</text>
-  <text class="t-detail zh" x="59" y="438.5">Keep-Alive + 大文件 Range 直传</text><text class="t-detail en" x="59" y="438.5">Keep-Alive + streaming Range</text>
+<g class="pb-card" data-node="plat-hb" data-label-zh="macOS / Linux · Hummingbird" data-label-en="macOS / Linux · Hummingbird" data-source="LocalWeb/Sources/SimNavLocalWeb/LocalWebHTTPServer.swift" data-desc-zh="macOS 与 Linux 本地服务使用 Hummingbird HTTP 引擎与独立阻塞工作池承载高并发请求。" data-desc-en="macOS/Linux Local Web uses Hummingbird with a dedicated blocking pool for SQLite and tile I/O." tabindex="0" role="button">
+<path class="pb-sh" d="M54 330.5h260a10 10 0 0 1 10 10v142a10 10 0 0 1 -10 10h-260a10 10 0 0 1 -10 -10v-142a10 10 0 0 1 10 -10z"/><rect x="44" y="328" width="280" height="162" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<rect x="44" y="338" width="4" height="142" rx="2" fill="var(--pb-blue-stroke)"/>
+<rect x="58" y="340" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
+<g class="pb-ic" transform="translate(62,344)" stroke="var(--pb-blue-ink)"><rect x="2" y="2.5" width="12" height="4.5" rx="1.2"/><rect x="2" y="9" width="12" height="4.5" rx="1.2"/><circle cx="4.5" cy="4.75" r="0.6" fill="currentColor"/><circle cx="4.5" cy="11.25" r="0.6" fill="currentColor"/></g>
+<text class="t-card-title zh" x="90" y="356">macOS / Linux · Hummingbird</text><text class="t-card-title en" x="90" y="356">macOS / Linux · Hummingbird</text>
+<line x1="58" y1="370" x2="310" y2="370" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+<text class="t-detail zh" x="59" y="386">LocalWebHTTPServer.swift</text><text class="t-detail en" x="59" y="386">LocalWebHTTPServer.swift</text>
+<text class="t-detail zh" x="59" y="403.5">独立阻塞工作池执行 SQLite/I/O</text><text class="t-detail en" x="59" y="403.5">Dedicated blocking pool for I/O</text>
+<text class="t-detail zh" x="59" y="421">不阻塞 NIO EventLoop 并发响应</text><text class="t-detail en" x="59" y="421">Keeps EventLoop non-blocking</text>
+<text class="t-detail zh" x="59" y="438.5">Keep-Alive + 大文件 Range 直传</text><text class="t-detail en" x="59" y="438.5">Keep-Alive + streaming Range</text>
 </g>
-<g class="pb-card" data-node="plat-nio" data-label-zh="Windows · SwiftNIO 双池适配器" data-label-en="Windows · SwiftNIO Adapter" data-source="LocalWeb/Sources/SimNavLocalWeb/NIOHTTPServer.swift" data-desc-zh="Windows 原生 SwiftNIO 适配器通过双池串行化保证 Keep-Alive 流水线与并发安全。" data-desc-en="Windows native SwiftNIO adapter serializes pipelined requests across dual pools cleanly.">
-  <rect x="44" y="512" width="280" height="160" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f2-sh)"/>
-  <rect x="44" y="522" width="4" height="140" rx="2" fill="var(--pb-blue-stroke)"/>
-  <rect x="58" y="524" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
-  <g transform="translate(62,528)" fill="none" stroke="var(--pb-blue-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="4.2" y="4.2" width="7.6" height="7.6" rx="1.4"/><path d="M6.5 2v2.2M9.5 2v2.2M6.5 11.8V14M9.5 11.8V14M2 6.5h2.2M2 9.5h2.2M11.8 6.5H14M11.8 9.5H14"/></g>
-  <text class="t-card-title zh" x="90" y="540">Windows · SwiftNIO 双池适配器</text><text class="t-card-title en" x="90" y="540">Windows · SwiftNIO Adapter</text>
-  <line x1="58" y1="554" x2="310" y2="554" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-  <text class="t-detail zh" x="59" y="570">NIOHTTPServer.swift 原生实现</text><text class="t-detail en" x="59" y="570">Native NIOHTTPServer.swift</text>
-  <text class="t-detail zh" x="59" y="587.5">双池串行化连接请求处理</text><text class="t-detail en" x="59" y="587.5">Dual-pool serialized request pipe</text>
-  <text class="t-detail zh" x="59" y="605.0">无外部运行时 · 单目录原生 .exe</text><text class="t-detail en" x="59" y="605.0">Zero external runtime · native .exe</text>
-  <text class="t-detail zh" x="59" y="622.5">HTTP 遥测推流安全替代 POSIX UDP</text><text class="t-detail en" x="59" y="622.5">Auth HTTP telemetry fallback</text>
+<g class="pb-card" data-node="plat-nio" data-label-zh="Windows · SwiftNIO 双池适配器" data-label-en="Windows · SwiftNIO Adapter" data-source="LocalWeb/Sources/SimNavLocalWeb/NIOHTTPServer.swift" data-desc-zh="Windows 原生 SwiftNIO 适配器通过双池串行化保证 Keep-Alive 流水线与并发安全。" data-desc-en="Windows native SwiftNIO adapter serializes pipelined requests across dual pools cleanly." tabindex="0" role="button">
+<path class="pb-sh" d="M54 514.5h260a10 10 0 0 1 10 10v140a10 10 0 0 1 -10 10h-260a10 10 0 0 1 -10 -10v-140a10 10 0 0 1 10 -10z"/><rect x="44" y="512" width="280" height="160" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<rect x="44" y="522" width="4" height="140" rx="2" fill="var(--pb-blue-stroke)"/>
+<rect x="58" y="524" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
+<g class="pb-ic" transform="translate(62,528)" stroke="var(--pb-blue-ink)"><rect x="4.2" y="4.2" width="7.6" height="7.6" rx="1.4"/><path d="M6.5 2v2.2M9.5 2v2.2M6.5 11.8V14M9.5 11.8V14M2 6.5h2.2M2 9.5h2.2M11.8 6.5H14M11.8 9.5H14"/></g>
+<text class="t-card-title zh" x="90" y="540">Windows · SwiftNIO 双池适配器</text><text class="t-card-title en" x="90" y="540">Windows · SwiftNIO Adapter</text>
+<line x1="58" y1="554" x2="310" y2="554" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+<text class="t-detail zh" x="59" y="570">NIOHTTPServer.swift 原生实现</text><text class="t-detail en" x="59" y="570">Native NIOHTTPServer.swift</text>
+<text class="t-detail zh" x="59" y="587.5">双池串行化连接请求处理</text><text class="t-detail en" x="59" y="587.5">Dual-pool serialized request pipe</text>
+<text class="t-detail zh" x="59" y="605">无外部运行时 · 单目录原生 .exe</text><text class="t-detail en" x="59" y="605">Zero external runtime · native .exe</text>
+<text class="t-detail zh" x="59" y="622.5">HTTP 遥测推流安全替代 POSIX UDP</text><text class="t-detail en" x="59" y="622.5">Auth HTTP telemetry fallback</text>
 </g>
 <g class="pb-zone">
-  <rect x="376" y="96" width="300" height="594" rx="14" fill="var(--pb-rose-fill)" stroke="var(--pb-rose-stroke)" stroke-width="1.35"/>
-  <rect x="390" y="107" width="28" height="20" rx="6" fill="var(--pb-rose-badge)" stroke="var(--pb-rose-stroke)" stroke-width="0.9"/>
-  <text class="t-num" x="404" y="121" text-anchor="middle" fill="var(--pb-rose-ink)">02</text>
-  <text class="t-zone zh" x="426" y="121.5" fill="var(--pb-rose-ink)">本地安全与 CSRF 门禁</text><text class="t-zone en" x="426" y="121.5" fill="var(--pb-rose-ink)">Localhost Security &amp; CSRF Gate</text>
+<rect x="376" y="96" width="300" height="594" rx="14" fill="var(--pb-rose-fill)" stroke="var(--pb-rose-stroke)" stroke-width="1.35"/>
+<rect x="390" y="107" width="28" height="20" rx="6" fill="var(--pb-rose-badge)" stroke="var(--pb-rose-stroke)" stroke-width="0.9"/>
+<text class="t-num" x="404" y="121" text-anchor="middle" fill="var(--pb-rose-ink)">02</text>
+<text class="t-zone zh" x="426" y="121.5" fill="var(--pb-rose-ink)">本地安全与 CSRF 门禁</text><text class="t-zone en" x="426" y="121.5" fill="var(--pb-rose-ink)">Localhost Security &amp; CSRF Gate</text>
 </g>
-<g class="pb-card" data-node="apple-bypass" data-label-zh="Apple 进程内信任边界" data-label-en="Apple In-Process Boundary" data-source="NavPlanner/Core/Runtime/RuntimeURLRequestAdapter.swift" data-desc-zh="Apple 端通过进程内 Scheme Handler 直连路由器，无需经过 TCP 栈或 CSRF Token。" data-desc-en="Apple WKWebView invokes the router in-process via custom scheme adapters without TCP exposure.">
-  <rect x="392" y="138" width="268" height="114" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f2-sh)"/>
-  <rect x="392" y="148" width="4" height="94" rx="2" fill="var(--pb-teal-stroke)"/>
-  <rect x="406" y="150" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
-  <g transform="translate(410,154)" fill="none" stroke="var(--pb-teal-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.4"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/></g>
-  <text class="t-card-title zh" x="438" y="166">Apple 进程内信任边界</text><text class="t-card-title en" x="438" y="166">Apple In-Process Boundary</text>
-  <line x1="406" y1="180" x2="646" y2="180" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-  <text class="t-detail zh" x="407" y="196">无 TCP 监听端口 · 无跨站暴露面</text><text class="t-detail en" x="407" y="196">Zero TCP ports · no CSRF surface</text>
-  <text class="t-detail zh" x="407" y="212">RuntimeURLRequestAdapter 适配</text><text class="t-detail en" x="407" y="212">RuntimeURLRequestAdapter bridge</text>
-  <text class="t-detail zh" x="407" y="228">RuntimeWebKitResponseAdapter</text><text class="t-detail en" x="407" y="228">RuntimeWebKitResponseAdapter</text>
+<g class="pb-card" data-node="apple-bypass" data-label-zh="Apple 进程内信任边界" data-label-en="Apple In-Process Boundary" data-source="NavPlanner/Core/Runtime/RuntimeURLRequestAdapter.swift" data-desc-zh="Apple 端通过进程内 Scheme Handler 直连路由器，无需经过 TCP 栈或 CSRF Token。" data-desc-en="Apple WKWebView invokes the router in-process via custom scheme adapters without TCP exposure." tabindex="0" role="button">
+<path class="pb-sh" d="M402 140.5h248a10 10 0 0 1 10 10v94a10 10 0 0 1 -10 10h-248a10 10 0 0 1 -10 -10v-94a10 10 0 0 1 10 -10z"/><rect x="392" y="138" width="268" height="114" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<rect x="392" y="148" width="4" height="94" rx="2" fill="var(--pb-teal-stroke)"/>
+<rect x="406" y="150" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
+<g class="pb-ic" transform="translate(410,154)" stroke="var(--pb-teal-ink)"><rect x="3.5" y="7" width="9" height="6.5" rx="1.4"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/></g>
+<text class="t-card-title zh" x="438" y="166">Apple 进程内信任边界</text><text class="t-card-title en" x="438" y="166">Apple In-Process Boundary</text>
+<line x1="406" y1="180" x2="646" y2="180" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+<text class="t-detail zh" x="407" y="196">无 TCP 监听端口 · 无跨站暴露面</text><text class="t-detail en" x="407" y="196">Zero TCP ports · no CSRF surface</text>
+<text class="t-detail zh" x="407" y="212">RuntimeURLRequestAdapter 适配</text><text class="t-detail en" x="407" y="212">RuntimeURLRequestAdapter bridge</text>
+<text class="t-detail zh" x="407" y="228">RuntimeWebKitResponseAdapter</text><text class="t-detail en" x="407" y="228">RuntimeWebKitResponseAdapter</text>
 </g>
-<g class="pb-card" data-node="sec-proc" data-label-zh="LocalWebRequestProcessor" data-label-en="LocalWebRequestProcessor" data-source="LocalWeb/Sources/SimNavLocalWeb/LocalWebRequestProcessor.swift" data-desc-zh="所有 Hummingbird 与 SwiftNIO 请求必须先经过统一的回环 Host/Origin、方法与 CSRF 门禁。" data-desc-en="Unified security gate validating loopback Host/Origin, HTTP verbs, CSRF token, and 4 MiB limit.">
-  <rect x="392" y="276" width="268" height="224" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f2-sh)"/>
-  <rect x="392" y="286" width="4" height="204" rx="2" fill="var(--pb-rose-stroke)"/>
-  <rect x="406" y="288" width="24" height="24" rx="6" fill="var(--pb-rose-badge)"/>
-  <g transform="translate(410,292)" fill="none" stroke="var(--pb-rose-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2L3 4.2v3.6c0 3.2 2.2 5.4 5 6.2 2.8-.8 5-3 5-6.2V4.2L8 2z"/><path d="M5.8 8.1l1.5 1.5 3-3.1"/></g>
-  <text class="t-card-title zh" x="438" y="304">LocalWebRequestProcessor</text><text class="t-card-title en" x="438" y="304">LocalWebRequestProcessor</text>
-  <line x1="406" y1="318" x2="646" y2="318" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-  <text class="t-detail zh" x="407" y="334">1. 强制绑定 127.0.0.1 回环接口</text><text class="t-detail en" x="407" y="334">1. Bind strictly to 127.0.0.1</text>
-  <text class="t-detail zh" x="407" y="351.5">2. Host / Origin 回环白名单校验</text><text class="t-detail en" x="407" y="351.5">2. Strict Host / Origin allowlist</text>
-  <text class="t-detail zh" x="407" y="369.0">3. 写接口强验 X-SimNav-Token</text><text class="t-detail en" x="407" y="369.0">3. X-SimNav-Token on writes</text>
-  <text class="t-detail zh" x="407" y="386.5">4. 严格方法白名单 (违规返 405)</text><text class="t-detail en" x="407" y="386.5">4. Strict method guard (405)</text>
-  <text class="t-detail zh" x="407" y="404.0">5. 共享 4 MiB 请求体统一限流</text><text class="t-detail en" x="407" y="404.0">5. Shared 4 MiB body size cap</text>
-  <text class="t-detail zh" x="407" y="421.5">6. 阻断跨站脚本与 DNS 重绑定</text><text class="t-detail en" x="407" y="421.5">6. Blocks cross-origin &amp; rebind</text>
+<g class="pb-card" data-node="sec-proc" data-label-zh="LocalWebRequestProcessor" data-label-en="LocalWebRequestProcessor" data-source="LocalWeb/Sources/SimNavLocalWeb/LocalWebRequestProcessor.swift" data-desc-zh="所有 Hummingbird 与 SwiftNIO 请求必须先经过统一的回环 Host/Origin、方法与 CSRF 门禁。" data-desc-en="Unified security gate validating loopback Host/Origin, HTTP verbs, CSRF token, and 4 MiB limit." tabindex="0" role="button">
+<path class="pb-sh" d="M402 278.5h248a10 10 0 0 1 10 10v204a10 10 0 0 1 -10 10h-248a10 10 0 0 1 -10 -10v-204a10 10 0 0 1 10 -10z"/><rect x="392" y="276" width="268" height="224" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<rect x="392" y="286" width="4" height="204" rx="2" fill="var(--pb-rose-stroke)"/>
+<rect x="406" y="288" width="24" height="24" rx="6" fill="var(--pb-rose-badge)"/>
+<g class="pb-ic" transform="translate(410,292)" stroke="var(--pb-rose-ink)"><path d="M8 2L3 4.2v3.6c0 3.2 2.2 5.4 5 6.2 2.8-.8 5-3 5-6.2V4.2L8 2z"/><path d="M5.8 8.1l1.5 1.5 3-3.1"/></g>
+<text class="t-card-title zh" x="438" y="304">LocalWebRequestProcessor</text><text class="t-card-title en" x="438" y="304">LocalWebRequestProcessor</text>
+<line x1="406" y1="318" x2="646" y2="318" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+<text class="t-detail zh" x="407" y="334">1. 强制绑定 127.0.0.1 回环接口</text><text class="t-detail en" x="407" y="334">1. Bind strictly to 127.0.0.1</text>
+<text class="t-detail zh" x="407" y="351.5">2. Host / Origin 回环白名单校验</text><text class="t-detail en" x="407" y="351.5">2. Strict Host / Origin allowlist</text>
+<text class="t-detail zh" x="407" y="369">3. 写接口强验 X-SimNav-Token</text><text class="t-detail en" x="407" y="369">3. X-SimNav-Token on writes</text>
+<text class="t-detail zh" x="407" y="386.5">4. 严格方法白名单 (违规返 405)</text><text class="t-detail en" x="407" y="386.5">4. Strict method guard (405)</text>
+<text class="t-detail zh" x="407" y="404">5. 共享 4 MiB 请求体统一限流</text><text class="t-detail en" x="407" y="404">5. Shared 4 MiB body size cap</text>
+<text class="t-detail zh" x="407" y="421.5">6. 阻断跨站脚本与 DNS 重绑定</text><text class="t-detail en" x="407" y="421.5">6. Blocks cross-origin &amp; rebind</text>
 </g>
-<g class="pb-card" data-node="v122-policy" data-label-zh="v122 读写路由分级边界" data-label-en="v122 Read / Write Split" data-source="LocalWeb/Tests/SimNavLocalWebTests/LocalWebHTTPServerTests.swift" data-desc-zh="v122 新增代理与遥测路由遵循最小权限分级：只读查询限 GET/HEAD，配置与推流强验 POST+CSRF。" data-desc-en="v122 APIs enforce least privilege: GET/HEAD-only read endpoints and POST+CSRF write endpoints.">
-  <rect x="392" y="522" width="268" height="150" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f2-sh)"/>
-  <rect x="392" y="532" width="4" height="130" rx="2" fill="var(--pb-rose-stroke)"/>
-  <rect x="406" y="534" width="24" height="24" rx="6" fill="var(--pb-rose-badge)"/>
-  <g transform="translate(410,538)" fill="none" stroke="var(--pb-rose-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.8"/><path d="M5.5 8.1l1.8 1.8 3.5-3.6"/></g>
-  <text class="t-card-title zh" x="438" y="550">v122 读写路由分级边界</text><text class="t-card-title en" x="438" y="550">v122 Read / Write Split</text>
-  <line x1="406" y1="564" x2="646" y2="564" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-  <text class="t-detail zh" x="407" y="580">只读 GET/HEAD (免写 Token):</text><text class="t-detail en" x="407" y="580">Read-only GET/HEAD (no token):</text>
-  <text class="t-mono zh" x="407" y="597.5">/weather/metar · /simbrief/ofp</text><text class="t-mono en" x="407" y="597.5">/weather/metar · /simbrief/ofp</text>
-  <text class="t-mono zh" x="407" y="615.0">/api/telemetry/state</text><text class="t-mono en" x="407" y="615.0">/api/telemetry/state</text>
-  <text class="t-detail zh" x="407" y="632.5">强制 POST + X-SimNav-Token:</text><text class="t-detail en" x="407" y="632.5">Strict POST + X-SimNav-Token:</text>
-  <text class="t-mono zh" x="407" y="650.0">/telemetry/config · /update</text><text class="t-mono en" x="407" y="650.0">/telemetry/config · /update</text>
-</g>
-<g class="pb-zone">
-  <rect x="712" y="96" width="266" height="594" rx="14" fill="var(--pb-teal-fill)" stroke="var(--pb-teal-stroke)" stroke-width="1.35"/>
-  <rect x="726" y="107" width="28" height="20" rx="6" fill="var(--pb-teal-badge)" stroke="var(--pb-teal-stroke)" stroke-width="0.9"/>
-  <text class="t-num" x="740" y="121" text-anchor="middle" fill="var(--pb-teal-ink)">03</text>
-  <text class="t-zone zh" x="762" y="121.5" fill="var(--pb-teal-ink)">唯一共享业务核心</text><text class="t-zone en" x="762" y="121.5" fill="var(--pb-teal-ink)">Single Shared Core</text>
-</g>
-<g class="pb-card" data-node="core-router" data-label-zh="SimNavRuntimeRouter" data-label-en="SimNavRuntimeRouter" data-source="NavPlanner/Core/Runtime/SimNavRuntimeRouter.swift" data-desc-zh="三端共用的核心路由分发器，统一处理规划、地图缓存、离线包、气象代理与遥测接口。" data-desc-en="Shared core router dispatching planning, tile cache, offline packs, weather proxies, and telemetry.">
-  <rect x="728" y="138" width="234" height="180" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f2-sh)"/>
-  <rect x="728" y="148" width="4" height="160" rx="2" fill="var(--pb-teal-stroke)"/>
-  <rect x="742" y="150" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
-  <g transform="translate(746,154)" fill="none" stroke="var(--pb-teal-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="3.5" cy="12.5" r="1.8"/><circle cx="12.5" cy="3.5" r="1.8"/><path d="M5 11.2C7.2 9.5 6.5 6 10.8 4.4"/></g>
-  <text class="t-card-title zh" x="774" y="166">SimNavRuntimeRouter</text><text class="t-card-title en" x="774" y="166">SimNavRuntimeRouter</text>
-  <line x1="742" y1="180" x2="948" y2="180" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-  <text class="t-detail zh" x="743" y="196">静态 coreRoutes 声明式路由表</text><text class="t-detail en" x="743" y="196">Declarative coreRoutes table</text>
-  <text class="t-detail zh" x="743" y="213.5">动态解析版本/坐标/需求标记</text><text class="t-detail en" x="743" y="213.5">Dynamic ver/coord/demand URLs</text>
-  <text class="t-detail zh" x="743" y="231.0">驱动 Planner / MapStore / WX</text><text class="t-detail en" x="743" y="231.0">Dispatches Planner/Map/WX</text>
-  <text class="t-detail zh" x="743" y="248.5">HEAD 零正文 · 416 Range 校验</text><text class="t-detail en" x="743" y="248.5">HEAD zero-body · 416 guard</text>
-  <text class="t-detail zh" x="743" y="266.0">三端 JSON/二进制响应一致</text><text class="t-detail en" x="743" y="266.0">Identical payloads on 3 OSes</text>
-</g>
-<g class="pb-card" data-node="file-body" data-label-zh="RuntimeFileBody 流式体" data-label-en="RuntimeFileBody Stream" data-source="NavPlanner/Core/Runtime/RuntimeResponse.swift" data-desc-zh="通过固定打开的文件句柄逐块流式发送大文件，让 WebKit、Hummingbird 与 SwiftNIO 均支持断点 Range。" data-desc-en="Streams large files chunk-by-chunk from pinned file handles across WebKit, Hummingbird, and SwiftNIO.">
-  <rect x="728" y="342" width="234" height="156" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f2-sh)"/>
-  <rect x="728" y="352" width="4" height="136" rx="2" fill="var(--pb-teal-stroke)"/>
-  <rect x="742" y="354" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
-  <g transform="translate(746,358)" fill="none" stroke="var(--pb-teal-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2h5.5L13 5.5V14H4V2z"/><path d="M9.5 2v3.5H13"/></g>
-  <text class="t-card-title zh" x="774" y="370">RuntimeFileBody 流式体</text><text class="t-card-title en" x="774" y="370">RuntimeFileBody Stream</text>
-  <line x1="742" y1="384" x2="948" y2="384" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-  <text class="t-detail zh" x="743" y="400">固定已打开文件描述符 (FD)</text><text class="t-detail en" x="743" y="400">Pins open file descriptor (FD)</text>
-  <text class="t-detail zh" x="743" y="417.5">逐块流式响应大 Range 请求</text><text class="t-detail en" x="743" y="417.5">Chunked streaming for Ranges</text>
-  <text class="t-detail zh" x="743" y="435.0">支持普通 Range 与后缀 Range</text><text class="t-detail en" x="743" y="435.0">Standard &amp; suffix Ranges</text>
-  <text class="t-detail zh" x="743" y="452.5">避免大离线包全量拷入内存</text><text class="t-detail en" x="743" y="452.5">Avoids full-file RAM buffering</text>
-</g>
-<g class="pb-card" data-node="web-res" data-label-zh="SimNavWebResourceStore" data-label-en="SimNavWebResourceStore" data-source="NavPlanner/Core/Runtime/SimNavWebResourceStore.swift" data-desc-zh="向 Apple Bundle 与 Local Web 提供同一份静态前端资产并管理安全路径规范化。" data-desc-en="Serves the single NavPlanner/Resources/Web bundle safely to both Apple WebKit and Local Web.">
-  <rect x="728" y="522" width="234" height="150" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f2-sh)"/>
-  <rect x="728" y="532" width="4" height="130" rx="2" fill="var(--pb-teal-stroke)"/>
-  <rect x="742" y="534" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
-  <g transform="translate(746,538)" fill="none" stroke="var(--pb-teal-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M2.5 8h11M8 2a9 9 0 0 1 0 12M8 2a9 9 0 0 0 0 12"/></g>
-  <text class="t-card-title zh" x="774" y="550">SimNavWebResourceStore</text><text class="t-card-title en" x="774" y="550">SimNavWebResourceStore</text>
-  <line x1="742" y1="564" x2="948" y2="564" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-  <text class="t-detail zh" x="743" y="580">承载唯一 Resources/Web 资产</text><text class="t-detail en" x="743" y="580">Serves single Resources/Web</text>
-  <text class="t-detail zh" x="743" y="597.5">固定样式序: styles→pages→map</text><text class="t-detail en" x="743" y="597.5">Fixed CSS: styles→pages→map</text>
-  <text class="t-detail zh" x="743" y="615.0">runtime.js 透明抹平平台差异</text><text class="t-detail en" x="743" y="615.0">runtime.js hides OS bridge</text>
-  <text class="t-detail zh" x="743" y="632.5">诊断探针仅按需懒加载</text><text class="t-detail en" x="743" y="632.5">Diagnostics loaded on demand</text>
+<g class="pb-card" data-node="v122-policy" data-label-zh="v122 读写路由分级边界" data-label-en="v122 Read / Write Split" data-source="LocalWeb/Tests/SimNavLocalWebTests/LocalWebHTTPServerTests.swift" data-desc-zh="v122 新增代理与遥测路由遵循最小权限分级：只读查询限 GET/HEAD，配置与推流强验 POST+CSRF。" data-desc-en="v122 APIs enforce least privilege: GET/HEAD-only read endpoints and POST+CSRF write endpoints." tabindex="0" role="button">
+<path class="pb-sh" d="M402 524.5h248a10 10 0 0 1 10 10v130a10 10 0 0 1 -10 10h-248a10 10 0 0 1 -10 -10v-130a10 10 0 0 1 10 -10z"/><rect x="392" y="522" width="268" height="150" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<rect x="392" y="532" width="4" height="130" rx="2" fill="var(--pb-rose-stroke)"/>
+<rect x="406" y="534" width="24" height="24" rx="6" fill="var(--pb-rose-badge)"/>
+<g class="pb-ic" transform="translate(410,538)" stroke="var(--pb-rose-ink)"><circle cx="8" cy="8" r="5.8"/><path d="M5.5 8.1l1.8 1.8 3.5-3.6"/></g>
+<text class="t-card-title zh" x="438" y="550">v122 读写路由分级边界</text><text class="t-card-title en" x="438" y="550">v122 Read / Write Split</text>
+<line x1="406" y1="564" x2="646" y2="564" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+<text class="t-detail zh" x="407" y="580">只读 GET/HEAD (免写 Token):</text><text class="t-detail en" x="407" y="580">Read-only GET/HEAD (no token):</text>
+<text class="t-mono zh" x="407" y="597.5">/weather/metar · /simbrief/ofp</text><text class="t-mono en" x="407" y="597.5">/weather/metar · /simbrief/ofp</text>
+<text class="t-mono zh" x="407" y="615">/api/telemetry/state</text><text class="t-mono en" x="407" y="615">/api/telemetry/state</text>
+<text class="t-detail zh" x="407" y="632.5">强制 POST + X-SimNav-Token:</text><text class="t-detail en" x="407" y="632.5">Strict POST + X-SimNav-Token:</text>
+<text class="t-mono zh" x="407" y="650">/telemetry/config · /update</text><text class="t-mono en" x="407" y="650">/telemetry/config · /update</text>
 </g>
 <g class="pb-zone">
-  <rect x="1014" y="96" width="238" height="594" rx="14" fill="var(--pb-amber-fill)" stroke="var(--pb-amber-stroke)" stroke-width="1.35"/>
-  <rect x="1028" y="107" width="28" height="20" rx="6" fill="var(--pb-amber-badge)" stroke="var(--pb-amber-stroke)" stroke-width="0.9"/>
-  <text class="t-num" x="1042" y="121" text-anchor="middle" fill="var(--pb-amber-ink)">04</text>
-  <text class="t-zone zh" x="1064" y="121.5" fill="var(--pb-amber-ink)">隔离数据根目录</text><text class="t-zone en" x="1064" y="121.5" fill="var(--pb-amber-ink)">Isolated Data Roots</text>
+<rect x="712" y="96" width="266" height="594" rx="14" fill="var(--pb-teal-fill)" stroke="var(--pb-teal-stroke)" stroke-width="1.35"/>
+<rect x="726" y="107" width="28" height="20" rx="6" fill="var(--pb-teal-badge)" stroke="var(--pb-teal-stroke)" stroke-width="0.9"/>
+<text class="t-num" x="740" y="121" text-anchor="middle" fill="var(--pb-teal-ink)">03</text>
+<text class="t-zone zh" x="762" y="121.5" fill="var(--pb-teal-ink)">唯一共享业务核心</text><text class="t-zone en" x="762" y="121.5" fill="var(--pb-teal-ink)">Single Shared Core</text>
 </g>
-<g class="pb-card" data-node="root-apple" data-label-zh="Apple 沙盒数据根" data-label-en="Apple Sandbox Root" data-source="NavPlanner/App/AppEnvironment.swift" data-desc-zh="Apple App 独立沙盒目录，存放活动导航库、离线地图与在线缓存。" data-desc-en="Apple App sandbox storage root for NavDB, offline maps, and tile caches.">
-  <rect x="1030" y="156" width="206" height="224" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f2-sh)"/>
-  <rect x="1030" y="166" width="4" height="204" rx="2" fill="var(--pb-amber-stroke)"/>
-  <rect x="1044" y="168" width="24" height="24" rx="6" fill="var(--pb-amber-badge)"/>
-  <g transform="translate(1048,172)" fill="none" stroke="var(--pb-amber-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="8" cy="3.8" rx="5.2" ry="2"/><path d="M2.8 3.8v8.4c0 1.1 2.3 2 5.2 2s5.2-.9 5.2-2V3.8"/><path d="M2.8 8c0 1.1 2.3 2 5.2 2s5.2-.9 5.2-2"/></g>
-  <text class="t-card-title zh" x="1076" y="184">Apple 沙盒数据根</text><text class="t-card-title en" x="1076" y="184">Apple Sandbox Root</text>
-  <line x1="1044" y1="198" x2="1222" y2="198" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-  <text class="t-detail zh" x="1045" y="214">App Support / Caches</text><text class="t-detail en" x="1045" y="214">App Support / Caches</text>
-  <text class="t-mono zh" x="1045" y="231.5">com.mdxtom.simnavstudio</text><text class="t-mono en" x="1045" y="231.5">com.mdxtom.simnavstudio</text>
-  <text class="t-detail zh" x="1045" y="249.0">独立导航库与在线瓦片缓存</text><text class="t-detail en" x="1045" y="249.0">Isolated NavDB &amp; tile cache</text>
-  <text class="t-detail zh" x="1045" y="266.5">离线包与走廊缓存独立存放</text><text class="t-detail en" x="1045" y="266.5">Dedicated offline pack dir</text>
-  <text class="t-detail zh" x="1045" y="284.0">绝不与 Local Web 互相写入</text><text class="t-detail en" x="1045" y="284.0">Zero cross-write with Web</text>
+<g class="pb-card" data-node="core-router" data-label-zh="SimNavRuntimeRouter" data-label-en="SimNavRuntimeRouter" data-source="NavPlanner/Core/Runtime/SimNavRuntimeRouter.swift" data-desc-zh="三端共用的核心路由分发器，统一处理规划、地图缓存、离线包、气象代理与遥测接口。" data-desc-en="Shared core router dispatching planning, tile cache, offline packs, weather proxies, and telemetry." tabindex="0" role="button">
+<path class="pb-sh" d="M738 140.5h214a10 10 0 0 1 10 10v160a10 10 0 0 1 -10 10h-214a10 10 0 0 1 -10 -10v-160a10 10 0 0 1 10 -10z"/><rect x="728" y="138" width="234" height="180" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<rect x="728" y="148" width="4" height="160" rx="2" fill="var(--pb-teal-stroke)"/>
+<rect x="742" y="150" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
+<g class="pb-ic" transform="translate(746,154)" stroke="var(--pb-teal-ink)"><circle cx="3.5" cy="12.5" r="1.8"/><circle cx="12.5" cy="3.5" r="1.8"/><path d="M5 11.2C7.2 9.5 6.5 6 10.8 4.4"/></g>
+<text class="t-card-title zh" x="774" y="166">SimNavRuntimeRouter</text><text class="t-card-title en" x="774" y="166">SimNavRuntimeRouter</text>
+<line x1="742" y1="180" x2="948" y2="180" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+<text class="t-detail zh" x="743" y="196">静态 coreRoutes 声明式路由表</text><text class="t-detail en" x="743" y="196">Declarative coreRoutes table</text>
+<text class="t-detail zh" x="743" y="213.5">动态解析版本/坐标/需求标记</text><text class="t-detail en" x="743" y="213.5">Dynamic ver/coord/demand URLs</text>
+<text class="t-detail zh" x="743" y="231">驱动 Planner / MapStore / WX</text><text class="t-detail en" x="743" y="231">Dispatches Planner/Map/WX</text>
+<text class="t-detail zh" x="743" y="248.5">HEAD 零正文 · 416 Range 校验</text><text class="t-detail en" x="743" y="248.5">HEAD zero-body · 416 guard</text>
+<text class="t-detail zh" x="743" y="266">三端 JSON/二进制响应一致</text><text class="t-detail en" x="743" y="266">Identical payloads on 3 OSes</text>
 </g>
-<g class="pb-card" data-node="root-web" data-label-zh="Local Web 数据根" data-label-en="Local Web Data Root" data-source="LocalWeb/Sources/SimNavLocalWeb/LocalWebSettings.swift" data-desc-zh="Local Web 独立数据目录，支持 CLI 指定隔离根以便并发运维与自动化回归。" data-desc-en="Local Web standalone data root configurable via --data-dir for clean isolation and CI tests.">
-  <rect x="1030" y="422" width="206" height="236" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f2-sh)"/>
-  <rect x="1030" y="432" width="4" height="216" rx="2" fill="var(--pb-amber-stroke)"/>
-  <rect x="1044" y="434" width="24" height="24" rx="6" fill="var(--pb-amber-badge)"/>
-  <g transform="translate(1048,438)" fill="none" stroke="var(--pb-amber-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2L2.5 5v6L8 14l5.5-3V5L8 2z"/><path d="M2.5 5L8 8l5.5-3M8 8v6"/></g>
-  <text class="t-card-title zh" x="1076" y="450">Local Web 数据根</text><text class="t-card-title en" x="1076" y="450">Local Web Data Root</text>
-  <line x1="1044" y1="464" x2="1222" y2="464" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-  <text class="t-detail zh" x="1045" y="480">--data-dir 显式可配置路径</text><text class="t-detail en" x="1045" y="480">Explicit --data-dir option</text>
-  <text class="t-detail zh" x="1045" y="497.5">默认与 Apple 沙盒完全隔离</text><text class="t-detail en" x="1045" y="497.5">Separate from Apple root</text>
-  <text class="t-detail zh" x="1045" y="515.0">独立导航库 / 瓦片 / 快照</text><text class="t-detail en" x="1045" y="515.0">NavDB / tiles / snapshots</text>
-  <text class="t-detail zh" x="1045" y="532.5">FR24 隔离临时验证 Profile</text><text class="t-detail en" x="1045" y="532.5">Isolated FR24 verify profile</text>
-  <text class="t-detail zh" x="1045" y="550.0">自动化回归使用 mktemp -d</text><text class="t-detail en" x="1045" y="550.0">CI tests use mktemp -d</text>
+<g class="pb-card" data-node="file-body" data-label-zh="RuntimeFileBody 流式体" data-label-en="RuntimeFileBody Stream" data-source="NavPlanner/Core/Runtime/RuntimeResponse.swift" data-desc-zh="通过固定打开的文件句柄逐块流式发送大文件，让 WebKit、Hummingbird 与 SwiftNIO 均支持断点 Range。" data-desc-en="Streams large files chunk-by-chunk from pinned file handles across WebKit, Hummingbird, and SwiftNIO." tabindex="0" role="button">
+<path class="pb-sh" d="M738 344.5h214a10 10 0 0 1 10 10v136a10 10 0 0 1 -10 10h-214a10 10 0 0 1 -10 -10v-136a10 10 0 0 1 10 -10z"/><rect x="728" y="342" width="234" height="156" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<rect x="728" y="352" width="4" height="136" rx="2" fill="var(--pb-teal-stroke)"/>
+<rect x="742" y="354" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
+<g class="pb-ic" transform="translate(746,358)" stroke="var(--pb-teal-ink)"><path d="M4 2h5.5L13 5.5V14H4V2z"/><path d="M9.5 2v3.5H13"/></g>
+<text class="t-card-title zh" x="774" y="370">RuntimeFileBody 流式体</text><text class="t-card-title en" x="774" y="370">RuntimeFileBody Stream</text>
+<line x1="742" y1="384" x2="948" y2="384" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+<text class="t-detail zh" x="743" y="400">固定已打开文件描述符 (FD)</text><text class="t-detail en" x="743" y="400">Pins open file descriptor (FD)</text>
+<text class="t-detail zh" x="743" y="417.5">逐块流式响应大 Range 请求</text><text class="t-detail en" x="743" y="417.5">Chunked streaming for Ranges</text>
+<text class="t-detail zh" x="743" y="435">支持普通 Range 与后缀 Range</text><text class="t-detail en" x="743" y="435">Standard &amp; suffix Ranges</text>
+<text class="t-detail zh" x="743" y="452.5">避免大离线包全量拷入内存</text><text class="t-detail en" x="743" y="452.5">Avoids full-file RAM buffering</text>
+</g>
+<g class="pb-card" data-node="web-res" data-label-zh="SimNavWebResourceStore" data-label-en="SimNavWebResourceStore" data-source="NavPlanner/Core/Runtime/SimNavWebResourceStore.swift" data-desc-zh="向 Apple Bundle 与 Local Web 提供同一份静态前端资产并管理安全路径规范化。" data-desc-en="Serves the single NavPlanner/Resources/Web bundle safely to both Apple WebKit and Local Web." tabindex="0" role="button">
+<path class="pb-sh" d="M738 524.5h214a10 10 0 0 1 10 10v130a10 10 0 0 1 -10 10h-214a10 10 0 0 1 -10 -10v-130a10 10 0 0 1 10 -10z"/><rect x="728" y="522" width="234" height="150" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<rect x="728" y="532" width="4" height="130" rx="2" fill="var(--pb-teal-stroke)"/>
+<rect x="742" y="534" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
+<g class="pb-ic" transform="translate(746,538)" stroke="var(--pb-teal-ink)"><circle cx="8" cy="8" r="6"/><path d="M2.5 8h11M8 2a9 9 0 0 1 0 12M8 2a9 9 0 0 0 0 12"/></g>
+<text class="t-card-title zh" x="774" y="550">SimNavWebResourceStore</text><text class="t-card-title en" x="774" y="550">SimNavWebResourceStore</text>
+<line x1="742" y1="564" x2="948" y2="564" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+<text class="t-detail zh" x="743" y="580">承载唯一 Resources/Web 资产</text><text class="t-detail en" x="743" y="580">Serves single Resources/Web</text>
+<text class="t-detail zh" x="743" y="597.5">固定样式序: styles→pages→map</text><text class="t-detail en" x="743" y="597.5">Fixed CSS: styles→pages→map</text>
+<text class="t-detail zh" x="743" y="615">runtime.js 透明抹平平台差异</text><text class="t-detail en" x="743" y="615">runtime.js hides OS bridge</text>
+<text class="t-detail zh" x="743" y="632.5">诊断探针仅按需懒加载</text><text class="t-detail en" x="743" y="632.5">Diagnostics loaded on demand</text>
+</g>
+<g class="pb-zone">
+<rect x="1014" y="96" width="238" height="594" rx="14" fill="var(--pb-amber-fill)" stroke="var(--pb-amber-stroke)" stroke-width="1.35"/>
+<rect x="1028" y="107" width="28" height="20" rx="6" fill="var(--pb-amber-badge)" stroke="var(--pb-amber-stroke)" stroke-width="0.9"/>
+<text class="t-num" x="1042" y="121" text-anchor="middle" fill="var(--pb-amber-ink)">04</text>
+<text class="t-zone zh" x="1064" y="121.5" fill="var(--pb-amber-ink)">隔离数据根目录</text><text class="t-zone en" x="1064" y="121.5" fill="var(--pb-amber-ink)">Isolated Data Roots</text>
+</g>
+<g class="pb-card" data-node="root-apple" data-label-zh="Apple 沙盒数据根" data-label-en="Apple Sandbox Root" data-source="NavPlanner/App/AppEnvironment.swift" data-desc-zh="Apple App 独立沙盒目录，存放活动导航库、离线地图与在线缓存。" data-desc-en="Apple App sandbox storage root for NavDB, offline maps, and tile caches." tabindex="0" role="button">
+<path class="pb-sh" d="M1040 158.5h186a10 10 0 0 1 10 10v204a10 10 0 0 1 -10 10h-186a10 10 0 0 1 -10 -10v-204a10 10 0 0 1 10 -10z"/><rect x="1030" y="156" width="206" height="224" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<rect x="1030" y="166" width="4" height="204" rx="2" fill="var(--pb-amber-stroke)"/>
+<rect x="1044" y="168" width="24" height="24" rx="6" fill="var(--pb-amber-badge)"/>
+<g class="pb-ic" transform="translate(1048,172)" stroke="var(--pb-amber-ink)"><ellipse cx="8" cy="3.8" rx="5.2" ry="2"/><path d="M2.8 3.8v8.4c0 1.1 2.3 2 5.2 2s5.2-.9 5.2-2V3.8"/><path d="M2.8 8c0 1.1 2.3 2 5.2 2s5.2-.9 5.2-2"/></g>
+<text class="t-card-title zh" x="1076" y="184">Apple 沙盒数据根</text><text class="t-card-title en" x="1076" y="184">Apple Sandbox Root</text>
+<line x1="1044" y1="198" x2="1222" y2="198" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+<text class="t-detail zh" x="1045" y="214">App Support / Caches</text><text class="t-detail en" x="1045" y="214">App Support / Caches</text>
+<text class="t-mono zh" x="1045" y="231.5">com.mdxtom.simnavstudio</text><text class="t-mono en" x="1045" y="231.5">com.mdxtom.simnavstudio</text>
+<text class="t-detail zh" x="1045" y="249">独立导航库与在线瓦片缓存</text><text class="t-detail en" x="1045" y="249">Isolated NavDB &amp; tile cache</text>
+<text class="t-detail zh" x="1045" y="266.5">离线包与走廊缓存独立存放</text><text class="t-detail en" x="1045" y="266.5">Dedicated offline pack dir</text>
+<text class="t-detail zh" x="1045" y="284">绝不与 Local Web 互相写入</text><text class="t-detail en" x="1045" y="284">Zero cross-write with Web</text>
+</g>
+<g class="pb-card" data-node="root-web" data-label-zh="Local Web 数据根" data-label-en="Local Web Data Root" data-source="LocalWeb/Sources/SimNavLocalWeb/LocalWebSettings.swift" data-desc-zh="Local Web 独立数据目录，支持 CLI 指定隔离根以便并发运维与自动化回归。" data-desc-en="Local Web standalone data root configurable via --data-dir for clean isolation and CI tests." tabindex="0" role="button">
+<path class="pb-sh" d="M1040 424.5h186a10 10 0 0 1 10 10v216a10 10 0 0 1 -10 10h-186a10 10 0 0 1 -10 -10v-216a10 10 0 0 1 10 -10z"/><rect x="1030" y="422" width="206" height="236" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<rect x="1030" y="432" width="4" height="216" rx="2" fill="var(--pb-amber-stroke)"/>
+<rect x="1044" y="434" width="24" height="24" rx="6" fill="var(--pb-amber-badge)"/>
+<g class="pb-ic" transform="translate(1048,438)" stroke="var(--pb-amber-ink)"><path d="M8 2L2.5 5v6L8 14l5.5-3V5L8 2z"/><path d="M2.5 5L8 8l5.5-3M8 8v6"/></g>
+<text class="t-card-title zh" x="1076" y="450">Local Web 数据根</text><text class="t-card-title en" x="1076" y="450">Local Web Data Root</text>
+<line x1="1044" y1="464" x2="1222" y2="464" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+<text class="t-detail zh" x="1045" y="480">--data-dir 显式可配置路径</text><text class="t-detail en" x="1045" y="480">Explicit --data-dir option</text>
+<text class="t-detail zh" x="1045" y="497.5">默认与 Apple 沙盒完全隔离</text><text class="t-detail en" x="1045" y="497.5">Separate from Apple root</text>
+<text class="t-detail zh" x="1045" y="515">独立导航库 / 瓦片 / 快照</text><text class="t-detail en" x="1045" y="515">NavDB / tiles / snapshots</text>
+<text class="t-detail zh" x="1045" y="532.5">FR24 隔离临时验证 Profile</text><text class="t-detail en" x="1045" y="532.5">Isolated FR24 verify profile</text>
+<text class="t-detail zh" x="1045" y="550">自动化回归使用 mktemp -d</text><text class="t-detail en" x="1045" y="550">CI tests use mktemp -d</text>
 </g>
 <g class="pb-edge" data-from="plat-apple" data-to="apple-bypass">
-  <path d="M 324 195 L 392 195" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f2-arr-teal)"/>
+<path d="M324 195L392 195" stroke="var(--pb-edge-accent)" marker-end="url(#f2-arr-teal)"/>
 </g>
 <g class="pb-edge" data-from="apple-bypass" data-to="core-router">
-  <path d="M 660 195 L 728 195" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f2-arr-teal)"/>
+<path d="M660 195L728 195" stroke="var(--pb-edge-accent)" marker-end="url(#f2-arr-teal)"/>
 </g>
 <g class="pb-edge" data-from="plat-hb" data-to="sec-proc">
-  <path d="M 324 398 L 392 398" fill="none" stroke="var(--pb-rose-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f2-arr-rose)"/>
+<path d="M324 398L392 398" stroke="var(--pb-rose-stroke)" marker-end="url(#f2-arr-rose)"/>
 </g>
 <g class="pb-edge" data-from="plat-nio" data-to="sec-proc">
-  <path d="M 324 582 L 354 582 Q 360 582 360 574 L 360 436 Q 360 428 368 428 L 392 428" fill="none" stroke="var(--pb-rose-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f2-arr-rose)"/>
+<path d="M324 582L354 582Q360 582 360 574L360 436Q360 428 368 428L392 428" stroke="var(--pb-rose-stroke)" marker-end="url(#f2-arr-rose)"/>
 </g>
 <g class="pb-edge" data-from="sec-proc" data-to="v122-policy">
-  <path d="M 526 500 L 526 522" fill="none" stroke="var(--pb-rose-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f2-arr-rose)"/>
+<path d="M526 500L526 522" stroke="var(--pb-rose-stroke)" marker-end="url(#f2-arr-rose)"/>
 </g>
 <g class="pb-edge" data-from="sec-proc" data-to="core-router">
-  <path d="M 660 360 L 690 360 Q 696 360 696 352 L 696 250 Q 696 242 704 242 L 728 242" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f2-arr-teal)"/>
+<path d="M660 360L690 360Q696 360 696 352L696 250Q696 242 704 242L728 242" stroke="var(--pb-edge-accent)" marker-end="url(#f2-arr-teal)"/>
 </g>
 <g class="pb-edge" data-from="core-router" data-to="file-body">
-  <path d="M 845 318 L 845 342" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f2-arr-teal)"/>
+<path d="M845 318L845 342" stroke="var(--pb-edge-accent)" marker-end="url(#f2-arr-teal)"/>
 </g>
 <g class="pb-edge" data-from="file-body" data-to="web-res">
-  <path d="M 845 498 L 845 522" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f2-arr-teal)"/>
+<path d="M845 498L845 522" stroke="var(--pb-edge-accent)" marker-end="url(#f2-arr-teal)"/>
 </g>
 <g class="pb-edge" data-from="core-router" data-to="root-apple">
-  <path d="M 962 224 L 1030 224" fill="none" stroke="var(--pb-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f2-arr-amber)"/>
+<path d="M962 224L1030 224" stroke="var(--pb-amber-stroke)" marker-end="url(#f2-arr-amber)"/>
 </g>
 <g class="pb-edge" data-from="file-body" data-to="root-web">
-  <path d="M 962 420 L 992 420 Q 998 420 998 428 L 998 510 Q 998 518 1006 518 L 1030 518" fill="none" stroke="var(--pb-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f2-arr-amber)"/>
+<path d="M962 420L992 420Q998 420 998 428L998 510Q998 518 1006 518L1030 518" stroke="var(--pb-amber-stroke)" marker-end="url(#f2-arr-amber)"/>
 </g>
 <g class="pb-legend">
-  <rect x="28" y="708" width="1224" height="34" rx="10" fill="var(--pb-canvas-subtle)" stroke="var(--pb-card-border)" stroke-width="0.9"/>
-  <rect x="50.0" y="719.0" width="16" height="12" rx="3.5" fill="var(--pb-blue-fill)" stroke="var(--pb-blue-stroke)" stroke-width="1.2"/>
-  <text class="t-legend zh" x="72.0" y="728.8">三端平台宿主</text><text class="t-legend en" x="72.0" y="728.8">Platform Hosts</text>
-  <rect x="248.0" y="719.0" width="16" height="12" rx="3.5" fill="var(--pb-rose-fill)" stroke="var(--pb-rose-stroke)" stroke-width="1.2"/>
-  <text class="t-legend zh" x="270.0" y="728.8">回环/CSRF 门禁</text><text class="t-legend en" x="270.0" y="728.8">Loopback/CSRF Gate</text>
-  <rect x="446.0" y="719.0" width="16" height="12" rx="3.5" fill="var(--pb-teal-fill)" stroke="var(--pb-teal-stroke)" stroke-width="1.2"/>
-  <text class="t-legend zh" x="468.0" y="728.8">唯一共享核心</text><text class="t-legend en" x="468.0" y="728.8">Shared Core</text>
-  <rect x="644.0" y="719.0" width="16" height="12" rx="3.5" fill="var(--pb-amber-fill)" stroke="var(--pb-amber-stroke)" stroke-width="1.2"/>
-  <text class="t-legend zh" x="666.0" y="728.8">隔离数据根</text><text class="t-legend en" x="666.0" y="728.8">Isolated Data Roots</text>
-  <line x1="842.0" y1="725.0" x2="864.0" y2="725.0" stroke="var(--pb-edge-accent)" stroke-width="1.6" marker-end="url(#f2-arr-teal)"/>
-  <text class="t-legend zh" x="870.0" y="728.8">可信内部调用</text><text class="t-legend en" x="870.0" y="728.8">Trusted Core Call</text>
-  <line x1="1040.0" y1="725.0" x2="1062.0" y2="725.0" stroke="var(--pb-rose-stroke)" stroke-width="1.6" marker-end="url(#f2-arr-rose)"/>
-  <text class="t-legend zh" x="1068.0" y="728.8">受限 HTTP 校验</text><text class="t-legend en" x="1068.0" y="728.8">Guarded HTTP Path</text>
+<rect x="28" y="708" width="1224" height="34" rx="10" fill="var(--pb-canvas-subtle)" stroke="var(--pb-card-border)" stroke-width="0.9"/>
+<rect x="50" y="719" width="16" height="12" rx="3.5" fill="var(--pb-blue-fill)" stroke="var(--pb-blue-stroke)" stroke-width="1.2"/>
+<text class="t-legend zh" x="72" y="728.8">三端平台宿主</text><text class="t-legend en" x="72" y="728.8">Platform Hosts</text>
+<rect x="248" y="719" width="16" height="12" rx="3.5" fill="var(--pb-rose-fill)" stroke="var(--pb-rose-stroke)" stroke-width="1.2"/>
+<text class="t-legend zh" x="270" y="728.8">回环/CSRF 门禁</text><text class="t-legend en" x="270" y="728.8">Loopback/CSRF Gate</text>
+<rect x="446" y="719" width="16" height="12" rx="3.5" fill="var(--pb-teal-fill)" stroke="var(--pb-teal-stroke)" stroke-width="1.2"/>
+<text class="t-legend zh" x="468" y="728.8">唯一共享核心</text><text class="t-legend en" x="468" y="728.8">Shared Core</text>
+<rect x="644" y="719" width="16" height="12" rx="3.5" fill="var(--pb-amber-fill)" stroke="var(--pb-amber-stroke)" stroke-width="1.2"/>
+<text class="t-legend zh" x="666" y="728.8">隔离数据根</text><text class="t-legend en" x="666" y="728.8">Isolated Data Roots</text>
+<line x1="842" y1="725" x2="864" y2="725" stroke="var(--pb-edge-accent)" stroke-width="1.6" marker-end="url(#f2-arr-teal)"/>
+<text class="t-legend zh" x="870" y="728.8">可信内部调用</text><text class="t-legend en" x="870" y="728.8">Trusted Core Call</text>
+<line x1="1040" y1="725" x2="1062" y2="725" stroke="var(--pb-rose-stroke)" stroke-width="1.6" marker-end="url(#f2-arr-rose)"/>
+<text class="t-legend zh" x="1068" y="728.8">受限 HTTP 校验</text><text class="t-legend en" x="1068" y="728.8">Guarded HTTP Path</text>
 </g>
 </svg></div>
   <div class="diagram-inspector" data-diagram-inspector aria-live="polite"><span class="diagram-inspector-hint"><span class="zh">提示：点击图面或右上角放大键进入全屏缩放看图；悬停或点选任意模块卡片即可高亮上下游连线并查看对应源码路径。</span><span class="en">Tip: Click the diagram or zoom button to inspect fullscreen; hover or click any module card to highlight connected flows and reveal source paths.</span></span></div>
@@ -439,11 +331,11 @@
   <p><span class="zh">Apple App 数据驻留在沙盒内，Local Web 拥有完全独立的数据根目录（可通过 <code>--data-dir</code> 或 <code>SIMNAV_DATA_DIR</code> 指定，Docker 持久化于命名卷 <code>simnav-studio-web-data</code>）。在同一数据根内部，五大状态域严格按子目录分离，清理任何一层缓存都绝不会波及用户导入的导航数据库、离线地图包或收藏航迹。</span><span class="en">Apple Apps keep storage inside the App sandbox while Local Web uses an independent data root (configurable via <code>--data-dir</code> / <code>SIMNAV_DATA_DIR</code>, or Docker volume <code>simnav-studio-web-data</code>). Inside every data root, five distinct domains keep import, refresh, cleanup, and rollback strictly scoped.</span></p>
 <div class="scroll"><table class="prose"><thead><tr><th><span class="zh">数据域</span><span class="en">Domain</span></th><th><span class="zh">目录 / 存储载体</span><span class="en">Directory / Store</span></th><th><span class="zh">写入与清理策略</span><span class="en">Write &amp; Eviction Policy</span></th></tr></thead><tbody><tr><td><span class="zh"><strong>1. 导航数据库</strong></span><span class="en"><strong>1. Navigation DB</strong></span></td><td><span class="zh"><code>Databases/</code> + <code>.active-database</code></span><span class="en"><code>Databases/</code> + <code>.active-database</code></span></td><td><span class="zh">首次启动复制内置/发行库；用户后续导入持久保留且升级不覆盖；禁止删除当前活跃库与内置基准库</span><span class="en">First launch seeds bundled/release copy; subsequent user imports persist across upgrades; active &amp; bundled copies are protected from deletion</span></td></tr><tr><td><span class="zh"><strong>2. 离线地图包</strong></span><span class="en"><strong>2. Offline Maps</strong></span></td><td><span class="zh"><code>MapOffline/</code>（PMTiles / MBTiles / SQLite / <code>tiles/</code>）</span><span class="en"><code>MapOffline/</code> (PMTiles / MBTiles / SQLite / <code>tiles/</code>)</span></td><td><span class="zh">按唯一十六进制文件名 ID 选取；清理在线瓦片缓存绝不删除此处资源</span><span class="en">Selected by unique hex filename ID; clearing online tile cache never touches offline packages</span></td></tr><tr><td><span class="zh"><strong>3. 在线瓦片与 DEM 缓存</strong></span><span class="en"><strong>3. Online Tile &amp; DEM Cache</strong></span></td><td><span class="zh"><code>MapCacheV3/</code>（512 MiB 磁盘 LRU + <code>rasterHot</code>/<code>demHot</code>）</span><span class="en"><code>MapCacheV3/</code> (512 MiB disk LRU + <code>rasterHot</code>/<code>demHot</code>)</span></td><td><span class="zh"><code>POST /api/map-cache/clear</code> 仅清空在线栅格/DEM 缓存并递增前端 URL 版本段 <code>_v...</code></span><span class="en"><code>POST /api/map-cache/clear</code> evicts only online raster/DEM tiles and bumps the frontend <code>_v...</code> path segment</span></td></tr><tr><td><span class="zh"><strong>4. FR24 缓存与私有会话</strong></span><span class="en"><strong>4. FR24 Cache &amp; Session</strong></span></td><td><span class="zh"><code>FR24/</code>（GPX/JSON/元数据）+ <code>Config/fr24-session.json</code></span><span class="en"><code>FR24/</code> (GPX/JSON/meta) + <code>Config/fr24-session.json</code></span></td><td><span class="zh">支持一键清理未收藏轨迹；WebKit / Chromium 私有验证 Profile 同样受限于独立数据根，不接触用户日常浏览器配置</span><span class="en">Supports clearing non-favorited downloads; private WebKit/Chromium verification profiles stay isolated inside the data root</span></td></tr><tr><td><span class="zh"><strong>5. 暂存与内存代理缓存</strong></span><span class="en"><strong>5. Staging &amp; Proxy Caches</strong></span></td><td><span class="zh"><code>Uploads/&lt;UUID&gt;/</code> + <code>WeatherProxy</code> 内存 LRU</span><span class="en"><code>Uploads/&lt;UUID&gt;/</code> + <code>WeatherProxy</code> in-memory LRU</span></td><td><span class="zh">上传完成后立即回收 UUID 暂存目录；Open-Meteo（64 项，5m 新鲜/30m 过期降级）与 METAR（128 项，5m）纯内存管理</span><span class="en">UUID upload staging cleaned immediately after import; Open-Meteo (64 entries, 5m fresh / 30m stale) and METAR (128 entries, 5m) live strictly in RAM</span></td></tr></tbody></table></div>
 <p class="tabnote"><span class="zh">隔离数据根启动示例（不触碰默认开发或生产目录）</span><span class="en">Launching Local Web with an isolated data root (leaves default data untouched)</span></p>
-<pre><code class="language-bash"># 示例：为隔离测试或独立环境指定 Local Web 数据根
+<div class="code-block"><pre><code class="language-bash"># 示例：为隔离测试或独立环境指定 Local Web 数据根
 Tools/LocalWeb/run.sh \
   --database /path/to/e_dfd_PMDG_release.s3db \
   --data-dir /tmp/simnav-isolated-data \
-  --port 8010</code></pre>
+  --port 8010</code></pre><button type="button" class="code-copy-btn" data-code-copy aria-label="Copy code"><span class="zh">复制</span><span class="en">Copy</span></button></div>
   <footer><a href="reader.html#architecture-sec-05"><span class="zh">合订本定位</span><span class="en">Reader Anchor</span></a><a href="reference.html"><span class="zh">API / 模块索引</span><span class="en">Reference Index</span></a><a href="#top"><span class="zh">回到开头 ↑</span><span class="en">Back to Top ↑</span></a></footer>
 </article>
     <footer class="site-footer" aria-label="Chapter pagination">

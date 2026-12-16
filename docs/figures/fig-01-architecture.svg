@@ -1,434 +1,332 @@
 <svg id="fig-01-architecture" class="pb-svg" viewBox="0 0 1600 980" width="1600" height="980" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="SimNav Studio — System Panorama &amp; Core Workflows">
 <defs>
-  <filter id="f1-sh" x="-6%" y="-8%" width="112%" height="122%">
-    <feDropShadow dx="0" dy="2" stdDeviation="3.0" flood-color="#0f172a" flood-opacity="0.07"/>
-  </filter>
-  <marker id="f1-arr" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-    <path d="M 1.2 1.8 L 8.4 5 L 1.2 8.2 z" fill="var(--pb-edge)"/>
-  </marker>
-  <marker id="f1-arr-s" viewBox="0 0 10 10" refX="1.8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
-    <path d="M 8.8 1.8 L 1.6 5 L 8.8 8.2 z" fill="var(--pb-edge)"/>
-  </marker>
-  <marker id="f1-arr-teal" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-    <path d="M 1.2 1.8 L 8.4 5 L 1.2 8.2 z" fill="var(--pb-edge-accent)"/>
-  </marker>
-  <marker id="f1-arr-teal-s" viewBox="0 0 10 10" refX="1.8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
-    <path d="M 8.8 1.8 L 1.6 5 L 8.8 8.2 z" fill="var(--pb-edge-accent)"/>
-  </marker>
-  <marker id="f1-arr-violet" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-    <path d="M 1.2 1.8 L 8.4 5 L 1.2 8.2 z" fill="var(--pb-violet-stroke)"/>
-  </marker>
-  <marker id="f1-arr-rose" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-    <path d="M 1.2 1.8 L 8.4 5 L 1.2 8.2 z" fill="var(--pb-rose-stroke)"/>
-  </marker>
-  <marker id="f1-arr-amber" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-    <path d="M 1.2 1.8 L 8.4 5 L 1.2 8.2 z" fill="var(--pb-amber-stroke)"/>
-  </marker>
+<marker id="f1-arr-teal" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+<path d="M1.2 1.8L8.4 5L1.2 8.2z" fill="var(--pb-edge-accent)"/>
+</marker>
+<marker id="f1-arr-teal-s" viewBox="0 0 10 10" refX="1.8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+<path d="M8.8 1.8L1.6 5L8.8 8.2z" fill="var(--pb-edge-accent)"/>
+</marker>
+<marker id="f1-arr-violet" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+<path d="M1.2 1.8L8.4 5L1.2 8.2z" fill="var(--pb-violet-stroke)"/>
+</marker>
+<marker id="f1-arr-rose" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+<path d="M1.2 1.8L8.4 5L1.2 8.2z" fill="var(--pb-rose-stroke)"/>
+</marker>
+<marker id="f1-arr-amber" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+<path d="M1.2 1.8L8.4 5L1.2 8.2z" fill="var(--pb-amber-stroke)"/>
+</marker>
 </defs>
-<style>
-  :where(svg.pb-svg) {
-    --pb-bg: #ffffff;
-    --pb-canvas-subtle: #f8fafc;
-    --pb-card: #ffffff;
-    --pb-card-border: #cbd5e1;
-    --pb-ink: #0f172a;
-    --pb-muted: #475569;
-    --pb-edge: #64748b;
-    --pb-edge-accent: #0f766e;
-    --pb-pill-bg: #ffffff;
-    --pb-pill-border: #cbd5e1;
-    --pb-blue-fill: #eff6ff;
-    --pb-blue-stroke: #93c5fd;
-    --pb-blue-ink: #1e3a8a;
-    --pb-blue-badge: #dbeafe;
-    --pb-teal-fill: #f0fdfa;
-    --pb-teal-stroke: #5eead4;
-    --pb-teal-ink: #115e59;
-    --pb-teal-badge: #ccfbf1;
-    --pb-violet-fill: #f5f3ff;
-    --pb-violet-stroke: #a78bfa;
-    --pb-violet-ink: #4c1d95;
-    --pb-violet-badge: #ede9fe;
-    --pb-amber-fill: #fffbeb;
-    --pb-amber-stroke: #f59e0b;
-    --pb-amber-ink: #78350f;
-    --pb-amber-badge: #fef3c7;
-    --pb-rose-fill: #fff1f2;
-    --pb-rose-stroke: #fb7185;
-    --pb-rose-ink: #881337;
-    --pb-rose-badge: #ffe4e6;
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Noto Sans CJK SC", "Segoe UI", sans-serif;
-  }
-  svg.pb-svg[data-theme="dark"],
-  html[data-theme="dark"] svg.pb-svg {
-    --pb-bg: #0f172a;
-    --pb-canvas-subtle: #111c33;
-    --pb-card: #1e293b;
-    --pb-card-border: #334155;
-    --pb-ink: #e2e8f0;
-    --pb-muted: #94a3b8;
-    --pb-edge: #94a3b8;
-    --pb-edge-accent: #2dd4bf;
-    --pb-pill-bg: #1e293b;
-    --pb-pill-border: #475569;
-    --pb-blue-fill: #172554;
-    --pb-blue-stroke: #3b82f6;
-    --pb-blue-ink: #dbeafe;
-    --pb-blue-badge: #1e3a8a;
-    --pb-teal-fill: #042f2e;
-    --pb-teal-stroke: #14b8a6;
-    --pb-teal-ink: #ccfbf1;
-    --pb-teal-badge: #115e59;
-    --pb-violet-fill: #2e1065;
-    --pb-violet-stroke: #a78bfa;
-    --pb-violet-ink: #ede9fe;
-    --pb-violet-badge: #4c1d95;
-    --pb-amber-fill: #451a03;
-    --pb-amber-stroke: #f59e0b;
-    --pb-amber-ink: #fef3c7;
-    --pb-amber-badge: #78350f;
-    --pb-rose-fill: #4c0519;
-    --pb-rose-stroke: #fb7185;
-    --pb-rose-ink: #ffe4e6;
-    --pb-rose-badge: #881337;
-  }
-  html[data-lang="en"] svg.pb-svg .zh,
-  svg.pb-svg[data-lang="en"] .zh { display: none !important; }
-  html[data-lang="zh"] svg.pb-svg .en,
-  svg.pb-svg[data-lang="zh"] .en { display: none !important; }
-  :root:not([data-lang]) svg.pb-svg:not([data-lang]) .en,
-  svg.pb-svg:root:not([data-lang]) .en { display: none; }
-
-  svg.pb-svg .t-tag { font-size: 10.6px; font-weight: 700; letter-spacing: 0.05em; font-family: ui-monospace, "SF Mono", Menlo, monospace; fill: var(--pb-teal-ink); }
-  svg.pb-svg .t-title { font-size: 21px; font-weight: 750; fill: var(--pb-ink); letter-spacing: -0.01em; }
-  svg.pb-svg .t-sub { font-size: 12.2px; font-weight: 450; fill: var(--pb-muted); }
-  svg.pb-svg .t-badge { font-size: 11px; font-weight: 650; font-family: ui-monospace, "SF Mono", Menlo, monospace; fill: var(--pb-muted); }
-  svg.pb-svg .t-num { font-size: 11px; font-weight: 750; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
-  svg.pb-svg .t-zone { font-size: 13.5px; font-weight: 700; }
-  svg.pb-svg .t-card-title { font-size: 13px; font-weight: 700; fill: var(--pb-ink); }
-  svg.pb-svg .t-detail { font-size: 11px; font-weight: 450; fill: var(--pb-muted); }
-  svg.pb-svg .t-mono { font-size: 10.6px; font-weight: 600; font-family: ui-monospace, "SF Mono", Menlo, monospace; fill: var(--pb-teal-ink); }
-  svg.pb-svg .t-pill { font-size: 10.5px; font-weight: 650; font-family: ui-monospace, "SF Mono", Menlo, monospace; fill: var(--pb-ink); }
-  svg.pb-svg .t-mini-badge { font-size: 10px; font-weight: 700; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
-  svg.pb-svg .t-bus { font-size: 12px; font-weight: 700; font-family: ui-monospace, "SF Mono", Menlo, monospace; fill: var(--pb-teal-ink); }
-  svg.pb-svg .t-legend { font-size: 11.2px; font-weight: 550; fill: var(--pb-muted); }
-</style>
-
-<!-- Canvas Background -->
+<style>:where(svg.pb-svg){--pb-bg:#ffffff;--pb-canvas-subtle:#f8fafc;--pb-card:#ffffff;--pb-card-border:#cbd5e1;--pb-shadow:rgba(15,23,42,0.065);--pb-ink:#0f172a;--pb-muted:#475569;--pb-edge:#64748b;--pb-edge-accent:#0f766e;--pb-pill-bg:#ffffff;--pb-pill-border:#cbd5e1;--pb-blue-fill:#eff6ff;--pb-blue-stroke:#93c5fd;--pb-blue-ink:#1e3a8a;--pb-blue-badge:#dbeafe;--pb-teal-fill:#f0fdfa;--pb-teal-stroke:#5eead4;--pb-teal-ink:#115e59;--pb-teal-badge:#ccfbf1;--pb-violet-fill:#f5f3ff;--pb-violet-stroke:#a78bfa;--pb-violet-ink:#4c1d95;--pb-violet-badge:#ede9fe;--pb-amber-fill:#fffbeb;--pb-amber-stroke:#f59e0b;--pb-amber-ink:#78350f;--pb-amber-badge:#fef3c7;--pb-rose-fill:#fff1f2;--pb-rose-stroke:#fb7185;--pb-rose-ink:#881337;--pb-rose-badge:#ffe4e6;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Noto Sans CJK SC","Segoe UI",sans-serif}svg.pb-svg[data-theme="dark"],html[data-theme="dark"] svg.pb-svg{--pb-bg:#0f172a;--pb-canvas-subtle:#111c33;--pb-card:#1e293b;--pb-card-border:#334155;--pb-shadow:rgba(2,6,23,0.34);--pb-ink:#e2e8f0;--pb-muted:#94a3b8;--pb-edge:#94a3b8;--pb-edge-accent:#2dd4bf;--pb-pill-bg:#1e293b;--pb-pill-border:#475569;--pb-blue-fill:#172554;--pb-blue-stroke:#3b82f6;--pb-blue-ink:#dbeafe;--pb-blue-badge:#1e3a8a;--pb-teal-fill:#042f2e;--pb-teal-stroke:#14b8a6;--pb-teal-ink:#ccfbf1;--pb-teal-badge:#115e59;--pb-violet-fill:#2e1065;--pb-violet-stroke:#a78bfa;--pb-violet-ink:#ede9fe;--pb-violet-badge:#4c1d95;--pb-amber-fill:#451a03;--pb-amber-stroke:#f59e0b;--pb-amber-ink:#fef3c7;--pb-amber-badge:#78350f;--pb-rose-fill:#4c0519;--pb-rose-stroke:#fb7185;--pb-rose-ink:#ffe4e6;--pb-rose-badge:#881337}html[data-lang="en"] svg.pb-svg .zh,svg.pb-svg[data-lang="en"] .zh{display:none !important}html[data-lang="zh"] svg.pb-svg .en,svg.pb-svg[data-lang="zh"] .en{display:none !important}:root:not([data-lang]) svg.pb-svg:not([data-lang]) .en,svg.pb-svg:root:not([data-lang]) .en{display:none}svg.pb-svg .t-tag{font-size:10.6px;font-weight:700;letter-spacing:0.05em;font-family:ui-monospace,"SF Mono",Menlo,monospace;fill:var(--pb-teal-ink)}svg.pb-svg .t-title{font-size:21px;font-weight:750;fill:var(--pb-ink);letter-spacing:-0.01em}svg.pb-svg .t-sub{font-size:12.2px;font-weight:450;fill:var(--pb-muted)}svg.pb-svg .t-badge{font-size:11px;font-weight:650;font-family:ui-monospace,"SF Mono",Menlo,monospace;fill:var(--pb-muted)}svg.pb-svg .t-num{font-size:11px;font-weight:750;font-family:ui-monospace,"SF Mono",Menlo,monospace}svg.pb-svg .t-zone{font-size:13.5px;font-weight:700}svg.pb-svg .t-card-title{font-size:13px;font-weight:700;fill:var(--pb-ink)}svg.pb-svg .t-detail{font-size:11px;font-weight:450;fill:var(--pb-muted)}svg.pb-svg .t-mono{font-size:10.6px;font-weight:600;font-family:ui-monospace,"SF Mono",Menlo,monospace;fill:var(--pb-teal-ink)}svg.pb-svg .t-pill{font-size:10.5px;font-weight:650;font-family:ui-monospace,"SF Mono",Menlo,monospace;fill:var(--pb-ink)}svg.pb-svg .t-mini-badge{font-size:10px;font-weight:700;font-family:ui-monospace,"SF Mono",Menlo,monospace}svg.pb-svg .t-bus{font-size:12px;font-weight:700;font-family:ui-monospace,"SF Mono",Menlo,monospace;fill:var(--pb-teal-ink)}svg.pb-svg .t-legend{font-size:11.2px;font-weight:550;fill:var(--pb-muted)}svg.pb-svg .pb-sh{fill:var(--pb-shadow);pointer-events:none}svg.pb-svg .pb-ic{fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}svg.pb-svg .pb-edge path{fill:none;stroke-width:1.55;stroke-linecap:round;stroke-linejoin:round}</style>
 <rect x="0" y="0" width="1600" height="980" rx="16" fill="var(--pb-bg)"/>
 <rect x="0" y="0" width="1600" height="80" rx="16" fill="var(--pb-canvas-subtle)"/>
 <rect x="0" y="64" width="1600" height="16" fill="var(--pb-canvas-subtle)"/>
 <line x1="28" y1="80" x2="1572" y2="80" stroke="var(--pb-card-border)" stroke-width="1"/>
-
-<!-- Header Block -->
 <rect x="28" y="16" width="206" height="22" rx="11" fill="var(--pb-teal-badge)" stroke="var(--pb-teal-stroke)" stroke-width="0.9"/>
-<text class="t-tag zh" x="131.0" y="30.8" text-anchor="middle">FIG 01 · 系统全景架构</text><text class="t-tag en" x="131.0" y="30.8" text-anchor="middle">FIG 01 · SYSTEM OVERVIEW</text>
+<text class="t-tag zh" x="131" y="30.8" text-anchor="middle">FIG 01 · 系统全景架构</text><text class="t-tag en" x="131" y="30.8" text-anchor="middle">FIG 01 · SYSTEM OVERVIEW</text>
 <text class="t-title zh" x="250" y="34">SimNav Studio 系统全景与核心工作流架构</text><text class="t-title en" x="250" y="34">SimNav Studio — System Panorama &amp; Core Workflows</text>
 <text class="t-sub zh" x="28" y="62">本地优先飞行模拟导航工作台 · 三端同源界面与 Swift 业务核心 · 虚线可选在线增强静默降级 · 五大分离数据域</text><text class="t-sub en" x="28" y="62">Local-first flight simulation workbench · Shared UI &amp; Swift core across 3 platforms · Optional online enhancements with silent fallback · Five isolated data domains</text>
 <rect x="1388" y="17" width="184" height="24" rx="12" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1"/>
-<text class="t-badge" x="1480.0" y="32.8" text-anchor="middle">SimNav Studio · v122</text>
-
-<!-- Diagram Body -->
+<text class="t-badge" x="1480" y="32.8" text-anchor="middle">SimNav Studio · v122</text>
 <g class="pb-zone">
-  <rect x="28" y="94" width="1544" height="178" rx="14" fill="var(--pb-blue-fill)" stroke="var(--pb-blue-stroke)" stroke-width="1.35"/>
-  <rect x="42" y="105" width="28" height="20" rx="6" fill="var(--pb-blue-badge)" stroke="var(--pb-blue-stroke)" stroke-width="0.9"/>
-  <text class="t-num" x="56" y="119" text-anchor="middle" fill="var(--pb-blue-ink)">01</text>
-  <text class="t-zone zh" x="78" y="119.5" fill="var(--pb-blue-ink)">三端同源入口、唯一 Web 工作台与本地安全传输层</text><text class="t-zone en" x="78" y="119.5" fill="var(--pb-blue-ink)">Tri-Platform Entry, Single Shared Web UI &amp; Local Security Transport</text>
+<rect x="28" y="94" width="1544" height="178" rx="14" fill="var(--pb-blue-fill)" stroke="var(--pb-blue-stroke)" stroke-width="1.35"/>
+<rect x="42" y="105" width="28" height="20" rx="6" fill="var(--pb-blue-badge)" stroke="var(--pb-blue-stroke)" stroke-width="0.9"/>
+<text class="t-num" x="56" y="119" text-anchor="middle" fill="var(--pb-blue-ink)">01</text>
+<text class="t-zone zh" x="78" y="119.5" fill="var(--pb-blue-ink)">三端同源入口、唯一 Web 工作台与本地安全传输层</text><text class="t-zone en" x="78" y="119.5" fill="var(--pb-blue-ink)">Tri-Platform Entry, Single Shared Web UI &amp; Local Security Transport</text>
 </g>
 <g class="pb-card" data-node="apple-host" data-label-zh="iOS / iPadOS / Mac Catalyst" data-label-en="iOS / iPadOS / Mac Catalyst" data-source="NavPlanner/Features/Map/MapWebView.swift" data-desc-zh="Apple 原生 WKWebView 外壳与 AppIntents 快捷指令入口，进程内直连共享路由，不暴露网络端口。" data-desc-en="Native Apple WKWebView shell and AppIntents entry; connects in-process to shared router with zero open ports.">
-  <rect x="48" y="134" width="412" height="122" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f1-sh)"/>
-  <rect x="48" y="144" width="4" height="102" rx="2" fill="var(--pb-blue-stroke)"/>
-  <rect x="62" y="146" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
-  <g transform="translate(66,150)" fill="none" stroke="var(--pb-blue-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="2" width="10" height="12" rx="2"/><line x1="6.5" y1="11.5" x2="9.5" y2="11.5"/></g>
-  <text class="t-card-title zh" x="94" y="162">iOS / iPadOS / Mac Catalyst</text><text class="t-card-title en" x="94" y="162">iOS / iPadOS / Mac Catalyst</text>
-  <line x1="62" y1="176" x2="446" y2="176" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-  <text class="t-detail zh" x="63" y="192">SwiftUI → WKWebView · 自定义 navplanner://app/</text><text class="t-detail en" x="63" y="192">SwiftUI → WKWebView · custom navplanner://app/</text>
-  <text class="t-detail zh" x="63" y="209.5">MapBridgeScriptHandler · 原生文件选取与导出</text><text class="t-detail en" x="63" y="209.5">MapBridgeScriptHandler · native picker &amp; export</text>
-  <text class="t-detail zh" x="63" y="227.0">AppIntents 快捷指令 (PlanFlightRouteIntent)</text><text class="t-detail en" x="63" y="227.0">AppIntents Shortcuts (PlanFlightRouteIntent)</text>
+<path class="pb-sh" d="M58 136.5h392a10 10 0 0 1 10 10v102a10 10 0 0 1 -10 10h-392a10 10 0 0 1 -10 -10v-102a10 10 0 0 1 10 -10z"/><rect x="48" y="134" width="412" height="122" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<rect x="48" y="144" width="4" height="102" rx="2" fill="var(--pb-blue-stroke)"/>
+<rect x="62" y="146" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
+<g class="pb-ic" transform="translate(66,150)" stroke="var(--pb-blue-ink)"><rect x="3" y="2" width="10" height="12" rx="2"/><line x1="6.5" y1="11.5" x2="9.5" y2="11.5"/></g>
+<text class="t-card-title zh" x="94" y="162">iOS / iPadOS / Mac Catalyst</text><text class="t-card-title en" x="94" y="162">iOS / iPadOS / Mac Catalyst</text>
+<line x1="62" y1="176" x2="446" y2="176" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+<text class="t-detail zh" x="63" y="192">SwiftUI → WKWebView · 自定义 navplanner://app/</text><text class="t-detail en" x="63" y="192">SwiftUI → WKWebView · custom navplanner://app/</text>
+<text class="t-detail zh" x="63" y="209.5">MapBridgeScriptHandler · 原生文件选取与导出</text><text class="t-detail en" x="63" y="209.5">MapBridgeScriptHandler · native picker &amp; export</text>
+<text class="t-detail zh" x="63" y="227">AppIntents 快捷指令 (PlanFlightRouteIntent)</text><text class="t-detail en" x="63" y="227">AppIntents Shortcuts (PlanFlightRouteIntent)</text>
 </g>
 <g class="pb-card" data-node="shared-ui" data-label-zh="唯一共享工作台 (Resources/Web)" data-label-en="Single Shared UI (Resources/Web)" data-source="NavPlanner/Resources/Web/app.js" data-desc-zh="三端唯一的 HTML/JS/CSS 界面，通过 runtime.js 透明适配 Apple 原生桥与 Local Web HTTP。" data-desc-en="Single UI bundle shared by iOS, Catalyst, and Local Web; runtime.js abstracts native bridge vs localhost HTTP.">
-  <rect x="500" y="134" width="416" height="122" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f1-sh)"/>
-  <rect x="500" y="144" width="4" height="102" rx="2" fill="var(--pb-teal-stroke)"/>
-  <rect x="514" y="146" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
-  <g transform="translate(518,150)" fill="none" stroke="var(--pb-teal-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M2.5 8h11M8 2a9 9 0 0 1 0 12M8 2a9 9 0 0 0 0 12"/></g>
-  <text class="t-card-title zh" x="546" y="162">唯一共享工作台 (Resources/Web)</text><text class="t-card-title en" x="546" y="162">Single Shared UI (Resources/Web)</text>
-  <line x1="514" y1="176" x2="902" y2="176" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-  <text class="t-detail zh" x="515" y="192">map.html · app.js · runtime.js 三端平台适配层</text><text class="t-detail en" x="515" y="192">map.html · app.js · runtime.js platform adapter</text>
-  <text class="t-detail zh" x="515" y="209.5">浮点连续相机 · MapLibre GL 矢量 · Canvas+SVG</text><text class="t-detail en" x="515" y="209.5">Float camera · MapLibre GL vector · Canvas+SVG</text>
-  <text class="t-detail zh" x="515" y="227.0">route-exchange.js (6 格式) · 中英 / 日夜双主题</text><text class="t-detail en" x="515" y="227.0">route-exchange.js (6 formats) · ZH/EN · Light/Dark</text>
+<path class="pb-sh" d="M510 136.5h396a10 10 0 0 1 10 10v102a10 10 0 0 1 -10 10h-396a10 10 0 0 1 -10 -10v-102a10 10 0 0 1 10 -10z"/><rect x="500" y="134" width="416" height="122" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<rect x="500" y="144" width="4" height="102" rx="2" fill="var(--pb-teal-stroke)"/>
+<rect x="514" y="146" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
+<g class="pb-ic" transform="translate(518,150)" stroke="var(--pb-teal-ink)"><circle cx="8" cy="8" r="6"/><path d="M2.5 8h11M8 2a9 9 0 0 1 0 12M8 2a9 9 0 0 0 0 12"/></g>
+<text class="t-card-title zh" x="546" y="162">唯一共享工作台 (Resources/Web)</text><text class="t-card-title en" x="546" y="162">Single Shared UI (Resources/Web)</text>
+<line x1="514" y1="176" x2="902" y2="176" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+<text class="t-detail zh" x="515" y="192">map.html · app.js · runtime.js 三端平台适配层</text><text class="t-detail en" x="515" y="192">map.html · app.js · runtime.js platform adapter</text>
+<text class="t-detail zh" x="515" y="209.5">浮点连续相机 · MapLibre GL 矢量 · Canvas+SVG</text><text class="t-detail en" x="515" y="209.5">Float camera · MapLibre GL vector · Canvas+SVG</text>
+<text class="t-detail zh" x="515" y="227">route-exchange.js (6 格式) · 中英 / 日夜双主题</text><text class="t-detail en" x="515" y="227">route-exchange.js (6 formats) · ZH/EN · Light/Dark</text>
 </g>
 <g class="pb-card" data-node="local-web" data-label-zh="Local Web 本地 HTTP 服务" data-label-en="Local Web Localhost Server" data-source="LocalWeb/Sources/SimNavLocalWeb/LocalWebHTTPServer.swift" data-desc-zh="跨平台本机服务：macOS/Linux 采用 Hummingbird，Windows 采用原生 SwiftNIO，无需外部运行时。" data-desc-en="Cross-platform localhost runtime: Hummingbird on macOS/Linux and native SwiftNIO on Windows.">
-  <rect x="956" y="134" width="332" height="122" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f1-sh)"/>
-  <rect x="956" y="144" width="4" height="102" rx="2" fill="var(--pb-blue-stroke)"/>
-  <rect x="970" y="146" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
-  <g transform="translate(974,150)" fill="none" stroke="var(--pb-blue-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="4.5" rx="1.2"/><rect x="2" y="9" width="12" height="4.5" rx="1.2"/><circle cx="4.5" cy="4.75" r="0.6" fill="currentColor"/><circle cx="4.5" cy="11.25" r="0.6" fill="currentColor"/></g>
-  <text class="t-card-title zh" x="1002" y="162">Local Web 本地 HTTP 服务</text><text class="t-card-title en" x="1002" y="162">Local Web Localhost Server</text>
-  <line x1="970" y1="176" x2="1274" y2="176" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-  <text class="t-detail zh" x="971" y="192">macOS / Linux: Hummingbird 阻塞池</text><text class="t-detail en" x="971" y="192">macOS / Linux: Hummingbird blocking pool</text>
-  <text class="t-detail zh" x="971" y="209.5">Windows: SwiftNIO 双池串行化引擎</text><text class="t-detail en" x="971" y="209.5">Windows: SwiftNIO dual-pool serializer</text>
-  <text class="t-detail zh" x="971" y="227.0">仅绑定 127.0.0.1 · 大文件 Range 流</text><text class="t-detail en" x="971" y="227.0">127.0.0.1 loopback only · streaming Range</text>
+<path class="pb-sh" d="M966 136.5h312a10 10 0 0 1 10 10v102a10 10 0 0 1 -10 10h-312a10 10 0 0 1 -10 -10v-102a10 10 0 0 1 10 -10z"/><rect x="956" y="134" width="332" height="122" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<rect x="956" y="144" width="4" height="102" rx="2" fill="var(--pb-blue-stroke)"/>
+<rect x="970" y="146" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
+<g class="pb-ic" transform="translate(974,150)" stroke="var(--pb-blue-ink)"><rect x="2" y="2.5" width="12" height="4.5" rx="1.2"/><rect x="2" y="9" width="12" height="4.5" rx="1.2"/><circle cx="4.5" cy="4.75" r="0.6" fill="currentColor"/><circle cx="4.5" cy="11.25" r="0.6" fill="currentColor"/></g>
+<text class="t-card-title zh" x="1002" y="162">Local Web 本地 HTTP 服务</text><text class="t-card-title en" x="1002" y="162">Local Web Localhost Server</text>
+<line x1="970" y1="176" x2="1274" y2="176" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+<text class="t-detail zh" x="971" y="192">macOS / Linux: Hummingbird 阻塞池</text><text class="t-detail en" x="971" y="192">macOS / Linux: Hummingbird blocking pool</text>
+<text class="t-detail zh" x="971" y="209.5">Windows: SwiftNIO 双池串行化引擎</text><text class="t-detail en" x="971" y="209.5">Windows: SwiftNIO dual-pool serializer</text>
+<text class="t-detail zh" x="971" y="227">仅绑定 127.0.0.1 · 大文件 Range 流</text><text class="t-detail en" x="971" y="227">127.0.0.1 loopback only · streaming Range</text>
 </g>
 <g class="pb-card" data-node="sec-gate" data-label-zh="安全与 CSRF 门禁" data-label-en="Loopback &amp; CSRF Gate" data-source="LocalWeb/Sources/SimNavLocalWeb/LocalWebRequestProcessor.swift" data-desc-zh="统一强制执行回环地址校验、Origin 校验、CSRF Token 写门禁与 4 MiB 请求体上限。" data-desc-en="Enforces loopback Host/Origin allowlist, X-SimNav-Token CSRF protection, 405 method guard, and 4 MiB cap.">
-  <rect x="1316" y="134" width="236" height="122" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f1-sh)"/>
-  <rect x="1316" y="144" width="4" height="102" rx="2" fill="var(--pb-rose-stroke)"/>
-  <rect x="1330" y="146" width="24" height="24" rx="6" fill="var(--pb-rose-badge)"/>
-  <g transform="translate(1334,150)" fill="none" stroke="var(--pb-rose-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2L3 4.2v3.6c0 3.2 2.2 5.4 5 6.2 2.8-.8 5-3 5-6.2V4.2L8 2z"/><path d="M5.8 8.1l1.5 1.5 3-3.1"/></g>
-  <text class="t-card-title zh" x="1362" y="162">安全与 CSRF 门禁</text><text class="t-card-title en" x="1362" y="162">Loopback &amp; CSRF Gate</text>
-  <line x1="1330" y1="176" x2="1538" y2="176" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-  <text class="t-detail zh" x="1331" y="192">Host / Origin 回环白名单</text><text class="t-detail en" x="1331" y="192">Loopback Host/Origin check</text>
-  <text class="t-detail zh" x="1331" y="209.5">写路由强验 X-SimNav-Token</text><text class="t-detail en" x="1331" y="209.5">X-SimNav-Token for POST</text>
-  <text class="t-detail zh" x="1331" y="227.0">只读 GET 隔离 · 4 MiB 限流</text><text class="t-detail en" x="1331" y="227.0">Read-only GET · 4 MiB cap</text>
+<path class="pb-sh" d="M1326 136.5h216a10 10 0 0 1 10 10v102a10 10 0 0 1 -10 10h-216a10 10 0 0 1 -10 -10v-102a10 10 0 0 1 10 -10z"/><rect x="1316" y="134" width="236" height="122" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<rect x="1316" y="144" width="4" height="102" rx="2" fill="var(--pb-rose-stroke)"/>
+<rect x="1330" y="146" width="24" height="24" rx="6" fill="var(--pb-rose-badge)"/>
+<g class="pb-ic" transform="translate(1334,150)" stroke="var(--pb-rose-ink)"><path d="M8 2L3 4.2v3.6c0 3.2 2.2 5.4 5 6.2 2.8-.8 5-3 5-6.2V4.2L8 2z"/><path d="M5.8 8.1l1.5 1.5 3-3.1"/></g>
+<text class="t-card-title zh" x="1362" y="162">安全与 CSRF 门禁</text><text class="t-card-title en" x="1362" y="162">Loopback &amp; CSRF Gate</text>
+<line x1="1330" y1="176" x2="1538" y2="176" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+<text class="t-detail zh" x="1331" y="192">Host / Origin 回环白名单</text><text class="t-detail en" x="1331" y="192">Loopback Host/Origin check</text>
+<text class="t-detail zh" x="1331" y="209.5">写路由强验 X-SimNav-Token</text><text class="t-detail en" x="1331" y="209.5">X-SimNav-Token for POST</text>
+<text class="t-detail zh" x="1331" y="227">只读 GET 隔离 · 4 MiB 限流</text><text class="t-detail en" x="1331" y="227">Read-only GET · 4 MiB cap</text>
 </g>
 <g class="pb-edge" data-from="apple-host" data-to="shared-ui">
-  <path d="M 460 195 L 500 195" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-start="url(#f1-arr-teal-s)" marker-end="url(#f1-arr-teal)"/>
+<path d="M460 195L500 195" stroke="var(--pb-edge-accent)" marker-start="url(#f1-arr-teal-s)" marker-end="url(#f1-arr-teal)"/>
 </g>
 <g class="pb-edge" data-from="shared-ui" data-to="local-web">
-  <path d="M 916 195 L 956 195" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-start="url(#f1-arr-teal-s)" marker-end="url(#f1-arr-teal)"/>
+<path d="M916 195L956 195" stroke="var(--pb-edge-accent)" marker-start="url(#f1-arr-teal-s)" marker-end="url(#f1-arr-teal)"/>
 </g>
 <g class="pb-edge" data-from="local-web" data-to="sec-gate">
-  <path d="M 1288 195 L 1316 195" fill="none" stroke="var(--pb-rose-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f1-arr-rose)"/>
+<path d="M1288 195L1316 195" stroke="var(--pb-rose-stroke)" marker-end="url(#f1-arr-rose)"/>
 </g>
 <g class="pb-card" data-node="runtime-bus" data-label-zh="SimNavRuntimeRouter (统一业务路由)  +  RuntimeFileBody (固定句柄分块 Range 流)" data-label-en="SimNavRuntimeRouter (Shared Business Router)  +  RuntimeFileBody (Pinned-FD Range Stream)" data-source="NavPlanner/Core/Runtime/SimNavRuntimeRouter.swift" data-desc-zh="三端唯一共享业务路由器与固定句柄流式响应体，保证 Apple 端与 Local Web 行为完全一致。" data-desc-en="Single shared business router and pinned file-descriptor streaming body shared across all 3 platforms.">
-  <rect x="420" y="286" width="760" height="32" rx="16.0" fill="var(--pb-teal-fill)" stroke="var(--pb-teal-stroke)" stroke-width="1.35" filter="url(#f1-sh)"/>
-  <text class="t-bus zh" x="800.0" y="306.2" text-anchor="middle">SimNavRuntimeRouter (统一业务路由)  +  RuntimeFileBody (固定句柄分块 Range 流)</text><text class="t-bus en" x="800.0" y="306.2" text-anchor="middle">SimNavRuntimeRouter (Shared Business Router)  +  RuntimeFileBody (Pinned-FD Range Stream)</text>
+<path class="pb-sh" d="M436 288.5h728a16 16 0 0 1 16 16v0a16 16 0 0 1 -16 16h-728a16 16 0 0 1 -16 -16v-0a16 16 0 0 1 16 -16z"/><rect x="420" y="286" width="760" height="32" rx="16" fill="var(--pb-teal-fill)" stroke="var(--pb-teal-stroke)" stroke-width="1.35"/>
+<text class="t-bus zh" x="800" y="306.2" text-anchor="middle">SimNavRuntimeRouter (统一业务路由)  +  RuntimeFileBody (固定句柄分块 Range 流)</text><text class="t-bus en" x="800" y="306.2" text-anchor="middle">SimNavRuntimeRouter (Shared Business Router)  +  RuntimeFileBody (Pinned-FD Range Stream)</text>
 </g>
 <g class="pb-edge" data-from="apple-host" data-to="runtime-bus">
-  <path d="M 254 256 L 254 302 L 420 302" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f1-arr-teal)"/>
-  <rect x="296.5" y="292.0" width="83.0" height="20" rx="10" fill="var(--pb-pill-bg)" stroke="var(--pb-pill-border)" stroke-width="0.95"/>
-  <text class="t-pill zh" x="338" y="305.2" text-anchor="middle">进程内直连</text><text class="t-pill en" x="338" y="305.2" text-anchor="middle">In-Process</text>
+<path d="M254 256L254 302L420 302" stroke="var(--pb-edge-accent)" marker-end="url(#f1-arr-teal)"/>
+<rect x="296.5" y="292" width="83" height="20" rx="10" fill="var(--pb-pill-bg)" stroke="var(--pb-pill-border)" stroke-width="0.95"/>
+<text class="t-pill zh" x="338" y="305.2" text-anchor="middle">进程内直连</text><text class="t-pill en" x="338" y="305.2" text-anchor="middle">In-Process</text>
 </g>
 <g class="pb-edge" data-from="sec-gate" data-to="runtime-bus">
-  <path d="M 1434 256 L 1434 302 L 1180 302" fill="none" stroke="var(--pb-rose-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f1-arr-rose)"/>
-  <rect x="1221.0" y="292.0" width="170.0" height="20" rx="10" fill="var(--pb-pill-bg)" stroke="var(--pb-pill-border)" stroke-width="0.95"/>
-  <text class="t-pill zh" x="1306" y="305.2" text-anchor="middle">127.0.0.1 + CSRF</text><text class="t-pill en" x="1306" y="305.2" text-anchor="middle">127.0.0.1 + CSRF</text>
+<path d="M1434 256L1434 302L1180 302" stroke="var(--pb-rose-stroke)" marker-end="url(#f1-arr-rose)"/>
+<rect x="1221" y="292" width="170" height="20" rx="10" fill="var(--pb-pill-bg)" stroke="var(--pb-pill-border)" stroke-width="0.95"/>
+<text class="t-pill zh" x="1306" y="305.2" text-anchor="middle">127.0.0.1 + CSRF</text><text class="t-pill en" x="1306" y="305.2" text-anchor="middle">127.0.0.1 + CSRF</text>
 </g>
 <g class="pb-zone">
-  <rect x="28" y="334" width="1152" height="362" rx="14" fill="var(--pb-teal-fill)" stroke="var(--pb-teal-stroke)" stroke-width="1.35"/>
-  <rect x="42" y="345" width="28" height="20" rx="6" fill="var(--pb-teal-badge)" stroke="var(--pb-teal-stroke)" stroke-width="0.9"/>
-  <text class="t-num" x="56" y="359" text-anchor="middle" fill="var(--pb-teal-ink)">02</text>
-  <text class="t-zone zh" x="78" y="359.5" fill="var(--pb-teal-ink)">本地优先五大核心工作流与 Swift 业务核心（离线全功能可用）</text><text class="t-zone en" x="78" y="359.5" fill="var(--pb-teal-ink)">Five Local-First Core Workflows &amp; Swift Engine (100% Offline)</text>
+<rect x="28" y="334" width="1152" height="362" rx="14" fill="var(--pb-teal-fill)" stroke="var(--pb-teal-stroke)" stroke-width="1.35"/>
+<rect x="42" y="345" width="28" height="20" rx="6" fill="var(--pb-teal-badge)" stroke="var(--pb-teal-stroke)" stroke-width="0.9"/>
+<text class="t-num" x="56" y="359" text-anchor="middle" fill="var(--pb-teal-ink)">02</text>
+<text class="t-zone zh" x="78" y="359.5" fill="var(--pb-teal-ink)">本地优先五大核心工作流与 Swift 业务核心（离线全功能可用）</text><text class="t-zone en" x="78" y="359.5" fill="var(--pb-teal-ink)">Five Local-First Core Workflows &amp; Swift Engine (100% Offline)</text>
 </g>
 <g class="pb-card" data-node="wf-plan" data-label-zh="01 Plan · 航路规划与轨迹拟合" data-label-en="01 Plan · Routing &amp; Track Fit" data-source="NavPlanner/Core/PlannerCore/PlannerService.swift" data-desc-zh="承载本地 A* 航路规划、自定义经纬度、绕飞排除、ETOPS 覆盖圈及 Procedure-First 历史轨迹拟合。" data-desc-en="Local A* route planner, avoid_fixes, custom coordinates, ETOPS rings, and procedure-first track fitting.">
-  <rect x="48" y="386" width="344" height="132" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f1-sh)"/>
-  <rect x="48" y="396" width="4" height="112" rx="2" fill="var(--pb-teal-stroke)"/>
-  <rect x="62" y="398" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
-  <g transform="translate(66,402)" fill="none" stroke="var(--pb-teal-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="3.5" cy="12.5" r="1.8"/><circle cx="12.5" cy="3.5" r="1.8"/><path d="M5 11.2C7.2 9.5 6.5 6 10.8 4.4"/></g>
-  <text class="t-card-title zh" x="94" y="414">01 Plan · 航路规划与轨迹拟合</text><text class="t-card-title en" x="94" y="414">01 Plan · Routing &amp; Track Fit</text>
-  <line x1="62" y1="428" x2="378" y2="428" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-  <text class="t-detail zh" x="63" y="444">A* 搜索 · *** 分段 · avoid_fixes · 自定义经纬度</text><text class="t-detail en" x="63" y="444">A* search · *** segments · avoid_fixes · custom coords</text>
-  <text class="t-detail zh" x="63" y="461.5">Procedure-First 轨迹拟合 · RF/AF 弧线 · 跨 ±180°</text><text class="t-detail en" x="63" y="461.5">Procedure-first track fit · RF/AF arcs · antimeridian</text>
-  <text class="t-detail zh" x="63" y="479.0">ALTN 备降 · ETOPS 60/120/180 · 6 格式导入导出</text><text class="t-detail en" x="63" y="479.0">ALTN · ETOPS 60/120/180 · 6-format exchange</text>
+<path class="pb-sh" d="M58 388.5h324a10 10 0 0 1 10 10v112a10 10 0 0 1 -10 10h-324a10 10 0 0 1 -10 -10v-112a10 10 0 0 1 10 -10z"/><rect x="48" y="386" width="344" height="132" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<rect x="48" y="396" width="4" height="112" rx="2" fill="var(--pb-teal-stroke)"/>
+<rect x="62" y="398" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
+<g class="pb-ic" transform="translate(66,402)" stroke="var(--pb-teal-ink)"><circle cx="3.5" cy="12.5" r="1.8"/><circle cx="12.5" cy="3.5" r="1.8"/><path d="M5 11.2C7.2 9.5 6.5 6 10.8 4.4"/></g>
+<text class="t-card-title zh" x="94" y="414">01 Plan · 航路规划与轨迹拟合</text><text class="t-card-title en" x="94" y="414">01 Plan · Routing &amp; Track Fit</text>
+<line x1="62" y1="428" x2="378" y2="428" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+<text class="t-detail zh" x="63" y="444">A* 搜索 · *** 分段 · avoid_fixes · 自定义经纬度</text><text class="t-detail en" x="63" y="444">A* search · *** segments · avoid_fixes · custom coords</text>
+<text class="t-detail zh" x="63" y="461.5">Procedure-First 轨迹拟合 · RF/AF 弧线 · 跨 ±180°</text><text class="t-detail en" x="63" y="461.5">Procedure-first track fit · RF/AF arcs · antimeridian</text>
+<text class="t-detail zh" x="63" y="479">ALTN 备降 · ETOPS 60/120/180 · 6 格式导入导出</text><text class="t-detail en" x="63" y="479">ALTN · ETOPS 60/120/180 · 6-format exchange</text>
 </g>
 <g class="pb-card" data-node="wf-airport" data-label-zh="02 Airport · 机场程序与实况" data-label-en="02 Airport · Procedures &amp; WX" data-source="NavPlanner/Resources/Web/pages/airport.js" data-desc-zh="展示机场跑道、频率与全部终端程序几何，支持跑道侧风/逆风计算并将所选程序一键回填航路。" data-desc-en="Airport runways, frequencies, terminal procedure previews, optional METAR runway wind components, and Plan sync.">
-  <rect x="432" y="386" width="344" height="132" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f1-sh)"/>
-  <rect x="432" y="396" width="4" height="112" rx="2" fill="var(--pb-teal-stroke)"/>
-  <rect x="446" y="398" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
-  <g transform="translate(450,402)" fill="none" stroke="var(--pb-teal-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14L6.2 2h3.6L12 14"/><line x1="8" y1="4" x2="8" y2="6.2"/><line x1="8" y1="8.2" x2="8" y2="10.4"/><line x1="8" y1="12.2" x2="8" y2="13.6"/></g>
-  <text class="t-card-title zh" x="478" y="414">02 Airport · 机场程序与实况</text><text class="t-card-title en" x="478" y="414">02 Airport · Procedures &amp; WX</text>
-  <line x1="446" y1="428" x2="762" y2="428" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-  <text class="t-detail zh" x="447" y="444">跑道尺寸/坡度/频率 · ILS 与进近细节总览</text><text class="t-detail en" x="447" y="444">Runways, frequencies, ILS &amp; approach details</text>
-  <text class="t-detail zh" x="447" y="461.5">SID / STAR 程序卡片地图预览 · 一键写入 Plan</text><text class="t-detail en" x="447" y="461.5">Interactive SID/STAR preview · apply to Plan</text>
-  <text class="t-detail zh" x="447" y="479.0">可选 METAR/TAF 解码 + 跑道风分量 (静默降级)</text><text class="t-detail en" x="447" y="479.0">Optional METAR/TAF + runway wind (silent fallback)</text>
+<path class="pb-sh" d="M442 388.5h324a10 10 0 0 1 10 10v112a10 10 0 0 1 -10 10h-324a10 10 0 0 1 -10 -10v-112a10 10 0 0 1 10 -10z"/><rect x="432" y="386" width="344" height="132" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<rect x="432" y="396" width="4" height="112" rx="2" fill="var(--pb-teal-stroke)"/>
+<rect x="446" y="398" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
+<g class="pb-ic" transform="translate(450,402)" stroke="var(--pb-teal-ink)"><path d="M4 14L6.2 2h3.6L12 14"/><line x1="8" y1="4" x2="8" y2="6.2"/><line x1="8" y1="8.2" x2="8" y2="10.4"/><line x1="8" y1="12.2" x2="8" y2="13.6"/></g>
+<text class="t-card-title zh" x="478" y="414">02 Airport · 机场程序与实况</text><text class="t-card-title en" x="478" y="414">02 Airport · Procedures &amp; WX</text>
+<line x1="446" y1="428" x2="762" y2="428" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+<text class="t-detail zh" x="447" y="444">跑道尺寸/坡度/频率 · ILS 与进近细节总览</text><text class="t-detail en" x="447" y="444">Runways, frequencies, ILS &amp; approach details</text>
+<text class="t-detail zh" x="447" y="461.5">SID / STAR 程序卡片地图预览 · 一键写入 Plan</text><text class="t-detail en" x="447" y="461.5">Interactive SID/STAR preview · apply to Plan</text>
+<text class="t-detail zh" x="447" y="479">可选 METAR/TAF 解码 + 跑道风分量 (静默降级)</text><text class="t-detail en" x="447" y="479">Optional METAR/TAF + runway wind (silent fallback)</text>
 </g>
 <g class="pb-card" data-node="wf-calc" data-label-zh="03 Calc · 飞行剖面与燃油计算" data-label-en="03 Calc · Profile &amp; Fuel" data-source="NavPlanner/Resources/Web/pages/calculate.js" data-desc-zh="计算垂直剖面、逐点航行日志、Cost Index/阶梯爬升燃油、ALTN 备降油量，并融合可选高空风温与 DEM。" data-desc-en="Computes vertical profile, navlog, CI/step-climb &amp; ALTN fuel, fusing optional upper-air weather, DEM, and live TOD.">
-  <rect x="816" y="386" width="344" height="132" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f1-sh)"/>
-  <rect x="816" y="396" width="4" height="112" rx="2" fill="var(--pb-teal-stroke)"/>
-  <rect x="830" y="398" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
-  <g transform="translate(834,402)" fill="none" stroke="var(--pb-teal-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 13.5h11"/><path d="M3 11l3-4 3 2 4-5.5"/></g>
-  <text class="t-card-title zh" x="862" y="414">03 Calc · 飞行剖面与燃油计算</text><text class="t-card-title en" x="862" y="414">03 Calc · Profile &amp; Fuel</text>
-  <line x1="830" y1="428" x2="1146" y2="428" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-  <text class="t-detail zh" x="831" y="444">SimBrief 风格剖面 · 阶梯爬升与点击高度覆写</text><text class="t-detail en" x="831" y="444">SimBrief-style profile · editable step climbs</text>
-  <text class="t-detail zh" x="831" y="461.5">OAT/ISA · Cost Index · ALTN 备降油 · 自定义机型</text><text class="t-detail en" x="831" y="461.5">OAT/ISA · Cost Index · ALTN fuel · custom perf JSON</text>
-  <text class="t-detail zh" x="831" y="479.0">DEM 地形剖面 + 实时跟飞 TOD 进度同步</text><text class="t-detail en" x="831" y="479.0">DEM terrain silhouette + live TOD progress sync</text>
+<path class="pb-sh" d="M826 388.5h324a10 10 0 0 1 10 10v112a10 10 0 0 1 -10 10h-324a10 10 0 0 1 -10 -10v-112a10 10 0 0 1 10 -10z"/><rect x="816" y="386" width="344" height="132" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<rect x="816" y="396" width="4" height="112" rx="2" fill="var(--pb-teal-stroke)"/>
+<rect x="830" y="398" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
+<g class="pb-ic" transform="translate(834,402)" stroke="var(--pb-teal-ink)"><path d="M2.5 13.5h11"/><path d="M3 11l3-4 3 2 4-5.5"/></g>
+<text class="t-card-title zh" x="862" y="414">03 Calc · 飞行剖面与燃油计算</text><text class="t-card-title en" x="862" y="414">03 Calc · Profile &amp; Fuel</text>
+<line x1="830" y1="428" x2="1146" y2="428" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+<text class="t-detail zh" x="831" y="444">SimBrief 风格剖面 · 阶梯爬升与点击高度覆写</text><text class="t-detail en" x="831" y="444">SimBrief-style profile · editable step climbs</text>
+<text class="t-detail zh" x="831" y="461.5">OAT/ISA · Cost Index · ALTN 备降油 · 自定义机型</text><text class="t-detail en" x="831" y="461.5">OAT/ISA · Cost Index · ALTN fuel · custom perf JSON</text>
+<text class="t-detail zh" x="831" y="479">DEM 地形剖面 + 实时跟飞 TOD 进度同步</text><text class="t-detail en" x="831" y="479">DEM terrain silhouette + live TOD progress sync</text>
 </g>
 <g class="pb-card" data-node="wf-query" data-label-zh="04 Query · 导航设施检索与混合叠加渲染" data-label-en="04 Query · Nav Search &amp; Hybrid Map Overlay" data-source="NavPlanner/Core/PlannerCore/OverlayIndex.swift" data-desc-zh="提供只读全库检索与高性能地图叠加层索引，驱动 SNM1 二进制低倍航路与混合渲染管线。" data-desc-en="Read-only nav entity search and overlay index driving SNM1 packed airways and hybrid Canvas/SVG rendering.">
-  <rect x="48" y="550" width="540" height="128" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f1-sh)"/>
-  <rect x="48" y="560" width="4" height="108" rx="2" fill="var(--pb-teal-stroke)"/>
-  <rect x="62" y="562" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
-  <g transform="translate(66,566)" fill="none" stroke="var(--pb-teal-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.2" cy="7.2" r="4.5"/><path d="M10.7 10.7L14 14"/></g>
-  <text class="t-card-title zh" x="94" y="578">04 Query · 导航设施检索与混合叠加渲染</text><text class="t-card-title en" x="94" y="578">04 Query · Nav Search &amp; Hybrid Map Overlay</text>
-  <line x1="62" y1="592" x2="574" y2="592" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-  <text class="t-detail zh" x="63" y="608">全库检索机场 / VOR / NDB / 航点 / 航路，一键高亮定位与插入航路</text><text class="t-detail en" x="63" y="608">Full-DB search for airports, VOR, NDB, fixes &amp; airways with map focus</text>
-  <text class="t-detail zh" x="63" y="625.5">OverlayIndex 原始顺序粗筛 + SNM1 52B 低倍压缩二进制航路协议</text><text class="t-detail en" x="63" y="625.5">OverlayIndex original-order prefilter + SNM1 52B packed airways (z&lt;6)</text>
-  <text class="t-detail zh" x="63" y="643.0">Canvas 线网 + SVG Sprites + z6–z12 单调避让标签 (最大重叠 ≤15%)</text><text class="t-detail en" x="63" y="643.0">Canvas lines + SVG sprites + z6–z12 monotonic label layout (≤15% overlap)</text>
+<path class="pb-sh" d="M58 552.5h520a10 10 0 0 1 10 10v108a10 10 0 0 1 -10 10h-520a10 10 0 0 1 -10 -10v-108a10 10 0 0 1 10 -10z"/><rect x="48" y="550" width="540" height="128" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<rect x="48" y="560" width="4" height="108" rx="2" fill="var(--pb-teal-stroke)"/>
+<rect x="62" y="562" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
+<g class="pb-ic" transform="translate(66,566)" stroke="var(--pb-teal-ink)"><circle cx="7.2" cy="7.2" r="4.5"/><path d="M10.7 10.7L14 14"/></g>
+<text class="t-card-title zh" x="94" y="578">04 Query · 导航设施检索与混合叠加渲染</text><text class="t-card-title en" x="94" y="578">04 Query · Nav Search &amp; Hybrid Map Overlay</text>
+<line x1="62" y1="592" x2="574" y2="592" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+<text class="t-detail zh" x="63" y="608">全库检索机场 / VOR / NDB / 航点 / 航路，一键高亮定位与插入航路</text><text class="t-detail en" x="63" y="608">Full-DB search for airports, VOR, NDB, fixes &amp; airways with map focus</text>
+<text class="t-detail zh" x="63" y="625.5">OverlayIndex 原始顺序粗筛 + SNM1 52B 低倍压缩二进制航路协议</text><text class="t-detail en" x="63" y="625.5">OverlayIndex original-order prefilter + SNM1 52B packed airways (z&lt;6)</text>
+<text class="t-detail zh" x="63" y="643">Canvas 线网 + SVG Sprites + z6–z12 单调避让标签 (最大重叠 ≤15%)</text><text class="t-detail en" x="63" y="643">Canvas lines + SVG sprites + z6–z12 monotonic label layout (≤15% overlap)</text>
 </g>
 <g class="pb-card" data-node="wf-settings" data-label-zh="05 Settings &amp; Moving Map · 离线地图与实时跟飞" data-label-en="05 Settings &amp; Moving Map · Offline &amp; Live Telemetry" data-source="NavPlanner/Core/Runtime/TelemetryService.swift" data-desc-zh="统一管理导航库、离线地图走廊打包、缓存清理与模拟器实时跟飞遥测状态机。" data-desc-en="Manages NavDB lifecycle, offline corridor packing, cache domains, and the live moving-map telemetry engine.">
-  <rect x="620" y="550" width="540" height="128" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f1-sh)"/>
-  <rect x="620" y="560" width="4" height="108" rx="2" fill="var(--pb-teal-stroke)"/>
-  <rect x="634" y="562" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
-  <g transform="translate(638,566)" fill="none" stroke="var(--pb-teal-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="3"/><path d="M8 8l4-3.5"/></g>
-  <text class="t-card-title zh" x="666" y="578">05 Settings &amp; Moving Map · 离线地图与实时跟飞</text><text class="t-card-title en" x="666" y="578">05 Settings &amp; Moving Map · Offline &amp; Live Telemetry</text>
-  <line x1="634" y1="592" x2="1146" y2="592" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-  <text class="t-detail zh" x="635" y="608">导航库切换/导入 · 离线 PMTiles/MBTiles 管理 · ±50 NM 航路走廊打包</text><text class="t-detail en" x="635" y="608">NavDB import/switch · PMTiles/MBTiles manager · ±50 NM corridor packs</text>
-  <text class="t-detail zh" x="635" y="625.5">TelemetryService: 127.0.0.1:49003 回环 UDP (X-Plane/JSON) + HTTP 推流</text><text class="t-detail en" x="635" y="625.5">TelemetryService: 127.0.0.1:49003 loopback UDP + authenticated HTTP push</text>
-  <text class="t-detail zh" x="635" y="643.0">内置本地离线演示飞行 · 1,200 点尾迹驱动地图与 Calc 剖面双联动</text><text class="t-detail en" x="635" y="643.0">Built-in offline demo flight · 1,200-pt trail syncing Map &amp; Calc profile</text>
+<path class="pb-sh" d="M630 552.5h520a10 10 0 0 1 10 10v108a10 10 0 0 1 -10 10h-520a10 10 0 0 1 -10 -10v-108a10 10 0 0 1 10 -10z"/><rect x="620" y="550" width="540" height="128" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<rect x="620" y="560" width="4" height="108" rx="2" fill="var(--pb-teal-stroke)"/>
+<rect x="634" y="562" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
+<g class="pb-ic" transform="translate(638,566)" stroke="var(--pb-teal-ink)"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="3"/><path d="M8 8l4-3.5"/></g>
+<text class="t-card-title zh" x="666" y="578">05 Settings &amp; Moving Map · 离线地图与实时跟飞</text><text class="t-card-title en" x="666" y="578">05 Settings &amp; Moving Map · Offline &amp; Live Telemetry</text>
+<line x1="634" y1="592" x2="1146" y2="592" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+<text class="t-detail zh" x="635" y="608">导航库切换/导入 · 离线 PMTiles/MBTiles 管理 · ±50 NM 航路走廊打包</text><text class="t-detail en" x="635" y="608">NavDB import/switch · PMTiles/MBTiles manager · ±50 NM corridor packs</text>
+<text class="t-detail zh" x="635" y="625.5">TelemetryService: 127.0.0.1:49003 回环 UDP (X-Plane/JSON) + HTTP 推流</text><text class="t-detail en" x="635" y="625.5">TelemetryService: 127.0.0.1:49003 loopback UDP + authenticated HTTP push</text>
+<text class="t-detail zh" x="635" y="643">内置本地离线演示飞行 · 1,200 点尾迹驱动地图与 Calc 剖面双联动</text><text class="t-detail en" x="635" y="643">Built-in offline demo flight · 1,200-pt trail syncing Map &amp; Calc profile</text>
 </g>
 <g class="pb-edge" data-from="runtime-bus" data-to="wf-plan">
-  <path d="M 800 318 L 800 373 L 220 373 L 220 386" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f1-arr-teal)"/>
+<path d="M800 318L800 373L220 373L220 386" stroke="var(--pb-edge-accent)" marker-end="url(#f1-arr-teal)"/>
 </g>
 <g class="pb-edge" data-from="runtime-bus" data-to="wf-airport">
-  <path d="M 800 373 L 604 373 L 604 386" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f1-arr-teal)"/>
+<path d="M800 373L604 373L604 386" stroke="var(--pb-edge-accent)" marker-end="url(#f1-arr-teal)"/>
 </g>
 <g class="pb-edge" data-from="runtime-bus" data-to="wf-calc">
-  <path d="M 800 373 L 988 373 L 988 386" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f1-arr-teal)"/>
+<path d="M800 373L988 373L988 386" stroke="var(--pb-edge-accent)" marker-end="url(#f1-arr-teal)"/>
 </g>
 <g class="pb-edge" data-from="wf-plan" data-to="wf-airport">
-  <path d="M 392 452 L 432 452" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-start="url(#f1-arr-teal-s)" marker-end="url(#f1-arr-teal)"/>
+<path d="M392 452L432 452" stroke="var(--pb-edge-accent)" marker-start="url(#f1-arr-teal-s)" marker-end="url(#f1-arr-teal)"/>
 </g>
 <g class="pb-edge" data-from="wf-airport" data-to="wf-calc">
-  <path d="M 776 452 L 816 452" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f1-arr-teal)"/>
+<path d="M776 452L816 452" stroke="var(--pb-edge-accent)" marker-end="url(#f1-arr-teal)"/>
 </g>
 <g class="pb-edge" data-from="wf-query" data-to="wf-plan">
-  <path d="M 220 550 L 220 518" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f1-arr-teal)"/>
-  <rect x="178.5" y="524.0" width="83.0" height="20" rx="10" fill="var(--pb-pill-bg)" stroke="var(--pb-pill-border)" stroke-width="0.95"/>
-  <text class="t-pill zh" x="220" y="537.2" text-anchor="middle">插入航点</text><text class="t-pill en" x="220" y="537.2" text-anchor="middle">Insert Fix</text>
+<path d="M220 550L220 518" stroke="var(--pb-edge-accent)" marker-end="url(#f1-arr-teal)"/>
+<rect x="178.5" y="524" width="83" height="20" rx="10" fill="var(--pb-pill-bg)" stroke="var(--pb-pill-border)" stroke-width="0.95"/>
+<text class="t-pill zh" x="220" y="537.2" text-anchor="middle">插入航点</text><text class="t-pill en" x="220" y="537.2" text-anchor="middle">Insert Fix</text>
 </g>
 <g class="pb-edge" data-from="wf-settings" data-to="wf-calc">
-  <path d="M 988 550 L 988 518" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f1-arr-teal)"/>
-  <rect x="950.5" y="524.0" width="75.0" height="20" rx="10" fill="var(--pb-pill-bg)" stroke="var(--pb-pill-border)" stroke-width="0.95"/>
-  <text class="t-pill zh" x="988" y="537.2" text-anchor="middle">跟飞 TOD</text><text class="t-pill en" x="988" y="537.2" text-anchor="middle">Live TOD</text>
+<path d="M988 550L988 518" stroke="var(--pb-edge-accent)" marker-end="url(#f1-arr-teal)"/>
+<rect x="950.5" y="524" width="75" height="20" rx="10" fill="var(--pb-pill-bg)" stroke="var(--pb-pill-border)" stroke-width="0.95"/>
+<text class="t-pill zh" x="988" y="537.2" text-anchor="middle">跟飞 TOD</text><text class="t-pill en" x="988" y="537.2" text-anchor="middle">Live TOD</text>
 </g>
 <g class="pb-zone">
-  <rect x="1212" y="334" width="360" height="362" rx="14" fill="var(--pb-violet-fill)" stroke="var(--pb-violet-stroke)" stroke-width="1.35" stroke-dasharray="6 4"/>
-  <rect x="1226" y="345" width="28" height="20" rx="6" fill="var(--pb-violet-badge)" stroke="var(--pb-violet-stroke)" stroke-width="0.9"/>
-  <text class="t-num" x="1240" y="359" text-anchor="middle" fill="var(--pb-violet-ink)">03</text>
-  <text class="t-zone zh" x="1262" y="359.5" fill="var(--pb-violet-ink)">可选在线增强（虚线 · 断网降级）</text><text class="t-zone en" x="1262" y="359.5" fill="var(--pb-violet-ink)">Optional Online (Dashed · Fallback)</text>
+<rect x="1212" y="334" width="360" height="362" rx="14" fill="var(--pb-violet-fill)" stroke="var(--pb-violet-stroke)" stroke-width="1.35" stroke-dasharray="6 4"/>
+<rect x="1226" y="345" width="28" height="20" rx="6" fill="var(--pb-violet-badge)" stroke="var(--pb-violet-stroke)" stroke-width="0.9"/>
+<text class="t-num" x="1240" y="359" text-anchor="middle" fill="var(--pb-violet-ink)">03</text>
+<text class="t-zone zh" x="1262" y="359.5" fill="var(--pb-violet-ink)">可选在线增强（虚线 · 断网降级）</text><text class="t-zone en" x="1262" y="359.5" fill="var(--pb-violet-ink)">Optional Online (Dashed · Fallback)</text>
 </g>
 <g class="pb-card" data-node="opt-wx" data-label-zh="Open-Meteo + AviationWeather" data-label-en="Open-Meteo + AviationWeather" data-source="NavPlanner/Core/Runtime/WeatherProxy.swift" data-desc-zh="只读气象代理，断网或超时返回 available:false 静默降级至 ISA/离线快照。" data-desc-en="Read-only weather proxy; falls back silently to ISA or offline snapshots on network failure.">
-  <rect x="1230" y="380" width="324" height="65" rx="10" fill="var(--pb-card)" stroke="var(--pb-violet-stroke)" stroke-width="1.15" stroke-dasharray="5 3" filter="url(#f1-sh)"/>
-  <rect x="1230" y="390" width="4" height="45" rx="2" fill="var(--pb-violet-stroke)"/>
-  <rect x="1244" y="392" width="24" height="24" rx="6" fill="var(--pb-violet-badge)"/>
-  <g transform="translate(1248,396)" fill="none" stroke="var(--pb-violet-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.8 12.2h6.8a2.7 2.7 0 0 0 .3-5.4A3.8 3.8 0 0 0 4.6 5.6a2.8 2.8 0 0 0 .2 6.6z"/></g>
-  <text class="t-card-title zh" x="1276" y="408">Open-Meteo + AviationWeather</text><text class="t-card-title en" x="1276" y="408">Open-Meteo + AviationWeather</text>
-  <text class="t-detail zh" x="1245" y="428">高空风温 OAT/ISA · METAR/TAF (5m 缓存)</text><text class="t-detail en" x="1245" y="428">Upper winds OAT/ISA · METAR/TAF (5m cache)</text>
+<path class="pb-sh" d="M1240 382.5h304a10 10 0 0 1 10 10v45a10 10 0 0 1 -10 10h-304a10 10 0 0 1 -10 -10v-45a10 10 0 0 1 10 -10z"/><rect x="1230" y="380" width="324" height="65" rx="10" fill="var(--pb-card)" stroke="var(--pb-violet-stroke)" stroke-width="1.15" stroke-dasharray="5 3"/>
+<rect x="1230" y="390" width="4" height="45" rx="2" fill="var(--pb-violet-stroke)"/>
+<rect x="1244" y="392" width="24" height="24" rx="6" fill="var(--pb-violet-badge)"/>
+<g class="pb-ic" transform="translate(1248,396)" stroke="var(--pb-violet-ink)"><path d="M4.8 12.2h6.8a2.7 2.7 0 0 0 .3-5.4A3.8 3.8 0 0 0 4.6 5.6a2.8 2.8 0 0 0 .2 6.6z"/></g>
+<text class="t-card-title zh" x="1276" y="408">Open-Meteo + AviationWeather</text><text class="t-card-title en" x="1276" y="408">Open-Meteo + AviationWeather</text>
+<text class="t-detail zh" x="1245" y="428">高空风温 OAT/ISA · METAR/TAF (5m 缓存)</text><text class="t-detail en" x="1245" y="428">Upper winds OAT/ISA · METAR/TAF (5m cache)</text>
 </g>
 <g class="pb-card" data-node="opt-tiles" data-label-zh="ArcGIS / OpenFreeMap / DEM" data-label-en="ArcGIS / OpenFreeMap / DEM" data-source="NavPlanner/Core/MapStore/OnlineTileCache.swift" data-desc-zh="在线底图与 DEM 高程瓦片源，经本地 LRU 队列缓存且永不覆盖离线模式。" data-desc-en="Online basemap &amp; Terrarium DEM tiles cached through bounded LRU queues; never overrides offline mode.">
-  <rect x="1230" y="457" width="324" height="65" rx="10" fill="var(--pb-card)" stroke="var(--pb-violet-stroke)" stroke-width="1.15" stroke-dasharray="5 3" filter="url(#f1-sh)"/>
-  <rect x="1230" y="467" width="4" height="45" rx="2" fill="var(--pb-violet-stroke)"/>
-  <rect x="1244" y="469" width="24" height="24" rx="6" fill="var(--pb-violet-badge)"/>
-  <g transform="translate(1248,473)" fill="none" stroke="var(--pb-violet-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.2L2.2 5.3 8 8.4l5.8-3.1L8 2.2z"/><path d="M2.2 8.2L8 11.3l5.8-3.1"/><path d="M2.2 11.1L8 14.2l5.8-3.1"/></g>
-  <text class="t-card-title zh" x="1276" y="485">ArcGIS / OpenFreeMap / DEM</text><text class="t-card-title en" x="1276" y="485">ArcGIS / OpenFreeMap / DEM</text>
-  <text class="t-detail zh" x="1245" y="505">卫星/暗色栅格 · 矢量底图 · Terrarium DEM</text><text class="t-detail en" x="1245" y="505">Satellite/Dark raster · Vector · Terrarium DEM</text>
+<path class="pb-sh" d="M1240 459.5h304a10 10 0 0 1 10 10v45a10 10 0 0 1 -10 10h-304a10 10 0 0 1 -10 -10v-45a10 10 0 0 1 10 -10z"/><rect x="1230" y="457" width="324" height="65" rx="10" fill="var(--pb-card)" stroke="var(--pb-violet-stroke)" stroke-width="1.15" stroke-dasharray="5 3"/>
+<rect x="1230" y="467" width="4" height="45" rx="2" fill="var(--pb-violet-stroke)"/>
+<rect x="1244" y="469" width="24" height="24" rx="6" fill="var(--pb-violet-badge)"/>
+<g class="pb-ic" transform="translate(1248,473)" stroke="var(--pb-violet-ink)"><path d="M8 2.2L2.2 5.3 8 8.4l5.8-3.1L8 2.2z"/><path d="M2.2 8.2L8 11.3l5.8-3.1"/><path d="M2.2 11.1L8 14.2l5.8-3.1"/></g>
+<text class="t-card-title zh" x="1276" y="485">ArcGIS / OpenFreeMap / DEM</text><text class="t-card-title en" x="1276" y="485">ArcGIS / OpenFreeMap / DEM</text>
+<text class="t-detail zh" x="1245" y="505">卫星/暗色栅格 · 矢量底图 · Terrarium DEM</text><text class="t-detail en" x="1245" y="505">Satellite/Dark raster · Vector · Terrarium DEM</text>
 </g>
 <g class="pb-card" data-node="opt-simbrief" data-label-zh="SimBrief OFP 只读代理" data-label-en="SimBrief OFP Read-Only Proxy" data-source="NavPlanner/Core/Runtime/WeatherProxy.swift" data-desc-zh="按 Pilot ID 导入最新 SimBrief 飞行计划，自动单位转换并回填 Plan/Calc。" data-desc-en="Fetches latest SimBrief OFP by Pilot ID, auto-converting lbs to kg for Plan and Calc.">
-  <rect x="1230" y="534" width="324" height="65" rx="10" fill="var(--pb-card)" stroke="var(--pb-violet-stroke)" stroke-width="1.15" stroke-dasharray="5 3" filter="url(#f1-sh)"/>
-  <rect x="1230" y="544" width="4" height="45" rx="2" fill="var(--pb-violet-stroke)"/>
-  <rect x="1244" y="546" width="24" height="24" rx="6" fill="var(--pb-violet-badge)"/>
-  <g transform="translate(1248,550)" fill="none" stroke="var(--pb-violet-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2h5.5L13 5.5V14H4V2z"/><path d="M9.5 2v3.5H13"/></g>
-  <text class="t-card-title zh" x="1276" y="562">SimBrief OFP 只读代理</text><text class="t-card-title en" x="1276" y="562">SimBrief OFP Read-Only Proxy</text>
-  <text class="t-detail zh" x="1245" y="582">GET /api/simbrief/ofp · 自动 lbs→kg 换算</text><text class="t-detail en" x="1245" y="582">GET /api/simbrief/ofp · auto lbs→kg convert</text>
+<path class="pb-sh" d="M1240 536.5h304a10 10 0 0 1 10 10v45a10 10 0 0 1 -10 10h-304a10 10 0 0 1 -10 -10v-45a10 10 0 0 1 10 -10z"/><rect x="1230" y="534" width="324" height="65" rx="10" fill="var(--pb-card)" stroke="var(--pb-violet-stroke)" stroke-width="1.15" stroke-dasharray="5 3"/>
+<rect x="1230" y="544" width="4" height="45" rx="2" fill="var(--pb-violet-stroke)"/>
+<rect x="1244" y="546" width="24" height="24" rx="6" fill="var(--pb-violet-badge)"/>
+<g class="pb-ic" transform="translate(1248,550)" stroke="var(--pb-violet-ink)"><path d="M4 2h5.5L13 5.5V14H4V2z"/><path d="M9.5 2v3.5H13"/></g>
+<text class="t-card-title zh" x="1276" y="562">SimBrief OFP 只读代理</text><text class="t-card-title en" x="1276" y="562">SimBrief OFP Read-Only Proxy</text>
+<text class="t-detail zh" x="1245" y="582">GET /api/simbrief/ofp · 自动 lbs→kg 换算</text><text class="t-detail en" x="1245" y="582">GET /api/simbrief/ofp · auto lbs→kg convert</text>
 </g>
 <g class="pb-card" data-node="opt-fr24" data-label-zh="FR24 历史轨迹与隔离验证" data-label-en="FR24 History &amp; Isolated Verify" data-source="NavPlanner/Core/FR24/FR24Service.swift" data-desc-zh="后端优先拉取历史航班轨迹，必要时使用隔离临时浏览器窗口完成验证，不触碰用户主配置。" data-desc-en="Backend-first FR24 track fetch with optional isolated WebKit/Chromium CDP verification window.">
-  <rect x="1230" y="611" width="324" height="65" rx="10" fill="var(--pb-card)" stroke="var(--pb-violet-stroke)" stroke-width="1.15" stroke-dasharray="5 3" filter="url(#f1-sh)"/>
-  <rect x="1230" y="621" width="4" height="45" rx="2" fill="var(--pb-violet-stroke)"/>
-  <rect x="1244" y="623" width="24" height="24" rx="6" fill="var(--pb-violet-badge)"/>
-  <g transform="translate(1248,627)" fill="none" stroke="var(--pb-violet-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2.5L2.2 7.2l4.4 1.6 1.6 4.4L14 2.5z"/><path d="M6.6 8.8l3.2-3.2"/></g>
-  <text class="t-card-title zh" x="1276" y="639">FR24 历史轨迹与隔离验证</text><text class="t-card-title en" x="1276" y="639">FR24 History &amp; Isolated Verify</text>
-  <text class="t-detail zh" x="1245" y="659">后端优先 · 按需隔离 WebKit/Chromium CDP</text><text class="t-detail en" x="1245" y="659">Backend-first · isolated WebKit/Chromium CDP</text>
+<path class="pb-sh" d="M1240 613.5h304a10 10 0 0 1 10 10v45a10 10 0 0 1 -10 10h-304a10 10 0 0 1 -10 -10v-45a10 10 0 0 1 10 -10z"/><rect x="1230" y="611" width="324" height="65" rx="10" fill="var(--pb-card)" stroke="var(--pb-violet-stroke)" stroke-width="1.15" stroke-dasharray="5 3"/>
+<rect x="1230" y="621" width="4" height="45" rx="2" fill="var(--pb-violet-stroke)"/>
+<rect x="1244" y="623" width="24" height="24" rx="6" fill="var(--pb-violet-badge)"/>
+<g class="pb-ic" transform="translate(1248,627)" stroke="var(--pb-violet-ink)"><path d="M14 2.5L2.2 7.2l4.4 1.6 1.6 4.4L14 2.5z"/><path d="M6.6 8.8l3.2-3.2"/></g>
+<text class="t-card-title zh" x="1276" y="639">FR24 历史轨迹与隔离验证</text><text class="t-card-title en" x="1276" y="639">FR24 History &amp; Isolated Verify</text>
+<text class="t-detail zh" x="1245" y="659">后端优先 · 按需隔离 WebKit/Chromium CDP</text><text class="t-detail en" x="1245" y="659">Backend-first · isolated WebKit/Chromium CDP</text>
 </g>
 <g class="pb-edge" data-from="opt-wx" data-to="wf-calc">
-  <path d="M 1230 412 L 1160 412" fill="none" stroke="var(--pb-violet-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 3.5" marker-end="url(#f1-arr-violet)"/>
+<path d="M1230 412L1160 412" stroke="var(--pb-violet-stroke)" stroke-dasharray="5 3.5" marker-end="url(#f1-arr-violet)"/>
 </g>
 <g class="pb-edge" data-from="opt-tiles" data-to="wf-calc">
-  <path d="M 1230 489 L 1160 489" fill="none" stroke="var(--pb-violet-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 3.5" marker-end="url(#f1-arr-violet)"/>
+<path d="M1230 489L1160 489" stroke="var(--pb-violet-stroke)" stroke-dasharray="5 3.5" marker-end="url(#f1-arr-violet)"/>
 </g>
 <g class="pb-edge" data-from="opt-simbrief" data-to="wf-settings">
-  <path d="M 1230 566 L 1160 566" fill="none" stroke="var(--pb-violet-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 3.5" marker-end="url(#f1-arr-violet)"/>
+<path d="M1230 566L1160 566" stroke="var(--pb-violet-stroke)" stroke-dasharray="5 3.5" marker-end="url(#f1-arr-violet)"/>
 </g>
 <g class="pb-edge" data-from="opt-fr24" data-to="wf-settings">
-  <path d="M 1230 643 L 1160 643" fill="none" stroke="var(--pb-violet-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 3.5" marker-end="url(#f1-arr-violet)"/>
+<path d="M1230 643L1160 643" stroke="var(--pb-violet-stroke)" stroke-dasharray="5 3.5" marker-end="url(#f1-arr-violet)"/>
 </g>
 <g class="pb-zone">
-  <rect x="28" y="728" width="1544" height="186" rx="14" fill="var(--pb-amber-fill)" stroke="var(--pb-amber-stroke)" stroke-width="1.35"/>
-  <rect x="42" y="739" width="28" height="20" rx="6" fill="var(--pb-amber-badge)" stroke="var(--pb-amber-stroke)" stroke-width="0.9"/>
-  <text class="t-num" x="56" y="753" text-anchor="middle" fill="var(--pb-amber-ink)">04</text>
-  <text class="t-zone zh" x="78" y="753.5" fill="var(--pb-amber-ink)">五大分离本地数据与缓存域（Apple 沙盒与 Local Web 数据根彻底隔离）</text><text class="t-zone en" x="78" y="753.5" fill="var(--pb-amber-ink)">Five Isolated Local Data &amp; Cache Domains (Separate Apple &amp; Web Roots)</text>
+<rect x="28" y="728" width="1544" height="186" rx="14" fill="var(--pb-amber-fill)" stroke="var(--pb-amber-stroke)" stroke-width="1.35"/>
+<rect x="42" y="739" width="28" height="20" rx="6" fill="var(--pb-amber-badge)" stroke="var(--pb-amber-stroke)" stroke-width="0.9"/>
+<text class="t-num" x="56" y="753" text-anchor="middle" fill="var(--pb-amber-ink)">04</text>
+<text class="t-zone zh" x="78" y="753.5" fill="var(--pb-amber-ink)">五大分离本地数据与缓存域（Apple 沙盒与 Local Web 数据根彻底隔离）</text><text class="t-zone en" x="78" y="753.5" fill="var(--pb-amber-ink)">Five Isolated Local Data &amp; Cache Domains (Separate Apple &amp; Web Roots)</text>
 </g>
 <g class="pb-card" data-node="store-navdb" data-label-zh="只读导航库域" data-label-en="Read-Only NavDB Domain" data-source="NavPlanner/Core/LocalDataStore/LocalDataStore.swift" data-desc-zh="管理导航库导入暂存、只读连接池与切库身份隔离，旧库结果绝不写回新库。" data-desc-en="Manages NavDB staging, split read-only queues, and connection-identity isolation across database switches.">
-  <rect x="48" y="778" width="288" height="122" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f1-sh)"/>
-  <rect x="48" y="788" width="4" height="102" rx="2" fill="var(--pb-amber-stroke)"/>
-  <rect x="62" y="790" width="24" height="24" rx="6" fill="var(--pb-amber-badge)"/>
-  <g transform="translate(66,794)" fill="none" stroke="var(--pb-amber-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="8" cy="3.8" rx="5.2" ry="2"/><path d="M2.8 3.8v8.4c0 1.1 2.3 2 5.2 2s5.2-.9 5.2-2V3.8"/><path d="M2.8 8c0 1.1 2.3 2 5.2 2s5.2-.9 5.2-2"/></g>
-  <text class="t-card-title zh" x="94" y="806">只读导航库域</text><text class="t-card-title en" x="94" y="806">Read-Only NavDB Domain</text>
-  <line x1="62" y1="820" x2="322" y2="820" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-  <text class="t-detail zh" x="63" y="836">PMDG SQLite (.s3db) 永不改表</text><text class="t-detail en" x="63" y="836">PMDG SQLite (.s3db), zero writes</text>
-  <text class="t-detail zh" x="63" y="853.5">短查/规划/索引分队列并发</text><text class="t-detail en" x="63" y="853.5">Split queues: query/plan/index</text>
-  <text class="t-detail zh" x="63" y="871.0">连接身份绑定 · 切库自动重建</text><text class="t-detail en" x="63" y="871.0">Identity-bound · rebuild on switch</text>
+<path class="pb-sh" d="M58 780.5h268a10 10 0 0 1 10 10v102a10 10 0 0 1 -10 10h-268a10 10 0 0 1 -10 -10v-102a10 10 0 0 1 10 -10z"/><rect x="48" y="778" width="288" height="122" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<rect x="48" y="788" width="4" height="102" rx="2" fill="var(--pb-amber-stroke)"/>
+<rect x="62" y="790" width="24" height="24" rx="6" fill="var(--pb-amber-badge)"/>
+<g class="pb-ic" transform="translate(66,794)" stroke="var(--pb-amber-ink)"><ellipse cx="8" cy="3.8" rx="5.2" ry="2"/><path d="M2.8 3.8v8.4c0 1.1 2.3 2 5.2 2s5.2-.9 5.2-2V3.8"/><path d="M2.8 8c0 1.1 2.3 2 5.2 2s5.2-.9 5.2-2"/></g>
+<text class="t-card-title zh" x="94" y="806">只读导航库域</text><text class="t-card-title en" x="94" y="806">Read-Only NavDB Domain</text>
+<line x1="62" y1="820" x2="322" y2="820" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+<text class="t-detail zh" x="63" y="836">PMDG SQLite (.s3db) 永不改表</text><text class="t-detail en" x="63" y="836">PMDG SQLite (.s3db), zero writes</text>
+<text class="t-detail zh" x="63" y="853.5">短查/规划/索引分队列并发</text><text class="t-detail en" x="63" y="853.5">Split queues: query/plan/index</text>
+<text class="t-detail zh" x="63" y="871">连接身份绑定 · 切库自动重建</text><text class="t-detail en" x="63" y="871">Identity-bound · rebuild on switch</text>
 </g>
 <g class="pb-card" data-node="store-online" data-label-zh="在线瓦片与 DEM 缓存" data-label-en="Online Tile &amp; DEM Cache" data-source="NavPlanner/Core/MapStore/OnlineTileCache.swift" data-desc-zh="按图源和坐标合并上游瓦片下载，支持消费者级优先队列与独立清理。" data-desc-en="Coalesces tile downloads by source/coord with per-consumer demand queues and independent eviction.">
-  <rect x="352" y="778" width="288" height="122" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f1-sh)"/>
-  <rect x="352" y="788" width="4" height="102" rx="2" fill="var(--pb-amber-stroke)"/>
-  <rect x="366" y="790" width="24" height="24" rx="6" fill="var(--pb-amber-badge)"/>
-  <g transform="translate(370,794)" fill="none" stroke="var(--pb-amber-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.2L2.2 5.3 8 8.4l5.8-3.1L8 2.2z"/><path d="M2.2 8.2L8 11.3l5.8-3.1"/><path d="M2.2 11.1L8 14.2l5.8-3.1"/></g>
-  <text class="t-card-title zh" x="398" y="806">在线瓦片与 DEM 缓存</text><text class="t-card-title en" x="398" y="806">Online Tile &amp; DEM Cache</text>
-  <line x1="366" y1="820" x2="626" y2="820" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-  <text class="t-detail zh" x="367" y="836">上限 384 队列合并 LRU 淘汰</text><text class="t-detail en" x="367" y="836">384-queue coalescing LRU cache</text>
-  <text class="t-detail zh" x="367" y="853.5">/demand/&lt;gen&gt;/&lt;consumer&gt;</text><text class="t-detail en" x="367" y="853.5">/demand/&lt;gen&gt;/&lt;consumer&gt;</text>
-  <text class="t-detail zh" x="367" y="871.0">Terrarium DEM z10 + 栅格/矢量</text><text class="t-detail en" x="367" y="871.0">Terrarium DEM z10 + raster/vec</text>
+<path class="pb-sh" d="M362 780.5h268a10 10 0 0 1 10 10v102a10 10 0 0 1 -10 10h-268a10 10 0 0 1 -10 -10v-102a10 10 0 0 1 10 -10z"/><rect x="352" y="778" width="288" height="122" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<rect x="352" y="788" width="4" height="102" rx="2" fill="var(--pb-amber-stroke)"/>
+<rect x="366" y="790" width="24" height="24" rx="6" fill="var(--pb-amber-badge)"/>
+<g class="pb-ic" transform="translate(370,794)" stroke="var(--pb-amber-ink)"><path d="M8 2.2L2.2 5.3 8 8.4l5.8-3.1L8 2.2z"/><path d="M2.2 8.2L8 11.3l5.8-3.1"/><path d="M2.2 11.1L8 14.2l5.8-3.1"/></g>
+<text class="t-card-title zh" x="398" y="806">在线瓦片与 DEM 缓存</text><text class="t-card-title en" x="398" y="806">Online Tile &amp; DEM Cache</text>
+<line x1="366" y1="820" x2="626" y2="820" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+<text class="t-detail zh" x="367" y="836">上限 384 队列合并 LRU 淘汰</text><text class="t-detail en" x="367" y="836">384-queue coalescing LRU cache</text>
+<text class="t-detail zh" x="367" y="853.5">/demand/&lt;gen&gt;/&lt;consumer&gt;</text><text class="t-detail en" x="367" y="853.5">/demand/&lt;gen&gt;/&lt;consumer&gt;</text>
+<text class="t-detail zh" x="367" y="871">Terrarium DEM z10 + 栅格/矢量</text><text class="t-detail en" x="367" y="871">Terrarium DEM z10 + raster/vec</text>
 </g>
 <g class="pb-card" data-node="store-offline" data-label-zh="离线地图包与走廊域" data-label-en="Offline Map &amp; Corridor Packs" data-source="NavPlanner/Core/MapStore/MapStore.swift" data-desc-zh="探测离线包格式与矢量图层模式（Protomaps v4 / OpenMapTiles），驱动原生暗色离线渲染。" data-desc-en="Detects offline container magic and vector_schema (Protomaps v4 / OpenMapTiles) for native dark vector styling.">
-  <rect x="656" y="778" width="288" height="122" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f1-sh)"/>
-  <rect x="656" y="788" width="4" height="102" rx="2" fill="var(--pb-amber-stroke)"/>
-  <rect x="670" y="790" width="24" height="24" rx="6" fill="var(--pb-amber-badge)"/>
-  <g transform="translate(674,794)" fill="none" stroke="var(--pb-amber-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2L2.5 5v6L8 14l5.5-3V5L8 2z"/><path d="M2.5 5L8 8l5.5-3M8 8v6"/></g>
-  <text class="t-card-title zh" x="702" y="806">离线地图包与走廊域</text><text class="t-card-title en" x="702" y="806">Offline Map &amp; Corridor Packs</text>
-  <line x1="670" y1="820" x2="930" y2="820" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-  <text class="t-detail zh" x="671" y="836">PMTiles v3 · MBTiles · SQLite</text><text class="t-detail en" x="671" y="836">PMTiles v3 · MBTiles · SQLite</text>
-  <text class="t-detail zh" x="671" y="853.5">vector_schema 自动识别日/夜</text><text class="t-detail en" x="671" y="853.5">vector_schema auto Light/Dark</text>
-  <text class="t-detail zh" x="671" y="871.0">±50 NM 沿航路走廊离线打包</text><text class="t-detail en" x="671" y="871.0">±50 NM route corridor packs</text>
+<path class="pb-sh" d="M666 780.5h268a10 10 0 0 1 10 10v102a10 10 0 0 1 -10 10h-268a10 10 0 0 1 -10 -10v-102a10 10 0 0 1 10 -10z"/><rect x="656" y="778" width="288" height="122" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<rect x="656" y="788" width="4" height="102" rx="2" fill="var(--pb-amber-stroke)"/>
+<rect x="670" y="790" width="24" height="24" rx="6" fill="var(--pb-amber-badge)"/>
+<g class="pb-ic" transform="translate(674,794)" stroke="var(--pb-amber-ink)"><path d="M8 2L2.5 5v6L8 14l5.5-3V5L8 2z"/><path d="M2.5 5L8 8l5.5-3M8 8v6"/></g>
+<text class="t-card-title zh" x="702" y="806">离线地图包与走廊域</text><text class="t-card-title en" x="702" y="806">Offline Map &amp; Corridor Packs</text>
+<line x1="670" y1="820" x2="930" y2="820" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+<text class="t-detail zh" x="671" y="836">PMTiles v3 · MBTiles · SQLite</text><text class="t-detail en" x="671" y="836">PMTiles v3 · MBTiles · SQLite</text>
+<text class="t-detail zh" x="671" y="853.5">vector_schema 自动识别日/夜</text><text class="t-detail en" x="671" y="853.5">vector_schema auto Light/Dark</text>
+<text class="t-detail zh" x="671" y="871">±50 NM 沿航路走廊离线打包</text><text class="t-detail en" x="671" y="871">±50 NM route corridor packs</text>
 </g>
 <g class="pb-card" data-node="store-snap" data-label-zh="气象快照与方案包域" data-label-en="WX Snapshots &amp; Bundles" data-source="NavPlanner/Resources/Web/shared/route-exchange.js" data-desc-zh="持久化离线高空风温快照、用户自定义性能包及六种模拟飞行航路交换文件。" data-desc-en="Stores offline upper-air weather snapshots, custom aircraft perf packs, and 6 flight-sim route exchange formats.">
-  <rect x="960" y="778" width="288" height="122" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f1-sh)"/>
-  <rect x="960" y="788" width="4" height="102" rx="2" fill="var(--pb-amber-stroke)"/>
-  <rect x="974" y="790" width="24" height="24" rx="6" fill="var(--pb-amber-badge)"/>
-  <g transform="translate(978,794)" fill="none" stroke="var(--pb-amber-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2h5.5L13 5.5V14H4V2z"/><path d="M9.5 2v3.5H13"/></g>
-  <text class="t-card-title zh" x="1006" y="806">气象快照与方案包域</text><text class="t-card-title en" x="1006" y="806">WX Snapshots &amp; Bundles</text>
-  <line x1="974" y1="820" x2="1234" y2="820" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-  <text class="t-detail zh" x="975" y="836">离线气象快照 JSON (Calc 兜底)</text><text class="t-detail en" x="975" y="836">Offline WX snapshot JSON (Calc)</text>
-  <text class="t-detail zh" x="975" y="853.5">自定义机型性能包 JSON 持久化</text><text class="t-detail en" x="975" y="853.5">Custom aircraft perf JSON packs</text>
-  <text class="t-detail zh" x="975" y="871.0">.simnav / .pln / .fms / .rte</text><text class="t-detail en" x="975" y="871.0">.simnav / .pln / .fms / .rte</text>
+<path class="pb-sh" d="M970 780.5h268a10 10 0 0 1 10 10v102a10 10 0 0 1 -10 10h-268a10 10 0 0 1 -10 -10v-102a10 10 0 0 1 10 -10z"/><rect x="960" y="778" width="288" height="122" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<rect x="960" y="788" width="4" height="102" rx="2" fill="var(--pb-amber-stroke)"/>
+<rect x="974" y="790" width="24" height="24" rx="6" fill="var(--pb-amber-badge)"/>
+<g class="pb-ic" transform="translate(978,794)" stroke="var(--pb-amber-ink)"><path d="M4 2h5.5L13 5.5V14H4V2z"/><path d="M9.5 2v3.5H13"/></g>
+<text class="t-card-title zh" x="1006" y="806">气象快照与方案包域</text><text class="t-card-title en" x="1006" y="806">WX Snapshots &amp; Bundles</text>
+<line x1="974" y1="820" x2="1234" y2="820" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+<text class="t-detail zh" x="975" y="836">离线气象快照 JSON (Calc 兜底)</text><text class="t-detail en" x="975" y="836">Offline WX snapshot JSON (Calc)</text>
+<text class="t-detail zh" x="975" y="853.5">自定义机型性能包 JSON 持久化</text><text class="t-detail en" x="975" y="853.5">Custom aircraft perf JSON packs</text>
+<text class="t-detail zh" x="975" y="871">.simnav / .pln / .fms / .rte</text><text class="t-detail en" x="975" y="871">.simnav / .pln / .fms / .rte</text>
 </g>
 <g class="pb-card" data-node="store-tel" data-label-zh="遥测尾迹与验证隔离域" data-label-en="Telemetry &amp; Isolated Verify" data-source="NavPlanner/Core/Runtime/TelemetryService.swift" data-desc-zh="隔离存放实时跟飞内存尾迹与 FR24 临时验证窗口状态，支持随时一键清空。" data-desc-en="Holds ephemeral 1,200-point moving-map trails and isolated FR24 browser verification profiles.">
-  <rect x="1264" y="778" width="288" height="122" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f1-sh)"/>
-  <rect x="1264" y="788" width="4" height="102" rx="2" fill="var(--pb-amber-stroke)"/>
-  <rect x="1278" y="790" width="24" height="24" rx="6" fill="var(--pb-amber-badge)"/>
-  <g transform="translate(1282,794)" fill="none" stroke="var(--pb-amber-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.4"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/></g>
-  <text class="t-card-title zh" x="1310" y="806">遥测尾迹与验证隔离域</text><text class="t-card-title en" x="1310" y="806">Telemetry &amp; Isolated Verify</text>
-  <line x1="1278" y1="820" x2="1538" y2="820" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-  <text class="t-detail zh" x="1279" y="836">内存 1,200 点去重尾迹快照</text><text class="t-detail en" x="1279" y="836">In-memory 1,200-pt trail buffer</text>
-  <text class="t-detail zh" x="1279" y="853.5">FR24 独立浏览器验证 Profile</text><text class="t-detail en" x="1279" y="853.5">Isolated FR24 verify profile</text>
-  <text class="t-detail zh" x="1279" y="871.0">按域独立清理 · 零主库污染</text><text class="t-detail en" x="1279" y="871.0">Per-domain clear · zero leakage</text>
+<path class="pb-sh" d="M1274 780.5h268a10 10 0 0 1 10 10v102a10 10 0 0 1 -10 10h-268a10 10 0 0 1 -10 -10v-102a10 10 0 0 1 10 -10z"/><rect x="1264" y="778" width="288" height="122" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<rect x="1264" y="788" width="4" height="102" rx="2" fill="var(--pb-amber-stroke)"/>
+<rect x="1278" y="790" width="24" height="24" rx="6" fill="var(--pb-amber-badge)"/>
+<g class="pb-ic" transform="translate(1282,794)" stroke="var(--pb-amber-ink)"><rect x="3.5" y="7" width="9" height="6.5" rx="1.4"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/></g>
+<text class="t-card-title zh" x="1310" y="806">遥测尾迹与验证隔离域</text><text class="t-card-title en" x="1310" y="806">Telemetry &amp; Isolated Verify</text>
+<line x1="1278" y1="820" x2="1538" y2="820" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+<text class="t-detail zh" x="1279" y="836">内存 1,200 点去重尾迹快照</text><text class="t-detail en" x="1279" y="836">In-memory 1,200-pt trail buffer</text>
+<text class="t-detail zh" x="1279" y="853.5">FR24 独立浏览器验证 Profile</text><text class="t-detail en" x="1279" y="853.5">Isolated FR24 verify profile</text>
+<text class="t-detail zh" x="1279" y="871">按域独立清理 · 零主库污染</text><text class="t-detail en" x="1279" y="871">Per-domain clear · zero leakage</text>
 </g>
 <g class="pb-edge" data-from="wf-query" data-to="store-navdb">
-  <path d="M 318 678 L 318 712 L 800 712 L 800 766 L 192 766 L 192 778" fill="none" stroke="var(--pb-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f1-arr-amber)"/>
+<path d="M318 678L318 712L800 712L800 766L192 766L192 778" stroke="var(--pb-amber-stroke)" marker-end="url(#f1-arr-amber)"/>
 </g>
 <g class="pb-edge" data-from="wf-query" data-to="store-online">
-  <path d="M 800 766 L 496 766 L 496 778" fill="none" stroke="var(--pb-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f1-arr-amber)"/>
+<path d="M800 766L496 766L496 778" stroke="var(--pb-amber-stroke)" marker-end="url(#f1-arr-amber)"/>
 </g>
 <g class="pb-edge" data-from="wf-settings" data-to="store-offline">
-  <path d="M 890 678 L 890 712 L 800 712 L 800 778" fill="none" stroke="var(--pb-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f1-arr-amber)"/>
+<path d="M890 678L890 712L800 712L800 778" stroke="var(--pb-amber-stroke)" marker-end="url(#f1-arr-amber)"/>
 </g>
 <g class="pb-edge" data-from="wf-settings" data-to="store-snap">
-  <path d="M 800 766 L 1104 766 L 1104 778" fill="none" stroke="var(--pb-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f1-arr-amber)"/>
+<path d="M800 766L1104 766L1104 778" stroke="var(--pb-amber-stroke)" marker-end="url(#f1-arr-amber)"/>
 </g>
 <g class="pb-edge" data-from="opt-fr24" data-to="store-tel">
-  <path d="M 1408 676 L 1408 778" fill="none" stroke="var(--pb-violet-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 3.5" marker-end="url(#f1-arr-violet)"/>
+<path d="M1408 676L1408 778" stroke="var(--pb-violet-stroke)" stroke-dasharray="5 3.5" marker-end="url(#f1-arr-violet)"/>
 </g>
 <g class="pb-legend">
-  <rect x="28" y="930" width="1544" height="34" rx="10" fill="var(--pb-canvas-subtle)" stroke="var(--pb-card-border)" stroke-width="0.9"/>
-  <rect x="50.0" y="941.0" width="16" height="12" rx="3.5" fill="var(--pb-blue-fill)" stroke="var(--pb-blue-stroke)" stroke-width="1.2"/>
-  <text class="t-legend zh" x="72.0" y="950.8">UI 与三端传输入口</text><text class="t-legend en" x="72.0" y="950.8">UI &amp; Platform Transport</text>
-  <rect x="265.4" y="941.0" width="16" height="12" rx="3.5" fill="var(--pb-teal-fill)" stroke="var(--pb-teal-stroke)" stroke-width="1.2"/>
-  <text class="t-legend zh" x="287.42857142857144" y="950.8">本地优先 Swift 核心</text><text class="t-legend en" x="287.42857142857144" y="950.8">Local-First Swift Core</text>
-  <rect x="480.9" y="941.0" width="16" height="12" rx="3.5" fill="var(--pb-violet-fill)" stroke="var(--pb-violet-stroke)" stroke-width="1.2" stroke-dasharray="3 2"/>
-  <text class="t-legend zh" x="502.85714285714283" y="950.8">虚线可选在线增强</text><text class="t-legend en" x="502.85714285714283" y="950.8">Optional Online (Dashed)</text>
-  <rect x="696.3" y="941.0" width="16" height="12" rx="3.5" fill="var(--pb-amber-fill)" stroke="var(--pb-amber-stroke)" stroke-width="1.2"/>
-  <text class="t-legend zh" x="718.2857142857142" y="950.8">本地存储与缓存域</text><text class="t-legend en" x="718.2857142857142" y="950.8">Local Storage / Cache</text>
-  <rect x="911.7" y="941.0" width="16" height="12" rx="3.5" fill="var(--pb-rose-fill)" stroke="var(--pb-rose-stroke)" stroke-width="1.2"/>
-  <text class="t-legend zh" x="933.7142857142857" y="950.8">安全与 CSRF 门禁</text><text class="t-legend en" x="933.7142857142857" y="950.8">Security / CSRF Gate</text>
-  <line x1="1127.1" y1="947.0" x2="1149.1" y2="947.0" stroke="var(--pb-edge-accent)" stroke-width="1.6" marker-end="url(#f1-arr-teal)"/>
-  <text class="t-legend zh" x="1155.142857142857" y="950.8">本地核心数据流</text><text class="t-legend en" x="1155.142857142857" y="950.8">Local Core Flow</text>
-  <line x1="1342.6" y1="947.0" x2="1364.6" y2="947.0" stroke="var(--pb-violet-stroke)" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#f1-arr-violet)"/>
-  <text class="t-legend zh" x="1370.5714285714284" y="950.8">可选只读降级流</text><text class="t-legend en" x="1370.5714285714284" y="950.8">Optional Fallback Flow</text>
+<rect x="28" y="930" width="1544" height="34" rx="10" fill="var(--pb-canvas-subtle)" stroke="var(--pb-card-border)" stroke-width="0.9"/>
+<rect x="50" y="941" width="16" height="12" rx="3.5" fill="var(--pb-blue-fill)" stroke="var(--pb-blue-stroke)" stroke-width="1.2"/>
+<text class="t-legend zh" x="72" y="950.8">UI 与三端传输入口</text><text class="t-legend en" x="72" y="950.8">UI &amp; Platform Transport</text>
+<rect x="265.4" y="941" width="16" height="12" rx="3.5" fill="var(--pb-teal-fill)" stroke="var(--pb-teal-stroke)" stroke-width="1.2"/>
+<text class="t-legend zh" x="287.42857142857144" y="950.8">本地优先 Swift 核心</text><text class="t-legend en" x="287.42857142857144" y="950.8">Local-First Swift Core</text>
+<rect x="480.9" y="941" width="16" height="12" rx="3.5" fill="var(--pb-violet-fill)" stroke="var(--pb-violet-stroke)" stroke-width="1.2" stroke-dasharray="3 2"/>
+<text class="t-legend zh" x="502.85714285714283" y="950.8">虚线可选在线增强</text><text class="t-legend en" x="502.85714285714283" y="950.8">Optional Online (Dashed)</text>
+<rect x="696.3" y="941" width="16" height="12" rx="3.5" fill="var(--pb-amber-fill)" stroke="var(--pb-amber-stroke)" stroke-width="1.2"/>
+<text class="t-legend zh" x="718.2857142857142" y="950.8">本地存储与缓存域</text><text class="t-legend en" x="718.2857142857142" y="950.8">Local Storage / Cache</text>
+<rect x="911.7" y="941" width="16" height="12" rx="3.5" fill="var(--pb-rose-fill)" stroke="var(--pb-rose-stroke)" stroke-width="1.2"/>
+<text class="t-legend zh" x="933.7142857142857" y="950.8">安全与 CSRF 门禁</text><text class="t-legend en" x="933.7142857142857" y="950.8">Security / CSRF Gate</text>
+<line x1="1127.1" y1="947" x2="1149.1" y2="947" stroke="var(--pb-edge-accent)" stroke-width="1.6" marker-end="url(#f1-arr-teal)"/>
+<text class="t-legend zh" x="1155.142857142857" y="950.8">本地核心数据流</text><text class="t-legend en" x="1155.142857142857" y="950.8">Local Core Flow</text>
+<line x1="1342.6" y1="947" x2="1364.6" y2="947" stroke="var(--pb-violet-stroke)" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#f1-arr-violet)"/>
+<text class="t-legend zh" x="1370.5714285714284" y="950.8">可选只读降级流</text><text class="t-legend en" x="1370.5714285714284" y="950.8">Optional Fallback Flow</text>
 </g>
 </svg>
