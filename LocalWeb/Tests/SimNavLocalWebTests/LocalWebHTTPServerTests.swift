@@ -1256,6 +1256,106 @@ final class LocalWebHTTPServerTests: XCTestCase {
         ))
     }
 
+    func testPhase3RoutesEnforceCSRFMethodAndOriginGatesOnHummingbird() async throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.dataRoot) }
+        let server = LocalWebHTTPServer(settings: fixture.settings)
+        let app = Application(router: server.buildRouter())
+        let hostHeader = HTTPField.Name("Host")!
+        let tokenHeader = HTTPField.Name("X-SimNav-Token")!
+        let acaoHeader = HTTPField.Name("Access-Control-Allow-Origin")!
+        let loopbackHost = "127.0.0.1:\(fixture.settings.port)"
+        let loopbackOrigin = "http://\(loopbackHost)"
+
+        try await app.test(.router) { client in
+            // 1. Read-only Phase 3 GET routes allow GET without token, reject POST (403 without token, 405 with token), and reject evil Origin (403 without ACAO)
+            for path in ["/api/weather/metar?icao=BAD", "/api/simbrief/ofp?username=", "/api/telemetry/state"] {
+                let ok = try await client.execute(uri: path, method: .get, headers: [hostHeader: loopbackHost])
+                XCTAssertEqual(ok.status, .ok, "Hummingbird GET \(path) should succeed")
+
+                let evil = try await client.execute(
+                    uri: path,
+                    method: .get,
+                    headers: [hostHeader: loopbackHost, .origin: "https://evil.example"]
+                )
+                XCTAssertEqual(evil.status, .forbidden, "Hummingbird evil Origin on \(path) must be 403")
+                XCTAssertNil(evil.headers[acaoHeader])
+
+                let postNoToken = try await client.execute(
+                    uri: path,
+                    method: .post,
+                    headers: [hostHeader: loopbackHost, .origin: loopbackOrigin]
+                )
+                XCTAssertEqual(postNoToken.status, .forbidden, "POST without token on \(path) must be 403")
+
+                let postWithToken = try await client.execute(
+                    uri: path,
+                    method: .post,
+                    headers: [
+                        hostHeader: loopbackHost,
+                        .origin: loopbackOrigin,
+                        tokenHeader: token
+                    ]
+                )
+                XCTAssertEqual(postWithToken.status, .methodNotAllowed, "POST on GET-only \(path) must be 405")
+                XCTAssertEqual(postWithToken.headers[.allow], "GET, HEAD, OPTIONS")
+            }
+
+            // 2. Write-only Phase 3 POST routes reject GET (405), reject POST without token (403), reject evil Origin (403), allow OPTIONS (204) and valid POST (200)
+            let postCases: [(path: String, body: String)] = [
+                ("/api/telemetry/config", #"{"enabled":false,"clear_trail":true}"#),
+                ("/api/telemetry/update", #"{"lat":40.08,"lon":116.58,"altitude_ft":3000}"#)
+            ]
+            for item in postCases {
+                let badGet = try await client.execute(uri: item.path, method: .get, headers: [hostHeader: loopbackHost])
+                XCTAssertEqual(badGet.status, .methodNotAllowed, "GET on POST-only \(item.path) must be 405")
+                XCTAssertEqual(badGet.headers[.allow], "POST, OPTIONS")
+
+                let noToken = try await client.execute(
+                    uri: item.path,
+                    method: .post,
+                    headers: [hostHeader: loopbackHost, .origin: loopbackOrigin, .contentType: "application/json"],
+                    body: ByteBuffer(string: item.body)
+                )
+                XCTAssertEqual(noToken.status, .forbidden, "POST without token on \(item.path) must be 403")
+
+                let evilOrigin = try await client.execute(
+                    uri: item.path,
+                    method: .post,
+                    headers: [
+                        hostHeader: loopbackHost,
+                        .origin: "https://evil.example",
+                        .contentType: "application/json",
+                        tokenHeader: token
+                    ],
+                    body: ByteBuffer(string: item.body)
+                )
+                XCTAssertEqual(evilOrigin.status, .forbidden, "POST with evil Origin on \(item.path) must be 403")
+                XCTAssertNil(evilOrigin.headers[acaoHeader])
+
+                let preflight = try await client.execute(
+                    uri: item.path,
+                    method: .options,
+                    headers: [hostHeader: loopbackHost, .origin: loopbackOrigin]
+                )
+                XCTAssertEqual(preflight.status, .noContent)
+
+                let allowed = try await client.execute(
+                    uri: item.path,
+                    method: .post,
+                    headers: [
+                        hostHeader: loopbackHost,
+                        .origin: loopbackOrigin,
+                        .contentType: "application/json",
+                        tokenHeader: token
+                    ],
+                    body: ByteBuffer(string: item.body)
+                )
+                XCTAssertEqual(allowed.status, .ok, "Authenticated loopback POST \(item.path) must succeed")
+            }
+        }
+    }
+
     private func makeFixture() throws -> (settings: LocalWebSettings, dataRoot: URL) {
         let webRoot = workspaceRoot().appendingPathComponent(
             "NavPlanner/Resources/Web",

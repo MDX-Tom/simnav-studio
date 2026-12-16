@@ -10,7 +10,7 @@
   <a href="https://github.com/MDX-Tom/simnav-studio/stargazers"><img src="https://img.shields.io/github/stars/MDX-Tom/simnav-studio?logo=github&label=Stars" alt="GitHub Stars" /></a>
   <img src="https://img.shields.io/badge/平台-iOS%20%7C%20macOS%20%7C%20Local%20Web-475569" alt="iOS、macOS 与 Local Web" />
   <img src="https://img.shields.io/badge/Swift-6.1%2B%20(SwiftPM%205.10%20%7C%20Xcode%205.0%20模式)-F05138?logo=swift&logoColor=white" alt="Swift 6.1+（SwiftPM 5.10，Xcode Swift 5.0 语言模式）" />
-  <img src="https://img.shields.io/badge/归档-v0.1.2%20%7C%20当前源码%20v121-0F766E" alt="历史归档 v0.1.2 | 当前源码 v121" />
+  <img src="https://img.shields.io/badge/归档-v0.1.2%20%7C%20当前源码%20v122-0F766E" alt="历史归档 v0.1.2 | 当前源码 v122" />
 </p>
 
 <p>
@@ -46,7 +46,7 @@ SimNav Studio 是一款本地优先的模拟飞行规划工作台，正式提供
 Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完全相同的 `NavPlanner/Resources/Web/` 工作区。两种 transport 都调用同一个 Swift 规划与数据库 runtime，因此不需要维护第二套 UI 或业务后端。Apple 数据保存在 App 沙盒内，Local Web 使用独立数据根。
 
 > [!NOTE]
-> **当前源码状态与历史归档区分：** 当前源码开发树（`navplanner-resource-version` v117–v121）已包含连续浮点相机缩放、MapLibre 矢量底图（`地形矢量` / `航空图` 及共享 Terrarium DEM 山影与等高线）、Canvas/SVG/压缩航路混合渲染、按缩放层级分级密度控制，以及 Local Web 安全与并发性能优化。`releases/release-0.1.2` 为更早的 v0.1.2 历史归档，仅以自身 manifest 与校验清单为准，不代表当前源码树。
+> **当前源码状态与历史归档区分：** 当前源码开发树（`navplanner-resource-version` v117–v122）已包含连续浮点相机缩放、MapLibre 矢量底图（`地形矢量` / `航空图`、离线 Protomaps v4 / OpenMapTiles 矢量包与原生暗色航空矢量样式，以及共享 Terrarium DEM 山影与等高线）、Canvas/SVG/压缩航路混合渲染、Local Web 安全与并发性能优化，以及 v122 模拟飞行拓展能力（MSFS/X-Plane/PMDG/GPX/GeoJSON/`.simnav` 航路交换、可视化航路点编辑与绕飞排除、实时 METAR/TAF 与跑道风分量、SimBrief OFP 一键导入、ALTN/ETOPS/OAT-ISA/Cost Index/阶梯爬升与可导入性能包、±50 NM 离线走廊包、本机回环实时跟飞与离线演示飞行、Apple Shortcuts 快捷指令）。`releases/release-0.1.2` 为更早的 v0.1.2 历史归档，仅以自身 manifest 与校验清单为准，不代表当前源码树。
 
 | 正式平台 | 交付形式 | 当前源码状态 |
 |---|---|---|
@@ -67,12 +67,13 @@ Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完�
 
 |  | 能力 | 功能说明 |
 |:--:|---|---|
-| 🧭 | **本地航路规划** | 输入起飞机场、到达机场和航路文本并绘制航路；航路留空时自动规划整条航路，也可在航点间插入 `***` 自动规划片段。 |
-| 🛬 | **机场与 Procedure 查看** | 查看跑道、通信频率、`SID`、`STAR`、`APPROACH`，并支持 RF / AF 弧线、复飞段和等待航线几何。 |
-| 🗺️ | **多图层地图工作区** | 独立控制底图、各类航路、Procedure、FR24 轨迹、航点、导航台、跑道、ILS 和 airway 标签；支持撤销、重做与清除绘制。 |
-| 📐 | **飞行计算工作台** | 配置机型、重量、燃油、巡航、下降、天气和 QNH，查看风速 / 地形、地速 / 垂直速度剖面及 SimBrief 风格燃油估算。 |
+| 🧭 | **本地航路规划与可视化编辑** | 构建并绘制航路，留空自动规划或用 `***` 规划片段，支持起降互换、备降场（`ALTN`）、航路点排序、经纬度自定义航点（如 `5030N/02000W`）、地图弹窗插入 / `DCT` / 绕飞排除，以及 ETOPS 60/120/180 覆盖圈。 |
+| 📤 | **主流模拟器航路交换与 SimBrief** | 一键复制标准航路串；导入/导出 MSFS `.pln`、X-Plane `.fms`、PMDG `.rte`、GPX、GeoJSON 与 `.simnav` 工作空间方案包；支持可选 SimBrief Pilot ID 一键导入 OFP 及 Apple Shortcuts（App Intents）直达规划。 |
+| 🛬 | **机场、Procedure 与实时气象** | 查看跑道、通信频率、`SID`、`STAR`、`APPROACH`（RF / AF 弧线、复飞段、等待航线几何），可选增强显示实时 METAR/TAF 与跑道顶风/侧风分量，断网静默降级。 |
+| 🗺️ | **多图层工作区与实时跟飞** | 独立控制底图、航路、Procedure、FR24 轨迹、导航图层与 ETOPS 圈并支持撤销/重做；支持本机回环 `127.0.0.1` UDP（X-Plane `DATA` / JSON）、HTTP 推流或内置离线演示飞行跟飞并同步尾迹与剖面位置。 |
+| 📐 | **飞行计算工作台** | 配置机型、重量、燃油、巡航、Cost Index、阶梯爬升建议、交互式阶梯高度编辑、真实高空 OAT/ISA 温度、ALTN 备降油量、一键补齐最低起飞油，以及可导入/导出的自定义 JSON 机型性能包。 |
 | 📡 | **FR24 轨迹对照** | 先通过共享后端直接查询。只有 FR24 实际要求验证时，Apple/macOS Local Web 才打开 App 自有 WebKit 会话，Windows/Linux Local Web 才打开隔离的 Chromium 验证会话，完成后自动同步并关闭。无需填写官方 API，即可下载、绘制并拟合轨迹，Apple 文件选择器支持 GPX，Local Web 另支持 FR24 CSV/KML。 |
-| 💾 | **离线地图库** | 导入或下载 PMTiles、MBTiles、SQLite 瓦片库和 Web 旧版 `tiles/` 布局，并与在线地图缓存分开管理。 |
+| 💾 | **离线地图、暗色矢量与航路走廊** | 导入或下载 PMTiles（支持 Protomaps v4 与 OpenMapTiles 及原生暗色航空矢量样式）、MBTiles、SQLite 瓦片库、旧版 `tiles/`，以及沿航路 ±50 NM 离线走廊包（瓦片 + Terrarium DEM + 离线气象快照）。 |
 | 🗄️ | **本地导航数据库** | 导入 `.s3db`、`.sqlite`、`.sqlite3` 或 `.db`，切换数据库、删除未使用副本，并恢复内置数据库。 |
 
 <a id="showcase"></a>
@@ -100,10 +101,11 @@ Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完�
 <summary><strong>1 · 规划并绘制航路</strong></summary>
 
 1. 打开 **计划** 页。
-2. 输入起飞机场和到达机场，例如 `KLAX` 与 `KJFK`。
-3. 选择起飞 / 到达跑道，或保持自动选择。
-4. 输入航路文本，留空自动规划整条航路，或在两个航点间输入 `***` 自动规划片段。
-5. 点击 **计算并绘制**。
+2. 输入起飞机场和到达机场（例如 `KLAX` 与 `KJFK`），可点击 `⇄` 一键互换起降，或按需填写可选备降场（`ALTN`）。
+3. 选择起飞 / 到达跑道（在线获取 METAR 时会附带实时风分量提示），或保持自动选择。
+4. 输入航路文本（支持 `5030N/02000W` 等经纬度自定义航点），留空自动规划整条航路，或在两个航点间输入 `***` 自动规划片段。
+5. 点击 **计算并绘制**。随后可在地图点位弹窗直接点击 **+ 航路**、**DCT** 或 **绕飞**，或在可折叠 **航路点编辑器** 中微调点序、删除航点、添加自定义坐标与管理绕飞列表；在图层菜单可开启 **ETOPS 60 / 120 / 180 分钟** 覆盖圈。
+6. 展开 **导入 / 导出与 SimBrief** 即可一键复制标准航路串、导入/导出 MSFS `.pln`、X-Plane `.fms`、PMDG `.rte`、GPX、GeoJSON 与 `.simnav` 方案包，或凭 SimBrief Pilot ID 一键导入 OFP（可选在线增强）。iOS/iPadOS/macOS 还支持通过 **Apple Shortcuts**（App Intents）快捷指令直接规划航线。
 
 <table align="center" width="92%">
   <tr>
@@ -123,10 +125,10 @@ Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完�
 <details open>
 <summary><strong>2 · 查看机场和 Procedure</strong></summary>
 
-1. 生成航路后打开 **机场** 页，并切换到 EDDM 到达机场槽位。
-2. 选择 `RW08R` 等跑道，再查看筛选后的 Procedure 列表。
-3. 点击 **STAR** 标题，在地图中预览全部匹配 STAR；也可点击单个 Procedure 聚焦其路径。
-4. 同时检查跑道资料、通信频率和完整程序几何。
+1. 生成航路后打开 **机场** 页，并在起飞、到达（如 EDDM）及可选 `ALTN` 备降场槽位间切换。
+2. 查看顶部可选的实时 **METAR / TAF** 卡片（含 `VFR`/`MVFR`/`IFR`/`LIFR` 飞行类别徽标、风向风速、QNH、温度及可展开原始报文，断网静默降级）以及跑道顶风/侧风分量标签。
+3. 选择 `RW08R` 等跑道，再查看筛选后的 Procedure 列表。
+4. 点击 **STAR** 标题在地图中预览全部匹配 STAR，或点击单个 Procedure 聚焦其路径，同步检查跑道资料、通信频率和完整程序几何。
 
 <table align="center" width="92%">
   <tr>
@@ -146,12 +148,12 @@ Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完�
 <details open>
 <summary><strong>3 · 计算飞行剖面与燃油</strong></summary>
 
-1. 先在 **计划** 页生成航路，并按需选择 `SID`、`STAR` 或 `APPROACH`。
-2. 打开 **计算** 页，选择飞机公司和具体机型，再调整 ZFW、携带燃油、巡航高度、巡航 Mach、下降率、气象数据源、重量单位和 QNH 单位。
-3. 查看 SimBrief 风格航路剖面，其中包含相对航向风、云、雨、地形、Procedure 高度限制、QNH、缩放和平移控制。
-4. 检查地速 / 垂直速度剖面和燃油估算。
+1. 先在 **计划** 页生成航路（可按需设置 `ALTN` 备降场），并选择所需 `SID`、`STAR` 或 `APPROACH`。
+2. 打开 **计算** 页，选择飞机公司和具体机型（或导入/导出自定义 JSON 机型性能包），再调整 ZFW、携带燃油（支持一键 **补齐最低起飞油**）、巡航高度、巡航 Mach、**Cost Index (`CI`)**、下降率、气象数据源、重量单位和 QNH 单位。
+3. 查看 SimBrief 风格航路剖面，包含相对航向风、真实高空 **OAT / ISA 偏差**、云、雨、地形、Procedure 高度限制、**阶梯爬升建议**、交互式 **阶梯高度分段覆盖**、QNH、缩放和平移控制；开启实时跟飞或离线演示飞行时，剖面同步显示飞机位置标记与距 TOD 剩余距离。
+4. 检查地速 / 垂直速度剖面和燃油估算（设置备降场后按真实大圆距离计算 `ALTN` 航程油与时间）。
 
-当前计算模型本地优先、可离线运行。在线天气仅作为增强，不可用时会降级为本地估算；Terrarium DEM 瓦片可用时用于地形采样，不可用时降级为保守的本地地形估算。直接气象数据授权、离线 DEM 数据包和更完整的机型性能库仍是后续增强方向。
+当前计算模型本地优先、可离线运行。在线气象（Open-Meteo 高空风温与 AviationWeather METAR/TAF）仅作为可选增强，不可用时自动降级为已保存的离线气象快照或本地 ISA 估算；Terrarium DEM 瓦片在离线缓存或联网可用时用于地形采样，否则降级为保守的本地地形估算。商业气象源授权仍不在当前项目范围内。
 
 <table align="center" width="92%">
   <tr>
@@ -206,17 +208,24 @@ Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完�
 
 **选择底图**
 
-在 **设置 → 地图选择 → 在线地图来源** 中，可以保留默认的 ArcGIS，或选择带山影和等高线的**地形矢量**、减少地面细节的**航空图**。这两种矢量底图都使用 OpenFreeMap，需要 WebGL。原生暗色地图使用 ArcGIS。
+在 **设置 → 地图选择 → 在线地图来源** 中，可以保留默认的 ArcGIS，或选择带山影和等高线的**地形矢量**、减少地面细节的**航空图**。这两种矢量底图使用 OpenFreeMap 并需要 WebGL，开启暗色地图时与离线 Protomaps v4 / OpenMapTiles 矢量包一样支持原生暗色航空矢量样式。
 
 高密度屏幕上，**地图清晰度 Offset 0** 会先显示可用预览，再补高清栅格瓦片；浏览器报告开启节省流量时除外。**−1** 节省流量，**+1、+2** 固定请求更高层级，受图源上限约束。这个设置不改变地图比例尺或航路标签大小。
 
-**离线地图**
+**离线地图与 ±50 NM 航路走廊包**
 
 1. 打开 **设置** → **管理离线地图**。
-2. 导入或下载 PMTiles、MBTiles 或 SQLite 瓦片资源。
-3. 选择活动资源后，地图底图会优先使用本地瓦片。
+2. 导入或下载 PMTiles（支持 Protomaps v4 与 OpenMapTiles 矢量包）、MBTiles 或 SQLite 瓦片资源。
+3. 已有活动航路时，可在下载弹窗中一键点击 **沿当前航路 ±50 NM 自动框选**，并按需勾选同步缓存沿线 Terrarium DEM 瓦片与保存离线气象快照。
+4. 选择活动资源后，地图底图会优先使用本地瓦片。
 
 在线地图缓存和离线地图包分开管理。清理在线缓存不会删除导入的地图包或导航数据库。
+
+**实时跟飞遥测与 `.simnav` 工作空间方案包**
+
+1. 点击地图上的紧凑 **跟飞** 胶囊按钮，可切换 **实时遥测**（轮询 `/api/telemetry/state`）、启动 100% 离线的 **沿航路演示飞行**（支持暂停与倍率调节），或开启视角跟随。
+2. 在 **设置 → 模拟器遥测** 中可按需开启仅绑定本机回环（`127.0.0.1`，默认关闭）的 UDP 监听（默认端口 `49003`，兼容 X-Plane `DATA` 二进制包与通用 UTF-8 JSON 包），也可通过带 Token 的本地 HTTP 接口（`POST /api/telemetry/update`）推送状态。
+3. 在 **设置 → 工作空间方案包**（或计划页导入/导出区）可一键导出或恢复完整 `.simnav` 方案包（含机场、航路、绕飞点、选定程序、机型与计算参数）。
 
 **导航数据库**
 
@@ -227,7 +236,7 @@ Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完�
 **外观与 UI 缩放**
 
 1. 打开 **设置** → **外观**，可跟随系统主题或选择日间/夜间模式。
-2. **暗色模式地图**默认关闭，因此暗色 UI 会继续使用与亮色 UI 完全相同的地图来源和配色。开启后只请求地图供应商提供的原生暗色瓦片，不叠加深色遮罩或颜色滤镜；当前来源不支持时会自动切换到 ArcGIS World Dark Gray。
+2. **暗色模式地图**默认关闭，因此暗色 UI 会继续使用与亮色 UI 完全相同的地图来源和配色。开启后采用原生暗色样式——在线 `地形矢量` / `航空图` 以及离线 Protomaps v4 / OpenMapTiles 矢量包均直接原地切换为低眩光暗色航空矢量样式（不将离线矢量包强踢回在线底图）；不支持的栅格图源则自动切换到 ArcGIS World Dark Gray。
 3. UI 缩放提供 `-1`、`0`、`+1`、`+2`，默认等级为 `0`，每档以当前设备布局为基准相差 8%；Local Web 的等级 `0` / `100%` 采用原等级 0 大小的 92%（浏览器有效缩放为 82.8%），不改变 Apple 平台既有的等级 0 基准。
 4. 文字、控件、面板与地图界面会一起缩放，不改变地图的地理缩放级别；Apple App 与 Local Web 执行同一份 UI 源码，同时保留各自的平台基准。
 5. 全新安装默认使用图标风格 2 的“日间 / 默认”版本；设置中仍可选择三种风格各自的日间/夜间高饱和、默认和柔和版本。
@@ -309,9 +318,9 @@ Procedure 或 ILS 表）时，仅对应功能不可用。自定义数据库的�
 
 | 原理 | 实现边界 | 结果 |
 |---|---|---|
-| **核心本地优先** | `PlannerService` + `LocalDataStore` + `MapStore` | 航路解析、Procedure、nav-overlay、本地地图和数据库查看在断网时继续工作。 |
+| **核心本地优先** | `PlannerService` + `LocalDataStore` + `MapStore` + `TelemetryService` | 航路解析（含经纬度自定义航点与绕飞排除）、Procedure、nav-overlay、本地地图、本机回环跟飞 / 演示飞行和数据库查看在断网时继续工作。 |
 | **Procedure-first 拟合** | 实际机场同步 → 终端 Procedure 拟合 → airway A* → 平滑 | 真实轨迹先保留 SID / STAR / APPROACH 语义，再匹配中间航路。 |
-| **在线仅作增强** | FR24 会话、Open-Meteo、Terrarium DEM 使用虚线可选路径 | 网络或会话失败时降级到本地估算，不替代核心工作流。 |
+| **在线仅作增强** | FR24 会话、Open-Meteo、AviationWeather METAR/TAF、SimBrief OFP 与 Terrarium DEM 使用虚线可选路径 | 网络或会话失败时降级为离线快照或本地估算，不替代核心工作流。 |
 | **类型化 payload 边界** | `navplanner://` 与 localhost HTTP adapter 后的共享 `SimNavRuntimeRouter` | 每一步通过 WebKit 或 HTTP 返回同一类 payload，不泄漏存储内部实现。 |
 | **缓存域分离** | SQLite 导航库、离线地图包、在线瓦片缓存、FR24 缓存 | 导入、刷新、清理和回滚只作用于各自负责的资源。 |
 
@@ -395,7 +404,7 @@ Windows/Linux 仅在该显式操作中从实际环境选择隔离的 Chrome/Chro
 通过仅绑定 Compose 私有网关的 relay 连接，Windows 通过一次性随机 token 的宿主 relay 连接。
 验证页自动同步后关闭；普通 Query、历史和 playback 请求直接由共享 Swift 后端处理，无需官方
 API 或第二套 FR24 后端。
-历史 v0.1.2 归档由更早的已审查源码 commit 生成；基于当前源码树重新打包将产出包含 v117–v121 改进的新候选版本。
+历史 v0.1.2 归档由更早的已审查源码 commit 生成；基于当前源码树重新打包将产出包含 v117–v122 改进的新候选版本。
 
 浏览器本身并不执行 Swift；各平台启动器会先启动一个只监听回环地址的 HTTP 进程。
 Hummingbird 2.22.0 用于 macOS/Linux，但它不支持 Windows，因此 Windows `.exe` 在同一
@@ -494,7 +503,7 @@ Docker 中以 Hummingbird transport 构建同一个 Swift 核心。Docker 模式
 FR24 业务仍只在共享 Swift core 实现。所有容器端口都只发布到 `127.0.0.1`；stop 脚本既能处理已记录
 的原生进程，也能停止 Docker，并保留 Local Web 数据根 / 命名 volume。ZIP 内的版本化根目录自动携带并
 启用与 IPA/DMG 完全同 SHA-256 的 release 导航数据库，但不携带用户地图、轨迹、会话、
-缓存或 token；用户仍可从浏览器导入自己有权使用的数据。历史 v0.1.2 归档以自身 manifest 与校验清单核验；当前源码打包与审计覆盖最新 v117–v121 拆分模块与双 HTTP transport。
+缓存或 token；用户仍可从浏览器导入自己有权使用的数据。历史 v0.1.2 归档以自身 manifest 与校验清单核验；当前源码打包与审计覆盖最新 v117–v122 拆分模块与双 HTTP transport。
 
 </details>
 
@@ -535,7 +544,7 @@ Tools/LocalWeb/audit_web_release.sh /tmp/SimNav-Web-check --docker-smoke
 - 确认内置示例数据库、用户导入导航数据库、离线地图包和底图来源的授权与分发方式。
 - 更新版本号、Build 号、显示名称、签名配置、App 图标和备用图标元数据。
 - 在 iPhone 小屏、iPhone 横屏、iPad 竖屏和 iPad 横屏分别测试。
-- 验证飞行模式下的启动、机场搜索、机场详情、航路规划、Procedure 绘制、nav-overlay 和离线地图。
+- 验证飞行模式下的启动、机场搜索、机场详情、航路规划（含自定义经纬度航点与绕飞排除）、Procedure 绘制、nav-overlay、离线地图（含原生暗色矢量样式与 ±50 NM 走廊缓存）、`.pln`/`.fms`/`.rte`/`.gpx`/`.geojson`/`.simnav` 导入导出、离线演示飞行 / 回环遥测，以及 METAR/TAF 与 SimBrief 断网静默降级。
 - 验证 Apple/macOS Local Web 的 App 自有 WebKit 与 Windows/Linux 私有浏览器 FR24 会话、Cloudflare 处理、航线查询、playback 下载、GPX/CSV/KML 导入、剖面、下载失败、绘制、拟合、分享和缓存流程。
 - 验证三套 Web 启动器、随包 Windows 原生 SwiftNIO 工件 smoke、两种 HTTP transport、Docker 回环发布、数据 volume 持久化、IPA/DMG/Web 数据库逐字节一致，以及发布包不含用户数据。
 - 构建时保留所有不同版本的 `releases/release-<version>/`。同版本重建只能在新候选通过全部审计后原子替换该版本，不得触碰其他版本。
@@ -552,13 +561,13 @@ Tools/LocalWeb/audit_web_release.sh /tmp/SimNav-Web-check --docker-smoke
 Config/                        公开签名 xcconfig（本机覆盖文件已被 Git 忽略）
 NavPlanner.xcodeproj/          Xcode 工程
 NavPlanner/
-  App/                         SwiftUI App 入口和外壳
-  Core/                        共享数据库、规划服务、地图存储、runtime 和 WebBridge
+  App/                         SwiftUI App 入口、外壳与 SimNavShortcuts（App Intents）
+  Core/                        共享数据库、规划服务、地图存储、runtime、TelemetryService 和 WebBridge
   Features/Map/                当前 WebView 外壳和原生文件入口
   Resources/Web/               App + Local Web 唯一工作区源
     map/                       相机、栅格、矢量运行时、导航绘制、符号、标签布局与压缩航路
     pages/                     计划、机场、计算、查询与设置五个页面模块
-    shared/                    双语文案与共享辅助
+    shared/                    双语文案与 route-exchange 航路交换/风分量/走廊辅助
     styles/                    页面、地图与响应式样式表
     diagnostics/               Debug 渲染与性能探针
     vendor/                    本地内置 Leaflet、MapLibre GL JS、maplibre-contour、PMTiles

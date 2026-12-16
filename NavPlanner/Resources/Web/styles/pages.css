@@ -3226,6 +3226,757 @@ html[data-theme="day"] .selection-leg-turn {
   color: #24384b !important;
 }
 
+/* ==========================================================================
+   Phase 3: Plan swap, ALTN, exchange/SimBrief, waypoint editor,
+   Airport METAR/runway winds, Calc CI/step-climb/perf-pack, Settings cards
+   ========================================================================== */
+
+.plan-airport-swap-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  position: relative;
+  z-index: 2;
+  margin: 4px 0 -18px;
+}
+
+.plan-airport-swap-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 30px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--border-soft);
+  border-radius: 999px;
+  background: var(--action-rest-background);
+  color: var(--muted);
+  cursor: pointer;
+  font-size: calc(11.5px - var(--device-font-size-reduction));
+  font-weight: 760;
+  line-height: 1;
+  transition:
+    border-color 0.16s ease,
+    background-color 0.16s ease,
+    color 0.16s ease,
+    transform 0.16s ease;
+}
+
+.plan-airport-swap-btn:hover,
+.plan-airport-swap-btn:focus-visible {
+  border-color: var(--border);
+  background: rgba(84, 189, 255, 0.14);
+  color: var(--text);
+}
+
+.plan-airport-swap-btn:active {
+  transform: scale(0.95);
+}
+
+.plan-altn-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.plan-altn-row .field-label,
+.plan-altn-row label {
+  margin: 0;
+  white-space: nowrap;
+  font-size: calc(10px - var(--device-font-size-reduction));
+  font-weight: 720;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.plan-altn-row .search-wrap {
+  min-width: 0;
+}
+
+.plan-altn-row input {
+  min-height: 35px;
+  padding: 6px 10px;
+  font-size: calc(12.5px - var(--device-font-size-reduction));
+}
+
+.plan-utility-details {
+  margin-top: 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.032), rgba(255, 255, 255, 0.012)),
+    var(--panel-soft);
+  overflow: hidden;
+  transition: border-color 0.16s ease;
+}
+
+.plan-utility-details[open] {
+  border-color: rgba(84, 189, 255, 0.34);
+}
+
+.plan-utility-details > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  cursor: pointer;
+  color: var(--text);
+  font-size: calc(11.5px - var(--device-font-size-reduction));
+  font-weight: 760;
+  letter-spacing: 0.01em;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.plan-utility-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.plan-utility-details > summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-right: 1.7px solid var(--muted);
+  border-bottom: 1.7px solid var(--muted);
+  transform: rotate(45deg);
+  transition: transform 0.16s ease, border-color 0.16s ease;
+  flex-shrink: 0;
+  margin-right: 2px;
+}
+
+.plan-utility-details[open] > summary::after {
+  transform: rotate(-135deg);
+  border-color: var(--accent);
+}
+
+.plan-utility-details-body {
+  display: grid;
+  gap: 9px;
+  padding: 0 11px 11px;
+  border-top: 1px solid var(--surface-line);
+  padding-top: 9px;
+}
+
+.plan-exchange-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.plan-exchange-grid button {
+  min-height: 32px;
+  min-width: 0;
+  padding: 0 8px;
+  border-radius: 9px;
+  font-size: calc(11px - var(--device-font-size-reduction));
+  font-weight: 740;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.plan-simbrief-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.plan-simbrief-row input {
+  min-height: 34px;
+  padding: 6px 9px;
+  font-size: calc(12px - var(--device-font-size-reduction));
+}
+
+.plan-simbrief-row button {
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: 10px;
+  font-size: calc(11px - var(--device-font-size-reduction));
+}
+
+.waypoint-editor-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.waypoint-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 3px 6px 3px 8px;
+  border: 1px solid var(--border-soft);
+  border-radius: 999px;
+  background: rgba(84, 189, 255, 0.08);
+  color: var(--text);
+  font-size: calc(10.5px - var(--device-font-size-reduction));
+  font-weight: 760;
+  line-height: 1.2;
+}
+
+.waypoint-chip.is-airport {
+  border-color: rgba(72, 213, 151, 0.36);
+  background: rgba(72, 213, 151, 0.11);
+}
+
+.waypoint-chip.is-custom {
+  border-color: rgba(255, 209, 102, 0.42);
+  background: rgba(255, 209, 102, 0.11);
+}
+
+.waypoint-chip-ident {
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.waypoint-chip button {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--muted);
+  cursor: pointer;
+  font-size: calc(10px - var(--device-font-size-reduction));
+  font-weight: 800;
+  line-height: 1;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.waypoint-chip button:hover {
+  background: rgba(84, 189, 255, 0.22);
+  color: var(--text);
+}
+
+.waypoint-chip button[data-action="remove"]:hover,
+.waypoint-chip button.is-remove:hover {
+  background: rgba(255, 113, 133, 0.24);
+  color: #ffe2e7;
+}
+
+.waypoint-avoid-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.waypoint-avoid-list .waypoint-chip,
+.waypoint-avoid-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px 3px 8px;
+  border: 1px solid rgba(255, 113, 133, 0.38);
+  border-radius: 999px;
+  background: rgba(255, 113, 133, 0.11);
+  color: #ffd9df;
+  font-size: calc(10.5px - var(--device-font-size-reduction));
+  font-weight: 760;
+}
+
+/* Airport METAR / TAF card & runway wind tags */
+.airport-slot-tabs:has(#alternateAirportTab:not(.hidden)),
+.airport-slot-tabs.has-alternate {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.airport-metar-card {
+  margin: 8px 0 10px;
+  padding: 10px 11px;
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.015)),
+    var(--panel-soft);
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+
+.airport-metar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.airport-metar-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: calc(11px - var(--device-font-size-reduction));
+  font-weight: 780;
+  color: var(--text);
+}
+
+.airport-metar-time {
+  color: var(--muted);
+  font-size: calc(10px - var(--device-font-size-reduction));
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.metar-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(173, 205, 238, 0.24);
+  background: rgba(173, 205, 238, 0.12);
+  color: var(--text);
+  font-size: calc(9.5px - var(--device-font-size-reduction));
+  font-weight: 860;
+  letter-spacing: 0.06em;
+  line-height: 1.15;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.metar-badge.is-vfr,
+.metar-badge[data-category="VFR"] {
+  border-color: rgba(52, 211, 153, 0.48);
+  background: rgba(52, 211, 153, 0.16);
+  color: #6ee7b7;
+}
+
+.metar-badge.is-mvfr,
+.metar-badge[data-category="MVFR"] {
+  border-color: rgba(96, 165, 250, 0.5);
+  background: rgba(96, 165, 250, 0.16);
+  color: #93c5fd;
+}
+
+.metar-badge.is-ifr,
+.metar-badge[data-category="IFR"] {
+  border-color: rgba(251, 146, 60, 0.52);
+  background: rgba(251, 146, 60, 0.17);
+  color: #fdba74;
+}
+
+.metar-badge.is-lifr,
+.metar-badge[data-category="LIFR"] {
+  border-color: rgba(248, 113, 113, 0.56);
+  background: rgba(248, 113, 113, 0.18);
+  color: #fca5a5;
+}
+
+.airport-metar-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.airport-metar-metric {
+  padding: 5px 7px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--surface-line);
+  min-width: 0;
+}
+
+.airport-metar-metric span {
+  display: block;
+  color: var(--muted);
+  font-size: calc(9.5px - var(--device-font-size-reduction));
+  font-weight: 660;
+}
+
+.airport-metar-metric strong {
+  display: block;
+  margin-top: 2px;
+  color: var(--text);
+  font-size: calc(11.5px - var(--device-font-size-reduction));
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.airport-metar-card details {
+  border-top: 1px solid var(--surface-line);
+  padding-top: 6px;
+}
+
+.airport-metar-card details > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: calc(10px - var(--device-font-size-reduction));
+  font-weight: 700;
+}
+
+.airport-metar-raw {
+  margin: 6px 0 0;
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: rgba(5, 10, 18, 0.45);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: calc(10px - var(--device-font-size-reduction));
+  line-height: 1.42;
+  white-space: pre-wrap;
+  word-break: break-word;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.runway-wind-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1.5px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-soft);
+  background: rgba(173, 205, 238, 0.08);
+  color: var(--muted);
+  font-size: calc(9.5px - var(--device-font-size-reduction));
+  font-weight: 780;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.runway-wind-tag.is-favorable {
+  border-color: rgba(72, 213, 151, 0.44);
+  background: rgba(72, 213, 151, 0.14);
+  color: #7ee9bc;
+}
+
+.runway-wind-tag.is-tailwind {
+  border-color: rgba(255, 209, 102, 0.46);
+  background: rgba(255, 209, 102, 0.14);
+  color: #fde08a;
+}
+
+/* Calc page enhancements */
+.calc-inline-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.calc-ci-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 6px 9px;
+  border: 1px solid var(--surface-line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.024);
+}
+
+.calc-ci-row label,
+.calc-ci-row span {
+  font-size: calc(11px - var(--device-font-size-reduction));
+  font-weight: 740;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.calc-ci-field {
+  display: flex !important;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  margin: 0;
+}
+
+.calc-ci-row input[type="number"] {
+  width: 70px;
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  text-align: center;
+  font-size: calc(12px - var(--device-font-size-reduction));
+  font-weight: 780;
+  font-variant-numeric: tabular-nums;
+}
+
+.calc-ci-row input[type="range"] {
+  flex: 1 1 90px;
+  min-width: 72px;
+  min-height: 24px;
+}
+
+.calc-step-hint {
+  margin-top: 6px;
+  padding: 6px 9px;
+  border: 1px solid var(--border-soft);
+  border-radius: 9px;
+  background: rgba(84, 189, 255, 0.06);
+  color: var(--muted);
+  font-size: calc(10.5px - var(--device-font-size-reduction));
+  font-weight: 720;
+  line-height: 1.35;
+}
+
+.calc-step-hint:empty {
+  display: none;
+}
+
+.calc-step-hint.is-active {
+  border-color: rgba(84, 189, 255, 0.38);
+  background: rgba(84, 189, 255, 0.12);
+  color: #c9ebff;
+}
+
+.calc-min-fuel-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid rgba(72, 213, 151, 0.42);
+  border-radius: 9px;
+  background: rgba(72, 213, 151, 0.12);
+  color: #aef4d4;
+  cursor: pointer;
+  font-size: calc(10.5px - var(--device-font-size-reduction));
+  font-weight: 780;
+  line-height: 1;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.calc-min-fuel-btn:hover {
+  border-color: rgba(72, 213, 151, 0.68);
+  background: rgba(72, 213, 151, 0.2);
+  color: #e6fff3;
+}
+
+.calc-perf-pack-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.calc-perf-pack-actions button,
+.calc-inline-toolbar .ghost-button {
+  min-height: 28px;
+  padding: 0 9px;
+  border-radius: 9px;
+  font-size: calc(10.5px - var(--device-font-size-reduction));
+}
+
+#calcStepAltModeBtn.active {
+  border-color: rgba(84, 189, 255, 0.64);
+  background: rgba(84, 189, 255, 0.2);
+  color: #ffffff;
+}
+
+#calcResetStepAltBtn:disabled {
+  opacity: 0.46;
+  cursor: default;
+}
+
+#calcWeatherProfileSvg.is-step-alt-mode {
+  cursor: crosshair;
+}
+
+/* Settings: Workspace Archive & Loopback UDP Telemetry */
+.workspace-backup-card,
+.telemetry-settings-card {
+  display: grid;
+  gap: 9px;
+}
+
+.telemetry-settings-port-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 92px auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.telemetry-settings-port-row input {
+  min-height: 34px;
+  padding: 5px 8px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.telemetry-settings-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: calc(11px - var(--device-font-size-reduction));
+  font-weight: 720;
+  color: var(--muted);
+}
+
+.telemetry-settings-status.is-connected {
+  color: var(--success);
+}
+
+/* Day theme overrides for Phase 3 page controls */
+html[data-theme="day"] .plan-airport-swap-btn {
+  background: rgba(255, 255, 255, 0.88);
+  color: #2f556e;
+}
+
+html[data-theme="day"] .plan-airport-swap-btn:hover {
+  border-color: rgba(36, 125, 162, 0.42);
+  background: rgba(36, 125, 162, 0.1);
+  color: #113b54;
+}
+
+html[data-theme="day"] .plan-utility-details {
+  background: rgba(255, 255, 255, 0.72);
+}
+
+html[data-theme="day"] .plan-utility-details[open] {
+  border-color: rgba(36, 125, 162, 0.36);
+}
+
+html[data-theme="day"] .waypoint-chip {
+  background: rgba(36, 125, 162, 0.08);
+  color: #163042;
+}
+
+html[data-theme="day"] .waypoint-chip.is-airport {
+  border-color: rgba(47, 131, 111, 0.36);
+  background: rgba(47, 131, 111, 0.11);
+  color: #145040;
+}
+
+html[data-theme="day"] .waypoint-chip.is-custom {
+  border-color: rgba(163, 110, 24, 0.38);
+  background: rgba(163, 110, 24, 0.1);
+  color: #6b4609;
+}
+
+html[data-theme="day"] .waypoint-chip button {
+  background: rgba(24, 48, 65, 0.07);
+  color: #425a6c;
+}
+
+html[data-theme="day"] .waypoint-chip button:hover {
+  background: rgba(36, 125, 162, 0.18);
+  color: #0e354c;
+}
+
+html[data-theme="day"] .waypoint-avoid-list .waypoint-chip,
+html[data-theme="day"] .waypoint-avoid-chip {
+  border-color: rgba(189, 52, 72, 0.38);
+  background: rgba(189, 52, 72, 0.09);
+  color: #931f33;
+}
+
+html[data-theme="day"] .airport-metar-card {
+  background: rgba(255, 255, 255, 0.84);
+}
+
+html[data-theme="day"] .airport-metar-metric {
+  background: rgba(238, 246, 250, 0.65);
+}
+
+html[data-theme="day"] .airport-metar-raw {
+  background: rgba(234, 242, 247, 0.86);
+  color: #183041;
+}
+
+html[data-theme="day"] .metar-badge.is-vfr,
+html[data-theme="day"] .metar-badge[data-category="VFR"] {
+  border-color: rgba(19, 122, 82, 0.42);
+  background: rgba(19, 122, 82, 0.12);
+  color: #0f6845;
+}
+
+html[data-theme="day"] .metar-badge.is-mvfr,
+html[data-theme="day"] .metar-badge[data-category="MVFR"] {
+  border-color: rgba(29, 99, 184, 0.42);
+  background: rgba(29, 99, 184, 0.12);
+  color: #164e96;
+}
+
+html[data-theme="day"] .metar-badge.is-ifr,
+html[data-theme="day"] .metar-badge[data-category="IFR"] {
+  border-color: rgba(184, 86, 11, 0.44);
+  background: rgba(184, 86, 11, 0.12);
+  color: #964406;
+}
+
+html[data-theme="day"] .metar-badge.is-lifr,
+html[data-theme="day"] .metar-badge[data-category="LIFR"] {
+  border-color: rgba(190, 35, 56, 0.46);
+  background: rgba(190, 35, 56, 0.12);
+  color: #9a1a2c;
+}
+
+html[data-theme="day"] .runway-wind-tag {
+  background: rgba(47, 80, 103, 0.07);
+  color: #4c6273;
+}
+
+html[data-theme="day"] .runway-wind-tag.is-favorable {
+  border-color: rgba(19, 122, 82, 0.38);
+  background: rgba(19, 122, 82, 0.11);
+  color: #116645;
+}
+
+html[data-theme="day"] .runway-wind-tag.is-tailwind {
+  border-color: rgba(163, 110, 24, 0.42);
+  background: rgba(163, 110, 24, 0.12);
+  color: #7d4e08;
+}
+
+html[data-theme="day"] .calc-ci-row {
+  background: rgba(238, 246, 250, 0.62);
+}
+
+html[data-theme="day"] .calc-step-hint {
+  background: rgba(36, 125, 162, 0.06);
+}
+
+html[data-theme="day"] .calc-step-hint.is-active {
+  border-color: rgba(36, 125, 162, 0.38);
+  background: rgba(36, 125, 162, 0.12);
+  color: #0e4a6d;
+}
+
+html[data-theme="day"] .calc-min-fuel-btn {
+  border-color: rgba(19, 122, 82, 0.42);
+  background: rgba(19, 122, 82, 0.11);
+  color: #0e5e3f;
+}
+
+html[data-theme="day"] .calc-min-fuel-btn:hover {
+  border-color: rgba(19, 122, 82, 0.65);
+  background: rgba(19, 122, 82, 0.18);
+  color: #09452e;
+}
+
+html[data-theme="day"] #calcStepAltModeBtn.active {
+  border-color: rgba(8, 86, 151, 0.72);
+  background: rgba(8, 86, 151, 0.16);
+  color: #094275;
+}
+
 .hidden {
   display: none !important;
 }

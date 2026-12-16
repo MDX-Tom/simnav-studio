@@ -11,6 +11,8 @@ final class MapBridgeScriptHandler: NSObject, WKScriptMessageHandler {
     var syncFR24SessionHandler: (() -> Void)?
     var openFR24CacheDirectoryHandler: (() -> Void)?
     var shareFileHandler: ((String, String) -> Void)?
+    var exportTextFileHandler: ((String, String, String) -> Void)?
+    var pickFlightPlanFileHandler: (() -> Void)?
     var focusFormControlHandler: (() -> Void)?
     var blurFormControlHandler: (() -> Void)?
 
@@ -80,6 +82,19 @@ final class MapBridgeScriptHandler: NSObject, WKScriptMessageHandler {
             if type == "shareFile" {
                 let payload = event["payload"] as? [String: Any] ?? [:]
                 self?.shareFileHandler?(navString(payload["path"]), navString(payload["title"]))
+                return
+            }
+            if type == "exportTextFile" {
+                let payload = (event["payload"] as? [String: Any]) ?? event
+                self?.exportTextFileHandler?(
+                    navString(payload["filename"]),
+                    navString(payload["content"]),
+                    navString(payload["mimeType"])
+                )
+                return
+            }
+            if type == "pickFlightPlanFile" {
+                self?.pickFlightPlanFileHandler?()
                 return
             }
             self?.environment?.handleMapEvent(event)

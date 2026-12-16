@@ -62,6 +62,7 @@ struct MapWebView: UIViewRepresentable {
         }
 #endif
         configuration.userContentController.add(context.coordinator.scriptHandler, name: "navplanner")
+        configuration.userContentController.add(context.coordinator.scriptHandler, name: "simnavBridge")
         configuration.allowsInlineMediaPlayback = true
 
         let webView = WKWebView(frame: .zero, configuration: configuration)
@@ -220,6 +221,9 @@ struct MapWebView: UIViewRepresentable {
         private var documentInteractionController: UIDocumentInteractionController?
         private var activePickerPurposes: [ObjectIdentifier: DocumentPickerPurpose] = [:]
         private weak var fr24VerificationController: FR24VerificationViewController?
+        private var shortcutObserver: NSObjectProtocol?
+        private var hasFinishedInitialLoad = false
+        private var pendingShortcutRoute: (departure: String, arrival: String)?
         var locksOuterScroll = false
         private var macFormControlIsActive = false
 
@@ -227,6 +231,7 @@ struct MapWebView: UIViewRepresentable {
             case database
             case offlineMap
             case fr24GPX
+            case flightPlan
         }
 
         init(environment: AppEnvironment) {
@@ -257,11 +262,34 @@ struct MapWebView: UIViewRepresentable {
             self.scriptHandler.shareFileHandler = { [weak self] path, title in
                 self?.shareFile(path: path, title: title)
             }
+            self.scriptHandler.exportTextFileHandler = { [weak self] filename, content, mimeType in
+                self?.exportTextFile(filename: filename, content: content, mimeType: mimeType)
+            }
+            self.scriptHandler.pickFlightPlanFileHandler = { [weak self] in
+                self?.presentFlightPlanPicker()
+            }
             self.scriptHandler.focusFormControlHandler = { [weak self] in
                 self?.focusFormControl()
             }
             self.scriptHandler.blurFormControlHandler = { [weak self] in
                 self?.blurFormControl()
+            }
+            self.shortcutObserver = NotificationCenter.default.addObserver(
+                forName: SimNavShortcutRouteNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                guard let self else { return }
+                let departure = navString(notification.userInfo?["departure"]).trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                let arrival = navString(notification.userInfo?["arrival"]).trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                guard !departure.isEmpty || !arrival.isEmpty else { return }
+                self.handleIncomingShortcutRoute(departure: departure, arrival: arrival)
+            }
+        }
+
+        deinit {
+            if let shortcutObserver {
+                NotificationCenter.default.removeObserver(shortcutObserver)
             }
         }
 
@@ -294,6 +322,8 @@ struct MapWebView: UIViewRepresentable {
                     "error": true,
                     "message": "当前无法打开 GPX 文件选择器。"
                 ])
+            case .flightPlan:
+                notifyFlightPlanFileImported(filename: nil, text: nil)
             }
         }
 
@@ -314,6 +344,8 @@ struct MapWebView: UIViewRepresentable {
                     "error": true,
                     "message": "已取消选择 GPX 文件。"
                 ])
+            case .flightPlan:
+                notifyFlightPlanFileImported(filename: nil, text: nil)
             }
         }
 
@@ -344,6 +376,21 @@ struct MapWebView: UIViewRepresentable {
                 UTType(filenameExtension: "sqlite3") ?? .data
             ]
             presentDocumentPicker(contentTypes: types, purpose: .offlineMap)
+        }
+
+        private func presentFlightPlanPicker() {
+            let types: [UTType] = [
+                UTType(filenameExtension: "pln"),
+                UTType(filenameExtension: "fms"),
+                UTType(filenameExtension: "rte"),
+                UTType(filenameExtension: "gpx"),
+                UTType(filenameExtension: "simnav"),
+                .json,
+                .xml,
+                .plainText,
+                .data
+            ].compactMap { $0 }
+            presentDocumentPicker(contentTypes: types, purpose: .flightPlan)
         }
 
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
@@ -378,6 +425,11 @@ struct MapWebView: UIViewRepresentable {
                 case .fr24GPX:
                     let payload = Self.readFR24GPX(from: url)
                     DispatchQueue.main.async { self?.notifyFR24GPXImported(payload) }
+                case .flightPlan:
+                    let result = Self.readFlightPlanText(from: url)
+                    DispatchQueue.main.async {
+                        self?.notifyFlightPlanFileImported(filename: result?.filename, text: result?.text)
+                    }
                 }
             }
         }
@@ -408,6 +460,8 @@ struct MapWebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             configureMacTextInput(in: webView)
+            hasFinishedInitialLoad = true
+            flushPendingShortcutRouteIfNeeded()
         }
 
         func webView(
@@ -557,6 +611,85 @@ struct MapWebView: UIViewRepresentable {
 
         private func notifyFR24GPXImported(_ payload: [String: Any]) {
             notifyJavaScript(functionName: "window.navplannerNativeFR24GPXImported", payload: payload)
+        }
+
+        nonisolated private static func readFlightPlanText(from url: URL) -> (filename: String, text: String)? {
+            let maxBytes = 16 * 1_024 * 1_024
+            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                  values.isRegularFile == true,
+                  let size = values.fileSize,
+                  size <= maxBytes,
+                  let data = try? Data(contentsOf: url),
+                  data.count <= maxBytes else {
+                return nil
+            }
+            let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1)
+            guard let text else { return nil }
+            return (url.lastPathComponent, text)
+        }
+
+        private func notifyFlightPlanFileImported(filename: String?, text: String?) {
+            let filenameLiteral = Self.encodeJSONLiteral(filename)
+            let textLiteral = Self.encodeJSONLiteral(text)
+            webView?.evaluateJavaScript("window.__simnavImportedFlightPlanFile?.(\(filenameLiteral), \(textLiteral));")
+        }
+
+        private func handleIncomingShortcutRoute(departure: String, arrival: String) {
+            if hasFinishedInitialLoad {
+                Task { @MainActor in
+                    _ = SimNavShortcutRouteStore.shared.consumePendingRoute()
+                }
+                dispatchShortcutRoute(departure: departure, arrival: arrival)
+            } else {
+                pendingShortcutRoute = (departure, arrival)
+            }
+        }
+
+        private func flushPendingShortcutRouteIfNeeded() {
+            if let pending = pendingShortcutRoute {
+                pendingShortcutRoute = nil
+                Task { @MainActor in
+                    _ = SimNavShortcutRouteStore.shared.consumePendingRoute()
+                }
+                dispatchShortcutRoute(departure: pending.departure, arrival: pending.arrival)
+                return
+            }
+            Task { @MainActor [weak self] in
+                guard let self,
+                      let pending = SimNavShortcutRouteStore.shared.consumePendingRoute() else {
+                    return
+                }
+                self.dispatchShortcutRoute(departure: pending.departure, arrival: pending.arrival)
+            }
+        }
+
+        private func dispatchShortcutRoute(departure: String, arrival: String) {
+            let depLiteral = Self.encodeJSONLiteral(departure)
+            let arrLiteral = Self.encodeJSONLiteral(arrival)
+            let script = """
+            (() => {
+              const dep = \(depLiteral);
+              const arr = \(arrLiteral);
+              const invoke = (tries) => {
+                if (typeof window.__simnavHandleShortcutRoute === "function") {
+                  window.__simnavHandleShortcutRoute(dep, arr);
+                } else if (tries > 0) {
+                  window.setTimeout(() => invoke(tries - 1), 150);
+                }
+              };
+              invoke(30);
+            })();
+            """
+            webView?.evaluateJavaScript(script)
+        }
+
+        private static func encodeJSONLiteral(_ value: String?) -> String {
+            guard let value else { return "null" }
+            guard let data = try? JSONEncoder().encode(value),
+                  let literal = String(data: data, encoding: .utf8) else {
+                return "null"
+            }
+            return literal
         }
 
         private func setAppIconChoice(_ choice: String) {
@@ -714,6 +847,11 @@ struct MapWebView: UIViewRepresentable {
                     .appendingPathComponent("FR24", isDirectory: true)
                     .resolvingSymlinksInPath()
                     .standardizedFileURL,
+                cacheRoot
+                    .appendingPathComponent("NavPlanner", isDirectory: true)
+                    .appendingPathComponent("Exports", isDirectory: true)
+                    .resolvingSymlinksInPath()
+                    .standardizedFileURL,
                 fm.temporaryDirectory
                     .appendingPathComponent("NavPlannerFR24Share", isDirectory: true)
                     .resolvingSymlinksInPath()
@@ -729,8 +867,89 @@ struct MapWebView: UIViewRepresentable {
         private func shareFile(path: String, title: String) {
             guard !path.isEmpty else { return }
             let url = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
-            guard isAllowedShareFile(url),
-                  let top = topViewController(),
+            guard isAllowedShareFile(url) else { return }
+            presentActivityController(for: url, title: title)
+        }
+
+        private func exportTextFile(filename: String, content: String, mimeType: String) {
+            let maxBytes = 32 * 1_024 * 1_024
+            let data = Data(content.utf8)
+            guard data.count <= maxBytes else { return }
+
+            let safeFilename = Self.sanitizedExportFilename(filename, mimeType: mimeType)
+            let fm = FileManager.default
+            let cacheRoot = fm.urls(for: .cachesDirectory, in: .userDomainMask).first
+                ?? fm.temporaryDirectory
+            let exportsDirectory = cacheRoot
+                .appendingPathComponent("NavPlanner", isDirectory: true)
+                .appendingPathComponent("Exports", isDirectory: true)
+            do {
+                try fm.createDirectory(at: exportsDirectory, withIntermediateDirectories: true)
+                let resolvedExportsDirectory = exportsDirectory.resolvingSymlinksInPath().standardizedFileURL
+                let fileURL = resolvedExportsDirectory
+                    .appendingPathComponent(safeFilename, isDirectory: false)
+                    .standardizedFileURL
+                let prefix = resolvedExportsDirectory.path.hasSuffix("/")
+                    ? resolvedExportsDirectory.path
+                    : resolvedExportsDirectory.path + "/"
+                guard fileURL.path.hasPrefix(prefix),
+                      fileURL.deletingLastPathComponent().path == resolvedExportsDirectory.path else {
+                    return
+                }
+                try data.write(to: fileURL, options: [.atomic])
+                presentActivityController(for: fileURL, title: safeFilename)
+            } catch {
+                NSLog("NavPlanner exportTextFile failed: %@", error.localizedDescription)
+            }
+        }
+
+        private static func sanitizedExportFilename(_ rawFilename: String, mimeType: String) -> String {
+            let allowedExtensions = Set(["pln", "fms", "rte", "gpx", "geojson", "simnav", "json", "txt", "xml"])
+            let strippedSlashes = rawFilename
+                .replacingOccurrences(of: "\\", with: "/")
+                .split(separator: "/")
+                .last
+                .map(String.init) ?? ""
+            let cleanedChars = strippedSlashes.unicodeScalars.map { scalar -> Character in
+                let value = scalar.value
+                let isASCIIAlphaNum = (value >= 65 && value <= 90)
+                    || (value >= 97 && value <= 122)
+                    || (value >= 48 && value <= 57)
+                if isASCIIAlphaNum || scalar == "." || scalar == "-" || scalar == "_" {
+                    return Character(scalar)
+                }
+                return "_"
+            }
+            var candidate = String(cleanedChars)
+            while candidate.contains("..") {
+                candidate = candidate.replacingOccurrences(of: "..", with: ".")
+            }
+            candidate = candidate.trimmingCharacters(in: CharacterSet(charactersIn: "._-"))
+
+            let rawExt = (candidate as NSString).pathExtension.lowercased()
+            let stemRaw = rawExt.isEmpty ? candidate : (candidate as NSString).deletingPathExtension
+            let cleanStem = stemRaw.trimmingCharacters(in: CharacterSet(charactersIn: "._-"))
+            let finalStem = String((cleanStem.isEmpty ? "simnav-flight-plan" : cleanStem).prefix(100))
+
+            let fallbackExt: String
+            let loweredMime = mimeType.lowercased()
+            if loweredMime.contains("geo+json") {
+                fallbackExt = "geojson"
+            } else if loweredMime.contains("gpx") {
+                fallbackExt = "gpx"
+            } else if loweredMime.contains("json") {
+                fallbackExt = "json"
+            } else if loweredMime.contains("xml") {
+                fallbackExt = "xml"
+            } else {
+                fallbackExt = "txt"
+            }
+            let finalExt = allowedExtensions.contains(rawExt) ? rawExt : fallbackExt
+            return "\(finalStem).\(finalExt)"
+        }
+
+        private func presentActivityController(for url: URL, title: String) {
+            guard let top = topViewController(),
                   let sourceView = top.view else {
                 return
             }

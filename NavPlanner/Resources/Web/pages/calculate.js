@@ -1,4 +1,4 @@
-const CALC_AIRCRAFT_CATALOG = Object.freeze({
+const BUILTIN_AIRCRAFT_CATALOG = Object.freeze({
   boeing: {
     label: { "zh-Hans": "波音", en: "Boeing" },
     aircraft: [
@@ -77,6 +77,210 @@ const CALC_AIRCRAFT_CATALOG = Object.freeze({
     ],
   },
 });
+
+const CALC_CUSTOM_PERF_STORAGE_KEY = "simnavCustomPerfPackV1";
+const CALC_WEATHER_SNAPSHOT_STORAGE_KEY = "simnavCalculateWeatherSnapshotsV1";
+const CALC_WEATHER_SNAPSHOT_MAX_ENTRIES = 6;
+const CALC_DEFAULT_COST_INDEX = 35;
+
+let CALC_AIRCRAFT_CATALOG = {};
+let customPerfPackEntries = [];
+let activeCalculateInstance = null;
+
+function readStorageJson(key, fallback) {
+  try {
+    const raw = window.localStorage?.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw);
+  } catch (_) {
+    return fallback;
+  }
+}
+
+function writeStorageJson(key, value) {
+  try {
+    window.localStorage?.setItem(key, JSON.stringify(value));
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function normalizeCustomPerfEntry(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const code = String(raw.type || raw.code || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 12);
+  if (!code) return null;
+  const rawMfr = String(raw.manufacturer || "custom").trim();
+  const manufacturerKey = rawMfr.toLowerCase().replace(/[^a-z0-9]+/g, "_") || "custom";
+  const label = String(raw.label || code).trim().slice(0, 48);
+  const oewKg = Number(raw.emptyWeightKg ?? raw.oewKg);
+  const zfwKg = Number(raw.maxZeroFuelWeightKg ?? raw.zfwKg);
+  const mtowKg = Number(raw.maxTakeoffWeightKg ?? raw.mtowKg);
+  const mlwKg = Number(raw.maxLandingWeightKg ?? raw.mlwKg);
+  const maxFuelKg = Number(raw.maxFuelKg);
+  const baseFuelKgH = Number(raw.cruiseBurnKgHr ?? raw.baseFuelKgH);
+  if (![oewKg, zfwKg, mtowKg, mlwKg, maxFuelKg, baseFuelKgH].every((n) => Number.isFinite(n) && n > 0)) {
+    return null;
+  }
+  const safeOew = Math.min(oewKg, zfwKg);
+  const safeZfw = Math.max(zfwKg, safeOew + 100);
+  const safeMtow = Math.max(mtowKg, safeZfw + 100);
+  const safeMlw = Math.min(Math.max(mlwKg, safeZfw), safeMtow);
+  const econMach = Math.min(0.95, Math.max(0.50, Number(raw.defaultCruiseMach ?? raw.econMach) || 0.78));
+  const maxMach = Math.min(0.98, Math.max(econMach, Number(raw.maxMach) || (econMach + 0.04)));
+  const defaultCruiseFl = Number(raw.defaultCruiseFl);
+  const ceilingFt = Math.min(60000, Math.max(20000, Number(raw.ceilingFt) || (Number.isFinite(defaultCruiseFl) ? Math.max(41000, defaultCruiseFl * 100 + 4000) : 41000)));
+  const climbFuelKgH = Number(raw.climbBurnKgHr ?? raw.climbFuelKgH) || Math.round(baseFuelKgH * 1.65);
+  const descentFuelKgH = Number(raw.descentBurnKgHr ?? raw.descentFuelKgH) || Math.round(baseFuelKgH * 0.42);
+  const taxiKg = Number(raw.taxiFuelKg ?? raw.taxiKg) || Math.max(120, Math.round(baseFuelKgH * 0.09));
+  const climbRateFpm = Number(raw.climbRateFpm) || 2200;
+  return {
+    manufacturerKey,
+    manufacturerLabel: rawMfr || "Custom",
+    code,
+    label,
+    econMach: Number(econMach.toFixed(2)),
+    maxMach: Number(maxMach.toFixed(2)),
+    mtowKg: Math.round(safeMtow),
+    mlwKg: Math.round(safeMlw),
+    zfwKg: Math.round(safeZfw),
+    oewKg: Math.round(safeOew),
+    maxFuelKg: Math.round(maxFuelKg),
+    taxiKg: Math.round(taxiKg),
+    baseFuelKgH: Math.round(baseFuelKgH),
+    climbFuelKgH: Math.round(climbFuelKgH),
+    descentFuelKgH: Math.round(descentFuelKgH),
+    climbRateFpm: Math.round(climbRateFpm),
+    ceilingFt: Math.round(ceilingFt),
+    defaultCruiseFl: Number.isFinite(defaultCruiseFl) ? Math.round(defaultCruiseFl) : null,
+    isCustom: true,
+  };
+}
+
+function rebuildAircraftCatalog() {
+  const catalog = {};
+  Object.entries(BUILTIN_AIRCRAFT_CATALOG).forEach(([key, entry]) => {
+    catalog[key] = {
+      label: { ...entry.label },
+      aircraft: entry.aircraft.map((item) => ({ ...item })),
+    };
+  });
+  customPerfPackEntries.forEach((entry) => {
+    const key = entry.manufacturerKey;
+    if (!catalog[key]) {
+      catalog[key] = {
+        label: {
+          "zh-Hans": key === "custom" ? "自定义机型" : entry.manufacturerLabel,
+          en: key === "custom" ? "Custom" : entry.manufacturerLabel,
+        },
+        aircraft: [],
+      };
+    }
+    const existingIndex = catalog[key].aircraft.findIndex((item) => item.code === entry.code);
+    if (existingIndex >= 0) {
+      catalog[key].aircraft[existingIndex] = { ...entry };
+    } else {
+      catalog[key].aircraft.push({ ...entry });
+    }
+  });
+  CALC_AIRCRAFT_CATALOG = catalog;
+}
+
+function loadCustomPerfPacksFromStorage() {
+  const stored = readStorageJson(CALC_CUSTOM_PERF_STORAGE_KEY, []);
+  const list = Array.isArray(stored) ? stored : Array.isArray(stored?.aircraft) ? stored.aircraft : [];
+  customPerfPackEntries = list.map(normalizeCustomPerfEntry).filter(Boolean);
+  rebuildAircraftCatalog();
+}
+
+loadCustomPerfPacksFromStorage();
+
+function weatherSnapshotStore() {
+  const parsed = readStorageJson(CALC_WEATHER_SNAPSHOT_STORAGE_KEY, { entries: {} });
+  if (!parsed || typeof parsed !== "object" || !parsed.entries || typeof parsed.entries !== "object") {
+    return { entries: {} };
+  }
+  return parsed;
+}
+
+function routeSnapshotKey(departure, arrival, routeSignature = "") {
+  const dep = String(departure || "").trim().toUpperCase();
+  const arr = String(arrival || "").trim().toUpperCase();
+  if (dep && arr) {
+    return `${dep}-${arr}`;
+  }
+  return String(routeSignature || "").slice(0, 96) || "default";
+}
+
+export function saveCalculateWeatherSnapshot(options = {}) {
+  const instance = activeCalculateInstance;
+  const weather = options.weather || instance?.getOnlineWeather?.();
+  if (!weather || !Array.isArray(weather.points) || !weather.points.length) {
+    return { ok: false, reason: "no_weather" };
+  }
+  const routeInfo = instance?.getRouteSnapshotMeta?.() || {};
+  const departure = String(options.departure || routeInfo.departure || "").trim().toUpperCase();
+  const arrival = String(options.arrival || routeInfo.arrival || "").trim().toUpperCase();
+  const routeSignature = String(options.routeSignature || routeInfo.routeSignature || "");
+  const key = routeSnapshotKey(departure, arrival, routeSignature);
+  const savedAt = new Date().toISOString();
+  const store = weatherSnapshotStore();
+  store.entries[key] = {
+    key,
+    departure,
+    arrival,
+    routeSignature,
+    source: weather.source || "ecmwf",
+    model: weather.model || CALC_WEATHER_MODELS[weather.source] || CALC_WEATHER_MODELS.ecmwf,
+    weatherTime: weather.weatherTime || "",
+    updatedAt: weather.updatedAt || savedAt,
+    savedAt,
+    points: weather.points,
+  };
+  const keys = Object.keys(store.entries).sort((a, b) => (
+    String(store.entries[b]?.savedAt || "").localeCompare(String(store.entries[a]?.savedAt || ""))
+  ));
+  while (keys.length > CALC_WEATHER_SNAPSHOT_MAX_ENTRIES) {
+    const oldest = keys.pop();
+    delete store.entries[oldest];
+  }
+  const persisted = writeStorageJson(CALC_WEATHER_SNAPSHOT_STORAGE_KEY, store);
+  if (!persisted) {
+    return { ok: false, reason: "storage_failed" };
+  }
+  return {
+    ok: true,
+    key,
+    departure,
+    arrival,
+    savedAt,
+    weatherTime: weather.weatherTime || "",
+    pointCount: weather.points.length,
+    source: weather.source || "ecmwf",
+  };
+}
+
+export function getCalculateWeatherSnapshotStatus() {
+  const store = weatherSnapshotStore();
+  const entries = Object.values(store.entries || {});
+  const routeInfo = activeCalculateInstance?.getRouteSnapshotMeta?.() || {};
+  const currentKey = routeSnapshotKey(routeInfo.departure, routeInfo.arrival, routeInfo.routeSignature);
+  const current = store.entries[currentKey]
+    || entries.find((item) => routeInfo.routeSignature && item.routeSignature === routeInfo.routeSignature)
+    || null;
+  const latest = current || entries.sort((a, b) => String(b.savedAt || "").localeCompare(String(a.savedAt || "")))[0] || null;
+  return {
+    hasSnapshot: entries.length > 0,
+    count: entries.length,
+    currentRouteHasSnapshot: Boolean(current),
+    key: latest?.key || "",
+    departure: latest?.departure || "",
+    arrival: latest?.arrival || "",
+    savedAt: latest?.savedAt || "",
+    weatherTime: latest?.weatherTime || "",
+    source: latest?.source || "",
+  };
+}
 const KG_TO_LB = 2.2046226218;
 const CALC_DEFAULT_MANUFACTURER = "boeing";
 const CALC_DEFAULT_AIRCRAFT = "B738";
@@ -159,10 +363,479 @@ export function createCalculatePage(context) {
   let weatherCursorDot = null;
   let speedCursorLine = null;
   let speedCursorDot = null;
+  let stepAltEditMode = false;
+  let stepAltPointerActive = false;
   const smoothedCloudCache = new WeakMap();
   const calculateTerrainQueue = [];
   const calculateTerrainJobs = new Map();
   const calculateTerrainRetryTimers = new Map();
+
+  function resolveEl(propName, domId) {
+    return (propName && elements?.[propName]) || (domId ? document.getElementById(domId) : null);
+  }
+
+  function tr(key, fallbackZh, fallbackEn, params = {}) {
+    const translated = t?.(key, params);
+    if (translated && translated !== key) {
+      return translated;
+    }
+    const template = currentLanguage() === "zh-Hans" ? fallbackZh : fallbackEn;
+    return String(template || "").replace(/\{(\w+)\}/g, (_, name) => (
+      params[name] === undefined || params[name] === null ? "" : String(params[name])
+    ));
+  }
+
+  function emitCalcToast(message, tone = "info") {
+    const text = String(message || "").trim();
+    if (!text) return;
+    if (typeof context.showGlobalToast === "function") {
+      context.showGlobalToast(text, tone);
+      return;
+    }
+    if (typeof context.showToast === "function") {
+      context.showToast(text, tone);
+      return;
+    }
+    let host = elements?.globalToastHost || document.getElementById("globalToastHost");
+    if (!host) {
+      host = document.createElement("div");
+      host.id = "globalToastHost";
+      host.className = "global-toast-host";
+      host.setAttribute("aria-live", "polite");
+      host.setAttribute("aria-atomic", "true");
+      document.body.appendChild(host);
+    }
+    while (host.childElementCount >= 2) {
+      host.firstElementChild?.remove();
+    }
+    const toast = document.createElement("div");
+    toast.className = `global-toast is-${tone}`;
+    toast.dataset.tone = tone;
+    toast.setAttribute("role", tone === "error" ? "alert" : "status");
+    toast.textContent = text;
+    host.appendChild(toast);
+    window.setTimeout(() => {
+      toast.classList.add("is-leaving");
+      window.setTimeout(() => toast.remove(), 220);
+    }, 3200);
+  }
+
+  function currentCostIndex() {
+    const raw = state.calculateCostIndex;
+    const parsed = raw === null || raw === undefined || raw === "" ? NaN : Number(raw);
+    return clampNumber(Number.isFinite(parsed) ? Math.round(parsed) : CALC_DEFAULT_COST_INDEX, 0, 99);
+  }
+
+  function costIndexFuelFactor(ci = currentCostIndex()) {
+    return clampNumber(1 + (ci - CALC_DEFAULT_COST_INDEX) * 0.0008, 0.96, 1.06);
+  }
+
+  function costIndexTargetMach(aircraft, ci = currentCostIndex()) {
+    const delta = ci <= CALC_DEFAULT_COST_INDEX
+      ? ((ci - CALC_DEFAULT_COST_INDEX) / CALC_DEFAULT_COST_INDEX) * 0.02
+      : ((ci - CALC_DEFAULT_COST_INDEX) / (99 - CALC_DEFAULT_COST_INDEX)) * Math.min(0.035, Math.max(0.01, aircraft.maxMach - aircraft.econMach));
+    return Number(clampNumber(aircraft.econMach + delta, 0.50, aircraft.maxMach).toFixed(2));
+  }
+
+  function isaStandardTempCAtAltitude(altitudeFt) {
+    const altitude = clampNumber(Number(altitudeFt) || 0, -2000, 65000);
+    return altitude <= 36089 ? 15 - 0.0019812 * altitude : -56.5;
+  }
+
+  function resolveAlternateAirportInfo() {
+    const raw = state.alternateAirportDetail
+      || state.airports?.alternate
+      || state.airportPayloads?.alternate?.airport
+      || state.alternateAirport
+      || (typeof state.currentRoutePayload?.alternate === "object" ? state.currentRoutePayload.alternate : null);
+    if (!raw || typeof raw !== "object") {
+      return null;
+    }
+    const ident = String(raw.airport_identifier || raw.airport_iata_identifier || raw.icao || raw.ident || "").trim().toUpperCase();
+    const lat = optionalNumber(raw.airport_ref_latitude ?? raw.lat ?? raw.latitude);
+    const lon = optionalNumber(raw.airport_ref_longitude ?? raw.lon ?? raw.longitude);
+    if (!ident || !Number.isFinite(lat) || !Number.isFinite(lon)) {
+      return null;
+    }
+    return { ident, lat, lon, name: raw.airport_name || raw.name || "" };
+  }
+
+  function computeAlternateFuelAndTime(profile, aircraft) {
+    const altn = resolveAlternateAirportInfo();
+    const arrObj = state.arrivalAirport
+      || state.airports?.arrival
+      || state.airportPayloads?.arrival?.airport
+      || profile?.route?.points?.at?.(-1);
+    const arrLat = optionalNumber(arrObj?.airport_ref_latitude ?? arrObj?.lat ?? arrObj?.latitude);
+    const arrLon = optionalNumber(arrObj?.airport_ref_longitude ?? arrObj?.originalLon ?? arrObj?.lon ?? arrObj?.longitude);
+    if (altn && Number.isFinite(arrLat) && Number.isFinite(arrLon)) {
+      const distanceNm = greatCircleDistanceNm({ lat: arrLat, lon: arrLon }, { lat: altn.lat, lon: altn.lon });
+      if (Number.isFinite(distanceNm) && distanceNm > 1) {
+        const altnCruiseFt = clampNumber(Math.round((distanceNm * 65 + 8000) / 1000) * 1000, 12000, Math.min(28000, aircraft.ceilingFt || 41000));
+        const altnTasKt = clampNumber(speedOfSoundKtAtAltitude(altnCruiseFt) * Math.min(0.76, aircraft.econMach), 240, 440);
+        const timeMinutes = Math.max(12, (distanceNm / altnTasKt) * 60 + 8);
+        const climbFractionHours = Math.min(10, timeMinutes * 0.3) / 60;
+        const climbExtraKg = Math.max(0, (aircraft.climbFuelKgH - aircraft.baseFuelKgH) * climbFractionHours);
+        const fuelKg = Math.max(500, aircraft.baseFuelKgH * (timeMinutes / 60) * 1.1 + climbExtraKg);
+        return {
+          hasAlternate: true,
+          code: altn.ident,
+          distanceNm,
+          fuelKg,
+          timeMinutes,
+        };
+      }
+    }
+    return {
+      hasAlternate: false,
+      code: altn?.ident || "ALTN",
+      distanceNm: 0,
+      fuelKg: Math.max(500, aircraft.baseFuelKgH * 0.28),
+      timeMinutes: 17,
+    };
+  }
+
+  function computePlannedFuelBreakdown(profile) {
+    const aircraft = profile.aircraft;
+    const tripFuel = Math.max(0, profile.tripFuelKg);
+    const contFuel = Math.max(450, aircraft.baseFuelKgH * 0.25, tripFuel * 0.05);
+    const altnInfo = computeAlternateFuelAndTime(profile, aircraft);
+    const alternateFuel = altnInfo.fuelKg;
+    const finalReserveFuel = Math.max(900, aircraft.baseFuelKgH * 0.5);
+    const taxiFuel = aircraft.taxiKg;
+    const requiredOffFuel = tripFuel + contFuel + alternateFuel + finalReserveFuel;
+    const requiredBlockFuel = requiredOffFuel + taxiFuel;
+    return {
+      tripFuel,
+      contFuel,
+      altnInfo,
+      alternateFuel,
+      alternateTime: altnInfo.timeMinutes,
+      finalReserveFuel,
+      taxiFuel,
+      requiredOffFuel,
+      requiredBlockFuel,
+    };
+  }
+
+  function computeStepClimbRecommendation(profile) {
+    if (!profile?.samples?.length) return null;
+    const aircraft = profile.aircraft;
+    const totalNm = Number(profile.totalDistanceNm) || 0;
+    const baseCruiseFt = Math.round((Number(state.calculateCruiseAltitudeFt) || 30000) / 1000) * 1000;
+    const ceilingFt = Number(aircraft.ceilingFt) || 41000;
+    if (totalNm < 550 || baseCruiseFt + 2000 > ceilingFt) {
+      return null;
+    }
+    const tocNm = Number(profile.tocNm) || totalNm * 0.12;
+    const todNm = Number(profile.todNm) || totalNm * 0.88;
+    const cruiseSpanNm = todNm - tocNm;
+    if (cruiseSpanNm < 320) {
+      return null;
+    }
+    const weightRatio = clampNumber(
+      ((profile.takeoffWeightKg || aircraft.mtowKg * 0.8) - aircraft.oewKg) / Math.max(1, aircraft.mtowKg - aircraft.oewKg),
+      0,
+      1.1,
+    );
+    const steps = [];
+    const step1Ft = baseCruiseFt + 2000;
+    if (step1Ft <= ceilingFt && (weightRatio >= 0.45 || totalNm >= 900)) {
+      const ratio = clampNumber(0.32 + (weightRatio - 0.5) * 0.22, 0.25, 0.55);
+      const dist1Nm = Math.round(clampNumber(tocNm + cruiseSpanNm * ratio, tocNm + 120, todNm - 160) / 10) * 10;
+      steps.push({ fromFl: Math.round(baseCruiseFt / 100), toFl: Math.round(step1Ft / 100), distanceNm: dist1Nm });
+      const step2Ft = baseCruiseFt + 4000;
+      if (totalNm >= 2100 && step2Ft <= ceilingFt && dist1Nm + 420 < todNm - 180) {
+        const dist2Nm = Math.round(clampNumber(tocNm + cruiseSpanNm * 0.68, dist1Nm + 360, todNm - 180) / 10) * 10;
+        steps.push({ fromFl: Math.round(step1Ft / 100), toFl: Math.round(step2Ft / 100), distanceNm: dist2Nm });
+      }
+    }
+    if (!steps.length) return null;
+    return {
+      steps,
+      text: steps.map((step) => `FL${step.fromFl} → FL${step.toFl} @ ${step.distanceNm.toLocaleString("en-US")} NM`).join(" · "),
+    };
+  }
+
+  function updateStepClimbHint(profile) {
+    const hintEl = resolveEl("calcStepClimbHint", "calcStepClimbHint");
+    if (!hintEl) return;
+    if (!profile) {
+      hintEl.textContent = "";
+      hintEl.classList.remove("is-active");
+      return;
+    }
+    const recommendation = computeStepClimbRecommendation(profile);
+    if (recommendation) {
+      hintEl.textContent = tr(
+        "calculate.stepClimbSuggestion",
+        "建议阶梯爬升：{plan}",
+        "Step climb: {plan}",
+        { plan: recommendation.text },
+      );
+      hintEl.classList.add("is-active");
+    } else {
+      hintEl.textContent = tr(
+        "calculate.stepClimbNone",
+        "当前航程无需阶梯爬升",
+        "No step climb needed for this leg",
+      );
+      hintEl.classList.remove("is-active");
+    }
+  }
+
+  function syncStepAltButtons() {
+    const modeBtn = resolveEl("calcStepAltModeBtn", "calcStepAltModeBtn");
+    const resetBtn = resolveEl("calcResetStepAltBtn", "calcResetStepAltBtn");
+    const overrideCount = state.calculateAltitudeOverrides?.size || 0;
+    if (modeBtn) {
+      modeBtn.classList.toggle("active", stepAltEditMode);
+      modeBtn.setAttribute("aria-pressed", String(stepAltEditMode));
+    }
+    if (resetBtn) {
+      resetBtn.disabled = overrideCount === 0;
+      resetBtn.classList.toggle("is-has-overrides", overrideCount > 0);
+    }
+    elements.calcWeatherProfileSvg?.classList.toggle("is-step-alt-mode", stepAltEditMode);
+  }
+
+  function fillMinimumTakeoffFuel() {
+    const profile = state.calculateProfileData || buildCalculateProfile();
+    if (!profile) {
+      emitCalcToast(tr("calculate.statusNoRoute", "请先在计划页生成航路。", "Build a route in Plan first."), "warning");
+      return;
+    }
+    const aircraft = selectedCalculateAircraft();
+    normalizeCalculateWeights();
+    const breakdown = computePlannedFuelBreakdown(profile);
+    const maxFuel = fuelMaxForZfwKg(aircraft, state.calculateZfwKg);
+    const desiredBlockFuel = Math.ceil(breakdown.requiredBlockFuel / 10) * 10;
+    const clampedFuel = clampNumber(desiredBlockFuel, 0, maxFuel);
+    state.calculateFuelKg = clampedFuel;
+    syncCalculateControls();
+    scheduleCalculateRender();
+    if (desiredBlockFuel > maxFuel + 1) {
+      emitCalcToast(
+        tr(
+          "calculate.fillMinFuelCapped",
+          "已补至当前载重上限燃油 {fuel}（仍低于最低需求 {req}）。",
+          "Filled to max allowed fuel {fuel} (below minimum required {req}).",
+          { fuel: formatWeight(clampedFuel), req: formatWeight(desiredBlockFuel) },
+        ),
+        "warning",
+      );
+    } else {
+      emitCalcToast(
+        tr(
+          "calculate.fillMinFuelDone",
+          "已自动补齐最低起飞油（含滑行油）：{fuel}。",
+          "Filled minimum takeoff + taxi fuel: {fuel}.",
+          { fuel: formatWeight(clampedFuel) },
+        ),
+        "success",
+      );
+    }
+  }
+
+  function exportPerformancePackJson() {
+    const toExportEntry = (item, manufacturerName) => ({
+      manufacturer: manufacturerName,
+      type: item.code,
+      label: item.label,
+      emptyWeightKg: item.oewKg,
+      maxZeroFuelWeightKg: item.zfwKg,
+      maxTakeoffWeightKg: item.mtowKg,
+      maxLandingWeightKg: item.mlwKg,
+      maxFuelKg: item.maxFuelKg,
+      defaultCruiseFl: item.defaultCruiseFl || Math.round((Math.min(item.ceilingFt || 39000, 36000)) / 100),
+      defaultCruiseMach: item.econMach,
+      maxMach: item.maxMach,
+      cruiseBurnKgHr: item.baseFuelKgH,
+      climbBurnKgHr: item.climbFuelKgH,
+      descentBurnKgHr: item.descentFuelKgH,
+      taxiFuelKg: item.taxiKg,
+      climbRateFpm: item.climbRateFpm,
+      ceilingFt: item.ceilingFt,
+    });
+    const list = customPerfPackEntries.length
+      ? customPerfPackEntries.map((item) => toExportEntry(item, item.manufacturerLabel))
+      : [toExportEntry(selectedCalculateAircraft(), state.calculateManufacturer || "custom")];
+    const content = `${JSON.stringify(list, null, 2)}\n`;
+    const filename = "simnav-aircraft-pack.json";
+    if (typeof window.SimNavRuntime?.exportTextFile === "function") {
+      window.SimNavRuntime.exportTextFile({
+        filename,
+        content,
+        mimeType: "application/json;charset=utf-8",
+      });
+    } else {
+      const blob = new Blob([content], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    emitCalcToast(
+      tr(
+        "calculate.perfPackExported",
+        "已导出机型性能包（{count} 个机型）。",
+        "Exported aircraft performance pack ({count} aircraft).",
+        { count: list.length },
+      ),
+      "success",
+    );
+  }
+
+  function applyImportedPerfPackText(rawText) {
+    let parsed;
+    try {
+      parsed = JSON.parse(String(rawText || ""));
+    } catch (_) {
+      emitCalcToast(
+        tr("calculate.perfPackInvalid", "性能包 JSON 解析失败，请检查文件格式。", "Invalid performance pack JSON."),
+        "error",
+      );
+      return false;
+    }
+    const rawList = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed?.aircraft)
+        ? parsed.aircraft
+        : (parsed && typeof parsed === "object" ? [parsed] : []);
+    const normalized = rawList.map(normalizeCustomPerfEntry).filter(Boolean);
+    if (!normalized.length) {
+      emitCalcToast(
+        tr("calculate.perfPackEmpty", "未在 JSON 中找到有效的自定义机型条目。", "No valid aircraft entries found in performance pack."),
+        "warning",
+      );
+      return false;
+    }
+    const mergedByKey = new Map();
+    customPerfPackEntries.forEach((entry) => mergedByKey.set(`${entry.manufacturerKey}:${entry.code}`, entry));
+    normalized.forEach((entry) => mergedByKey.set(`${entry.manufacturerKey}:${entry.code}`, entry));
+    customPerfPackEntries = Array.from(mergedByKey.values());
+    writeStorageJson(CALC_CUSTOM_PERF_STORAGE_KEY, customPerfPackEntries);
+    rebuildAircraftCatalog();
+    const first = normalized[0];
+    state.calculateManufacturer = first.manufacturerKey;
+    state.calculateAircraft = first.code;
+    state.calculateCruiseMach = first.econMach;
+    if (Number.isFinite(first.defaultCruiseFl) && first.defaultCruiseFl >= 100) {
+      state.calculateCruiseAltitudeFt = clampNumber(first.defaultCruiseFl * 100, 10000, first.ceilingFt);
+    }
+    state.calculateZfwKg = null;
+    state.calculateFuelKg = null;
+    syncCalculateControls({ resetMach: true, resetWeights: true });
+    scheduleCalculateRender();
+    emitCalcToast(
+      tr(
+        "calculate.perfPackImported",
+        "已导入 {count} 个自定义机型性能包，并切换至 {aircraft}。",
+        "Imported {count} custom aircraft profile(s); switched to {aircraft}.",
+        { count: normalized.length, aircraft: `${first.label} (${first.code})` },
+      ),
+      "success",
+    );
+    return true;
+  }
+
+  function triggerImportPerfPack() {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = ".json,application/json";
+    input.hidden = true;
+    document.body.appendChild(input);
+    input.addEventListener("change", async () => {
+      const file = input.files?.[0];
+      input.remove();
+      if (!file) return;
+      try {
+        const text = await file.text();
+        applyImportedPerfPackText(text);
+      } catch (_) {
+        emitCalcToast(
+          tr("calculate.perfPackInvalid", "性能包 JSON 读取失败。", "Failed to read performance pack JSON."),
+          "error",
+        );
+      }
+    }, { once: true });
+    input.addEventListener("cancel", () => input.remove(), { once: true });
+    input.click();
+  }
+
+  function loadWeatherSnapshotForRoute(route) {
+    const store = weatherSnapshotStore();
+    const entries = Object.values(store.entries || {});
+    if (!entries.length) return null;
+    const dep = String(state.currentRouteAirports?.departure || route?.points?.[0]?.ident || "").trim().toUpperCase();
+    const arr = String(state.currentRouteAirports?.arrival || route?.points?.at?.(-1)?.ident || "").trim().toUpperCase();
+    const key = routeSnapshotKey(dep, arr, state.calculateRouteSignature);
+    const match = store.entries[key]
+      || entries.find((item) => state.calculateRouteSignature && item.routeSignature === state.calculateRouteSignature);
+    if (!match || !Array.isArray(match.points) || !match.points.length) {
+      return null;
+    }
+    return match;
+  }
+
+  function projectTelemetryOntoRoute(telemetry, profile) {
+    if (!telemetry?.active || !profile?.samples?.length) return null;
+    const lat = optionalNumber(telemetry.lat);
+    const lon = optionalNumber(telemetry.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90) {
+      return null;
+    }
+    const samples = profile.samples;
+    const cosLat = Math.max(0.1, Math.cos((lat * Math.PI) / 180));
+    const toLocalNm = (pLat, pLon) => {
+      let dLon = normalizeLongitude(pLon) - normalizeLongitude(lon);
+      if (dLon > 180) dLon -= 360;
+      if (dLon < -180) dLon += 360;
+      return {
+        x: dLon * 60 * cosLat,
+        y: (pLat - lat) * 60,
+      };
+    };
+    let bestDistSq = Infinity;
+    let bestAlongNm = 0;
+    for (let i = 1; i < samples.length; i += 1) {
+      const a = samples[i - 1];
+      const b = samples[i];
+      const pa = toLocalNm(a.lat, a.originalLon ?? a.lon);
+      const pb = toLocalNm(b.lat, b.originalLon ?? b.lon);
+      const vx = pb.x - pa.x;
+      const vy = pb.y - pa.y;
+      const lenSq = vx * vx + vy * vy;
+      const tProj = lenSq > 1e-9 ? clampNumber((-pa.x * vx - pa.y * vy) / lenSq, 0, 1) : 0;
+      const px = pa.x + vx * tProj;
+      const py = pa.y + vy * tProj;
+      const distSq = px * px + py * py;
+      if (distSq < bestDistSq) {
+        bestDistSq = distSq;
+        bestAlongNm = a.distanceNm + (b.distanceNm - a.distanceNm) * tProj;
+      }
+    }
+    const plannedSample = nearestProfileSample(samples, bestAlongNm);
+    const altFt = optionalNumber(telemetry.altitude_ft);
+    const altitudeFt = Number.isFinite(altFt) ? Math.max(0, altFt) : (plannedSample?.altitudeFt || 0);
+    const plannedAltFt = plannedSample?.altitudeFt || 0;
+    const altDevFt = Math.round(altitudeFt - plannedAltFt);
+    const distToTodNm = Math.round((profile.todNm || 0) - bestAlongNm);
+    const gsKt = optionalNumber(telemetry.ground_speed_kt);
+    return {
+      distanceNm: bestAlongNm,
+      altitudeFt,
+      plannedAltFt,
+      altDevFt,
+      distToTodNm,
+      crossTrackNm: Math.sqrt(bestDistSq),
+      groundSpeedKt: Number.isFinite(gsKt) ? Math.round(gsKt) : null,
+    };
+  }
 
   function isCalculateSectionVisible() {
     return Boolean(elements.calculateSection?.getClientRects?.().length);
@@ -335,6 +1008,7 @@ export function createCalculatePage(context) {
     const speedKt = interpolateNumber(leftLevel?.speedKt, rightLevel?.speedKt, ratio);
     const directionDeg = interpolateDirectionDeg(leftLevel?.directionDeg, rightLevel?.directionDeg, ratio);
     const cloud = interpolateNumber(leftLevel?.cloud, rightLevel?.cloud, ratio);
+    const tempC = interpolateNumber(leftLevel?.tempC, rightLevel?.tempC, ratio);
     const level = {};
     if (Number.isFinite(speedKt)) {
       level.speedKt = speedKt;
@@ -344,6 +1018,9 @@ export function createCalculatePage(context) {
     }
     if (Number.isFinite(cloud)) {
       level.cloud = clampNumber(cloud, 0, 100);
+    }
+    if (Number.isFinite(tempC)) {
+      level.tempC = tempC;
     }
     return Object.keys(level).length ? level : null;
   }
@@ -687,6 +1364,20 @@ export function createCalculatePage(context) {
       elements.calcProfilePanInput.value = String(Math.round(state.calculateProfilePanRatio * 100));
       elements.calcProfilePanInput.disabled = state.calculateProfileZoom <= 1.01;
     }
+    const costIndex = currentCostIndex();
+    state.calculateCostIndex = costIndex;
+    const costIndexInput = resolveEl("calcCostIndexInput", "calcCostIndexInput");
+    if (costIndexInput && document.activeElement !== costIndexInput) {
+      costIndexInput.value = String(costIndex);
+    }
+    if (costIndexInput?.type === "range") {
+      updateCalculateSliderProgress(costIndexInput);
+    }
+    const costIndexValue = resolveEl("calcCostIndexValue", "calcCostIndexValue");
+    if (costIndexValue) {
+      costIndexValue.textContent = `CI ${costIndex}`;
+    }
+    syncStepAltButtons();
     updateCalculateWeightSummary();
     scheduleCalculateSliderProgresses();
     elements.calcWeatherSourceButtons.forEach((button) => {
@@ -1318,7 +2009,8 @@ export function createCalculatePage(context) {
         const speed = optionalNumber(hourly[`wind_speed_${level.pressure}hPa`]?.[timeIndex]);
         const direction = optionalNumber(hourly[`wind_direction_${level.pressure}hPa`]?.[timeIndex]);
         const cloudLevel = optionalNumber(hourly[`cloud_cover_${level.pressure}hPa`]?.[timeIndex]);
-        if (Number.isFinite(speed) || Number.isFinite(direction) || Number.isFinite(cloudLevel)) {
+        const tempC = optionalNumber(hourly[`temperature_${level.pressure}hPa`]?.[timeIndex]);
+        if (Number.isFinite(speed) || Number.isFinite(direction) || Number.isFinite(cloudLevel) || Number.isFinite(tempC)) {
           const levelData = {};
           if (Number.isFinite(speed)) {
             levelData.speedKt = speed;
@@ -1328,6 +2020,9 @@ export function createCalculatePage(context) {
           }
           if (Number.isFinite(cloudLevel)) {
             levelData.cloud = clampNumber(cloudLevel, 0, 100);
+          }
+          if (Number.isFinite(tempC)) {
+            levelData.tempC = clampNumber(tempC, -95, 60);
           }
           levels[level.pressure] = levelData;
         }
@@ -1384,6 +2079,7 @@ export function createCalculatePage(context) {
         `wind_speed_${level.pressure}hPa`,
         `wind_direction_${level.pressure}hPa`,
         `cloud_cover_${level.pressure}hPa`,
+        `temperature_${level.pressure}hPa`,
       ]),
       "cloud_cover",
       "cloud_cover_low",
@@ -1431,7 +2127,17 @@ export function createCalculatePage(context) {
       }
       if (state.calculateOnlineWeatherSignature === signature
           && state.calculateOnlineWeatherController === controller) {
-        state.calculateOnlineWeatherError = error?.message || "weather request failed";
+        const snapshot = loadWeatherSnapshotForRoute(route);
+        if (snapshot) {
+          state.calculateOnlineWeather = {
+            ...snapshot,
+            signature,
+            isOfflineSnapshot: true,
+          };
+          state.calculateOnlineWeatherError = "";
+        } else {
+          state.calculateOnlineWeatherError = error?.message || "weather request failed";
+        }
         weatherRetryAfter = Date.now() + 30000;
       }
     } finally {
@@ -1449,6 +2155,23 @@ export function createCalculatePage(context) {
     if (state.calculateOnlineWeatherSignature === signature
         && (!state.calculateOnlineWeatherError || Date.now() < weatherRetryAfter)) return;
     if (state.calculateOnlineWeather?.signature !== signature) state.calculateOnlineWeather = null;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      const snapshot = loadWeatherSnapshotForRoute(route);
+      if (snapshot) {
+        state.calculateOnlineWeatherController?.abort();
+        state.calculateOnlineWeatherController = null;
+        state.calculateOnlineWeatherSignature = signature;
+        state.calculateOnlineWeather = {
+          ...snapshot,
+          signature,
+          isOfflineSnapshot: true,
+        };
+        state.calculateOnlineWeatherPending = false;
+        state.calculateOnlineWeatherError = "";
+        weatherRetryAfter = Date.now() + 30000;
+        return;
+      }
+    }
     state.calculateOnlineWeatherController?.abort();
     const controller = new AbortController();
     state.calculateOnlineWeatherSignature = signature;
@@ -1518,9 +2241,30 @@ export function createCalculatePage(context) {
     const { level, wind } = windLevels.reduce((best, item) => (
       Math.abs(item.level.altitudeFt - altitudeFt) < Math.abs(best.level.altitudeFt - altitudeFt) ? item : best
     ), windLevels[0]);
+    const tempLevels = CALC_WEATHER_LEVELS
+      .map((item) => ({ altitudeFt: item.altitudeFt, tempC: optionalNumber(point.levels[item.pressure]?.tempC) }))
+      .filter((item) => Number.isFinite(item.tempC))
+      .sort((a, b) => a.altitudeFt - b.altitudeFt);
+    let oatC = NaN;
+    if (tempLevels.length === 1) {
+      oatC = tempLevels[0].tempC;
+    } else if (tempLevels.length > 1) {
+      if (altitudeFt <= tempLevels[0].altitudeFt) {
+        oatC = tempLevels[0].tempC;
+      } else if (altitudeFt >= tempLevels.at(-1).altitudeFt) {
+        oatC = tempLevels.at(-1).tempC;
+      } else {
+        const upperIdx = tempLevels.findIndex((item) => item.altitudeFt >= altitudeFt);
+        const lower = tempLevels[Math.max(0, upperIdx - 1)];
+        const upper = tempLevels[Math.max(0, upperIdx)];
+        const ratio = clampNumber((altitudeFt - lower.altitudeFt) / Math.max(1, upper.altitudeFt - lower.altitudeFt), 0, 1);
+        oatC = lower.tempC + (upper.tempC - lower.tempC) * ratio;
+      }
+    }
     const components = windComponentsForCourse(wind.speedKt, wind.directionDeg, sample.courseDeg);
     return {
       ...components,
+      oatC,
       cloud: Number.isFinite(wind.cloud) ? wind.cloud : point.cloud,
       cloudLow: point.cloudLow,
       cloudMid: point.cloudMid,
@@ -1535,19 +2279,28 @@ export function createCalculatePage(context) {
     };
   }
 
-  function speedOfSoundKtAtAltitude(altitudeFt) {
+  function speedOfSoundKtAtAltitude(altitudeFt, oatC = NaN) {
     const altitude = clampNumber(Number(altitudeFt) || 0, 0, 60000);
-    const temperatureC = altitude <= 36089 ? 15 - 0.0019812 * altitude : -56.5;
+    const temperatureC = Number.isFinite(oatC)
+      ? clampNumber(oatC, -95, 60)
+      : isaStandardTempCAtAltitude(altitude);
     return 38.967854 * Math.sqrt(Math.max(150, temperatureC + 273.15));
   }
 
   function calculateAtmosphereAt(sample, altitudeFt, sourceKey = state.calculateWeatherSource) {
+    const isaTempC = isaStandardTempCAtAltitude(altitudeFt);
     const online = onlineWindAt(sample, altitudeFt);
     if (online) {
-      const isaDeviationC = clampNumber(Math.sin(((Number(sample.lat) || 0) * 0.4 + altitudeFt / 9000) * Math.PI / 12) * 4, -12, 12);
+      const hasMeasuredTemp = Number.isFinite(online.oatC);
+      const isaDeviationC = hasMeasuredTemp
+        ? clampNumber(online.oatC - isaTempC, -40, 40)
+        : clampNumber(Math.sin(((Number(sample.lat) || 0) * 0.4 + altitudeFt / 9000) * Math.PI / 12) * 4, -12, 12);
+      const oatC = hasMeasuredTemp ? online.oatC : (isaTempC + isaDeviationC);
       return {
         ...online,
+        oatC,
         isaDeviationC,
+        temperatureMeasured: hasMeasuredTemp,
       };
     }
     const sourceShift = { ecmwf: 0.58, gfs: 1.14 }[sourceKey] || 0.58;
@@ -1563,10 +2316,11 @@ export function createCalculatePage(context) {
     const rainMmH = cloud > 60 ? clampNumber(((cloud - 58) / 42) * (1 + Math.max(0, cross)) * 5.2, 0, 12) : 0;
     const convectiveRainMmH = rainMmH > 0 ? clampNumber(rainMmH * Math.max(0, cross), 0, 12) : 0;
     const isaDeviationC = clampNumber(Math.sin((lat * 0.35 + lon * 0.12 + sourceShift * 40) * Math.PI / 90) * 8 + wave * 3, -18, 18);
+    const oatC = isaTempC + isaDeviationC;
     const cloudLow = clampNumber(cloud * (rainMmH > 0 ? 0.72 : 0.34) + Math.max(0, cross) * 12, 0, 100);
     const cloudMid = clampNumber(cloud * 0.54 + Math.max(0, wave) * 18, 0, 100);
     const cloudHigh = clampNumber(cloud * 0.42 + Math.max(0, -cross) * 16, 0, 100);
-    return { ...wind, cloud, cloudLow, cloudMid, cloudHigh, rainMmH, convectiveRainMmH, isaDeviationC };
+    return { ...wind, oatC, temperatureMeasured: false, cloud, cloudLow, cloudMid, cloudHigh, rainMmH, convectiveRainMmH, isaDeviationC };
   }
 
   function calculateClimbRateFpm(aircraft, altitudeFt, weightKg = calculateTakeoffWeightKg(aircraft)) {
@@ -1721,9 +2475,12 @@ export function createCalculatePage(context) {
     const aircraft = selectedCalculateAircraft();
     normalizeCalculateWeights();
     const takeoffWeightKg = calculateTakeoffWeightKg(aircraft);
+    const costIndex = currentCostIndex();
+    const ciFuelFactor = costIndexFuelFactor(costIndex);
+    const altnIdent = resolveAlternateAirportInfo()?.ident || "";
     const options = JSON.stringify([state.calculateManufacturer, state.calculateAircraft, state.calculateZfwKg,
       state.calculateFuelKg, state.calculateCruiseMach, state.calculateCruiseAltitudeFt, state.calculateDescentRateFpm,
-      state.calculateWeatherSource, [...state.calculateAltitudeOverrides], terrainRevision, currentLanguage()]);
+      costIndex, altnIdent, state.calculateWeatherSource, [...state.calculateAltitudeOverrides], terrainRevision, currentLanguage()]);
     const selected = ["sid", "star", "approach"].map(type => state.selectedProcedurePayloads[type]);
     const sameProcedures = lastConstraints?.route === route && lastConstraints.language === currentLanguage()
       && selected.every((value, index) => value === lastConstraints.selected[index]);
@@ -1747,9 +2504,9 @@ export function createCalculatePage(context) {
         : base.altitudeFt;
       const atmosphere = calculateAtmosphereAt(sample, altitudeFt);
       const mach = state.calculateCruiseMach || aircraft.econMach;
-      const cruiseTas = speedOfSoundKtAtAltitude(altitudeFt) * mach;
+      const cruiseTas = speedOfSoundKtAtAltitude(altitudeFt, atmosphere.oatC) * mach;
       const phaseSpeedFactor = base.phase === "climb" ? 0.76 : base.phase === "descent" ? 0.68 : 1;
-      const tasKt = clampNumber(cruiseTas * phaseSpeedFactor, base.phase === "cruise" ? 330 : 180, aircraft.maxMach * speedOfSoundKtAtAltitude(altitudeFt));
+      const tasKt = clampNumber(cruiseTas * phaseSpeedFactor, base.phase === "cruise" ? 330 : 180, aircraft.maxMach * speedOfSoundKtAtAltitude(altitudeFt, atmosphere.oatC));
       const groundSpeedKt = clampNumber(tasKt + atmosphere.tailwindKt, 125, 610);
       return {
         ...sample,
@@ -1788,7 +2545,7 @@ export function createCalculatePage(context) {
       const speedFactor = 1 + Math.max(0, speedDelta) ** 2 * 0.075;
       const weightRatio = clampNumber(((state.calculateZfwKg + Math.max(0, state.calculateFuelKg - previous.fuelKg)) - aircraft.oewKg) / Math.max(1, aircraft.mtowKg - aircraft.oewKg), 0, 1.15);
       const weightFactor = clampNumber(0.86 + weightRatio * 0.28, 0.9, 1.18);
-      const fuelKg = phaseRate * altitudeFactor * speedFactor * weightFactor * (minutes / 60);
+      const fuelKg = phaseRate * altitudeFactor * speedFactor * weightFactor * ciFuelFactor * (minutes / 60);
       cumulativeTime += minutes;
       tripFuelKg += fuelKg;
       weightedWind += ((previous.tailwindKt + current.tailwindKt) / 2) * distanceNm;
@@ -1945,13 +2702,16 @@ export function createCalculatePage(context) {
 
   function calculateWeatherCycleLabel(profile) {
     const source = CALC_WEATHER_SOURCE_LABELS[state.calculateWeatherSource] || "ECMWF";
+    const snapshotTag = profile?.weatherMeta?.isOfflineSnapshot
+      ? ` · ${tr("calculate.weatherSnapshotShort", "离线快照", "Offline Snapshot")}`
+      : "";
     const time = profile?.weatherMeta?.weatherTime;
     if (!time) {
-      return profile?.weatherOnline ? source : `${source} / ${t("calculate.source.localEstimate")}`;
+      return profile?.weatherOnline ? `${source}${snapshotTag}` : `${source} / ${t("calculate.source.localEstimate")}`;
     }
     const formatted = formatWeatherTime(time);
     const hour = formatted.match(/(\d{2}):00Z$/)?.[1];
-    return hour ? `${source} ${hour}Z` : `${source} ${formatted}`;
+    return `${hour ? `${source} ${hour}Z` : `${source} ${formatted}`}${snapshotTag}`;
   }
 
   function altitudeFeetForPressureHpa(pressureHpa) {
@@ -2513,6 +3273,63 @@ export function createCalculatePage(context) {
     };
     const tocMarker = markerLine(profile.tocNm || 0, "TOC", "rgba(40, 142, 202, 0.86)");
     const todMarker = markerLine(profile.todNm, t("calculate.tod"), "rgba(255, 170, 64, 0.88)");
+    const stepOverrideHighlight = (() => {
+      if (!state.calculateAltitudeOverrides?.size) return "";
+      const byLeg = new Map();
+      samples.forEach((sample) => {
+        if (!state.calculateAltitudeOverrides.has(sample.profileLegKey)) return;
+        const entry = byLeg.get(sample.profileLegKey) || { points: [], altFt: state.calculateAltitudeOverrides.get(sample.profileLegKey) };
+        entry.points.push({ x: xForDistance(sample.distanceNm), y: yForAltitude(sample.altitudeFt) });
+        byLeg.set(sample.profileLegKey, entry);
+      });
+      const pieces = [];
+      byLeg.forEach((entry) => {
+        if (entry.points.length < 2) return;
+        const d = svgPathForProfile(entry.points, "y");
+        const mid = entry.points[Math.floor(entry.points.length / 2)];
+        const flText = `FL${Math.round(entry.altFt / 100)}`;
+        pieces.push(`<path d="${d}" fill="none" stroke="#38bdf8" stroke-width="2.1" stroke-dasharray="5 3" stroke-linecap="round" />`);
+        pieces.push(`<rect x="${(mid.x - 20).toFixed(1)}" y="${Math.max(plot.top + 3, mid.y - 18).toFixed(1)}" width="40" height="13" rx="3" fill="rgba(14, 116, 168, 0.88)" />`);
+        pieces.push(svgText(mid.x, Math.max(plot.top + 12, mid.y - 9), flText, { fill: "#ffffff", size: 7.2, weight: 820 }));
+      });
+      return pieces.join("");
+    })();
+    const telemetryOverlay = (() => {
+      const projected = projectTelemetryOntoRoute(state.liveTelemetry, profile);
+      if (!projected) return "";
+      const ax = xForDistance(projected.distanceNm);
+      const ay = yForAltitude(projected.altitudeFt);
+      if (ax < plot.left - 4 || ax > width - plot.right + 4) return "";
+      const clampedX = clampNumber(ax, plot.left, width - plot.right);
+      const clampedY = clampNumber(ay, plot.top + 4, mainBottom - 4);
+      const flLabel = projected.altitudeFt >= 10000
+        ? `FL${String(Math.round(projected.altitudeFt / 100)).padStart(3, "0")}`
+        : `${Math.round(projected.altitudeFt)}ft`;
+      const devSign = projected.altDevFt >= 0 ? "+" : "-";
+      const devAbs = Math.abs(projected.altDevFt);
+      const devLabel = devAbs >= 50 ? ` Δ${devSign}${devAbs}ft` : "";
+      const todLabel = projected.distToTodNm > 0
+        ? ` · TOD ${projected.distToTodNm}NM`
+        : "";
+      const badgeText = `${flLabel}${devLabel}${todLabel}`;
+      const badgeW = clampNumber(badgeText.length * 4.9 + 14, 72, Math.min(200, plotWidth - 12));
+      const badgeH = 16;
+      const badgeX = clampNumber(clampedX + 10 + badgeW > width - plot.right ? clampedX - badgeW - 10 : clampedX + 10, plot.left + 4, Math.max(plot.left + 4, width - plot.right - badgeW - 4));
+      const badgeY = clampNumber(clampedY - 22 < plot.top + 4 ? clampedY + 8 : clampedY - 22, plot.top + 4, Math.max(plot.top + 4, mainBottom - badgeH - 4));
+      const isDay = document.documentElement.dataset.theme === "day";
+      const badgeFill = isDay ? "rgba(15, 42, 66, 0.92)" : "rgba(12, 26, 44, 0.94)";
+      const badgeStroke = Math.abs(projected.altDevFt) > 1000 ? "#fbbf24" : "#38bdf8";
+      return `
+        <g class="calculate-telemetry-layer" pointer-events="none">
+          <line x1="${plot.left}" y1="${clampedY.toFixed(1)}" x2="${(width - plot.right).toFixed(1)}" y2="${clampedY.toFixed(1)}" stroke="${badgeStroke}" stroke-width="0.95" stroke-opacity="0.65" stroke-dasharray="4 3" />
+          <line x1="${clampedX.toFixed(1)}" y1="${clampedY.toFixed(1)}" x2="${clampedX.toFixed(1)}" y2="${mainBottom.toFixed(1)}" stroke="${badgeStroke}" stroke-width="0.85" stroke-opacity="0.45" stroke-dasharray="2 3" />
+          <circle cx="${clampedX.toFixed(1)}" cy="${clampedY.toFixed(1)}" r="7.5" fill="${badgeStroke}" opacity="0.22" />
+          <polygon points="${clampedX.toFixed(1)},${(clampedY - 5.2).toFixed(1)} ${(clampedX + 5.2).toFixed(1)},${clampedY.toFixed(1)} ${clampedX.toFixed(1)},${(clampedY + 5.2).toFixed(1)} ${(clampedX - 5.2).toFixed(1)},${clampedY.toFixed(1)}" fill="${badgeStroke}" stroke="#ffffff" stroke-width="1.25" />
+          <rect x="${badgeX.toFixed(1)}" y="${badgeY.toFixed(1)}" width="${badgeW.toFixed(1)}" height="${badgeH}" rx="4" fill="${badgeFill}" stroke="${badgeStroke}" stroke-width="0.9" />
+          ${svgText(badgeX + badgeW / 2, badgeY + 10.6, badgeText, { fill: "#f0f9ff", size: width < 420 ? 6.6 : 7.4, weight: 820 })}
+        </g>
+      `;
+    })();
     const showConstraintLabels = (state.calculateProfileZoom || 1) >= 2.4;
     let lastConstraintLabelX = -Infinity;
     const constraintMarkers = profile.constraints.map((constraint) => {
@@ -2598,11 +3415,13 @@ export function createCalculatePage(context) {
         ${windLayer}
         ${waitingForOnlineWeather ? svgText(plot.left + 12, plot.top + 18, t("calculate.weatherLoading"), { fill: colors.muted, size: width < 420 ? 7.2 : 8.2, anchor: "start", weight: 780 }) : ""}
         ${plannedPath ? `<path d="${plannedPath}" fill="none" stroke="${colors.route}" stroke-width="1.24" stroke-linecap="round" stroke-linejoin="round" />` : ""}
+        ${stepOverrideHighlight}
         ${tocMarker}
         ${todMarker}
         ${constraintMarkers}
         ${legMarkers}
         ${adjustablePointMarkers}
+        ${telemetryOverlay}
       </g>
       <line x1="${plot.left}" y1="${plot.top}" x2="${plot.left}" y2="${mainBottom}" stroke="${colors.axis}" stroke-width="1.05" />
       <line x1="${plot.left}" y1="${mainBottom}" x2="${width - plot.right}" y2="${mainBottom}" stroke="${colors.axis}" stroke-width="0.95" />
@@ -2767,13 +3586,18 @@ export function createCalculatePage(context) {
       return;
     }
     const aircraft = profile.aircraft;
-    const tripFuel = Math.max(0, profile.tripFuelKg);
-    const contFuel = Math.max(450, aircraft.baseFuelKgH * 0.25, tripFuel * 0.05);
-    const alternateFuel = Math.max(500, aircraft.baseFuelKgH * 0.28);
-    const finalReserveFuel = Math.max(900, aircraft.baseFuelKgH * 0.5);
-    const taxiFuel = aircraft.taxiKg;
-    const requiredOffFuel = tripFuel + contFuel + alternateFuel + finalReserveFuel;
-    const requiredBlockFuel = requiredOffFuel + taxiFuel;
+    const {
+      tripFuel,
+      contFuel,
+      altnInfo,
+      alternateFuel,
+      alternateTime,
+      finalReserveFuel,
+      taxiFuel,
+      requiredOffFuel,
+      requiredBlockFuel,
+    } = computePlannedFuelBreakdown(profile);
+    const altnArptCode = altnInfo.code || "ALTN";
     const blockFuel = state.calculateFuelKg;
     const offFuel = Math.max(0, blockFuel - taxiFuel);
     const zfw = state.calculateZfwKg;
@@ -2785,7 +3609,6 @@ export function createCalculatePage(context) {
     const dep = routeAirportCode("departure");
     const tripTime = profile.totalTimeMinutes;
     const contTime = 15;
-    const alternateTime = 17;
     const finalReserveTime = 30;
     const minTakeoffTime = tripTime + contTime + alternateTime + finalReserveTime;
     const cruiseBurnRateKgH = Math.max(
@@ -2814,7 +3637,7 @@ export function createCalculatePage(context) {
       "------------------------------",
       line("TRIP", dest, tripFuel, tripTime),
       line("CONT 15 MIN", "", contFuel, contTime),
-      line("ALTN", "ALTN", alternateFuel, alternateTime),
+      line("ALTN", altnArptCode, alternateFuel, alternateTime),
       line("FINRES", "", finalReserveFuel, finalReserveTime),
       "------------------------------",
       line("MINIMUM T/OFF", "", requiredOffFuel, minTakeoffTime),
@@ -2844,8 +3667,9 @@ export function createCalculatePage(context) {
       `FINRES+ALTN       ${formatBriefWeight(finalReserveFuel + alternateFuel)}`,
       `TRIP+TAXI         ${formatBriefWeight(tripFuel + taxiFuel)}`,
       "",
-      `MODEL: ${aircraft.code}`,
+      `MODEL: ${aircraft.code}  CI ${currentCostIndex()}`,
       `${formatMach(state.calculateCruiseMach || aircraft.econMach)} / ${formatFlightLevelFromFeet(state.calculateCruiseAltitudeFt)}`,
+      ...(altnInfo.hasAlternate ? [`ALTN: ${altnArptCode} (${Math.round(altnInfo.distanceNm)} NM)`] : []),
     ];
     const compactLeftLines = [
       "      PLANNED FUEL",
@@ -2854,7 +3678,7 @@ export function createCalculatePage(context) {
       "----------------------------",
       compactLine("TRIP", dest, tripFuel, tripTime),
       compactLine("CONT 15", "", contFuel, contTime),
-      compactLine("ALTN", "ALTN", alternateFuel, alternateTime),
+      compactLine("ALTN", altnArptCode, alternateFuel, alternateTime),
       compactLine("FINRES", "", finalReserveFuel, finalReserveTime),
       "----------------------------",
       compactLine("MIN T/OFF", "", requiredOffFuel, minTakeoffTime),
@@ -2884,8 +3708,9 @@ export function createCalculatePage(context) {
       `FINRES+ALTN ${compactWeight(finalReserveFuel + alternateFuel).trim()}`,
       `TRIP+TAXI   ${compactWeight(tripFuel + taxiFuel).trim()}`,
       "",
-      `MODEL ${aircraft.code}`,
+      `MODEL ${aircraft.code} CI ${currentCostIndex()}`,
       `${formatMach(state.calculateCruiseMach || aircraft.econMach)} ${formatFlightLevelFromFeet(state.calculateCruiseAltitudeFt)}`,
+      ...(altnInfo.hasAlternate ? [`ALTN ${altnArptCode} ${Math.round(altnInfo.distanceNm)}NM`] : []),
     ];
     const briefWidth = elements.calcFuelBrief.clientWidth || elements.calcFuelBrief.getBoundingClientRect?.().width || 0;
     const stackedBrief = briefWidth > 0 && briefWidth < 286;
@@ -2980,7 +3805,7 @@ export function createCalculatePage(context) {
       if (state.calculateOnlineWeatherPending) {
         elements.calcWeatherReadout.textContent = t("calculate.weatherReadoutPending");
       } else {
-        elements.calcWeatherReadout.textContent = t("calculate.weatherReadout", {
+        const baseReadout = t("calculate.weatherReadout", {
           distance: Math.round(target.distanceNm),
           flightLevel: Math.round(target.altitudeFt / 100),
           wind: Math.round(target.windSpeedKt),
@@ -2989,6 +3814,18 @@ export function createCalculatePage(context) {
           cloud: Math.round(target.cloud),
           rain: target.rainMmH.toFixed(1),
         });
+        const oatVal = Number.isFinite(target.oatC)
+          ? Math.round(target.oatC)
+          : Math.round(isaStandardTempCAtAltitude(target.altitudeFt) + (Number(target.isaDeviationC) || 0));
+        const isaDevRounded = Math.round(Number(target.isaDeviationC) || 0);
+        const isaSign = isaDevRounded >= 0 ? "+" : "-";
+        const tempTag = tr(
+          "calculate.weatherTempTag",
+          "OAT {oat}°C (ISA {sign}{dev}°C)",
+          "OAT {oat}°C (ISA {sign}{dev}°C)",
+          { oat: oatVal, sign: isaSign, dev: Math.abs(isaDevRounded) },
+        );
+        elements.calcWeatherReadout.textContent = `${baseReadout} · ${tempTag}`;
       }
     }
     if (elements.calcSpeedReadout) {
@@ -3035,6 +3872,8 @@ export function createCalculatePage(context) {
         elements.calcStatusText.textContent = t("calculate.statusNoRoute");
       }
       updateCalculatePressureSummary(null);
+      updateStepClimbHint(null);
+      syncStepAltButtons();
       renderCalculateWeatherProfile(null);
       renderCalculateSpeedProfile(null);
       renderCalculateFuel(null);
@@ -3044,6 +3883,13 @@ export function createCalculatePage(context) {
     if (elements.calcStatusText) {
       const weatherMode = state.calculateOnlineWeatherPending
         ? t("calculate.weatherModePending")
+        : profile.weatherMeta?.isOfflineSnapshot
+        ? tr(
+          "calculate.weatherModeSnapshot",
+          "离线气象快照（{time}）",
+          "Offline weather snapshot ({time})",
+          { time: formatWeatherTime(profile.weatherMeta?.weatherTime || profile.weatherMeta?.savedAt) },
+        )
         : profile.weatherOnline
         ? t("calculate.weatherModeOnline", {
           time: formatWeatherTime(profile.weatherMeta?.weatherTime),
@@ -3057,6 +3903,8 @@ export function createCalculatePage(context) {
       });
     }
     updateCalculatePressureSummary(profile);
+    updateStepClimbHint(profile);
+    syncStepAltButtons();
     renderCalculateWeatherProfile(profile);
     renderCalculateSpeedProfile(profile);
     renderCalculateFuel(profile);
@@ -3125,8 +3973,11 @@ export function createCalculatePage(context) {
         ? ((event.clientY - rect.top) / rect.height) * layout.height
         : layout.plot.top;
       const rawAltitude = altitudeMaxFt * (1 - ((y - layout.plot.top) / Math.max(1, layout.height - layout.plot.top - layout.plot.bottom)));
-      const roundedAltitude = Math.round(clampNumber(rawAltitude, sample.terrainFt + 1200, altitudeMaxFt) / 1000) * 1000;
+      const aircraftCeiling = selectedCalculateAircraft()?.ceilingFt || altitudeMaxFt;
+      const maxAllowedAlt = Math.min(altitudeMaxFt, aircraftCeiling);
+      const roundedAltitude = Math.round(clampNumber(rawAltitude, sample.terrainFt + 1200, maxAllowedAlt) / 1000) * 1000;
       state.calculateAltitudeOverrides.set(sample.profileLegKey || `leg:${sample.legIndex}`, roundedAltitude);
+      syncStepAltButtons();
       scheduleCalculateRender();
     }
   }
@@ -3136,6 +3987,8 @@ export function createCalculatePage(context) {
     state.calculateProfileFocusNm = null;
     state.calculateProfileZoom = 1;
     state.calculateProfilePanRatio = 0.5;
+    stepAltEditMode = false;
+    syncStepAltButtons();
     scheduleCalculateRender();
   }
 
@@ -3208,6 +4061,42 @@ export function createCalculatePage(context) {
       scheduleCalculateRender();
     });
     elements.calcResetProfileButton?.addEventListener("click", resetCalculateProfileAdjustments);
+    resolveEl("calcFillMinFuelBtn", "calcFillMinFuelBtn")?.addEventListener("click", fillMinimumTakeoffFuel);
+    const costIndexInput = resolveEl("calcCostIndexInput", "calcCostIndexInput");
+    costIndexInput?.addEventListener("input", (event) => {
+      const ci = clampNumber(Math.round(Number(event.target.value) || 0), 0, 99);
+      state.calculateCostIndex = ci;
+      const aircraft = selectedCalculateAircraft();
+      state.calculateCruiseMach = costIndexTargetMach(aircraft, ci);
+      syncCalculateControls();
+      scheduleCalculateRender();
+    });
+    resolveEl("calcImportPerfPackBtn", "calcImportPerfPackBtn")?.addEventListener("click", triggerImportPerfPack);
+    resolveEl("calcExportPerfPackBtn", "calcExportPerfPackBtn")?.addEventListener("click", exportPerformancePackJson);
+    resolveEl("calcStepAltModeBtn", "calcStepAltModeBtn")?.addEventListener("click", () => {
+      stepAltEditMode = !stepAltEditMode;
+      syncStepAltButtons();
+      if (stepAltEditMode) {
+        emitCalcToast(
+          tr(
+            "calculate.stepAltModeEnabled",
+            "阶梯高度编辑已开启：点击或拖动剖面巡航航段调整该段巡航高度。",
+            "Step-altitude edit on: click or drag a cruise leg in the profile to adjust its FL.",
+          ),
+          "info",
+        );
+      }
+    });
+    resolveEl("calcResetStepAltBtn", "calcResetStepAltBtn")?.addEventListener("click", () => {
+      if (!state.calculateAltitudeOverrides.size) return;
+      state.calculateAltitudeOverrides.clear();
+      syncStepAltButtons();
+      scheduleCalculateRender();
+      emitCalcToast(
+        tr("calculate.stepAltResetDone", "已重置所有航段阶梯高度覆盖。", "Cleared all step-altitude overrides."),
+        "info",
+      );
+    });
     elements.calcWeatherSourceButtons.forEach((button) => {
       button.addEventListener("click", () => {
         const source = button.dataset.calcWeatherSource;
@@ -3234,14 +4123,46 @@ export function createCalculatePage(context) {
       }
     };
     elements.calcWeatherProfileSvg?.addEventListener("pointerdown", (event) => {
-      handleCalculateWeatherPointer(event);
+      if (stepAltEditMode) {
+        stepAltPointerActive = true;
+        elements.calcWeatherProfileSvg.setPointerCapture?.(event.pointerId);
+        handleCalculateWeatherPointer(event, { commit: true });
+      } else {
+        handleCalculateWeatherPointer(event);
+      }
     });
     elements.calcWeatherProfileSvg?.addEventListener("pointermove", (event) => {
-      handleCalculateWeatherPointer(event);
+      handleCalculateWeatherPointer(event, { commit: stepAltEditMode && stepAltPointerActive });
+    });
+    elements.calcWeatherProfileSvg?.addEventListener("pointerup", (event) => {
+      if (stepAltPointerActive) {
+        stepAltPointerActive = false;
+        elements.calcWeatherProfileSvg.releasePointerCapture?.(event.pointerId);
+      }
+    });
+    elements.calcWeatherProfileSvg?.addEventListener("pointercancel", () => {
+      stepAltPointerActive = false;
+    });
+    elements.calcWeatherProfileSvg?.addEventListener("dblclick", (event) => {
+      handleCalculateWeatherPointer(event, { commit: true });
     });
     elements.calcSpeedProfileSvg?.addEventListener("pointerdown", handleSpeedPointer);
     elements.calcSpeedProfileSvg?.addEventListener("pointermove", handleSpeedPointer);
   }
+
+  function refreshTelemetryOverlay() {
+    if (!isCalculateSectionVisible() || !state.calculateProfileData) return;
+    renderCalculateWeatherProfile(state.calculateProfileData);
+  }
+
+  activeCalculateInstance = {
+    getOnlineWeather: () => state.calculateOnlineWeather,
+    getRouteSnapshotMeta: () => ({
+      departure: state.currentRouteAirports?.departure || state.departureAirport?.airport_identifier || "",
+      arrival: state.currentRouteAirports?.arrival || state.arrivalAirport?.airport_identifier || "",
+      routeSignature: state.calculateRouteSignature || "",
+    }),
+  };
 
   return {
     cancelRoute,
@@ -3255,5 +4176,11 @@ export function createCalculatePage(context) {
     selectedAircraft: selectedCalculateAircraft,
     hasWeatherSource: (value) => CALC_WEATHER_SOURCE_KEYS.has(value),
     forEachLayer: (callback) => CALC_LAYER_KEYS.forEach(callback),
+    fillMinimumTakeoffFuel,
+    exportPerformancePackJson,
+    applyImportedPerfPackText,
+    saveWeatherSnapshot: saveCalculateWeatherSnapshot,
+    getWeatherSnapshotStatus: getCalculateWeatherSnapshotStatus,
+    refreshTelemetryOverlay,
   };
 }

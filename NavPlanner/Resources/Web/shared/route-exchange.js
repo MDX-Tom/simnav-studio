@@ -1,0 +1,1290 @@
+const NM_PER_DEG_LAT = 60;
+const METERS_PER_FOOT = 0.3048;
+const FEET_PER_METER = 3.280839895;
+
+function toFiniteNumber(value) {
+  if (value === null || value === undefined || value === "") {
+    return NaN;
+  }
+  const num = Number(value);
+  return Number.isFinite(num) ? num : NaN;
+}
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function normalizeLon(lon) {
+  const value = toFiniteNumber(lon);
+  if (!Number.isFinite(value)) return NaN;
+  return ((((value + 180) % 360) + 360) % 360) - 180;
+}
+
+function normalizeIdent(value) {
+  return String(value ?? "").trim().toUpperCase();
+}
+
+function xmlEscape(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+function xmlUnescape(value) {
+  return String(value ?? "")
+    .replace(/&apos;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&gt;/g, ">")
+    .replace(/&lt;/g, "<")
+    .replace(/&amp;/g, "&");
+}
+
+function extractXmlTagText(xml, tagName) {
+  const pattern = new RegExp(`<${tagName}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${tagName}>`, "i");
+  const match = pattern.exec(xml);
+  return match ? xmlUnescape(match[1].trim()) : "";
+}
+
+function extractXmlBlocks(xml, tagName) {
+  const results = [];
+  const pattern = new RegExp(`<${tagName}(\\s[^>]*?)?(?:\\/>|>([\\s\\S]*?)<\\/${tagName}>)`, "gi");
+  let match;
+  while ((match = pattern.exec(xml)) !== null) {
+    results.push({
+      attrs: match[1] || "",
+      inner: match[2] || "",
+    });
+  }
+  return results;
+}
+
+function extractXmlAttr(attrText, name) {
+  const pattern = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i");
+  const match = pattern.exec(attrText || "");
+  return match ? xmlUnescape(match[1] ?? match[2] ?? "") : "";
+}
+
+function formatCoordinateWaypoint(lat, lon) {
+  const latVal = clamp(toFiniteNumber(lat) || 0, -90, 90);
+  const lonVal = clamp(normalizeLon(lon) || 0, -180, 180);
+  const latHemi = latVal >= 0 ? "N" : "S";
+  const lonHemi = lonVal >= 0 ? "E" : "W";
+  const latAbs = Math.abs(latVal);
+  const lonAbs = Math.abs(lonVal);
+  let latDeg = Math.floor(latAbs);
+  let latMin = Math.round((latAbs - latDeg) * 60);
+  if (latMin === 60) {
+    latDeg += 1;
+    latMin = 0;
+  }
+  let lonDeg = Math.floor(lonAbs);
+  let lonMin = Math.round((lonAbs - lonDeg) * 60);
+  if (lonMin === 60) {
+    lonDeg += 1;
+    lonMin = 0;
+  }
+  return `${String(latDeg).padStart(2, "0")}${String(latMin).padStart(2, "0")}${latHemi}/${String(lonDeg).padStart(3, "0")}${String(lonMin).padStart(2, "0")}${lonHemi}`;
+}
+
+function parseCoordinateWaypoint(token) {
+  const raw = normalizeIdent(token);
+  if (!raw) return null;
+
+  // 5030N/02000W or 5030N02000W
+  let match = /^(\d{2})(\d{2})([NS])\/?(\d{3})(\d{2})([EW])$/.exec(raw);
+  if (match) {
+    const lat = (Number(match[1]) + Number(match[2]) / 60) * (match[3] === "S" ? -1 : 1);
+    const lon = (Number(match[4]) + Number(match[5]) / 60) * (match[6] === "W" ? -1 : 1);
+    if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180) {
+      return { lat, lon };
+    }
+  }
+
+  // N5030W02000 or N5030/W02000
+  match = /^([NS])(\d{2})(\d{2})\/?([EW])(\d{3})(\d{2})$/.exec(raw);
+  if (match) {
+    const lat = (Number(match[2]) + Number(match[3]) / 60) * (match[1] === "S" ? -1 : 1);
+    const lon = (Number(match[5]) + Number(match[6]) / 60) * (match[4] === "W" ? -1 : 1);
+    if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180) {
+      return { lat, lon };
+    }
+  }
+
+  // 50N020W or 50N/020W
+  match = /^(\d{2})([NS])\/?(\d{3})([EW])$/.exec(raw);
+  if (match) {
+    const lat = Number(match[1]) * (match[2] === "S" ? -1 : 1);
+    const lon = Number(match[3]) * (match[4] === "W" ? -1 : 1);
+    if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180) {
+      return { lat, lon };
+    }
+  }
+
+  // Decimal pair: 50.5,-20.0
+  match = /^(-?\d{1,2}(?:\.\d+)?),(-?\d{1,3}(?:\.\d+)?)$/.exec(raw);
+  if (match) {
+    const lat = Number(match[1]);
+    const lon = Number(match[2]);
+    if (Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) {
+      return { lat, lon };
+    }
+  }
+
+  return null;
+}
+
+function formatMsfsWorldPosition(lat, lon, altitudeFt = 0) {
+  const latVal = clamp(toFiniteNumber(lat) || 0, -90, 90);
+  const lonVal = clamp(normalizeLon(lon) || 0, -180, 180);
+  const altVal = toFiniteNumber(altitudeFt);
+  const alt = Number.isFinite(altVal) ? altVal : 0;
+
+  const toDms = (value, posHemi, negHemi) => {
+    const hemi = value >= 0 ? posHemi : negHemi;
+    const abs = Math.abs(value);
+    let deg = Math.floor(abs);
+    const remMin = (abs - deg) * 60;
+    let min = Math.floor(remMin);
+    let sec = (remMin - min) * 60;
+    if (sec >= 59.995) {
+      sec = 0;
+      min += 1;
+      if (min >= 60) {
+        min = 0;
+        deg += 1;
+      }
+    }
+    return `${hemi}${deg}° ${min}' ${sec.toFixed(2)}"`;
+  };
+
+  const sign = alt < 0 ? "-" : "+";
+  const absAlt = Math.abs(alt);
+  const altInt = Math.floor(absAlt);
+  const altFrac = (absAlt - altInt).toFixed(2).slice(1); // ".00"
+  const altStr = `${sign}${String(altInt).padStart(6, "0")}${altFrac}`;
+  return `${toDms(latVal, "N", "S")},${toDms(lonVal, "E", "W")},${altStr}`;
+}
+
+function parseMsfsWorldPosition(text) {
+  const parts = String(text ?? "").split(",");
+  if (parts.length < 2) return null;
+
+  const parseDms = (part) => {
+    const match = /^\s*([NSEW])\s*(\d+(?:\.\d+)?)\s*°\s*(\d+(?:\.\d+)?)\s*'\s*(\d+(?:\.\d+)?)\s*"?\s*$/i.exec(part || "");
+    if (!match) return NaN;
+    const hemi = match[1].toUpperCase();
+    const value = Number(match[2]) + Number(match[3]) / 60 + Number(match[4]) / 3600;
+    return hemi === "S" || hemi === "W" ? -value : value;
+  };
+
+  const lat = parseDms(parts[0]);
+  const lon = parseDms(parts[1]);
+  const altitudeFt = parts[2] ? toFiniteNumber(parts[2].trim()) : NaN;
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
+    return null;
+  }
+  return {
+    lat,
+    lon: normalizeLon(lon),
+    altitudeFt: Number.isFinite(altitudeFt) ? altitudeFt : 0,
+  };
+}
+
+function normalizePoint(raw, fallbackIndex = 0) {
+  if (!raw) return null;
+  if (Array.isArray(raw) && raw.length >= 2) {
+    const lat = toFiniteNumber(raw[0]);
+    const lon = normalizeLon(raw[1]);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90) {
+      return null;
+    }
+    return {
+      ident: formatCoordinateWaypoint(lat, lon),
+      kind: "custom_fix",
+      lat,
+      lon,
+      elevationFt: 0,
+      name: "",
+      region: "",
+      airway: "",
+    };
+  }
+
+  const lat = toFiniteNumber(raw.lat ?? raw.latitude ?? raw.airport_ref_latitude);
+  const lon = normalizeLon(raw.originalLon ?? raw.lon ?? raw.longitude ?? raw.airport_ref_longitude);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90) {
+    return null;
+  }
+  const elevationFt = toFiniteNumber(
+    raw.elevationFt ?? raw.elevation_ft ?? raw.elevation ?? raw.airport_elevation ?? raw.altitude_ft ?? raw.altitudeFt,
+  );
+  const ident = normalizeIdent(
+    raw.ident ?? raw.identifier ?? raw.airport_identifier ?? raw.waypoint_identifier ?? raw.id,
+  ) || `WPT${fallbackIndex + 1}`;
+  const kind = String(raw.kind ?? raw.type ?? "").toLowerCase() || "fix";
+  return {
+    ident,
+    kind,
+    lat,
+    lon,
+    elevationFt: Number.isFinite(elevationFt) ? elevationFt : 0,
+    name: String(raw.name ?? raw.airport_name ?? "").trim(),
+    region: normalizeIdent(raw.region ?? raw.icao_region ?? raw.area_code ?? ""),
+    airway: normalizeIdent(raw.airway ?? raw.via ?? ""),
+  };
+}
+
+function airportCodeFrom(value) {
+  if (!value) return "";
+  if (typeof value === "string") return normalizeIdent(value);
+  return normalizeIdent(value.airport_identifier ?? value.icao ?? value.ident ?? value.id ?? "");
+}
+
+function airportNameFrom(value) {
+  if (!value || typeof value === "string") return "";
+  return String(value.airport_name ?? value.name ?? "").trim();
+}
+
+function buildAirwayLookup(points, legs) {
+  const byIndex = new Map();
+  if (!Array.isArray(points) || !points.length || !Array.isArray(legs) || !legs.length) {
+    return byIndex;
+  }
+  let cursor = 0;
+  for (const leg of legs) {
+    if (!leg || leg.type !== "airway") continue;
+    const airway = normalizeIdent(leg.name ?? leg.airway);
+    const entry = normalizeIdent(leg.entry);
+    const exit = normalizeIdent(leg.exit);
+    if (!airway || !entry || !exit) continue;
+    let startIdx = -1;
+    for (let i = cursor; i < points.length; i += 1) {
+      if (points[i].ident === entry) {
+        startIdx = i;
+        break;
+      }
+    }
+    if (startIdx < 0) {
+      startIdx = points.findIndex((pt) => pt.ident === entry);
+    }
+    if (startIdx < 0) continue;
+    let endIdx = -1;
+    for (let i = startIdx + 1; i < points.length; i += 1) {
+      if (points[i].ident === exit) {
+        endIdx = i;
+        break;
+      }
+    }
+    if (endIdx <= startIdx) continue;
+    for (let i = startIdx + 1; i <= endIdx; i += 1) {
+      byIndex.set(i, airway);
+    }
+    cursor = endIdx;
+  }
+  return byIndex;
+}
+
+function extractRouteContext(payload, meta = {}) {
+  const rawPoints = Array.isArray(payload?.points)
+    ? payload.points
+    : Array.isArray(meta?.points)
+      ? meta.points
+      : [];
+  const points = rawPoints.map((pt, idx) => normalizePoint(pt, idx)).filter(Boolean);
+
+  const depAirport = meta.departureAirport || (typeof payload?.departure === "object" ? payload.departure : null);
+  const arrAirport = meta.arrivalAirport || (typeof payload?.arrival === "object" ? payload.arrival : null);
+  const altAirport = meta.alternateAirport || (typeof payload?.alternate === "object" ? payload.alternate : null);
+
+  let departure = normalizeIdent(
+    meta.departure
+      || airportCodeFrom(payload?.departure)
+      || airportCodeFrom(depAirport)
+      || (points[0]?.kind === "airport" || /^[A-Z0-9]{4}$/.test(points[0]?.ident || "") ? points[0]?.ident : ""),
+  );
+  let arrival = normalizeIdent(
+    meta.arrival
+      || airportCodeFrom(payload?.arrival)
+      || airportCodeFrom(arrAirport)
+      || (points.length > 1 && (points.at(-1)?.kind === "airport" || /^[A-Z0-9]{4}$/.test(points.at(-1)?.ident || ""))
+        ? points.at(-1)?.ident
+        : ""),
+  );
+  const alternate = normalizeIdent(
+    meta.alternate || airportCodeFrom(payload?.alternate) || airportCodeFrom(altAirport),
+  );
+
+  // If departure / arrival coordinates are provided via meta and missing at endpoints, prepend/append cleanly
+  if (departure && depAirport && (!points.length || points[0].ident !== departure)) {
+    const depPt = normalizePoint({ ...depAirport, ident: departure, kind: "airport" }, 0);
+    if (depPt) points.unshift(depPt);
+  }
+  if (arrival && arrAirport && (!points.length || points.at(-1).ident !== arrival)) {
+    const arrPt = normalizePoint({ ...arrAirport, ident: arrival, kind: "airport" }, points.length);
+    if (arrPt) points.push(arrPt);
+  }
+
+  if (!departure && points.length) departure = points[0].ident;
+  if (!arrival && points.length > 1) arrival = points.at(-1).ident;
+
+  const legs = Array.isArray(payload?.legs) ? payload.legs : Array.isArray(meta?.legs) ? meta.legs : [];
+  const airwayByIndex = buildAirwayLookup(points, legs);
+  const enrichedPoints = points.map((pt, idx) => ({
+    ...pt,
+    kind: (idx === 0 && pt.ident === departure) || (idx === points.length - 1 && pt.ident === arrival)
+      ? "airport"
+      : pt.kind,
+    airway: pt.airway || airwayByIndex.get(idx) || "",
+  }));
+
+  const cruiseRaw = toFiniteNumber(
+    meta.cruiseAltitudeFt
+      ?? meta.cruise_altitude_ft
+      ?? payload?.cruiseAltitudeFt
+      ?? payload?.cruise_altitude_ft,
+  );
+  const cruiseAltitudeFt = Number.isFinite(cruiseRaw) && cruiseRaw > 0
+    ? Math.round(clamp(cruiseRaw, 1000, 60000))
+    : 34000;
+
+  const sid = normalizeIdent(
+    meta.sid
+      ?? meta.selectedProcedures?.sid?.procedure
+      ?? payload?.selectedProcedures?.sid?.procedure,
+  );
+  const star = normalizeIdent(
+    meta.star
+      ?? meta.selectedProcedures?.star?.procedure
+      ?? payload?.selectedProcedures?.star?.procedure,
+  );
+  const departureRunway = normalizeIdent(
+    meta.departureRunway
+      ?? meta.runways?.departure
+      ?? payload?.runways?.departure,
+  );
+  const arrivalRunway = normalizeIdent(
+    meta.arrivalRunway
+      ?? meta.runways?.arrival
+      ?? payload?.runways?.arrival,
+  );
+  const airacCycle = String(meta.airacCycle || meta.cycle || "2401").replace(/[^0-9]/g, "").slice(0, 4) || "2401";
+
+  return {
+    departure,
+    arrival,
+    alternate,
+    departureName: String(meta.departureName || airportNameFrom(depAirport) || enrichedPoints[0]?.name || departure),
+    arrivalName: String(meta.arrivalName || airportNameFrom(arrAirport) || enrichedPoints.at(-1)?.name || arrival),
+    departureRunway,
+    arrivalRunway,
+    sid,
+    star,
+    cruiseAltitudeFt,
+    airacCycle,
+    points: enrichedPoints,
+    legs,
+  };
+}
+
+function classifyWaypointType(point, index, total) {
+  if (index === 0 || index === total - 1 || point.kind === "airport") {
+    return { msfs: "Airport", xplane: 1, pmdg: 1 };
+  }
+  if (point.kind === "vor" || point.kind === "vordme" || point.kind === "dme" || point.kind === "tacan") {
+    return { msfs: "VOR", xplane: 3, pmdg: 5 };
+  }
+  if (point.kind === "ndb") {
+    return { msfs: "NDB", xplane: 2, pmdg: 5 };
+  }
+  if (point.kind === "custom_fix" || point.kind === "user" || parseCoordinateWaypoint(point.ident)) {
+    return { msfs: "User", xplane: 28, pmdg: 5 };
+  }
+  return { msfs: "Intersection", xplane: 11, pmdg: 5 };
+}
+
+export function formatStandardRouteString(payload, meta = {}) {
+  const ctx = extractRouteContext(payload, meta);
+  const includeAirports = meta.includeAirports !== false;
+
+  const rawBody = String(
+    meta.route
+      ?? payload?.route_display
+      ?? payload?.route_string
+      ?? payload?.route
+      ?? "",
+  ).trim();
+
+  let middleTokens = [];
+  if (rawBody) {
+    middleTokens = rawBody
+      .toUpperCase()
+      .split(/\s+/)
+      .map((tok) => tok.trim())
+      .filter(Boolean);
+  } else if (ctx.legs.length) {
+    for (const leg of ctx.legs) {
+      if (!leg) continue;
+      if (leg.type === "fix") {
+        const name = normalizeIdent(leg.name);
+        if (name && middleTokens.at(-1) !== name) middleTokens.push(name);
+      } else if (leg.type === "airway") {
+        const entry = normalizeIdent(leg.entry);
+        const airway = normalizeIdent(leg.name ?? leg.airway);
+        const exit = normalizeIdent(leg.exit);
+        if (entry && middleTokens.at(-1) !== entry) middleTokens.push(entry);
+        if (airway) middleTokens.push(airway);
+        if (exit) middleTokens.push(exit);
+      } else if (leg.type === "direct") {
+        const entry = normalizeIdent(leg.entry);
+        const exit = normalizeIdent(leg.exit);
+        if (entry && middleTokens.at(-1) !== entry) middleTokens.push(entry);
+        if (exit && middleTokens.at(-1) !== exit) {
+          if (middleTokens.length && middleTokens.at(-1) !== "DCT") {
+            middleTokens.push("DCT");
+          }
+          middleTokens.push(exit);
+        }
+      }
+    }
+  } else if (ctx.points.length) {
+    middleTokens = ctx.points
+      .filter((pt, idx) => !(idx === 0 && pt.ident === ctx.departure) && !(idx === ctx.points.length - 1 && pt.ident === ctx.arrival))
+      .map((pt) => pt.ident)
+      .filter(Boolean);
+  }
+
+  // Remove accidental duplicate endpoint airports inside body tokens
+  if (ctx.departure && middleTokens[0] === ctx.departure) {
+    middleTokens.shift();
+  }
+  if (ctx.arrival && middleTokens.at(-1) === ctx.arrival) {
+    middleTokens.pop();
+  }
+
+  const tokens = [];
+  const pushUnique = (tok) => {
+    const clean = normalizeIdent(tok);
+    if (!clean) return;
+    if (tokens.at(-1) === clean) return;
+    tokens.push(clean);
+  };
+
+  if (includeAirports && ctx.departure) pushUnique(ctx.departure);
+  if (ctx.sid && middleTokens[0] !== ctx.sid) pushUnique(ctx.sid);
+  for (const tok of middleTokens) pushUnique(tok);
+  if (ctx.star && tokens.at(-1) !== ctx.star) pushUnique(ctx.star);
+  if (includeAirports && ctx.arrival) pushUnique(ctx.arrival);
+
+  return tokens.join(" ");
+}
+
+export function exportMSFSPln(payload, meta = {}) {
+  const ctx = extractRouteContext(payload, meta);
+  const points = ctx.points;
+  const depPt = points[0] || { ident: ctx.departure || "DEP", lat: 0, lon: 0, elevationFt: 0 };
+  const arrPt = points.at(-1) || depPt;
+  const dep = ctx.departure || depPt.ident;
+  const arr = ctx.arrival || arrPt.ident;
+  const routeType = ctx.cruiseAltitudeFt >= 18000 ? "HighAlt" : "LowAlt";
+  const title = `${dep} to ${arr}`;
+  const descr = formatStandardRouteString(payload, meta) || title;
+
+  const waypointsXml = points.map((pt, idx) => {
+    const types = classifyWaypointType(pt, idx, points.length);
+    const isEndpoint = idx === 0 || idx === points.length - 1;
+    const altFt = isEndpoint ? pt.elevationFt : ctx.cruiseAltitudeFt;
+    const worldPos = formatMsfsWorldPosition(pt.lat, pt.lon, altFt);
+    const airwayLine = !isEndpoint && pt.airway
+      ? `\n      <ATCAirway>${xmlEscape(pt.airway)}</ATCAirway>`
+      : "";
+    const regionLine = pt.region
+      ? `\n        <ICAORegion>${xmlEscape(pt.region)}</ICAORegion>`
+      : "";
+    const icaoBlock = types.msfs !== "User"
+      ? `\n      <ICAO>${regionLine}\n        <ICAOIdent>${xmlEscape(pt.ident)}</ICAOIdent>\n      </ICAO>`
+      : "";
+    return [
+      `    <ATCWaypoint id="${xmlEscape(pt.ident)}">`,
+      `      <ATCWaypointType>${types.msfs}</ATCWaypointType>`,
+      `      <WorldPosition>${xmlEscape(worldPos)}</WorldPosition>${airwayLine}${icaoBlock}`,
+      `    </ATCWaypoint>`,
+    ].join("\n");
+  }).join("\n");
+
+  const depPosXml = ctx.departureRunway
+    ? `\n    <DeparturePosition>${xmlEscape(ctx.departureRunway.replace(/^RW/i, ""))}</DeparturePosition>`
+    : "";
+
+  return [
+    `<?xml version="1.0" encoding="UTF-8"?>`,
+    `<SimBase.Document Type="AceXML" version="1,0">`,
+    `  <Descr>AceXML Document</Descr>`,
+    `  <FlightPlan.FlightPlan>`,
+    `    <Title>${xmlEscape(title)}</Title>`,
+    `    <FPType>IFR</FPType>`,
+    `    <RouteType>${routeType}</RouteType>`,
+    `    <CruisingAlt>${ctx.cruiseAltitudeFt}.000</CruisingAlt>`,
+    `    <DepartureID>${xmlEscape(dep)}</DepartureID>`,
+    `    <DepartureLLA>${xmlEscape(formatMsfsWorldPosition(depPt.lat, depPt.lon, depPt.elevationFt))}</DepartureLLA>`,
+    `    <DestinationID>${xmlEscape(arr)}</DestinationID>`,
+    `    <DestinationLLA>${xmlEscape(formatMsfsWorldPosition(arrPt.lat, arrPt.lon, arrPt.elevationFt))}</DestinationLLA>`,
+    `    <Descr>${xmlEscape(descr)}</Descr>${depPosXml}`,
+    `    <DepartureName>${xmlEscape(ctx.departureName || dep)}</DepartureName>`,
+    `    <DestinationName>${xmlEscape(ctx.arrivalName || arr)}</DestinationName>`,
+    `    <AppVersion>`,
+    `      <AppVersionMajor>11</AppVersionMajor>`,
+    `      <AppVersionBuild>282174</AppVersionBuild>`,
+    `    </AppVersion>`,
+    waypointsXml,
+    `  </FlightPlan.FlightPlan>`,
+    `</SimBase.Document>`,
+    "",
+  ].join("\n");
+}
+
+export function exportXPlaneFms(payload, meta = {}) {
+  const ctx = extractRouteContext(payload, meta);
+  const points = ctx.points;
+  const lines = [
+    "I",
+    "1100 Version",
+    `CYCLE ${ctx.airacCycle}`,
+  ];
+  if (ctx.departure) lines.push(`ADEP ${ctx.departure}`);
+  if (ctx.departureRunway) lines.push(`DEPRWY ${ctx.departureRunway.startsWith("RW") ? ctx.departureRunway : `RW${ctx.departureRunway}`}`);
+  if (ctx.sid) lines.push(`SID ${ctx.sid}`);
+  if (ctx.arrival) lines.push(`ADES ${ctx.arrival}`);
+  if (ctx.arrivalRunway) lines.push(`DESRWY ${ctx.arrivalRunway.startsWith("RW") ? ctx.arrivalRunway : `RW${ctx.arrivalRunway}`}`);
+  if (ctx.star) lines.push(`STAR ${ctx.star}`);
+  lines.push(`NUMENR ${points.length}`);
+
+  points.forEach((pt, idx) => {
+    const types = classifyWaypointType(pt, idx, points.length);
+    const isDep = idx === 0 && pt.ident === ctx.departure;
+    const isArr = idx === points.length - 1 && pt.ident === ctx.arrival;
+    const via = isDep ? "ADEP" : isArr ? "ADES" : (pt.airway || "DRCT");
+    const altFt = isDep || isArr ? Math.round(pt.elevationFt) : ctx.cruiseAltitudeFt;
+    lines.push(`${types.xplane} ${pt.ident} ${via} ${altFt.toFixed(6)} ${pt.lat.toFixed(6)} ${pt.lon.toFixed(6)}`);
+  });
+
+  return `${lines.join("\n")}\n`;
+}
+
+export function exportPMDGRte(payload, meta = {}) {
+  const ctx = extractRouteContext(payload, meta);
+  const points = ctx.points;
+  const lines = [
+    `Generated by SimNav Studio (${formatStandardRouteString(payload, meta) || `${ctx.departure} ${ctx.arrival}`})`,
+    "",
+    String(points.length),
+    "",
+  ];
+
+  points.forEach((pt, idx) => {
+    const isDep = idx === 0;
+    const isArr = idx === points.length - 1;
+    const latHemi = pt.lat >= 0 ? "N" : "S";
+    const lonHemi = pt.lon >= 0 ? "E" : "W";
+    const latStr = Math.abs(pt.lat).toFixed(4);
+    const lonStr = Math.abs(pt.lon).toFixed(4);
+    const elev = Math.round(pt.elevationFt || 0);
+
+    if (isDep || isArr) {
+      lines.push(
+        pt.ident,
+        "1",
+        isDep ? "DIRECT" : "-",
+        `1 ${latHemi} ${latStr} ${lonHemi} ${lonStr} ${elev}`,
+        "-----",
+        isDep ? "1" : "0",
+        "0",
+        "",
+        "1",
+        String(elev),
+        "-",
+        "-1000000",
+        "-1000000",
+        "",
+      );
+    } else {
+      lines.push(
+        pt.ident,
+        "5",
+        pt.airway || "DIRECT",
+        `1 ${latHemi} ${latStr} ${lonHemi} ${lonStr} 0`,
+        "0",
+        "0",
+        "0",
+        "",
+      );
+    }
+  });
+
+  return lines.join("\n");
+}
+
+export function exportRouteGpx(payload, meta = {}) {
+  const ctx = extractRouteContext(payload, meta);
+  const routeText = formatStandardRouteString(payload, meta);
+  const name = ctx.departure && ctx.arrival ? `${ctx.departure}-${ctx.arrival}` : "SimNav Route";
+  const now = new Date().toISOString();
+
+  const rtepts = ctx.points.map((pt, idx) => {
+    const isEndpoint = idx === 0 || idx === ctx.points.length - 1;
+    const altFt = isEndpoint ? pt.elevationFt : ctx.cruiseAltitudeFt;
+    const eleMeters = (altFt * METERS_PER_FOOT).toFixed(1);
+    const cmt = pt.airway ? `\n      <cmt>${xmlEscape(pt.airway)}</cmt>` : "";
+    return [
+      `    <rtept lat="${pt.lat.toFixed(6)}" lon="${pt.lon.toFixed(6)}">`,
+      `      <ele>${eleMeters}</ele>`,
+      `      <name>${xmlEscape(pt.ident)}</name>`,
+      `      <type>${xmlEscape(pt.kind)}</type>${cmt}`,
+      `    </rtept>`,
+    ].join("\n");
+  }).join("\n");
+
+  return [
+    `<?xml version="1.0" encoding="UTF-8"?>`,
+    `<gpx version="1.1" creator="SimNav Studio" xmlns="http://www.topografix.com/GPX/1/1">`,
+    `  <metadata>`,
+    `    <name>${xmlEscape(name)}</name>`,
+    `    <desc>${xmlEscape(routeText)}</desc>`,
+    `    <time>${xmlEscape(now)}</time>`,
+    `  </metadata>`,
+    `  <rte>`,
+    `    <name>${xmlEscape(name)}</name>`,
+    `    <desc>${xmlEscape(routeText)}</desc>`,
+    rtepts,
+    `  </rte>`,
+    `</gpx>`,
+    "",
+  ].join("\n");
+}
+
+export function exportRouteGeoJson(payload, meta = {}) {
+  const ctx = extractRouteContext(payload, meta);
+  const routeText = formatStandardRouteString(payload, meta);
+  const features = [];
+
+  if (ctx.points.length >= 2) {
+    features.push({
+      type: "Feature",
+      properties: {
+        kind: "route",
+        departure: ctx.departure || null,
+        arrival: ctx.arrival || null,
+        alternate: ctx.alternate || null,
+        route: routeText,
+        cruise_altitude_ft: ctx.cruiseAltitudeFt,
+      },
+      geometry: {
+        type: "LineString",
+        coordinates: ctx.points.map((pt) => [
+          Number(pt.lon.toFixed(6)),
+          Number(pt.lat.toFixed(6)),
+        ]),
+      },
+    });
+  }
+
+  ctx.points.forEach((pt, idx) => {
+    features.push({
+      type: "Feature",
+      properties: {
+        index: idx,
+        ident: pt.ident,
+        kind: pt.kind,
+        name: pt.name || null,
+        airway: pt.airway || null,
+        elevation_ft: Math.round(pt.elevationFt || 0),
+      },
+      geometry: {
+        type: "Point",
+        coordinates: [
+          Number(pt.lon.toFixed(6)),
+          Number(pt.lat.toFixed(6)),
+        ],
+      },
+    });
+  });
+
+  return `${JSON.stringify({ type: "FeatureCollection", features }, null, 2)}\n`;
+}
+
+export function exportSimNavWorkspace(snapshot = {}) {
+  const data = snapshot && typeof snapshot === "object" ? snapshot : {};
+  const workspace = {
+    schema: "simnav-workspace-v1",
+    exported_at: data.exported_at || new Date().toISOString(),
+    departure: normalizeIdent(data.departure || ""),
+    arrival: normalizeIdent(data.arrival || ""),
+    alternate: normalizeIdent(data.alternate || ""),
+    route: String(data.route ?? "").trim(),
+    avoidFixes: Array.isArray(data.avoidFixes)
+      ? Array.from(new Set(data.avoidFixes.map(normalizeIdent).filter(Boolean)))
+      : [],
+    runways: data.runways && typeof data.runways === "object" ? data.runways : {},
+    selectedProcedures: data.selectedProcedures && typeof data.selectedProcedures === "object"
+      ? data.selectedProcedures
+      : {},
+    aircraft: data.aircraft ?? null,
+    calc: data.calc ?? null,
+    etopsMinutes: toFiniteNumber(data.etopsMinutes) || 0,
+    map: data.map ?? null,
+  };
+  return `${JSON.stringify(workspace, null, 2)}\n`;
+}
+
+function emptyImportResult(format = "unknown", error = null) {
+  return {
+    ok: false,
+    format,
+    departure: "",
+    arrival: "",
+    alternate: "",
+    route: "",
+    avoidFixes: [],
+    selectedProcedures: null,
+    aircraft: null,
+    calc: null,
+    workspace: null,
+    points: [],
+    error,
+  };
+}
+
+function buildRouteStringFromImportedWaypoints(waypoints, departure, arrival) {
+  const tokens = [];
+  let prevAirway = "";
+  for (let idx = 0; idx < waypoints.length; idx += 1) {
+    const wp = waypoints[idx];
+    const ident = normalizeIdent(wp.ident);
+    if (!ident) continue;
+    if (idx === 0 && ident === departure) continue;
+    if (idx === waypoints.length - 1 && ident === arrival) continue;
+    const via = normalizeIdent(wp.airway);
+    if (via && !["DIRECT", "DRCT", "ADEP", "ADES", "SID", "STAR", "-"].includes(via)) {
+      if (via !== prevAirway && tokens.length > 0 && tokens.at(-1) !== via) {
+        tokens.push(via);
+      }
+      prevAirway = via;
+    } else {
+      prevAirway = "";
+    }
+    if (tokens.at(-1) !== ident) {
+      tokens.push(ident);
+    }
+  }
+  return tokens.join(" ");
+}
+
+function parseSimNavOrGeoJson(text) {
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch (err) {
+    return emptyImportResult("simnav", `Invalid JSON: ${err.message}`);
+  }
+  if (!parsed || typeof parsed !== "object") {
+    return emptyImportResult("simnav", "Empty JSON document.");
+  }
+
+  if (parsed.type === "FeatureCollection" && Array.isArray(parsed.features)) {
+    const lineFeature = parsed.features.find((f) => f?.geometry?.type === "LineString");
+    const pointFeatures = parsed.features.filter((f) => f?.geometry?.type === "Point");
+    const points = pointFeatures.map((f, idx) => {
+      const coords = f.geometry.coordinates || [];
+      return normalizePoint({
+        ident: f.properties?.ident || formatCoordinateWaypoint(coords[1], coords[0]),
+        kind: f.properties?.kind || "fix",
+        lat: coords[1],
+        lon: coords[0],
+        airway: f.properties?.airway || "",
+        elevationFt: f.properties?.elevation_ft ?? 0,
+      }, idx);
+    }).filter(Boolean);
+    const props = lineFeature?.properties || {};
+    const departure = normalizeIdent(props.departure || (points[0]?.kind === "airport" ? points[0].ident : ""));
+    const arrival = normalizeIdent(props.arrival || (points.at(-1)?.kind === "airport" ? points.at(-1).ident : ""));
+    const alternate = normalizeIdent(props.alternate || "");
+    const route = String(props.route || buildRouteStringFromImportedWaypoints(points, departure, arrival)).trim();
+    const cruiseAltitudeFt = toFiniteNumber(props.cruise_altitude_ft);
+    return {
+      ok: Boolean(departure || arrival || route || points.length),
+      format: "geojson",
+      departure,
+      arrival,
+      alternate,
+      route,
+      avoidFixes: [],
+      selectedProcedures: null,
+      aircraft: null,
+      calc: Number.isFinite(cruiseAltitudeFt) ? { cruiseAltitudeFt } : null,
+      workspace: null,
+      points,
+      error: (departure || arrival || route || points.length) ? null : "GeoJSON contains no route features.",
+    };
+  }
+
+  const departure = normalizeIdent(parsed.departure || parsed.airports?.departure || "");
+  const arrival = normalizeIdent(parsed.arrival || parsed.airports?.arrival || "");
+  const alternate = normalizeIdent(parsed.alternate || parsed.airports?.alternate || "");
+  const route = String(parsed.route ?? parsed.routeString ?? "").trim();
+  const avoidFixes = Array.isArray(parsed.avoidFixes ?? parsed.avoid_fixes)
+    ? Array.from(new Set((parsed.avoidFixes ?? parsed.avoid_fixes).map(normalizeIdent).filter(Boolean)))
+    : [];
+  const ok = Boolean(parsed.schema === "simnav-workspace-v1" || departure || arrival || route || parsed.calc || parsed.aircraft);
+  return {
+    ok,
+    format: "simnav",
+    departure,
+    arrival,
+    alternate,
+    route,
+    avoidFixes,
+    selectedProcedures: parsed.selectedProcedures && typeof parsed.selectedProcedures === "object"
+      ? parsed.selectedProcedures
+      : null,
+    aircraft: parsed.aircraft ?? null,
+    calc: parsed.calc ?? null,
+    workspace: parsed,
+    points: Array.isArray(parsed.points) ? parsed.points.map((pt, idx) => normalizePoint(pt, idx)).filter(Boolean) : [],
+    error: ok ? null : "Unrecognized JSON workspace format.",
+  };
+}
+
+function parsePln(text) {
+  const departure = normalizeIdent(extractXmlTagText(text, "DepartureID"));
+  const arrival = normalizeIdent(extractXmlTagText(text, "DestinationID"));
+  const cruiseAlt = toFiniteNumber(extractXmlTagText(text, "CruisingAlt"));
+  const depPos = normalizeIdent(extractXmlTagText(text, "DeparturePosition"));
+
+  const blocks = extractXmlBlocks(text, "ATCWaypoint");
+  const waypoints = [];
+  for (const block of blocks) {
+    const wpId = normalizeIdent(extractXmlAttr(block.attrs, "id"));
+    const wpType = extractXmlTagText(block.inner, "ATCWaypointType").toLowerCase();
+    const icaoIdent = normalizeIdent(extractXmlTagText(block.inner, "ICAOIdent"));
+    const airway = normalizeIdent(extractXmlTagText(block.inner, "ATCAirway"));
+    const worldPos = parseMsfsWorldPosition(extractXmlTagText(block.inner, "WorldPosition"));
+    let ident = icaoIdent || wpId;
+    if (wpType === "user" && worldPos && (!ident || /^WP\d+$|^USR|^TIMECLIMB|^TIMEVERT|^TIMEDSCNT|^TOC|^TOD/i.test(ident))) {
+      ident = formatCoordinateWaypoint(worldPos.lat, worldPos.lon);
+    }
+    if (!ident) continue;
+    waypoints.push({
+      ident,
+      kind: wpType === "airport" ? "airport" : wpType === "vor" ? "vor" : wpType === "ndb" ? "ndb" : wpType === "user" ? "custom_fix" : "fix",
+      lat: worldPos?.lat ?? NaN,
+      lon: worldPos?.lon ?? NaN,
+      elevationFt: worldPos?.altitudeFt ?? 0,
+      airway,
+    });
+  }
+
+  const finalDep = departure || (waypoints[0]?.kind === "airport" ? waypoints[0].ident : "");
+  const finalArr = arrival || (waypoints.length > 1 && waypoints.at(-1)?.kind === "airport" ? waypoints.at(-1).ident : "");
+  const route = buildRouteStringFromImportedWaypoints(waypoints, finalDep, finalArr);
+  const ok = Boolean(finalDep || finalArr || waypoints.length);
+  return {
+    ok,
+    format: "pln",
+    departure: finalDep,
+    arrival: finalArr,
+    alternate: "",
+    route,
+    avoidFixes: [],
+    selectedProcedures: depPos ? { departureRunway: depPos } : null,
+    aircraft: null,
+    calc: Number.isFinite(cruiseAlt) && cruiseAlt > 0 ? { cruiseAltitudeFt: Math.round(cruiseAlt) } : null,
+    workspace: null,
+    points: waypoints.filter((wp) => Number.isFinite(wp.lat) && Number.isFinite(wp.lon)),
+    error: ok ? null : "Could not extract flight plan data from .pln file.",
+  };
+}
+
+function parseFms(text) {
+  const lines = String(text ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  let departure = "";
+  let arrival = "";
+  let depRwy = "";
+  let arrRwy = "";
+  let sid = "";
+  let star = "";
+  let maxCruiseAlt = 0;
+  const waypoints = [];
+
+  for (const line of lines) {
+    const parts = line.split(/\s+/);
+    const head = parts[0].toUpperCase();
+    if (head === "ADEP" && parts[1]) {
+      departure = normalizeIdent(parts[1]);
+    } else if (head === "ADES" && parts[1]) {
+      arrival = normalizeIdent(parts[1]);
+    } else if (head === "DEPRWY" && parts[1]) {
+      depRwy = normalizeIdent(parts[1]);
+    } else if (head === "DESRWY" && parts[1]) {
+      arrRwy = normalizeIdent(parts[1]);
+    } else if (head === "SID" && parts[1]) {
+      sid = normalizeIdent(parts[1]);
+    } else if (head === "STAR" && parts[1]) {
+      star = normalizeIdent(parts[1]);
+    } else if (/^(1|2|3|11|28)$/.test(head) && parts.length >= 5) {
+      const code = Number(head);
+      let ident = normalizeIdent(parts[1]);
+      let via = "";
+      let altFt = 0;
+      let lat = NaN;
+      let lon = NaN;
+      if (parts.length >= 6 && Number.isFinite(toFiniteNumber(parts[3])) && Number.isFinite(toFiniteNumber(parts[4])) && Number.isFinite(toFiniteNumber(parts[5]))) {
+        // v1100 format: TYPE IDENT VIA ALT LAT LON
+        via = normalizeIdent(parts[2]);
+        altFt = toFiniteNumber(parts[3]);
+        lat = toFiniteNumber(parts[4]);
+        lon = normalizeLon(parts[5]);
+      } else {
+        // v3 format: TYPE IDENT ALT LAT LON
+        altFt = toFiniteNumber(parts[2]);
+        lat = toFiniteNumber(parts[3]);
+        lon = normalizeLon(parts[4]);
+      }
+      if (code === 28 && Number.isFinite(lat) && Number.isFinite(lon) && !parseCoordinateWaypoint(ident)) {
+        ident = formatCoordinateWaypoint(lat, lon);
+      }
+      if (code === 1 && !departure && waypoints.length === 0) departure = ident;
+      if (code !== 1 && Number.isFinite(altFt) && altFt > maxCruiseAlt) {
+        maxCruiseAlt = altFt;
+      }
+      waypoints.push({
+        ident,
+        kind: code === 1 ? "airport" : code === 3 ? "vor" : code === 2 ? "ndb" : code === 28 ? "custom_fix" : "fix",
+        lat,
+        lon,
+        elevationFt: Number.isFinite(altFt) ? altFt : 0,
+        airway: via,
+      });
+    }
+  }
+
+  if (!arrival && waypoints.length > 1 && waypoints.at(-1).kind === "airport") {
+    arrival = waypoints.at(-1).ident;
+  }
+  const route = buildRouteStringFromImportedWaypoints(waypoints, departure, arrival);
+  const selectedProcedures = {};
+  if (sid) selectedProcedures.sid = { procedure: sid, airport: departure };
+  if (star) selectedProcedures.star = { procedure: star, airport: arrival };
+  if (depRwy) selectedProcedures.departureRunway = depRwy;
+  if (arrRwy) selectedProcedures.arrivalRunway = arrRwy;
+  const ok = Boolean(departure || arrival || waypoints.length);
+
+  return {
+    ok,
+    format: "fms",
+    departure,
+    arrival,
+    alternate: "",
+    route,
+    avoidFixes: [],
+    selectedProcedures: Object.keys(selectedProcedures).length ? selectedProcedures : null,
+    aircraft: null,
+    calc: maxCruiseAlt >= 1000 ? { cruiseAltitudeFt: Math.round(maxCruiseAlt) } : null,
+    workspace: null,
+    points: waypoints.filter((wp) => Number.isFinite(wp.lat) && Number.isFinite(wp.lon)),
+    error: ok ? null : "Could not parse X-Plane .fms waypoints.",
+  };
+}
+
+function parsePmdgRte(text) {
+  const lines = String(text ?? "").split(/\r?\n/).map((line) => line.trim());
+  const coordRegex = /^\d+\s+([NS])\s+(\d+(?:\.\d+)?)\s+([EW])\s+(\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)/i;
+  const waypoints = [];
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const match = coordRegex.exec(lines[i]);
+    if (!match) continue;
+    const lat = Number(match[2]) * (match[1].toUpperCase() === "S" ? -1 : 1);
+    const lon = normalizeLon(Number(match[4]) * (match[3].toUpperCase() === "W" ? -1 : 1));
+    const elev = toFiniteNumber(match[5]) || 0;
+    const via = normalizeIdent(lines[i - 1] || "");
+    const typeNum = Number(lines[i - 2]);
+    const ident = normalizeIdent(lines[i - 3] || "");
+    if (!ident || !Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    waypoints.push({
+      ident,
+      kind: typeNum === 1 ? "airport" : "fix",
+      lat,
+      lon,
+      elevationFt: elev,
+      airway: via === "DIRECT" || via === "-" ? "" : via,
+    });
+  }
+
+  const departure = waypoints[0]?.kind === "airport" ? waypoints[0].ident : (waypoints[0]?.ident || "");
+  const arrival = waypoints.length > 1 && waypoints.at(-1)?.kind === "airport"
+    ? waypoints.at(-1).ident
+    : (waypoints.length > 1 ? waypoints.at(-1).ident : "");
+  const route = buildRouteStringFromImportedWaypoints(waypoints, departure, arrival);
+  const ok = Boolean(waypoints.length);
+
+  return {
+    ok,
+    format: "rte",
+    departure,
+    arrival,
+    alternate: "",
+    route,
+    avoidFixes: [],
+    selectedProcedures: null,
+    aircraft: null,
+    calc: null,
+    workspace: null,
+    points: waypoints,
+    error: ok ? null : "Could not parse PMDG .rte waypoints.",
+  };
+}
+
+function parseGpxRoute(text) {
+  let blocks = extractXmlBlocks(text, "rtept");
+  if (!blocks.length) blocks = extractXmlBlocks(text, "wpt");
+  if (!blocks.length) blocks = extractXmlBlocks(text, "trkpt");
+
+  const waypoints = [];
+  for (const block of blocks) {
+    const lat = toFiniteNumber(extractXmlAttr(block.attrs, "lat"));
+    const lon = normalizeLon(extractXmlAttr(block.attrs, "lon"));
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90) continue;
+    const name = normalizeIdent(extractXmlTagText(block.inner, "name"));
+    const type = extractXmlTagText(block.inner, "type").toLowerCase();
+    const airway = normalizeIdent(extractXmlTagText(block.inner, "cmt"));
+    const eleMeters = toFiniteNumber(extractXmlTagText(block.inner, "ele"));
+    const ident = name || formatCoordinateWaypoint(lat, lon);
+    waypoints.push({
+      ident,
+      kind: type || (/^[A-Z]{4}$/.test(ident) ? "airport" : "fix"),
+      lat,
+      lon,
+      elevationFt: Number.isFinite(eleMeters) ? Math.round(eleMeters * FEET_PER_METER) : 0,
+      airway,
+    });
+  }
+
+  const rteBlocks = extractXmlBlocks(text, "rte");
+  const rteDesc = rteBlocks[0] ? extractXmlTagText(rteBlocks[0].inner, "desc") : "";
+  const rteName = rteBlocks[0] ? extractXmlTagText(rteBlocks[0].inner, "name") : extractXmlTagText(text, "name");
+  let departure = "";
+  let arrival = "";
+  const pairMatch = /^([A-Z0-9]{4})\s*[-–to/]+\s*([A-Z0-9]{4})$/i.exec(rteName.trim());
+  if (pairMatch) {
+    departure = normalizeIdent(pairMatch[1]);
+    arrival = normalizeIdent(pairMatch[2]);
+  }
+  if (!departure && waypoints.length && (waypoints[0].kind === "airport" || /^[A-Z]{4}$/.test(waypoints[0].ident))) {
+    departure = waypoints[0].ident;
+  }
+  if (!arrival && waypoints.length > 1 && (waypoints.at(-1).kind === "airport" || /^[A-Z]{4}$/.test(waypoints.at(-1).ident))) {
+    arrival = waypoints.at(-1).ident;
+  }
+
+  let route = "";
+  if (rteDesc && rteDesc.split(/\s+/).length >= 2) {
+    const descTokens = rteDesc.toUpperCase().split(/\s+/).filter(Boolean);
+    if (departure && descTokens[0] === departure) descTokens.shift();
+    if (arrival && descTokens.at(-1) === arrival) descTokens.pop();
+    route = descTokens.join(" ");
+  } else {
+    route = buildRouteStringFromImportedWaypoints(waypoints, departure, arrival);
+  }
+
+  const ok = Boolean(waypoints.length || (departure && arrival));
+  return {
+    ok,
+    format: "gpx",
+    departure,
+    arrival,
+    alternate: "",
+    route,
+    avoidFixes: [],
+    selectedProcedures: null,
+    aircraft: null,
+    calc: null,
+    workspace: null,
+    points: waypoints,
+    error: ok ? null : "GPX file contains no route waypoints.",
+  };
+}
+
+export function parseImportedFlightPlan(filename = "", text = "") {
+  const rawText = String(text ?? "").replace(/^\uFEFF/, "").trim();
+  if (!rawText) {
+    return emptyImportResult("unknown", "Imported flight plan file is empty.");
+  }
+
+  const ext = String(filename ?? "").trim().toLowerCase().split(".").pop() || "";
+
+  // Format detection by extension first, then content sniffing
+  if (ext === "simnav" || ext === "json" || ext === "geojson" || rawText.startsWith("{")) {
+    return parseSimNavOrGeoJson(rawText);
+  }
+  if (ext === "pln" || /<FlightPlan\.FlightPlan\b|<ATCWaypoint\b/i.test(rawText)) {
+    return parsePln(rawText);
+  }
+  if (ext === "gpx" || /<gpx\b/i.test(rawText)) {
+    return parseGpxRoute(rawText);
+  }
+  if (ext === "fms" || (/^[IA]\s*[\r\n]+\s*(?:1100|3)\s+Version/i.test(rawText) || /\bNUMENR\b/i.test(rawText))) {
+    return parseFms(rawText);
+  }
+  if (ext === "rte" || /^\d+\s+[NS]\s+\d+\.\d+\s+[EW]\s+\d+\.\d+/m.test(rawText)) {
+    return parsePmdgRte(rawText);
+  }
+
+  return emptyImportResult("unknown", `Unsupported flight plan format${ext ? ` (.${ext})` : ""}.`);
+}
+
+export function computeRunwayWind(runwayBearingDeg, windDirDeg, windSpeedKt, windGustKt = null) {
+  const rwy = toFiniteNumber(runwayBearingDeg);
+  const speed = toFiniteNumber(windSpeedKt);
+  const dir = toFiniteNumber(windDirDeg);
+  const gust = toFiniteNumber(windGustKt);
+
+  if (!Number.isFinite(rwy) || !Number.isFinite(speed) || speed < 0) {
+    return {
+      valid: false,
+      headwindKt: 0,
+      crosswindKt: 0,
+      crosswindSide: "",
+      isTailwind: false,
+      favorable: false,
+      label: "",
+    };
+  }
+
+  if (speed < 0.5) {
+    return {
+      valid: true,
+      headwindKt: 0,
+      crosswindKt: 0,
+      crosswindSide: "",
+      isTailwind: false,
+      favorable: true,
+      label: "CALM",
+    };
+  }
+
+  if (!Number.isFinite(dir)) {
+    const roundedSpeed = Math.round(speed);
+    const gustTag = Number.isFinite(gust) && gust > speed + 0.5 ? ` G${Math.round(gust)}` : "";
+    return {
+      valid: true,
+      headwindKt: 0,
+      crosswindKt: roundedSpeed,
+      crosswindSide: "",
+      isTailwind: false,
+      favorable: roundedSpeed <= 10,
+      label: `VRB ${roundedSpeed}kt${gustTag}`,
+    };
+  }
+
+  const normalizedRwy = ((rwy % 360) + 360) % 360;
+  const normalizedDir = ((dir % 360) + 360) % 360;
+  // Signed relative wind angle in [-180, 180]: + = from right, - = from left
+  const diffDeg = ((((normalizedDir - normalizedRwy) % 360) + 540) % 360) - 180;
+  const diffRad = (diffDeg * Math.PI) / 180;
+
+  const rawHeadwind = speed * Math.cos(diffRad);
+  const rawCrosswind = speed * Math.sin(diffRad);
+  const headwindKt = Math.round(rawHeadwind * 10) / 10;
+  const crosswindKt = Math.round(Math.abs(rawCrosswind) * 10) / 10;
+  const crosswindSide = crosswindKt >= 0.5 ? (rawCrosswind > 0 ? "R" : "L") : "";
+  const isTailwind = headwindKt < -0.5;
+  const favorable = !isTailwind && crosswindKt <= 15;
+
+  const hwRounded = Math.round(Math.abs(headwindKt));
+  const xwRounded = Math.round(crosswindKt);
+  const axialLabel = isTailwind ? `TW ${hwRounded}kt` : `HW ${hwRounded}kt`;
+  const xwLabel = xwRounded > 0
+    ? ` · XW ${xwRounded}kt${crosswindSide ? ` ${crosswindSide}` : ""}`
+    : "";
+  const gustLabel = Number.isFinite(gust) && gust > speed + 0.5
+    ? ` G${Math.round(gust)}`
+    : "";
+
+  return {
+    valid: true,
+    headwindKt,
+    crosswindKt,
+    crosswindSide,
+    isTailwind,
+    favorable,
+    label: `${axialLabel}${xwLabel}${gustLabel}`,
+  };
+}
+
+export function computeRouteCorridorBounds(points, radiusNm = 50) {
+  if (!Array.isArray(points) || !points.length) {
+    return null;
+  }
+  const normalized = points
+    .map((pt, idx) => normalizePoint(pt, idx))
+    .filter((pt) => pt && Number.isFinite(pt.lat) && Number.isFinite(pt.lon));
+  if (!normalized.length) {
+    return null;
+  }
+
+  const safeRadiusNm = Math.max(0, toFiniteNumber(radiusNm) || 0);
+  const latPadDeg = safeRadiusNm / NM_PER_DEG_LAT;
+
+  // Unwrap longitudes sequentially relative to the previous point to avoid antimeridian jumps
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  let minLon = Infinity;
+  let maxLon = -Infinity;
+  let prevLon = normalized[0].lon;
+
+  for (const pt of normalized) {
+    let unwrappedLon = pt.lon;
+    while (unwrappedLon - prevLon > 180) unwrappedLon -= 360;
+    while (unwrappedLon - prevLon < -180) unwrappedLon += 360;
+    prevLon = unwrappedLon;
+
+    const paddedAbsLat = Math.min(85, Math.abs(pt.lat) + latPadDeg);
+    const cosLat = Math.max(0.0871557, Math.cos((paddedAbsLat * Math.PI) / 180));
+    const lonPadDeg = safeRadiusNm / (NM_PER_DEG_LAT * cosLat);
+
+    minLat = Math.min(minLat, pt.lat - latPadDeg);
+    maxLat = Math.max(maxLat, pt.lat + latPadDeg);
+    minLon = Math.min(minLon, unwrappedLon - lonPadDeg);
+    maxLon = Math.max(maxLon, unwrappedLon + lonPadDeg);
+  }
+
+  const south = Number(clamp(minLat, -85, 85).toFixed(4));
+  const north = Number(clamp(maxLat, -85, 85).toFixed(4));
+
+  let west;
+  let east;
+  if (maxLon - minLon >= 359.5) {
+    west = -180;
+    east = 180;
+  } else {
+    west = Number(clamp(minLon, -180, 180).toFixed(4));
+    east = Number(clamp(maxLon, -180, 180).toFixed(4));
+    // If unwrapped corridor crossed the antimeridian beyond ±180, clamp safely to valid bounds
+    if (minLon < -180 || maxLon > 180) {
+      west = Number(clamp(normalizeLon(minLon), -180, 180).toFixed(4));
+      east = Number(clamp(normalizeLon(maxLon), -180, 180).toFixed(4));
+      if (west > east) {
+        // Fallback to normalized min/max across original longitudes if bbox needs non-inverted bounds
+        const rawLons = normalized.map((pt) => pt.lon);
+        const maxAbsLat = Math.min(85, Math.max(Math.abs(south), Math.abs(north)));
+        const fallbackPad = safeRadiusNm / (NM_PER_DEG_LAT * Math.max(0.0871557, Math.cos((maxAbsLat * Math.PI) / 180)));
+        west = Number(clamp(Math.min(...rawLons) - fallbackPad, -180, 180).toFixed(4));
+        east = Number(clamp(Math.max(...rawLons) + fallbackPad, -180, 180).toFixed(4));
+      }
+    }
+  }
+
+  return { south, west, north, east };
+}

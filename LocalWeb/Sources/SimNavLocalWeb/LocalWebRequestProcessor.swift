@@ -91,6 +91,21 @@ struct LocalWebRequestProcessor: Sendable {
     static let maxDatabaseUploadBytes = 8 * 1_024 * 1_024 * 1_024
     static let maxOfflineMapUploadBytes = 64 * 1_024 * 1_024 * 1_024
     private static let tokenPlaceholder = "__SIMNAV_WRITE_TOKEN__"
+    /// Read-only enhancement endpoints governed by loopback Host/Origin checks
+    /// without requiring the CSRF write token on GET/HEAD.
+    private static let readOnlyAPIPaths: Set<String> = [
+        "/api/weather/metar",
+        "/api/simbrief/ofp",
+        "/api/telemetry/state"
+    ]
+    /// State-changing API endpoints that must only accept POST (protected by the
+    /// per-process CSRF write token and loopback Host/Origin checks) so GET
+    /// requests cannot trigger side effects.
+    private static let postOnlyAPIPathMessages: [String: String] = [
+        "/api/route/fr24-match": "FR24 route matching requires POST.",
+        "/api/telemetry/config": "Telemetry configuration requires POST.",
+        "/api/telemetry/update": "Telemetry updates require POST."
+    ]
     private static let exposedHeaders = [
         "Accept-Ranges",
         "Content-Disposition",
@@ -150,19 +165,35 @@ struct LocalWebRequestProcessor: Sendable {
                 request: request
             )
         }
-        if isFR24MatchPath(request) {
+        // Enforce POST-only semantics on side-effecting endpoints (/api/route/fr24-match,
+        // /api/telemetry/config, /api/telemetry/update) before dispatching to the runtime router.
+        if let requiredPostMessage = postOnlyRequiredMessage(for: request) {
             guard request.method == "POST" else {
                 return errorResponse(
-                    "FR24 route matching requires POST.",
+                    requiredPostMessage,
                     status: 405,
                     additionalHeaders: ["Allow": "POST, OPTIONS"],
                     request: request
                 )
             }
         }
-        if isWriteMethod(request.method) || isFR24MatchPath(request),
+        // All mutating HTTP verbs (including POST /api/telemetry/config and POST /api/telemetry/update)
+        // require the per-process X-SimNav-Token alongside loopback Host and Origin validation.
+        // JSON payloads use the shared `maxRequestBodyBytes` (4 MiB) limit without extra restriction.
+        if isWriteMethod(request.method) || postOnlyRequiredMessage(for: request) != nil,
            !tokensEqual(request.headerValue("X-SimNav-Token") ?? "", settings.writeToken) {
             return errorResponse("Missing or invalid write token.", status: 403, request: request)
+        }
+        // Read-only enhancement routes (/api/weather/metar, /api/simbrief/ofp, /api/telemetry/state)
+        // allow loopback GET/HEAD without a write token and reject mutating methods.
+        if isReadOnlyAPIPath(request),
+           request.method != "GET" && request.method != "HEAD" {
+            return errorResponse(
+                "This endpoint only supports GET or HEAD.",
+                status: 405,
+                additionalHeaders: ["Allow": "GET, HEAD, OPTIONS"],
+                request: request
+            )
         }
         return nil
     }
@@ -376,8 +407,12 @@ struct LocalWebRequestProcessor: Sendable {
         return normalized == "/" || normalized == "/map.html"
     }
 
-    private func isFR24MatchPath(_ request: LocalWebTransportRequest) -> Bool {
-        request.normalizedPath.lowercased() == "/api/route/fr24-match"
+    private func postOnlyRequiredMessage(for request: LocalWebTransportRequest) -> String? {
+        Self.postOnlyAPIPathMessages[request.normalizedPath.lowercased()]
+    }
+
+    private func isReadOnlyAPIPath(_ request: LocalWebTransportRequest) -> Bool {
+        Self.readOnlyAPIPaths.contains(request.normalizedPath.lowercased())
     }
 
     private func isAllowedHost(_ rawHost: String?) -> Bool {

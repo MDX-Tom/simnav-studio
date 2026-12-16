@@ -2009,3 +2009,111 @@ html[data-device="pad"][data-platform="mac"] .shell {
     max-height: var(--ui-viewport-height, 100vh);
   }
 }
+
+/* ==========================================================================
+   Phase 3 Responsive Alignment (iPhone 18 Pro Max / iPad Pro 13" / Desktop)
+   ========================================================================== */
+
+@media (max-width: 1024px), (orientation: portrait) {
+  html[data-mobile-layout="true"] .plan-airport-swap-row {
+    margin: 3px 0 -16px;
+  }
+
+  html[data-mobile-layout="true"] .plan-airport-swap-btn {
+    height: 24px;
+    padding: 0 8px;
+  }
+
+  html[data-mobile-layout="true"] .plan-altn-row {
+    gap: 6px;
+    margin-top: 5px;
+  }
+
+  html[data-mobile-layout="true"] .plan-altn-row input,
+  html[data-mobile-layout="true"] .plan-simbrief-row input {
+    min-height: 32px;
+    padding: 4px 8px;
+  }
+
+  html[data-mobile-layout="true"] .plan-utility-details {
+    margin-top: 7px;
+    border-radius: 10px;
+  }
+
+  html[data-mobile-layout="true"] .plan-utility-details > summary {
+    padding: 7px 9px;
+  }
+
+  html[data-mobile-layout="true"] .plan-utility-details-body {
+    gap: 7px;
+    padding: 7px 9px 9px;
+  }
+
+  html[data-mobile-layout="true"] .plan-exchange-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  html[data-mobile-layout="true"] .plan-exchange-grid button {
+    min-height: 29px;
+    padding: 0 6px;
+  }
+
+  html[data-mobile-layout="true"] .airport-metar-card {
+    padding: 8px 9px;
+    gap: 6px;
+  }
+
+  html[data-mobile-layout="true"] .airport-metar-metrics {
+    gap: 4px;
+  }
+
+  html[data-mobile-layout="true"] .calc-inline-toolbar,
+  html[data-mobile-layout="true"] .calc-perf-pack-actions {
+    gap: 5px;
+  }
+
+  html[data-mobile-layout="true"] .calc-ci-row {
+    padding: 5px 8px;
+    gap: 8px;
+  }
+
+  html[data-mobile-layout="true"] .telemetry-floating-control {
+    margin-bottom: 5px !important;
+    margin-left: 44px !important;
+  }
+
+  html[data-mobile-layout="true"] #telemetryToggleBtn,
+  html[data-mobile-layout="true"] .telemetry-toggle-btn {
+    min-height: 30px;
+    padding: 0 9px;
+    border-radius: 10px;
+  }
+
+  html[data-mobile-layout="true"] .telemetry-panel {
+    width: min(248px, calc(100vw - 24px));
+    padding: 9px 10px;
+    gap: 6px;
+    border-radius: 12px;
+  }
+
+  html[data-mobile-layout="true"] .telemetry-metrics-grid {
+    gap: 4px;
+  }
+
+  html[data-mobile-layout="true"] .offline-corridor-bar {
+    padding: 8px 10px;
+    gap: 6px;
+  }
+
+  html[data-mobile-layout="true"] .telemetry-settings-port-row {
+    grid-template-columns: minmax(0, 1fr) 76px auto;
+    gap: 6px;
+  }
+}
+
+@media (min-width: 1180px) {
+  body.left-panel-expanded .plan-exchange-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

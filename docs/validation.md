@@ -4,14 +4,14 @@ SwiftPM 测试与 Local Web 原生构建需要 **Swift 6.1+** 工具链（搭配
 
 | 层级 | 入口 | 检查范围 |
 |---|---|---|
-| 公开 SwiftPM | `swift test --force-resolved-versions` | `LocalWeb/Tests/SimNavCoreTests`（含 `PackageBoundaryTests`、`PerformanceRemediationTests`、`ResourceLifecycleTests`）的合成库、离线包、路由、队列与快照；`SimNavLocalWebTests`（含跨平台 `NIOLocalWebServerTests`）的 Keep-Alive 流水线、并发隔离、Range 流式传输、安全校验与启动。缺少私有数据时仅跳过依赖真实周期的测试；宿主浏览器探针也需要对应运行环境。 |
+| 公开 SwiftPM | `swift test --force-resolved-versions` | `LocalWeb/Tests/SimNavCoreTests`（含 `PackageBoundaryTests`、`PerformanceRemediationTests`、`ResourceLifecycleTests`、`AuditRemediationRegressionTests`）的合成库、离线包（含矢量 `vector_layers`/`vector_schema`）、路由（含 `avoid_fixes` 与经纬度自定义航点）、`TelemetryService` 遥测、队列与快照；`SimNavLocalWebTests`（含跨平台 `NIOLocalWebServerTests` 与 `LocalWebRequestProcessorTests`）的 Keep-Alive 流水线、并发隔离、Range 流式传输、新路由安全门禁（只读 GET `/api/weather/metar`・`/api/simbrief/ofp`・`/api/telemetry/state`，POST+CSRF `/api/telemetry/config`・`/api/telemetry/update`）与启动。缺少私有数据时仅跳过依赖真实周期的测试；宿主浏览器探针也需要对应运行环境。 |
 | 完整轨迹 | `SIMNAV_REQUIRE_FULL_DATABASE=1 swift test --force-resolved-versions` | 使用 2608/1（SHA-256 `11e6d7d0d7796808d7804205496269ac6b088dc36cfdbf1e97cbc4d118c505bf`）对比四份完整拟合 JSON，冷、热结果一致。缺库直接失败。 |
 | 历史行为 | `python3 Tools/Parity/run_all_parity.py` | 2603/n3（SHA-256 `f08e04591a5b78c16b7808aed1ee257922de86e1c02ba6909d1878dd7c935932`），航路 22、轨迹 10、程序 6。显式 `NAVPLANNER_PARITY_DATABASE` 指向错库时拒绝执行。不自动重写预期。 |
 | 图形交互 | `Tools/Parity/map_interaction.mjs` | 使用真实导航数据和受控命中/等待瓦片，测放大、缩小、反向、同帧输入、按住、松手、地图/界面各档。 |
 | 叠加层绘制 | `Tools/Parity/map_rendering.mjs` | 使用 2608/1，测密集区拖动反向接滚轮、点按与键盘命中、开关、规划航路、STAR 及 5,000 点合成轨迹。另测 DPR 3 的北京两级视图、法兰克福密集区、原生暗色图与慕尼黑程序卡片。 |
-| 工作台端到端 | `Tools/Parity/workbench.mjs` | 验证五页联动（计划、机场、计算、查询、设置）、无库启动、手输航路、自动规划、CA1519 手动历史、天气换源与故障恢复、跨日期线及缓存清理流程。 |
-| 矢量底图联动 | `SIMNAV_VECTOR=1` 配合 `map_rendering.mjs` | 在隔离数据根中启用覆盖慕尼黑（48.32, 11.78，地图 z9）的离线矢量包，浏览器须支持 WebGL。实拖期间从 GL `render` 事件检查中心和缩放连续变化、松手后与 Leaflet 的级差为 1，再点选航点。默认回归不依赖矢量包。 |
-| 平台 | Xcode Debug 与 [Web 工具](../Tools/LocalWeb/README.md) | iOS Simulator、Catalyst、两套 HTTP 适配器，检查普通/后缀 Range、HEAD、416、断开、上传和重启。Windows 原生、Docker 容器和实体设备分别记录，不能相互代替。 |
+| 工作台端到端 | `Tools/Parity/workbench.mjs` | 验证五页联动（计划、机场、计算、查询、设置）、无库启动、手输航路、自动规划、CA1519 手动历史、天气换源与故障恢复、跨日期线及缓存清理流程；v122 拓展功能同步核验航路格式导入/导出（`.pln`/`.fms`/`.rte`/`.gpx`/`.geojson`/`.simnav`）、绕飞排除与自定义坐标点、ALTN/ETOPS/CI/阶梯爬升/自定义性能包、±50 NM 走廊框选、METAR/SimBrief 断网降级及离线演示跟飞。 |
+| 矢量底图联动 | `SIMNAV_VECTOR=1` 配合 `map_rendering.mjs` | 在隔离数据根中启用覆盖慕尼黑（48.32, 11.78，地图 z9）的离线矢量包，浏览器须支持 WebGL。实拖期间从 GL `render` 事件检查中心和缩放连续变化、松手后与 Leaflet 的级差为 1，再点选航点；另复核 Protomaps v4 / OpenMapTiles 与在线 `Topo Vector` / `Aero` 开启 Dark Mode Map 时的原生暗色矢量渲染。默认回归不依赖矢量包。 |
+| 平台 | Xcode Debug 与 [Web 工具](../Tools/LocalWeb/README.md) | iOS Simulator、Catalyst（含 `SimNavShortcuts` App Intents 回调与原生文本导出/文件选取桥接）、两套 HTTP 适配器及 `Tools/LocalWeb/audit_web_release.sh`（核验 `shared/route-exchange.js`、`TelemetryService.swift` 等完整发布清单），检查普通/后缀 Range、HEAD、416、断开、上传和重启。Windows 原生、Docker 容器和实体设备分别记录，不能相互代替。 |
 | 归档 | `python3 Tools/Release/verify_archive.py releases/release-<version>` | 离线比对本版本的工件清单、ZIP 树哈希与解压后体积（`unpacked_size_bytes`）。新候选仍走严格的[正式审计](../Tools/Release/README.md)。 |
 
 ## 地图基准

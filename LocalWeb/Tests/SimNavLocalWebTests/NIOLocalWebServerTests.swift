@@ -396,6 +396,93 @@ final class NIOLocalWebServerTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: markedDir.path))
     }
 
+    func testPhase3RoutesEnforceCSRFMethodAndOriginGatesOnSwiftNIO() async throws {
+        let fixture = try await startServer()
+        defer {
+            Task { try? await fixture.server.shutdown() }
+            try? FileManager.default.removeItem(at: fixture.dataRoot)
+        }
+        let host = "127.0.0.1:\(fixture.port)"
+        let origin = "http://\(host)"
+
+        // 1. Read-only GET routes
+        for path in ["/api/weather/metar?icao=BAD", "/api/simbrief/ofp?username=", "/api/telemetry/state"] {
+            let ok = try await sendRawAndCollectResponses(
+                port: fixture.port,
+                rawBytes: Data("GET \(path) HTTP/1.1\r\nHost: \(host)\r\nConnection: close\r\n\r\n".utf8),
+                expectedCount: 1
+            )[0]
+            XCTAssertEqual(ok.status, 200, "NIO GET \(path) must succeed")
+
+            let evil = try await sendRawAndCollectResponses(
+                port: fixture.port,
+                rawBytes: Data("GET \(path) HTTP/1.1\r\nHost: \(host)\r\nOrigin: https://evil.example\r\nConnection: close\r\n\r\n".utf8),
+                expectedCount: 1
+            )[0]
+            XCTAssertEqual(evil.status, 403)
+            XCTAssertNil(evil.header("access-control-allow-origin"))
+
+            let postNoToken = try await sendRawAndCollectResponses(
+                port: fixture.port,
+                rawBytes: Data("POST \(path) HTTP/1.1\r\nHost: \(host)\r\nOrigin: \(origin)\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8),
+                expectedCount: 1
+            )[0]
+            XCTAssertEqual(postNoToken.status, 403)
+
+            let postWithToken = try await sendRawAndCollectResponses(
+                port: fixture.port,
+                rawBytes: Data("POST \(path) HTTP/1.1\r\nHost: \(host)\r\nOrigin: \(origin)\r\nX-SimNav-Token: \(token)\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8),
+                expectedCount: 1
+            )[0]
+            XCTAssertEqual(postWithToken.status, 405)
+            XCTAssertEqual(postWithToken.header("allow"), "GET, HEAD, OPTIONS")
+        }
+
+        // 2. Write-only POST routes
+        let postCases: [(path: String, body: String)] = [
+            ("/api/telemetry/config", #"{"enabled":false,"clear_trail":true}"#),
+            ("/api/telemetry/update", #"{"lat":40.08,"lon":116.58,"altitude_ft":3000}"#)
+        ]
+        for item in postCases {
+            let badGet = try await sendRawAndCollectResponses(
+                port: fixture.port,
+                rawBytes: Data("GET \(item.path) HTTP/1.1\r\nHost: \(host)\r\nConnection: close\r\n\r\n".utf8),
+                expectedCount: 1
+            )[0]
+            XCTAssertEqual(badGet.status, 405)
+            XCTAssertEqual(badGet.header("allow"), "POST, OPTIONS")
+
+            let noToken = try await sendRawAndCollectResponses(
+                port: fixture.port,
+                rawBytes: Data("POST \(item.path) HTTP/1.1\r\nHost: \(host)\r\nOrigin: \(origin)\r\nContent-Type: application/json\r\nContent-Length: \(item.body.utf8.count)\r\nConnection: close\r\n\r\n\(item.body)".utf8),
+                expectedCount: 1
+            )[0]
+            XCTAssertEqual(noToken.status, 403)
+
+            let evilOrigin = try await sendRawAndCollectResponses(
+                port: fixture.port,
+                rawBytes: Data("POST \(item.path) HTTP/1.1\r\nHost: \(host)\r\nOrigin: https://evil.example\r\nX-SimNav-Token: \(token)\r\nContent-Type: application/json\r\nContent-Length: \(item.body.utf8.count)\r\nConnection: close\r\n\r\n\(item.body)".utf8),
+                expectedCount: 1
+            )[0]
+            XCTAssertEqual(evilOrigin.status, 403)
+            XCTAssertNil(evilOrigin.header("access-control-allow-origin"))
+
+            let preflight = try await sendRawAndCollectResponses(
+                port: fixture.port,
+                rawBytes: Data("OPTIONS \(item.path) HTTP/1.1\r\nHost: \(host)\r\nOrigin: \(origin)\r\nConnection: close\r\n\r\n".utf8),
+                expectedCount: 1
+            )[0]
+            XCTAssertEqual(preflight.status, 204)
+
+            let allowed = try await sendRawAndCollectResponses(
+                port: fixture.port,
+                rawBytes: Data("POST \(item.path) HTTP/1.1\r\nHost: \(host)\r\nOrigin: \(origin)\r\nX-SimNav-Token: \(token)\r\nContent-Type: application/json\r\nContent-Length: \(item.body.utf8.count)\r\nConnection: close\r\n\r\n\(item.body)".utf8),
+                expectedCount: 1
+            )[0]
+            XCTAssertEqual(allowed.status, 200)
+        }
+    }
+
     // MARK: - Helpers
 
     private struct ServerFixture {

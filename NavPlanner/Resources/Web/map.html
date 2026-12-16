@@ -11,7 +11,7 @@
       })();
     </script>
     <meta name="simnav-write-token" content="__SIMNAV_WRITE_TOKEN__" />
-    <meta name="navplanner-resource-version" content="20261216-audit-remediation-v121" />
+    <meta name="navplanner-resource-version" content="20261216-feature-expansion-v122" />
     <title>SimNav Studio</title>
     <link data-simnav-runtime-icon="true" rel="icon" href="/app-icons/style2-day-medium.png" />
     <script>
@@ -101,10 +101,41 @@
             <div class="search-results hidden" id="departureResults"></div>
           </div>
 
+          <div class="plan-airport-swap-row">
+            <button
+              id="swapAirportsBtn"
+              class="plan-airport-swap-btn"
+              type="button"
+              title="互换起降机场"
+              aria-label="互换起降机场"
+              data-i18n-title="plan.swapAirports"
+              data-i18n-title-zh="互换起降机场"
+              data-i18n-title-en="Swap departure and arrival"
+              data-i18n-aria-label="plan.swapAirports"
+              data-i18n-aria-label-zh="互换起降机场"
+              data-i18n-aria-label-en="Swap departure and arrival"
+            >⇄</button>
+          </div>
+
           <label class="field-label" for="arrivalInput" data-i18n="plan.arrivalAirport">到达机场</label>
           <div class="search-wrap">
             <input id="arrivalInput" autocomplete="off" placeholder="ICAO / IATA / 航点" data-i18n-placeholder="plan.airportPlaceholder" />
             <div class="search-results hidden" id="arrivalResults"></div>
+          </div>
+
+          <div class="plan-altn-row">
+            <label class="field-label" for="alternateInput" data-i18n="plan.alternateAirport" data-i18n-zh="备降机场 (ALTN)" data-i18n-en="Alternate (ALTN)">备降机场 (ALTN)</label>
+            <div class="search-wrap">
+              <input
+                id="alternateInput"
+                autocomplete="off"
+                placeholder="可选，例如 ZBYN"
+                data-i18n-placeholder="plan.alternatePlaceholder"
+                data-i18n-placeholder-zh="可选，例如 ZBYN"
+                data-i18n-placeholder-en="Optional, e.g. ZBYN"
+              />
+              <div class="search-results hidden" id="alternateResults"></div>
+            </div>
           </div>
 
           <label class="field-label" for="manualInput" data-i18n="plan.manualAirport">手动机场</label>
@@ -154,6 +185,68 @@
               aria-label="停止当前任务"
             >停止</button>
           </div>
+
+          <details id="planWaypointEditorDetails" class="plan-utility-details">
+            <summary data-i18n="plan.waypointEditor.title" data-i18n-zh="航路点编辑与绕飞" data-i18n-en="Route Waypoints &amp; Avoid">航路点编辑与绕飞</summary>
+            <div class="plan-utility-body">
+              <div id="waypointEditorChips" class="waypoint-editor-chips" aria-live="polite"></div>
+              <div class="plan-simbrief-row">
+                <input
+                  id="customCoordInput"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="自定义经纬度，如 5030N/02000W"
+                  data-i18n-placeholder="plan.waypointEditor.coordPlaceholder"
+                  data-i18n-placeholder-zh="自定义经纬度，如 5030N/02000W"
+                  data-i18n-placeholder-en="Custom lat/lon, e.g. 5030N/02000W"
+                />
+                <button
+                  id="addCustomCoordBtn"
+                  class="ghost-button compact-button"
+                  type="button"
+                  data-i18n="plan.waypointEditor.addCoord"
+                  data-i18n-zh="+ 航点"
+                  data-i18n-en="+ Fix"
+                >+ 航点</button>
+              </div>
+              <div id="waypointAvoidList" class="waypoint-avoid-list hidden" aria-live="polite"></div>
+            </div>
+          </details>
+
+          <details id="planExchangeDetails" class="plan-utility-details">
+            <summary data-i18n="plan.exchange.title" data-i18n-zh="导入 / 导出 &amp; SimBrief" data-i18n-en="Import / Export &amp; SimBrief">导入 / 导出 &amp; SimBrief</summary>
+            <div class="plan-utility-body">
+              <div class="plan-simbrief-row">
+                <input
+                  id="simbriefUsernameInput"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="SimBrief Pilot ID / 用户名"
+                  data-i18n-placeholder="plan.simbrief.placeholder"
+                  data-i18n-placeholder-zh="SimBrief Pilot ID / 用户名"
+                  data-i18n-placeholder-en="SimBrief Pilot ID / Username"
+                />
+                <button
+                  id="simbriefImportBtn"
+                  class="ghost-button compact-button"
+                  type="button"
+                  data-i18n="plan.simbrief.import"
+                  data-i18n-zh="导入 OFP"
+                  data-i18n-en="Import OFP"
+                >导入 OFP</button>
+              </div>
+              <div class="plan-exchange-grid">
+                <button id="planCopyRouteBtn" class="ghost-button compact-button" type="button" data-route-export="copy" data-i18n="plan.exchange.copy" data-i18n-zh="复制航路" data-i18n-en="Copy Route">复制航路</button>
+                <button id="planImportFlightPlanBtn" class="ghost-button compact-button" type="button" data-i18n="plan.exchange.import" data-i18n-zh="导入计划" data-i18n-en="Import Plan">导入计划</button>
+                <button id="planExportPlnBtn" class="ghost-button compact-button" type="button" data-route-export="pln">MSFS .pln</button>
+                <button id="planExportFmsBtn" class="ghost-button compact-button" type="button" data-route-export="fms">X-Plane .fms</button>
+                <button id="planExportRteBtn" class="ghost-button compact-button" type="button" data-route-export="rte">PMDG .rte</button>
+                <button id="planExportGpxBtn" class="ghost-button compact-button" type="button" data-route-export="gpx">GPX</button>
+                <button id="planExportGeoJsonBtn" class="ghost-button compact-button" type="button" data-route-export="geojson">GeoJSON</button>
+                <button id="planExportSimNavBtn" class="ghost-button compact-button" type="button" data-route-export="simnav" data-i18n="plan.exchange.simnav" data-i18n-zh=".simnav 包" data-i18n-en=".simnav Pack">.simnav 包</button>
+              </div>
+            </div>
+          </details>
         </section>
 
         <section>
@@ -208,6 +301,10 @@
               <span>到达</span>
               <strong>----</strong>
             </button>
+            <button id="alternateAirportTab" class="airport-slot-tab hidden" type="button" role="tab" aria-selected="false" data-airport-slot="alternate">
+              <span>ALTN</span>
+              <strong>----</strong>
+            </button>
             <button id="manualAirportTab" class="airport-slot-tab" type="button" role="tab" aria-selected="false" data-airport-slot="manual">
               <span>手动</span>
               <strong>----</strong>
@@ -225,6 +322,7 @@
                 <button id="focusDepartureButton" class="ghost-button" data-i18n="airport.focus">定位</button>
               </div>
               <div class="airport-meta" id="departureAirportMeta"></div>
+              <div class="airport-metar-card hidden" id="departureMetarCard" aria-live="polite"></div>
               <div class="detail-block">
                 <div class="subheading" data-i18n="airport.runways">跑道</div>
                 <div id="departureRunwayList"></div>
@@ -269,6 +367,7 @@
                 <button id="focusArrivalButton" class="ghost-button" data-i18n="airport.focus">定位</button>
               </div>
               <div class="airport-meta" id="arrivalAirportMeta"></div>
+              <div class="airport-metar-card hidden" id="arrivalMetarCard" aria-live="polite"></div>
               <div class="detail-block">
                 <div class="subheading" data-i18n="airport.runways">跑道</div>
                 <div id="arrivalRunwayList"></div>
@@ -303,6 +402,51 @@
                 </div>
               </div>
             </div>
+            <div class="airport-details hidden" id="alternateAirportDetails">
+              <div class="subheading" data-i18n="airport.alternateAirport" data-i18n-zh="备降机场 (ALTN)" data-i18n-en="Alternate Airport (ALTN)">备降机场 (ALTN)</div>
+              <div class="airport-head">
+                <div>
+                  <div class="airport-ident" id="alternateAirportIdent"></div>
+                  <div class="airport-name" id="alternateAirportName"></div>
+                </div>
+                <button id="focusAlternateButton" class="ghost-button" data-i18n="airport.focus">定位</button>
+              </div>
+              <div class="airport-meta" id="alternateAirportMeta"></div>
+              <div class="airport-metar-card hidden" id="alternateMetarCard" aria-live="polite"></div>
+              <div class="detail-block">
+                <div class="subheading" data-i18n="airport.runways">跑道</div>
+                <div id="alternateRunwayList"></div>
+              </div>
+              <div class="detail-block">
+                <div class="subheading" data-i18n="airport.communications">通信频率</div>
+                <div id="alternateCommList"></div>
+              </div>
+              <div class="detail-block">
+                <div class="subheading" data-i18n="airport.procedures">程序</div>
+                <label class="field-label" data-i18n="airport.runwayFilter">跑道筛选</label>
+                <div id="alternateRunwaySelect" class="button-choice-group"></div>
+                <div class="procedure-grid">
+                  <div>
+                    <button type="button" class="procedure-heading procedure-heading-button" data-procedure-overview-slot="alternate" data-procedure-overview-type="sid">
+                      <span>SID</span><span class="procedure-heading-preview-icon" aria-hidden="true"></span>
+                    </button>
+                    <div class="procedure-list" id="alternateSidList"></div>
+                  </div>
+                  <div>
+                    <button type="button" class="procedure-heading procedure-heading-button" data-procedure-overview-slot="alternate" data-procedure-overview-type="star">
+                      <span>STAR</span><span class="procedure-heading-preview-icon" aria-hidden="true"></span>
+                    </button>
+                    <div class="procedure-list" id="alternateStarList"></div>
+                  </div>
+                  <div>
+                    <button type="button" class="procedure-heading procedure-heading-button" data-procedure-overview-slot="alternate" data-procedure-overview-type="approach">
+                      <span>APPROACH</span><span class="procedure-heading-preview-icon" aria-hidden="true"></span>
+                    </button>
+                    <div class="procedure-list" id="alternateApproachList"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
             <div class="airport-details hidden" id="manualAirportDetails">
               <div class="subheading" data-i18n="airport.manualAirport">手动机场</div>
               <div class="airport-head">
@@ -313,6 +457,7 @@
                 <button id="focusManualButton" class="ghost-button" data-i18n="airport.focus">定位</button>
               </div>
               <div class="airport-meta" id="manualAirportMeta"></div>
+              <div class="airport-metar-card hidden" id="manualMetarCard" aria-live="polite"></div>
               <div class="detail-block">
                 <div class="subheading" data-i18n="airport.runways">跑道</div>
                 <div id="manualRunwayList"></div>
@@ -464,6 +609,24 @@
               </label>
             </div>
             <div id="calcAircraftLimits" class="calculate-aircraft-limits" aria-live="polite"></div>
+            <div class="calc-perf-pack-actions">
+              <button
+                id="calcImportPerfPackBtn"
+                class="ghost-button compact-button"
+                type="button"
+                data-i18n="calculate.importPerfPack"
+                data-i18n-zh="导入机型包"
+                data-i18n-en="Import Perf Pack"
+              >导入机型包</button>
+              <button
+                id="calcExportPerfPackBtn"
+                class="ghost-button compact-button"
+                type="button"
+                data-i18n="calculate.exportPerfPack"
+                data-i18n-zh="导出机型包"
+                data-i18n-en="Export Perf Pack"
+              >导出机型包</button>
+            </div>
 
             <div class="calculate-weight-section">
               <div class="calculate-section-head">
@@ -492,6 +655,16 @@
                   <div id="calcFuelTicks" class="calculate-ticks calculate-ticks-minmax"></div>
                 </div>
               </div>
+              <div class="calc-inline-toolbar">
+                <button
+                  id="calcFillMinFuelBtn"
+                  class="ghost-button compact-button calc-min-fuel-btn"
+                  type="button"
+                  data-i18n="calculate.fillMinFuel"
+                  data-i18n-zh="一键补齐最低起飞油"
+                  data-i18n-en="Fill Min Takeoff Fuel"
+                >一键补齐最低起飞油</button>
+              </div>
             </div>
 
             <div class="calculate-slider-field">
@@ -514,6 +687,14 @@
                 <input id="calcCruiseMachInput" class="calculate-slider" type="range" min="0.50" max="0.86" step="0.01" value="0.78" data-i18n-aria-label="calculate.cruiseMach" aria-label="目标巡航速度" />
               </div>
               <div id="calcCruiseMachTicks" class="calculate-ticks calculate-ticks-compact"></div>
+            </div>
+
+            <div class="calc-ci-row">
+              <label class="calculate-field calc-ci-field" for="calcCostIndexInput">
+                <span data-i18n="calculate.costIndex" data-i18n-zh="成本指数 (CI)" data-i18n-en="Cost Index (CI)">成本指数 (CI)</span>
+                <input id="calcCostIndexInput" type="number" min="0" max="99" step="1" value="35" inputmode="numeric" />
+              </label>
+              <div id="calcStepClimbHint" class="calc-step-hint hidden" aria-live="polite"></div>
             </div>
 
             <div class="calculate-slider-field">
@@ -566,6 +747,25 @@
                 <input id="calcProfilePanInput" class="calculate-slider" type="range" min="0" max="100" step="1" value="50" data-i18n-aria-label="calculate.profilePan" aria-label="剖面平移" />
               </div>
               <span class="calculate-profile-control-spacer" aria-hidden="true"></span>
+            </div>
+            <div class="calc-inline-toolbar">
+              <button
+                id="calcStepAltModeBtn"
+                class="ghost-button compact-button"
+                type="button"
+                aria-pressed="false"
+                data-i18n="calculate.stepAltMode"
+                data-i18n-zh="编辑阶梯高度"
+                data-i18n-en="Edit Step Alts"
+              >编辑阶梯高度</button>
+              <button
+                id="calcResetStepAltBtn"
+                class="ghost-button compact-button hidden"
+                type="button"
+                data-i18n="calculate.resetStepAlt"
+                data-i18n-zh="重置阶梯高度"
+                data-i18n-en="Reset Step Alts"
+              >重置阶梯高度</button>
             </div>
           </div>
 
@@ -820,6 +1020,34 @@
                 <div class="query-empty" data-i18n="database.listInitial">进入设置页后读取本地数据库文件。</div>
               </div>
             </div>
+          </div>
+
+          <div class="settings-card workspace-backup-card">
+            <div class="subheading" data-i18n="settings.workspaceBackup" data-i18n-zh="工作空间方案包 (.simnav)" data-i18n-en="Workspace Package (.simnav)">工作空间方案包 (.simnav)</div>
+            <div class="helper-text" data-i18n="settings.workspaceBackupHint" data-i18n-zh="一键导出或恢复当前起降、备降、航路、绕飞、程序与计算页载重燃油配置。" data-i18n-en="Export or restore your current route, alternate, avoid list, procedures, and Calc weight/fuel setup.">一键导出或恢复当前起降、备降、航路、绕飞、程序与计算页载重燃油配置。</div>
+            <div class="settings-action-row settings-action-row-paired">
+              <button id="settingsExportWorkspaceBtn" class="ghost-button compact-button" type="button" data-i18n="settings.exportWorkspace" data-i18n-zh="导出 .simnav" data-i18n-en="Export .simnav">导出 .simnav</button>
+              <button id="settingsImportWorkspaceBtn" class="ghost-button compact-button" type="button" data-i18n="settings.importWorkspace" data-i18n-zh="导入 .simnav" data-i18n-en="Import .simnav">导入 .simnav</button>
+            </div>
+          </div>
+
+          <div class="settings-card telemetry-settings-card">
+            <div class="subheading" data-i18n="settings.telemetryTitle" data-i18n-zh="模拟器实时跟飞 (UDP 遥测)" data-i18n-en="Live Flight Telemetry (Local UDP)">模拟器实时跟飞 (UDP 遥测)</div>
+            <div class="settings-row">
+              <div>
+                <strong data-i18n="settings.telemetryLoopback" data-i18n-zh="本机回环接收 (127.0.0.1)" data-i18n-en="Loopback Receiver (127.0.0.1)">本机回环接收 (127.0.0.1)</strong>
+                <span id="telemetrySettingsStatus" data-i18n="settings.telemetryIdle" data-i18n-zh="未启用 · 默认端口 49003" data-i18n-en="Disabled · Default port 49003">未启用 · 默认端口 49003</span>
+              </div>
+            </div>
+            <div class="plan-simbrief-row">
+              <input id="telemetryUdpPortInput" type="number" min="1024" max="65535" step="1" value="49003" aria-label="UDP 端口" data-i18n-aria-label="settings.telemetryPortAria" data-i18n-aria-label-zh="UDP 端口" data-i18n-aria-label-en="UDP Port" />
+              <button id="telemetryUdpToggleBtn" class="ghost-button compact-button" type="button" data-i18n="settings.telemetryEnable" data-i18n-zh="启用监听" data-i18n-en="Enable UDP">启用监听</button>
+            </div>
+            <div class="settings-action-row settings-action-row-paired">
+              <button id="telemetryClearTrailBtn" class="ghost-button compact-button" type="button" data-i18n="settings.telemetryClearTrail" data-i18n-zh="清空尾迹" data-i18n-en="Clear Trail">清空尾迹</button>
+              <button id="telemetryRefreshStateBtn" class="ghost-button compact-button" type="button" data-i18n="common.refreshStatus">刷新状态</button>
+            </div>
+            <div class="helper-text" data-i18n="settings.telemetryHint" data-i18n-zh="仅监听本机 127.0.0.1，兼容 X-Plane DATA 二进制包与 JSON UDP/HTTP 推流；也可在地图右下角“跟飞”中直接运行离线演示飞行。" data-i18n-en="Binds strictly to 127.0.0.1. Supports X-Plane DATA binary packets and JSON UDP/HTTP telemetry, plus offline demo playback from the map Track button.">仅监听本机 127.0.0.1，兼容 X-Plane DATA 二进制包与 JSON UDP/HTTP 推流；也可在地图右下角“跟飞”中直接运行离线演示飞行。</div>
           </div>
 
           <div class="settings-card copyright-card">

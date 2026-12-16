@@ -681,6 +681,7 @@ final class PlannerService: @unchecked Sendable {
         route: String,
         departureRunway: String = "ALL",
         arrivalRunway: String = "ALL",
+        avoidFixes: [String] = [],
         shouldCancel: @escaping () -> Bool = { false }
     ) -> [String: Any] {
         let signpostID = beginPerformanceSignpost("RouteResolvePayload")
@@ -690,6 +691,20 @@ final class PlannerService: @unchecked Sendable {
         let routeText = route.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedDepartureRunway = normalizedRunwayChoice(departureRunway)
         let normalizedArrivalRunway = normalizedRunwayChoice(arrivalRunway)
+        let normalizedAvoidList: [String] = {
+            var seen = Set<String>()
+            var result: [String] = []
+            for raw in avoidFixes {
+                for piece in raw.uppercased().split(whereSeparator: { $0 == "," || $0.isWhitespace }) {
+                    let cleaned = String(piece).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !cleaned.isEmpty, seen.insert(cleaned).inserted {
+                        result.append(cleaned)
+                    }
+                }
+            }
+            return result
+        }()
+        let requestedAvoidSet = Set(normalizedAvoidList)
         if shouldCancel() {
             return ["cancelled": true, "error": "Request cancelled."]
         }
@@ -699,21 +714,62 @@ final class PlannerService: @unchecked Sendable {
                 return routeErrorPayload("Departure or arrival could not be resolved.")
             }
 
-            if routeText.isEmpty,
-               let guidedRoute = (try? procedureGuidedRoutePayload(
-                departurePoint: departurePoint,
-                arrivalPoint: arrivalPoint,
-                departureRunway: normalizedDepartureRunway,
-                arrivalRunway: normalizedArrivalRunway,
-                database: database
-               )) ?? nil {
-                return guidedRoute
+            let departureIdent = navString(departurePoint["ident"]).uppercased()
+            let arrivalIdent = navString(arrivalPoint["ident"]).uppercased()
+            var warnings: [String] = []
+            var protectedEndpoints: [String] = []
+            for endpointIdent in [departureIdent, arrivalIdent] where !endpointIdent.isEmpty && requestedAvoidSet.contains(endpointIdent) {
+                if !protectedEndpoints.contains(endpointIdent) {
+                    protectedEndpoints.append(endpointIdent)
+                }
+            }
+            if !protectedEndpoints.isEmpty {
+                warnings.append("起终点航点不可绕飞，已自动保留：\(protectedEndpoints.joined(separator: ", "))")
+            }
+            let effectiveAvoidFixes = requestedAvoidSet.subtracting(Set([departureIdent, arrivalIdent]))
+
+            func attachAvoidMetadata(to response: [String: Any]) -> [String: Any] {
+                var enriched = response
+                if !normalizedAvoidList.isEmpty {
+                    enriched["avoid_fixes"] = normalizedAvoidList
+                }
+                if !warnings.isEmpty {
+                    enriched["warnings"] = warnings
+                }
+                return enriched
+            }
+
+            if routeText.isEmpty {
+                var guidedWarnings = warnings
+                if let guidedRoute = (try? procedureGuidedRoutePayload(
+                    departurePoint: departurePoint,
+                    arrivalPoint: arrivalPoint,
+                    departureRunway: normalizedDepartureRunway,
+                    arrivalRunway: normalizedArrivalRunway,
+                    avoidFixes: effectiveAvoidFixes,
+                    warnings: &guidedWarnings,
+                    database: database
+                )) ?? nil {
+                    warnings = guidedWarnings
+                    return attachAvoidMetadata(to: guidedRoute)
+                }
             }
             if routeText.isEmpty {
-                let autoRoute = try ifrrRouteBetween(departurePoint, arrivalPoint, database: database)
+                let autoRoute = try ifrrRouteBetween(
+                    departurePoint,
+                    arrivalPoint,
+                    database: database,
+                    avoidFixes: effectiveAvoidFixes
+                )
                 let points = dedupeRoutePoints(autoRoute.points)
                 let hasAirwayLeg = autoRoute.legs.contains { navString($0["type"]) == "airway" }
-                return [
+                if !effectiveAvoidFixes.isEmpty && !hasAirwayLeg {
+                    let unrestricted = try ifrrRouteBetween(departurePoint, arrivalPoint, database: database)
+                    if unrestricted.legs.contains(where: { navString($0["type"]) == "airway" }) {
+                        warnings.append("避开指定航点（\(effectiveAvoidFixes.sorted().joined(separator: ", "))）后无可用连续航路，已降级为直飞航路。")
+                    }
+                }
+                return attachAvoidMetadata(to: [
                     "departure": departurePoint,
                     "arrival": arrivalPoint,
                     "legs": autoRoute.legs,
@@ -730,7 +786,7 @@ final class PlannerService: @unchecked Sendable {
                     "message": hasAirwayLeg
                         ? "已按本地 IFR 航路网络自动规划。"
                         : "未找到连续航路网络，已使用直飞航路。"
-                ]
+                ])
             }
 
             var points = [departurePoint]
@@ -790,7 +846,19 @@ final class PlannerService: @unchecked Sendable {
                     ) else {
                         return routeErrorPayload("*** target \(targetToken) not found.")
                     }
-                    let segment = try ifrrRouteBetween(source, target, database: database)
+                    let segment = try ifrrRouteBetween(
+                        source,
+                        target,
+                        database: database,
+                        avoidFixes: effectiveAvoidFixes
+                    )
+                    if !effectiveAvoidFixes.isEmpty,
+                       !segment.legs.contains(where: { navString($0["type"]) == "airway" }) {
+                        let unrestricted = try ifrrRouteBetween(source, target, database: database)
+                        if unrestricted.legs.contains(where: { navString($0["type"]) == "airway" }) {
+                            warnings.append("航段 \(navString(source["ident"]))→\(navString(target["ident"])) 避开指定航点后无可用连续航路，已降级为直飞。")
+                        }
+                    }
                     if let first = segment.points.first,
                        navString(first["ident"]) == navString(source["ident"]) {
                         points[points.count - 1] = first
@@ -849,10 +917,22 @@ final class PlannerService: @unchecked Sendable {
 
             points.append(arrivalPoint)
             let deduped = dedupeRoutePoints(points)
+            if !effectiveAvoidFixes.isEmpty {
+                var encountered: [String] = []
+                for point in deduped.dropFirst().dropLast() {
+                    let ident = navString(point["ident"]).uppercased()
+                    if effectiveAvoidFixes.contains(ident), !encountered.contains(ident) {
+                        encountered.append(ident)
+                    }
+                }
+                if !encountered.isEmpty {
+                    warnings.append("手动航路途经已标记绕飞的航点：\(encountered.joined(separator: ", "))")
+                }
+            }
             let distance = pathLengthNM(deduped)
             let routeDisplay = routeDisplayFromExpandedLegs(legs)
 
-            return [
+            return attachAvoidMetadata(to: [
                 "departure": departurePoint,
                 "arrival": arrivalPoint,
                 "legs": legs,
@@ -861,7 +941,7 @@ final class PlannerService: @unchecked Sendable {
                 "generated": routeText.isEmpty,
                 "route_display": routeDisplay,
                 "distance_nm": distance
-            ]
+            ])
         }
         if shouldCancel() {
             return ["cancelled": true, "error": "Request cancelled."]
@@ -1347,18 +1427,20 @@ final class PlannerService: @unchecked Sendable {
         arrivalPoint: [String: Any],
         departureRunway: String,
         arrivalRunway: String,
+        avoidFixes: Set<String> = [],
+        warnings: inout [String],
         database: SQLiteDatabase
     ) throws -> [String: Any]? {
         let departureIdent = navString(departurePoint["ident"]).uppercased()
         let arrivalIdent = navString(arrivalPoint["ident"]).uppercased()
-        let sidCandidates = try procedureRouteCandidates(
+        var sidCandidates = try procedureRouteCandidates(
             table: "tbl_sids",
             airport: departureIdent,
             mode: "sid",
             runway: departureRunway,
             database: database
         )
-        let starCandidates = try procedureRouteCandidates(
+        var starCandidates = try procedureRouteCandidates(
             table: "tbl_stars",
             airport: arrivalIdent,
             mode: "star",
@@ -1367,6 +1449,32 @@ final class PlannerService: @unchecked Sendable {
         )
         guard !sidCandidates.isEmpty, !starCandidates.isEmpty else {
             return nil
+        }
+
+        if !avoidFixes.isEmpty {
+            let filteredSIDs = sidCandidates.filter { candidate in
+                !candidate.points.contains { point in
+                    let ident = navString(point["ident"]).uppercased()
+                    return ident != departureIdent && avoidFixes.contains(ident)
+                }
+            }
+            if !filteredSIDs.isEmpty {
+                sidCandidates = filteredSIDs
+            } else {
+                warnings.append("可用 SID 程序均途经绕飞点，已自动降级保留可选离场程序。")
+            }
+
+            let filteredSTARs = starCandidates.filter { candidate in
+                !candidate.points.contains { point in
+                    let ident = navString(point["ident"]).uppercased()
+                    return ident != arrivalIdent && avoidFixes.contains(ident)
+                }
+            }
+            if !filteredSTARs.isEmpty {
+                starCandidates = filteredSTARs
+            } else {
+                warnings.append("可用 STAR 程序均途经绕飞点，已自动降级保留可选进场程序。")
+            }
         }
 
         let sidShortlist = Array(sidCandidates.sorted {
@@ -1407,6 +1515,7 @@ final class PlannerService: @unchecked Sendable {
                     sid.endpoint,
                     star.endpoint,
                     database: database,
+                    avoidFixes: avoidFixes,
                     corridorSupersetKeys: corridorNodeKeys
                 )
                 let candidatePoints = dedupeRoutePoints([departurePoint] + sid.points + enroute.points + star.points + [arrivalPoint])
@@ -1426,6 +1535,19 @@ final class PlannerService: @unchecked Sendable {
 
         guard let sid = bestSID, let star = bestSTAR, let enroute = bestEnroute else {
             return nil
+        }
+
+        let hasAirwayLeg = enroute.legs.contains { navString($0["type"]) == "airway" }
+        if !avoidFixes.isEmpty && !hasAirwayLeg {
+            let unrestricted = try ifrrRouteBetween(
+                sid.endpoint,
+                star.endpoint,
+                database: database,
+                corridorSupersetKeys: corridorNodeKeys
+            )
+            if unrestricted.legs.contains(where: { navString($0["type"]) == "airway" }) {
+                warnings.append("避开指定航点（\(avoidFixes.sorted().joined(separator: ", "))）后无可用连续巡航航路，已降级为直飞航段。")
+            }
         }
 
         var legs: [[String: Any]] = [
@@ -1459,7 +1581,6 @@ final class PlannerService: @unchecked Sendable {
         }
 
         let distance = pathLengthNM(bestPoints)
-        let hasAirwayLeg = enroute.legs.contains { navString($0["type"]) == "airway" }
         return [
             "departure": departurePoint,
             "arrival": arrivalPoint,
@@ -3265,15 +3386,19 @@ final class PlannerService: @unchecked Sendable {
         _ arrivalPoint: [String: Any],
         database: SQLiteDatabase,
         excludedAirways: Set<String> = [],
+        avoidFixes: Set<String> = [],
         corridorSupersetKeys: [String]? = nil
     ) throws -> RoutePath {
         let normalizedExcludedAirways = Set(excludedAirways.map {
             $0.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         }.filter { !$0.isEmpty })
+        let normalizedAvoidFixes = Set(avoidFixes.map {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        }.filter { !$0.isEmpty })
         let databaseKey = database.identity
         let cacheKey = RouteBetweenCacheKey(departurePoint: departurePoint, arrivalPoint: arrivalPoint)
 
-        if normalizedExcludedAirways.isEmpty {
+        if normalizedExcludedAirways.isEmpty && normalizedAvoidFixes.isEmpty {
             planningCacheLock.lock()
             preparePlanningCacheLocked(databaseKey: databaseKey)
             if let cached = routeBetweenCache[cacheKey] {
@@ -3288,12 +3413,13 @@ final class PlannerService: @unchecked Sendable {
             arrivalPoint,
             graph: buildAirwayGraph(database: database),
             excludedAirways: normalizedExcludedAirways,
+            avoidFixes: normalizedAvoidFixes,
             corridorSupersetKeys: corridorSupersetKeys,
             shouldCancel: database.shouldCancel
         )
         try database.checkCancellation()
 
-        if normalizedExcludedAirways.isEmpty {
+        if normalizedExcludedAirways.isEmpty && normalizedAvoidFixes.isEmpty {
             planningCacheLock.lock()
             preparePlanningCacheLocked(databaseKey: databaseKey)
             if routeBetweenCache.count >= 128, let victim = routeBetweenCache.keys.first {
@@ -3310,22 +3436,39 @@ final class PlannerService: @unchecked Sendable {
         _ arrivalPoint: [String: Any],
         graph: AirwayGraph,
         excludedAirways: Set<String> = [],
+        avoidFixes: Set<String> = [],
         corridorSupersetKeys: [String]? = nil,
         shouldCancel: () -> Bool
     ) -> RoutePath {
         let directDistance = routeDistanceNM(departurePoint, arrivalPoint)
         var preferredSingleAirway: RoutePath?
 
+        let protectedIdents = Set([
+            navString(departurePoint["ident"]).uppercased(),
+            navString(arrivalPoint["ident"]).uppercased()
+        ].filter { !$0.isEmpty })
+        let effectiveAvoidFixes = avoidFixes.subtracting(protectedIdents)
+        var excludedNodeKeys = Set<String>()
+        if !effectiveAvoidFixes.isEmpty {
+            for ident in effectiveAvoidFixes {
+                if let keys = graph.nodesByIdent[ident] {
+                    excludedNodeKeys.formUnion(keys)
+                }
+            }
+        }
+
         var detours: [String: Double]
         if let corridorSupersetKeys {
             detours = Dictionary(minimumCapacity: corridorSupersetKeys.count)
             for key in corridorSupersetKeys {
-                guard let point = graph.nodes[key] else { continue }
+                guard !excludedNodeKeys.contains(key), let point = graph.nodes[key] else { continue }
                 detours[key] = routeDistanceNM(departurePoint, point) + routeDistanceNM(point, arrivalPoint)
             }
         } else {
-            detours = graph.nodes.mapValues { point in
-                routeDistanceNM(departurePoint, point) + routeDistanceNM(point, arrivalPoint)
+            detours = Dictionary(minimumCapacity: graph.nodes.count)
+            for (key, point) in graph.nodes {
+                guard !excludedNodeKeys.contains(key) else { continue }
+                detours[key] = routeDistanceNM(departurePoint, point) + routeDistanceNM(point, arrivalPoint)
             }
         }
         for (attemptIndex, slackFactor) in routeCorridorSlackFactors(
@@ -3335,8 +3478,9 @@ final class PlannerService: @unchecked Sendable {
         ).enumerated() {
             if shouldCancel() { break }
             let corridorSlack = max(120.0, directDistance * slackFactor)
-            let allowedNodes = Set(detours.compactMap { key, total in
-                total <= directDistance + corridorSlack ? key : nil
+            let allowedNodes = Set(detours.compactMap { key, total -> String? in
+                guard !excludedNodeKeys.contains(key) else { return nil }
+                return total <= directDistance + corridorSlack ? key : nil
             })
             let candidateLimit = attemptIndex == 0 ? 20 : 36
             let startCandidates = graphNodeCandidates(
@@ -3361,7 +3505,8 @@ final class PlannerService: @unchecked Sendable {
                     startCandidates: startCandidates,
                     endCandidates: endCandidates,
                     graph: graph,
-                    excludedAirways: excludedAirways
+                    excludedAirways: excludedAirways,
+                    excludedNodeKeys: excludedNodeKeys
                 )
             }
             if let route = shortestGraphRoute(
@@ -3534,11 +3679,12 @@ final class PlannerService: @unchecked Sendable {
         startCandidates: [(key: String, distanceNM: Double)],
         endCandidates: [(key: String, distanceNM: Double)],
         graph: AirwayGraph,
-        excludedAirways: Set<String> = []
+        excludedAirways: Set<String> = [],
+        excludedNodeKeys: Set<String> = []
     ) -> RoutePath? {
         var best: (path: RoutePath, scoreNM: Double)?
-        for start in startCandidates {
-            for end in endCandidates {
+        for start in startCandidates where !excludedNodeKeys.contains(start.key) {
+            for end in endCandidates where !excludedNodeKeys.contains(end.key) {
                 let sharedAirways = (graph.nodeAirways[start.key] ?? []).intersection(graph.nodeAirways[end.key] ?? [])
                 guard !sharedAirways.isEmpty else { continue }
                 for airway in sharedAirways {
@@ -3549,7 +3695,8 @@ final class PlannerService: @unchecked Sendable {
                         airway: airway,
                         startKey: start.key,
                         endKey: end.key,
-                        graph: graph
+                        graph: graph,
+                        excludedNodeKeys: excludedNodeKeys
                     ), nodePath.count >= 2 else {
                         continue
                     }
@@ -3587,8 +3734,10 @@ final class PlannerService: @unchecked Sendable {
         airway: String,
         startKey: String,
         endKey: String,
-        graph: AirwayGraph
+        graph: AirwayGraph,
+        excludedNodeKeys: Set<String> = []
     ) -> [String]? {
+        guard !excludedNodeKeys.contains(startKey), !excludedNodeKeys.contains(endKey) else { return nil }
         guard startKey != endKey else { return [startKey] }
         var distances: [String: Double] = [startKey: 0]
         var previous: [String: String] = [:]
@@ -3602,7 +3751,7 @@ final class PlannerService: @unchecked Sendable {
             if current.key == endKey {
                 break
             }
-            for edge in graph.adjacency[current.key] ?? [] where edge.airway == airway {
+            for edge in graph.adjacency[current.key] ?? [] where edge.airway == airway && !excludedNodeKeys.contains(edge.to) {
                 let nextCost = current.cost + edge.distanceNM
                 if nextCost < distances[edge.to, default: .greatestFiniteMagnitude] {
                     distances[edge.to] = nextCost
@@ -5154,6 +5303,155 @@ final class PlannerService: @unchecked Sendable {
                 return candidates.min { routeDistanceNM($0, referencePoint) < routeDistanceNM($1, referencePoint) }
             }
             return candidates[0]
+        }
+        return Self.parseCustomCoordinateWaypoint(normalized)
+    }
+
+    static func parseCustomCoordinateWaypoint(_ rawToken: String) -> [String: Any]? {
+        let token = rawToken.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !token.isEmpty else { return nil }
+
+        if let parsed = parseDecimalCoordinatePair(token) ?? parseAviationDMSCoordinate(token) {
+            return [
+                "ident": token,
+                "name": token,
+                "label": token,
+                "kind": "custom_fix",
+                "lat": parsed.lat,
+                "lon": parsed.lon
+            ]
+        }
+        return nil
+    }
+
+    private static func parseDecimalCoordinatePair(_ token: String) -> (lat: Double, lon: Double)? {
+        let parts = token.split(separator: ",", omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return nil }
+        let latText = String(parts[0]).trimmingCharacters(in: .whitespaces)
+        let lonText = String(parts[1]).trimmingCharacters(in: .whitespaces)
+        guard !latText.isEmpty, !lonText.isEmpty,
+              isSignedDecimalString(latText), isSignedDecimalString(lonText),
+              let lat = Double(latText), let lon = Double(lonText),
+              lat.isFinite, lon.isFinite,
+              (-90.0...90.0).contains(lat), (-180.0...180.0).contains(lon) else {
+            return nil
+        }
+        return (lat, lon)
+    }
+
+    private static func isSignedDecimalString(_ text: String) -> Bool {
+        var index = text.startIndex
+        if index < text.endIndex, text[index] == "+" || text[index] == "-" {
+            index = text.index(after: index)
+        }
+        var digitCount = 0
+        var dotCount = 0
+        while index < text.endIndex {
+            let ch = text[index]
+            if ch >= "0" && ch <= "9" {
+                digitCount += 1
+            } else if ch == "." {
+                dotCount += 1
+                if dotCount > 1 { return false }
+            } else {
+                return false
+            }
+            index = text.index(after: index)
+        }
+        return digitCount > 0
+    }
+
+    private static func parseAviationDMSCoordinate(_ token: String) -> (lat: Double, lon: Double)? {
+        let slashCount = token.filter { $0 == "/" }.count
+        guard slashCount <= 1 else { return nil }
+        if slashCount == 1 {
+            let parts = token.split(separator: "/", omittingEmptySubsequences: false)
+            guard parts.count == 2,
+                  let latLast = parts[0].last,
+                  let lonFirst = parts[1].first else {
+                return nil
+            }
+            let validSuffixSlash = (latLast == "N" || latLast == "S")
+            let validPrefixSlash = (parts[0].first == "N" || parts[0].first == "S") && (lonFirst == "E" || lonFirst == "W")
+            guard validSuffixSlash || validPrefixSlash else { return nil }
+        }
+        let compact = token.replacingOccurrences(of: "/", with: "")
+        let chars = Array(compact)
+        guard chars.count >= 7, chars.count <= 15 else { return nil }
+
+        func parseDigits(_ slice: ArraySlice<Character>) -> Int? {
+            guard !slice.isEmpty, slice.allSatisfy({ $0 >= "0" && $0 <= "9" }) else { return nil }
+            return Int(String(slice))
+        }
+
+        func convertAngle(deg: Int, min: Int, sec: Int, maxDeg: Int, negative: Bool) -> Double? {
+            guard deg >= 0, deg <= maxDeg, (0...59).contains(min), (0...59).contains(sec) else { return nil }
+            let magnitude = Double(deg) + (Double(min) / 60.0) + (Double(sec) / 3600.0)
+            guard magnitude <= Double(maxDeg) + 1e-9 else { return nil }
+            return negative ? -magnitude : magnitude
+        }
+
+        // Prefix hemisphere: N5030W02000, N50W020, N503015W0200030 (with optional '/' before E/W)
+        if chars[0] == "N" || chars[0] == "S" {
+            let latNeg = chars[0] == "S"
+            if let lonHemiIdx = chars.dropFirst().firstIndex(where: { $0 == "E" || $0 == "W" }) {
+                let latDigits = chars[1..<lonHemiIdx]
+                let lonDigits = chars[(lonHemiIdx + 1)...]
+                let lonNeg = chars[lonHemiIdx] == "W"
+                guard latDigits.count == 2 || latDigits.count == 4 || latDigits.count == 6,
+                      lonDigits.count == latDigits.count + 1 else {
+                    return nil
+                }
+                if let lat = decodeDMS(latDigits, degWidth: 2, maxDeg: 90, negative: latNeg, parseDigits: parseDigits, convertAngle: convertAngle),
+                   let lon = decodeDMS(lonDigits, degWidth: 3, maxDeg: 180, negative: lonNeg, parseDigits: parseDigits, convertAngle: convertAngle) {
+                    return (lat, lon)
+                }
+            }
+            return nil
+        }
+
+        // Suffix hemisphere: 5030N/02000W, 5030N02000W, 50N020W, 503015N0200030W
+        guard let last = chars.last, last == "E" || last == "W" else { return nil }
+        let lonNeg = last == "W"
+        guard let latHemiIdx = chars.firstIndex(where: { $0 == "N" || $0 == "S" }) else { return nil }
+        let latNeg = chars[latHemiIdx] == "S"
+        let latDigits = chars[0..<latHemiIdx]
+        let lonDigits = chars[(latHemiIdx + 1)..<(chars.count - 1)]
+        guard latDigits.count == 2 || latDigits.count == 4 || latDigits.count == 6,
+              lonDigits.count == latDigits.count + 1 else {
+            return nil
+        }
+        if let lat = decodeDMS(latDigits, degWidth: 2, maxDeg: 90, negative: latNeg, parseDigits: parseDigits, convertAngle: convertAngle),
+           let lon = decodeDMS(lonDigits, degWidth: 3, maxDeg: 180, negative: lonNeg, parseDigits: parseDigits, convertAngle: convertAngle) {
+            return (lat, lon)
+        }
+        return nil
+    }
+
+    private static func decodeDMS(
+        _ digits: ArraySlice<Character>,
+        degWidth: Int,
+        maxDeg: Int,
+        negative: Bool,
+        parseDigits: (ArraySlice<Character>) -> Int?,
+        convertAngle: (Int, Int, Int, Int, Bool) -> Double?
+    ) -> Double? {
+        let start = digits.startIndex
+        guard let deg = parseDigits(digits[start..<(start + degWidth)]) else { return nil }
+        let restCount = digits.count - degWidth
+        if restCount == 0 {
+            return convertAngle(deg, 0, 0, maxDeg, negative)
+        }
+        if restCount == 2 {
+            guard let min = parseDigits(digits[(start + degWidth)..<(start + degWidth + 2)]) else { return nil }
+            return convertAngle(deg, min, 0, maxDeg, negative)
+        }
+        if restCount == 4 {
+            guard let min = parseDigits(digits[(start + degWidth)..<(start + degWidth + 2)]),
+                  let sec = parseDigits(digits[(start + degWidth + 2)..<(start + degWidth + 4)]) else {
+                return nil
+            }
+            return convertAngle(deg, min, sec, maxDeg, negative)
         }
         return nil
     }

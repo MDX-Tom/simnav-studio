@@ -1,7 +1,9 @@
 (() => {
   "use strict";
 
-  const webKitHandler = () => window.webkit?.messageHandlers?.navplanner ?? null;
+  const webKitHandler = () => window.webkit?.messageHandlers?.navplanner
+    ?? window.webkit?.messageHandlers?.simnavBridge
+    ?? null;
   const isWebKit = () => Boolean(webKitHandler());
   const isHTTP = () => window.location.protocol === "http:" || window.location.protocol === "https:";
   const unsafeMethods = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -58,6 +60,17 @@
           description: "Offline map package",
           accept: {
             "application/octet-stream": [".pmtiles", ".mbtiles", ".sqlite", ".sqlite3"],
+          },
+        }],
+      };
+    }
+    if (kind === "flight-plan") {
+      return {
+        accept: ".pln,.fms,.rte,.gpx,.simnav,.json,application/json,application/xml,text/xml,text/plain",
+        types: [{
+          description: "Flight plan or SimNav workspace",
+          accept: {
+            "application/octet-stream": [".pln", ".fms", ".rte", ".gpx", ".simnav", ".json"],
           },
         }],
       };
@@ -543,11 +556,112 @@
     return download(downloadURL, title || "simnav-download");
   }
 
+  async function exportTextFile({ filename = "simnav-export.txt", content = "", mimeType = "text/plain;charset=utf-8" } = {}) {
+    const safeName = String(filename || "simnav-export.txt").trim().replace(/[\\/:"*?<>|]+/g, "_") || "simnav-export.txt";
+    const text = String(content ?? "");
+    const resolvedMime = String(mimeType || "text/plain;charset=utf-8");
+    const handler = webKitHandler();
+    if (handler) {
+      handler.postMessage({
+        type: "exportTextFile",
+        payload: { filename: safeName, content: text, mimeType: resolvedMime },
+        filename: safeName,
+        content: text,
+        mimeType: resolvedMime,
+      });
+      return { pending_native: true, filename: safeName };
+    }
+    const blob = new Blob([text], { type: resolvedMime });
+    const objectURL = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = objectURL;
+    link.download = safeName;
+    link.rel = "noopener";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(objectURL), 1_000);
+    return { exported: true, downloaded: true, filename: safeName };
+  }
+
+  async function pickFlightPlanFile() {
+    const handler = webKitHandler();
+    if (handler) {
+      if (typeof window.__simnavImportedFlightPlanFile === "function") {
+        handler.postMessage({ type: "pickFlightPlanFile", payload: {} });
+        return { pending_native: true };
+      }
+      return new Promise((resolve) => {
+        let settled = false;
+        const cleanup = () => {
+          if (window.__simnavImportedFlightPlanFile === onNativePicked) {
+            delete window.__simnavImportedFlightPlanFile;
+          }
+        };
+        const onNativePicked = (filename, text) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          if (filename == null && text == null) {
+            resolve({ cancelled: true, filename: "", text: "" });
+            return;
+          }
+          resolve({
+            filename: String(filename || ""),
+            text: String(text ?? ""),
+          });
+        };
+        window.__simnavImportedFlightPlanFile = onNativePicked;
+        handler.postMessage({ type: "pickFlightPlanFile", payload: {} });
+      });
+    }
+    const file = await chooseFile("flight-plan");
+    if (!file) {
+      return { cancelled: true, filename: "", text: "" };
+    }
+    const text = await file.text();
+    return { filename: file.name, text };
+  }
+
+  async function copyTextToClipboard(text) {
+    const value = String(text ?? "");
+    if (!value) {
+      return false;
+    }
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      try {
+        await navigator.clipboard.writeText(value);
+        return true;
+      } catch (_) {
+        // Fall through to execCommand fallback for restricted webviews or non-HTTPS origins.
+      }
+    }
+    try {
+      const textarea = document.createElement("textarea");
+      textarea.value = value;
+      textarea.setAttribute("readonly", "");
+      textarea.style.position = "fixed";
+      textarea.style.top = "-9999px";
+      textarea.style.left = "-9999px";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.focus();
+      textarea.select();
+      textarea.setSelectionRange(0, value.length);
+      const copied = typeof document.execCommand === "function" && document.execCommand("copy");
+      textarea.remove();
+      return Boolean(copied);
+    } catch (_) {
+      return false;
+    }
+  }
+
   const capabilities = Object.freeze({
     mode: isWebKit() ? "webkit" : "http",
     databaseImport: isWebKit() || isHTTP(),
     offlineMapImport: isWebKit() || isHTTP(),
     gpxImport: true,
+    flightPlanExchange: true,
     browserFileDownload: !isWebKit(),
     nativeShare: isWebKit(),
     nativeAlternateIcon: isWebKit(),
@@ -575,6 +689,9 @@
     syncFR24Session,
     openFR24CacheDirectory,
     shareFile,
+    exportTextFile,
+    pickFlightPlanFile,
+    copyTextToClipboard,
     download,
   });
 })();

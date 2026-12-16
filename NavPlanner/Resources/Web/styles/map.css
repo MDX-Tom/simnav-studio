@@ -1585,3 +1585,365 @@ html[data-theme="day"] .offline-progress {
   outline: 2px solid rgba(12, 98, 169, 0.76);
   outline-offset: 1px;
 }
+
+/* ==========================================================================
+   Phase 3: ETOPS pills, Moving Map Telemetry HUD, Aircraft Marker,
+   Offline Corridor Bar & Visual Route Builder Popup Actions
+   ========================================================================== */
+
+.nav-popup-action.is-avoiding {
+  border-color: rgba(189, 52, 72, 0.56);
+  background: rgba(189, 52, 72, 0.14);
+  color: #9b1d30;
+}
+
+#etopsPopover {
+  position: absolute;
+  left: 44px;
+  top: 0;
+  z-index: 900;
+  min-width: 196px;
+  padding: 9px 10px;
+  border: 1px solid rgba(84, 189, 255, 0.3);
+  border-radius: 13px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(235, 243, 250, 0.92));
+  color: #173044;
+  box-shadow: 0 16px 34px rgba(9, 18, 31, 0.26);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+#etopsPopover[hidden] {
+  display: none !important;
+}
+
+.etops-pill-group {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.etops-pill-group button {
+  min-width: 0;
+  min-height: 26px;
+  padding: 0 5px;
+  border: 1px solid rgba(83, 102, 124, 0.24);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.52);
+  color: #24384b;
+  cursor: pointer;
+  font-size: calc(10px - var(--device-font-size-reduction));
+  font-weight: 780;
+  line-height: 1;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.etops-pill-group button:hover {
+  border-color: rgba(34, 111, 166, 0.54);
+  background: rgba(84, 189, 255, 0.14);
+}
+
+.etops-pill-group button.active {
+  border-color: rgba(12, 98, 169, 0.76);
+  background: rgba(12, 98, 169, 0.16);
+  color: #094579;
+}
+
+.telemetry-floating-control {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  margin-bottom: 8px !important;
+}
+
+#telemetryToggleBtn,
+.telemetry-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 11px;
+  border: 1px solid rgba(84, 189, 255, 0.34);
+  border-radius: 12px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(229, 242, 253, 0.92));
+  color: #173550;
+  cursor: pointer;
+  font-size: calc(11px - var(--device-font-size-reduction));
+  font-weight: 820;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow:
+    0 12px 24px rgba(9, 18, 31, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.82);
+  transition: transform 0.15s ease, border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+#telemetryToggleBtn:hover,
+.telemetry-toggle-btn:hover {
+  transform: translateY(-1px);
+  border-color: rgba(84, 189, 255, 0.62);
+  color: #0d5c8c;
+}
+
+#telemetryToggleBtn.is-active,
+.telemetry-toggle-btn.is-active {
+  border-color: rgba(47, 178, 128, 0.62);
+  background:
+    linear-gradient(180deg, rgba(16, 48, 42, 0.95), rgba(10, 32, 30, 0.95));
+  color: #9bf5ce;
+  box-shadow:
+    0 12px 26px rgba(6, 26, 22, 0.32),
+    0 0 0 1px rgba(72, 213, 151, 0.25) inset;
+}
+
+.telemetry-panel {
+  width: min(272px, calc(100vw - 28px));
+  padding: 11px 12px;
+  border: 1px solid rgba(84, 189, 255, 0.32);
+  border-radius: 14px;
+  background:
+    radial-gradient(circle at 16% 0%, rgba(84, 189, 255, 0.16), transparent 45%),
+    linear-gradient(180deg, rgba(16, 27, 45, 0.94), rgba(9, 16, 28, 0.95));
+  color: #edf4ff;
+  backdrop-filter: blur(14px) saturate(1.18);
+  -webkit-backdrop-filter: blur(14px) saturate(1.18);
+  box-shadow:
+    0 18px 40px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  display: grid;
+  gap: 8px;
+}
+
+.telemetry-panel[hidden] {
+  display: none !important;
+}
+
+.telemetry-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.telemetry-panel-head strong {
+  font-size: calc(11.5px - var(--device-font-size-reduction));
+  font-weight: 820;
+  color: #f4f9ff;
+}
+
+#telemetryStatusBadge {
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(173, 205, 238, 0.24);
+  background: rgba(255, 255, 255, 0.06);
+  color: #b7cae0;
+  font-size: calc(9.5px - var(--device-font-size-reduction));
+  font-weight: 780;
+  white-space: nowrap;
+}
+
+#telemetryStatusBadge.is-active,
+#telemetryStatusBadge.is-connected {
+  border-color: rgba(72, 213, 151, 0.48);
+  background: rgba(72, 213, 151, 0.14);
+  color: #8df0c5;
+}
+
+#telemetryDemoControls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#telemetryDemoControls[hidden] {
+  display: none !important;
+}
+
+.telemetry-mode-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.telemetry-mode-row button {
+  min-height: 28px;
+  padding: 0 6px;
+  border: 1px solid rgba(173, 205, 238, 0.18);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.045);
+  color: #cbd9ea;
+  cursor: pointer;
+  font-size: calc(10.5px - var(--device-font-size-reduction));
+  font-weight: 760;
+}
+
+.telemetry-mode-row button.active {
+  border-color: rgba(84, 189, 255, 0.6);
+  background: rgba(84, 189, 255, 0.2);
+  color: #ffffff;
+}
+
+.telemetry-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.telemetry-metric {
+  padding: 5px 7px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.telemetry-metric span {
+  display: block;
+  font-size: calc(9px - var(--device-font-size-reduction));
+  font-weight: 700;
+  color: #9ab0c7;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.telemetry-metric strong {
+  display: block;
+  margin-top: 2px;
+  font-size: calc(12px - var(--device-font-size-reduction));
+  font-weight: 820;
+  font-variant-numeric: tabular-nums;
+  color: #f0f8ff;
+}
+
+.telemetry-controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: calc(10.5px - var(--device-font-size-reduction));
+  color: #b7cae0;
+}
+
+.telemetry-controls-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.telemetry-controls-row input[type="checkbox"] {
+  width: auto;
+  min-height: auto;
+  margin: 0;
+}
+
+.telemetry-aircraft-icon {
+  background: transparent !important;
+  border: 0 !important;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.telemetry-aircraft-icon svg {
+  width: 28px;
+  height: 28px;
+  filter: drop-shadow(0 2px 6px rgba(5, 12, 24, 0.65));
+  transition: transform 0.14s linear;
+}
+
+.offline-corridor-bar {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid rgba(84, 189, 255, 0.34);
+  border-radius: 13px;
+  background:
+    radial-gradient(circle at 12% 0%, rgba(84, 189, 255, 0.14), transparent 46%),
+    rgba(255, 255, 255, 0.035);
+}
+
+.offline-corridor-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+}
+
+.offline-corridor-bar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-size: calc(11px - var(--device-font-size-reduction));
+  font-weight: 680;
+  cursor: pointer;
+}
+
+.offline-corridor-bar input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  min-height: 15px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+
+/* Day theme refinements for Phase 3 map controls */
+html[data-theme="day"] .telemetry-panel {
+  border-color: rgba(36, 125, 162, 0.28);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(241, 248, 252, 0.95));
+  color: #163042;
+  box-shadow:
+    0 16px 34px rgba(31, 56, 76, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+html[data-theme="day"] .telemetry-panel-head strong,
+html[data-theme="day"] .telemetry-metric strong {
+  color: #122b3e;
+}
+
+html[data-theme="day"] .telemetry-metric {
+  border-color: rgba(47, 80, 103, 0.12);
+  background: rgba(232, 243, 249, 0.64);
+}
+
+html[data-theme="day"] .telemetry-metric span,
+html[data-theme="day"] .telemetry-controls-row {
+  color: #51687a;
+}
+
+html[data-theme="day"] .telemetry-mode-row button {
+  border-color: rgba(47, 80, 103, 0.18);
+  background: rgba(255, 255, 255, 0.82);
+  color: #2c4a60;
+}
+
+html[data-theme="day"] .telemetry-mode-row button.active {
+  border-color: rgba(8, 86, 151, 0.72);
+  background: rgba(8, 86, 151, 0.14);
+  color: #084478;
+}
+
+html[data-theme="day"] #telemetryToggleBtn.is-active,
+html[data-theme="day"] .telemetry-toggle-btn.is-active {
+  border-color: rgba(19, 122, 82, 0.56);
+  background: linear-gradient(180deg, rgba(232, 251, 242, 0.98), rgba(214, 245, 231, 0.96));
+  color: #0f5c3d;
+}
+
+html[data-theme="day"] .offline-corridor-bar {
+  border-color: rgba(36, 125, 162, 0.28);
+  background: rgba(236, 246, 251, 0.85);
+}

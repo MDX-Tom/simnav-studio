@@ -51,6 +51,8 @@ struct OfflineMapResource: Identifiable {
     let minZoom: Int
     let maxZoom: Int
     let sourceMaxZoom: Int
+    let vectorLayers: [String]
+    let vectorSchema: String
 
     var id: String { "local-" + url.lastPathComponent.utf8.map { String(format: "%02x", $0) }.joined() }
 
@@ -73,7 +75,9 @@ struct OfflineMapResource: Identifiable {
             "bounds": bounds ?? NSNull(),
             "min_zoom": minZoom,
             "max_zoom": maxZoom,
-            "source_max_zoom": sourceMaxZoom
+            "source_max_zoom": sourceMaxZoom,
+            "vector_layers": vectorLayers,
+            "vector_schema": vectorSchema
         ]
     }
 }
@@ -753,6 +757,32 @@ final class MapStore {
             maxZoom = intValue(metadata?["max_zoom"]) ?? sqliteRange?.max ?? 14
         }
         let bounds = (metadata?["bounds"] as? [String: Any]) ?? pmHeader?.bounds
+        var vectorLayers: [String] = []
+        var vectorSchema = "unknown"
+        if kind == "vector" {
+            if let explicitLayers = metadata?["vector_layers"] as? [String] {
+                vectorLayers = explicitLayers.filter { !$0.isEmpty }
+            } else if let pmHeader {
+                vectorLayers = pmHeader.vectorLayers
+            } else if hasSQLite, let db = openSQLiteReadOnly(tilesSQLiteURL) {
+                defer { sqlite3_close(db) }
+                let sqliteMeta = sqliteMetadata(db)
+                if let jsonText = sqliteMeta["json"],
+                   let jsonData = jsonText.data(using: .utf8),
+                   let metaJSON = (try? JSONSerialization.jsonObject(with: jsonData)) as? [String: Any] {
+                    vectorLayers = extractVectorLayerIDs(from: metaJSON)
+                }
+            }
+            if let explicitSchema = stringValue(metadata?["vector_schema"])?.lowercased(),
+               ["protomaps", "openmaptiles"].contains(explicitSchema) {
+                vectorSchema = explicitSchema
+            } else if let pmHeader, pmHeader.vectorSchema != "unknown" {
+                vectorSchema = pmHeader.vectorSchema
+            } else {
+                let hint = [rawName, providerLabel].joined(separator: " ")
+                vectorSchema = detectVectorSchema(layers: vectorLayers, provider: provider, metadataHint: hint)
+            }
+        }
         return OfflineMapResource(
             name: name,
             url: url,
@@ -768,13 +798,23 @@ final class MapStore {
             bounds: bounds,
             minZoom: minZoom,
             maxZoom: maxZoom,
-            sourceMaxZoom: intValue(metadata?["source_max_zoom"]) ?? maxZoom
+            sourceMaxZoom: intValue(metadata?["source_max_zoom"]) ?? maxZoom,
+            vectorLayers: vectorLayers,
+            vectorSchema: vectorSchema
         )
     }
 
-    // PMTiles v3, little-endian fixed header. Layer names live in the optional
-    // compressed metadata, read through the bundled PMTiles reader on first use.
-    private func pmtilesHeader(_ url: URL) throws -> (min: Int, max: Int, count: Int, bounds: [String: Any]) {
+    private struct PMTilesHeaderInfo {
+        let min: Int
+        let max: Int
+        let count: Int
+        let bounds: [String: Any]
+        let vectorLayers: [String]
+        let vectorSchema: String
+    }
+
+    // PMTiles v3, little-endian fixed header plus optional JSON metadata payload.
+    private func pmtilesHeader(_ url: URL) throws -> PMTilesHeaderInfo {
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
         let bytes = try file.read(upToCount: 127) ?? Data()
@@ -805,8 +845,59 @@ final class MapStore {
         let entryCount = uint(80)
         let contentCount = uint(88)
         let tileCount = addressedCount > 0 ? addressedCount : (entryCount > 0 ? entryCount : contentCount)
-        return (Int(bytes[100]), Int(bytes[101]), Int(clamping: tileCount),
-                ["west": coordinate(102), "south": coordinate(106), "east": coordinate(110), "north": coordinate(114)])
+
+        let metadataOffset = uint(24)
+        let metadataLength = uint(32)
+        let internalCompression = bytes[97]
+        var vectorLayers: [String] = []
+        var vectorSchema = "unknown"
+        if metadataLength > 0 && metadataLength <= 2 * 1_024 * 1_024 {
+            do {
+                try file.seek(toOffset: metadataOffset)
+                if let rawMetadata = try file.read(upToCount: Int(metadataLength)),
+                   rawMetadata.count == Int(metadataLength) {
+                    let jsonBytes: Data?
+                    if internalCompression == 2 {
+                        jsonBytes = SimNavGzipDecompressor.decompress(rawMetadata)
+                    } else {
+                        jsonBytes = rawMetadata
+                    }
+                    if let jsonBytes,
+                       let metaObject = (try? JSONSerialization.jsonObject(with: jsonBytes)) as? [String: Any] {
+                        vectorLayers = extractVectorLayerIDs(from: metaObject)
+                        let hint = [
+                            stringValue(metaObject["name"]),
+                            stringValue(metaObject["description"]),
+                            stringValue(metaObject["attribution"]),
+                            stringValue(metaObject["type"])
+                        ].compactMap { $0 }.joined(separator: " ")
+                        vectorSchema = detectVectorSchema(
+                            layers: vectorLayers,
+                            provider: nil,
+                            metadataHint: hint
+                        )
+                    }
+                }
+            } catch {
+                // Metadata JSON is optional; keep header valid when unreadable.
+            }
+        }
+        if vectorSchema == "unknown" {
+            vectorSchema = detectVectorSchema(
+                layers: vectorLayers,
+                provider: nil,
+                metadataHint: url.deletingPathExtension().lastPathComponent
+            )
+        }
+
+        return PMTilesHeaderInfo(
+            min: Int(bytes[100]),
+            max: Int(bytes[101]),
+            count: Int(clamping: tileCount),
+            bounds: ["west": coordinate(102), "south": coordinate(106), "east": coordinate(110), "north": coordinate(114)],
+            vectorLayers: vectorLayers,
+            vectorSchema: vectorSchema
+        )
     }
 
     private func fileResource(url: URL) -> OfflineMapResource? {
@@ -831,7 +922,9 @@ final class MapStore {
                 bounds: header?.bounds,
                 minZoom: header?.min ?? 0,
                 maxZoom: header?.max ?? 0,
-                sourceMaxZoom: header?.max ?? 0
+                sourceMaxZoom: header?.max ?? 0,
+                vectorLayers: header?.vectorLayers ?? [],
+                vectorSchema: header?.vectorSchema ?? "unknown"
             )
         }
         return sqliteFileResource(url: url)
@@ -853,14 +946,31 @@ final class MapStore {
             format = detectSQLiteTileFormat(db: db, layout: layout) ?? "png"
         }
         let contentType = contentType(forFormat: format)
+        let kind = kindForContentType(contentType, format: format, storageLayout: layout)
         let zoomRange = sqliteZoomRange(db: db, layout: layout)
+        var vectorLayers: [String] = []
+        var vectorSchema = "unknown"
+        if kind == "vector" {
+            if let jsonText = metadata["json"],
+               let jsonData = jsonText.data(using: .utf8),
+               let metaJSON = (try? JSONSerialization.jsonObject(with: jsonData)) as? [String: Any] {
+                vectorLayers = extractVectorLayerIDs(from: metaJSON)
+            }
+            let hint = [
+                metadata["name"],
+                metadata["description"],
+                metadata["attribution"],
+                url.deletingPathExtension().lastPathComponent
+            ].compactMap { $0 }.joined(separator: " ")
+            vectorSchema = detectVectorSchema(layers: vectorLayers, provider: nil, metadataHint: hint)
+        }
         return OfflineMapResource(
             name: safeResourceName(metadata["name"] ?? url.deletingPathExtension().lastPathComponent),
             url: url,
             isDirectory: false,
             provider: "local_import",
             providerLabel: "本地导入",
-            kind: kindForContentType(contentType, format: format, storageLayout: layout),
+            kind: kind,
             storageLayout: layout,
             format: format,
             contentType: contentType,
@@ -869,8 +979,67 @@ final class MapStore {
             bounds: parseBounds(metadata["bounds"]),
             minZoom: intFromString(metadata["minzoom"]) ?? zoomRange?.min ?? 0,
             maxZoom: intFromString(metadata["maxzoom"]) ?? zoomRange?.max ?? 14,
-            sourceMaxZoom: intFromString(metadata["maxzoom"]) ?? zoomRange?.max ?? 14
+            sourceMaxZoom: intFromString(metadata["maxzoom"]) ?? zoomRange?.max ?? 14,
+            vectorLayers: vectorLayers,
+            vectorSchema: vectorSchema
         )
+    }
+
+    private func extractVectorLayerIDs(from metadataJSON: [String: Any]) -> [String] {
+        var seen = Set<String>()
+        var ids: [String] = []
+        if let layers = metadataJSON["vector_layers"] as? [[String: Any]] {
+            for layer in layers {
+                if let rawID = stringValue(layer["id"])?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !rawID.isEmpty,
+                   seen.insert(rawID).inserted {
+                    ids.append(rawID)
+                }
+            }
+        }
+        if ids.isEmpty,
+           let tilestats = metadataJSON["tilestats"] as? [String: Any],
+           let statLayers = tilestats["layers"] as? [[String: Any]] {
+            for layer in statLayers {
+                if let rawID = stringValue(layer["layer"])?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !rawID.isEmpty,
+                   seen.insert(rawID).inserted {
+                    ids.append(rawID)
+                }
+            }
+        }
+        return ids
+    }
+
+    private func detectVectorSchema(layers: [String], provider: String?, metadataHint: String?) -> String {
+        let layerSet = Set(layers.map { $0.lowercased() })
+        let protomapsSignatures = ["earth", "roads", "boundaries", "places", "physical_line", "physical_point", "transit"]
+        let openMapTilesSignatures = ["landcover", "transportation", "boundary", "place", "aeroway", "water_name", "transportation_name", "park", "mountain_peak"]
+
+        let protomapsScore = protomapsSignatures.filter { layerSet.contains($0) }.count
+        let openMapTilesScore = openMapTilesSignatures.filter { layerSet.contains($0) }.count
+
+        if protomapsScore > 0 {
+            if protomapsScore > openMapTilesScore
+                || (layerSet.contains("earth") && (layerSet.contains("roads") || layerSet.contains("boundaries") || layerSet.contains("places"))) {
+                return "protomaps"
+            }
+        }
+        if openMapTilesScore > 0 && openMapTilesScore >= protomapsScore {
+            return "openmaptiles"
+        }
+        if provider?.lowercased() == "openfreemap_vector" {
+            return "openmaptiles"
+        }
+        if let hint = metadataHint?.lowercased(), !hint.isEmpty {
+            if hint.contains("protomaps") {
+                return "protomaps"
+            }
+            if hint.contains("openmaptiles") || hint.contains("openfreemap") {
+                return "openmaptiles"
+            }
+        }
+        return "unknown"
     }
 
     private func detectSQLiteTileFormat(db: OpaquePointer, layout: String) -> String? {

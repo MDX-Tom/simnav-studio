@@ -126,6 +126,7 @@ required_files=(
   app/NavPlanner/Resources/Web/pages/plan.js
   app/NavPlanner/Resources/Web/pages/query.js
   app/NavPlanner/Resources/Web/pages/settings.js
+  app/NavPlanner/Resources/Web/shared/route-exchange.js
   app/NavPlanner/Resources/Web/shared/translations.js
   app/NavPlanner/Resources/Web/diagnostics/probes.js
   app/NavPlanner/Resources/Web/diagnostics/rendering.js
@@ -135,6 +136,7 @@ required_files=(
   app/NavPlanner/Core/PlannerCore/OverlayIndex.swift
   app/LocalWeb/Tests/SimNavCoreTests/Fixtures/Synthetic.sql
   app/NavPlanner/Core/Runtime/SimNavRuntimeRouter.swift
+  app/NavPlanner/Core/Runtime/TelemetryService.swift
   app/NavPlanner/Core/FR24/FR24BrowserScripts.swift
   app/LocalWeb/Sources/SimNavLocalWeb/LocalWebFR24BrowserFetch.swift
   app/LocalWeb/Sources/SimNavLocalWeb/LocalWebFR24WebKitVerification.swift
@@ -142,6 +144,7 @@ required_files=(
   app/LocalWeb/Sources/SimNavLocalWeb/LocalWebRequestProcessor.swift
   app/LocalWeb/Sources/SimNavLocalWeb/NIOHTTPServer.swift
   app/LocalWeb/Tests/SimNavCoreTests/AuditRemediationRegressionTests.swift
+  app/LocalWeb/Tests/SimNavCoreTests/FeatureExpansionTests.swift
   app/LocalWeb/Tests/SimNavCoreTests/PackageBoundaryTests.swift
   app/LocalWeb/Tests/SimNavCoreTests/PerformanceRemediationTests.swift
   app/LocalWeb/Tests/SimNavCoreTests/ResourceLifecycleTests.swift

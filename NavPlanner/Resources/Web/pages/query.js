@@ -27,6 +27,7 @@ export function registerQueryPage(context) {
     handleFR24ProfilePointer,
     ensureFR24ProfileResizeObserver,
     setErrorStatus,
+    exportMatchedFlightPlan,
   } = context;
 
   elements.fr24SearchButton?.addEventListener("click", () => {
@@ -107,5 +108,9 @@ export function registerQueryPage(context) {
   elements.fr24ProfileSvg?.addEventListener("pointercancel", () => {
     state.fr24ProfileDragging = false;
   });
+  if (typeof exportMatchedFlightPlan === "function") {
+    (elements.fr24ExportMatchedButton || document.getElementById("fr24ExportMatchedBtn"))
+      ?.addEventListener("click", () => Promise.resolve(exportMatchedFlightPlan()).catch(setErrorStatus));
+  }
   ensureFR24ProfileResizeObserver();
 }

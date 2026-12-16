@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreFoundation)
+import CoreFoundation
+#endif
 
 public struct RuntimeRouteDescriptor: Hashable, Sendable {
     public let method: String
@@ -44,6 +47,11 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
         RuntimeRouteDescriptor(method: "GET", path: "/map-cache/{provider}/{z}/{x}/{y}"),
         RuntimeRouteDescriptor(method: "GET", path: "/terrain/terrarium/{z}/{x}/{y}.png"),
         RuntimeRouteDescriptor(method: "GET", path: "/weather/open-meteo"),
+        RuntimeRouteDescriptor(method: "GET", path: "/weather/metar"),
+        RuntimeRouteDescriptor(method: "GET", path: "/simbrief/ofp"),
+        RuntimeRouteDescriptor(method: "GET", path: "/telemetry/state"),
+        RuntimeRouteDescriptor(method: "POST", path: "/telemetry/config"),
+        RuntimeRouteDescriptor(method: "POST", path: "/telemetry/update"),
         RuntimeRouteDescriptor(method: "GET", path: "/fr24/cache/status"),
         RuntimeRouteDescriptor(method: "GET", path: "/fr24/cache/list"),
         RuntimeRouteDescriptor(method: "GET", path: "/fr24/cache/file/{cacheKey}"),
@@ -70,6 +78,7 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
     private let fr24Service: FR24Service
     private let exposesLocalFilePaths: Bool
     private let weatherProxy: SimNavWeatherProxy
+    private let telemetryService: TelemetryService
     private static let transparentTile = Data(
         base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg=="
     ) ?? Data()
@@ -112,6 +121,7 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
             onlineTileCache: onlineTileCache,
             fr24Service: fr24Service,
             weatherProxy: SimNavWeatherProxy(),
+            telemetryService: TelemetryService(),
             exposesLocalFilePaths: false
         )
     }
@@ -122,6 +132,7 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
         onlineTileCache: SimNavOnlineTileCache? = nil,
         fr24Service: FR24Service = FR24Service(),
         weatherProxy: SimNavWeatherProxy = SimNavWeatherProxy(),
+        telemetryService: TelemetryService = TelemetryService(),
         exposesLocalFilePaths: Bool = true
     ) {
         self.plannerService = plannerService
@@ -129,6 +140,7 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
         self.onlineTileCache = onlineTileCache
         self.fr24Service = fr24Service
         self.weatherProxy = weatherProxy
+        self.telemetryService = telemetryService
         self.exposesLocalFilePaths = exposesLocalFilePaths
     }
 
@@ -243,15 +255,47 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
             return jsonResponse(payload)
         }
         if path == "/route/resolve" {
+            guard request.method == "GET" || request.method == "POST" else {
+                return jsonResponse(["error": "Route resolution requires GET or POST."], status: 405)
+            }
             if shouldCancel() {
                 return cancelledJSONResponse()
             }
+            let body = request.method == "POST" ? jsonBody(request.body) : [:]
+            func routeParam(_ name: String, default fallback: String = "") -> String {
+                let queryVal = queryValue(name, "")
+                if !queryVal.isEmpty {
+                    return queryVal
+                }
+                if let bodyVal = body[name] as? String, !bodyVal.isEmpty {
+                    return bodyVal
+                }
+                return fallback
+            }
+            var avoidFixes: [String] = []
+            for key in ["avoid", "avoid_fixes"] {
+                if let queryValues = request.query[key] {
+                    avoidFixes.append(contentsOf: queryValues)
+                }
+            }
+            for key in ["avoid_fixes", "avoid"] {
+                if let list = body[key] as? [Any] {
+                    for item in list {
+                        if let text = item as? String, !text.isEmpty {
+                            avoidFixes.append(text)
+                        }
+                    }
+                } else if let text = body[key] as? String, !text.isEmpty {
+                    avoidFixes.append(text)
+                }
+            }
             let payload = plannerService.routeResolvePayload(
-                departure: queryValue("departure", ""),
-                arrival: queryValue("arrival", ""),
-                route: queryValue("route", ""),
-                departureRunway: queryValue("departure_runway", "ALL"),
-                arrivalRunway: queryValue("arrival_runway", "ALL"),
+                departure: routeParam("departure"),
+                arrival: routeParam("arrival"),
+                route: routeParam("route"),
+                departureRunway: routeParam("departure_runway", default: "ALL"),
+                arrivalRunway: routeParam("arrival_runway", default: "ALL"),
+                avoidFixes: avoidFixes,
                 shouldCancel: shouldCancel
             )
             if shouldCancel() || (payload["cancelled"] as? Bool) == true {
@@ -380,6 +424,66 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
         }
         if path == "/weather/open-meteo" {
             return weatherProxy.response(for: request, shouldCancel: shouldCancel)
+        }
+        if path == "/weather/metar" {
+            guard request.method == "GET" else {
+                return jsonResponse(["error": "METAR query requires GET."], status: 405)
+            }
+            if shouldCancel() {
+                return cancelledJSONResponse()
+            }
+            let payload = weatherProxy.metarPayload(
+                icao: queryValue("icao", ""),
+                shouldCancel: shouldCancel
+            )
+            if shouldCancel() || (payload["cancelled"] as? Bool) == true {
+                return cancelledJSONResponse()
+            }
+            return jsonResponse(payload, status: 200)
+        }
+        if path == "/simbrief/ofp" {
+            guard request.method == "GET" else {
+                return jsonResponse(["error": "SimBrief query requires GET."], status: 405)
+            }
+            if shouldCancel() {
+                return cancelledJSONResponse()
+            }
+            let payload = weatherProxy.simBriefPayload(
+                username: queryValue("username", ""),
+                shouldCancel: shouldCancel
+            )
+            if shouldCancel() || (payload["cancelled"] as? Bool) == true {
+                return cancelledJSONResponse()
+            }
+            return jsonResponse(payload, status: 200)
+        }
+        if path == "/telemetry/state" {
+            guard request.method == "GET" else {
+                return jsonResponse(["error": "Telemetry state requires GET."], status: 405)
+            }
+            return jsonResponse(telemetryService.statePayload(), status: 200)
+        }
+        if path == "/telemetry/config" {
+            guard request.method == "POST" else {
+                return jsonResponse(["error": "Telemetry config requires POST."], status: 405)
+            }
+            let body = jsonBody(request.body)
+            let enabled = parseOptionalBool(body["enabled"])
+            let port = parseOptionalInt(body["port"] ?? body["udp_port"])
+            let clearTrail = parseOptionalBool(body["clear_trail"] ?? body["clearTrail"]) ?? false
+            let payload = telemetryService.configure(
+                enabled: enabled,
+                port: port,
+                clearTrail: clearTrail
+            )
+            return jsonResponse(payload, status: payload["error"] == nil ? 200 : 400)
+        }
+        if path == "/telemetry/update" {
+            guard request.method == "POST" else {
+                return jsonResponse(["error": "Telemetry update requires POST."], status: 405)
+            }
+            let payload = telemetryService.updateFromBridge(jsonBody(request.body))
+            return jsonResponse(payload, status: payload["error"] == nil ? 200 : 400)
         }
         return jsonResponse(["error": "API not found"], status: 404)
     }
@@ -1104,6 +1208,37 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
             return [:]
         }
         return object
+    }
+
+    private func isJSONBoolean(_ value: Any) -> Bool {
+#if canImport(CoreFoundation)
+        if let number = value as? NSNumber {
+            return CFGetTypeID(number) == CFBooleanGetTypeID()
+        }
+        return false
+#else
+        return value is Bool
+#endif
+    }
+
+    private func parseOptionalBool(_ value: Any?) -> Bool? {
+        guard let value, !(value is NSNull) else { return nil }
+        if isJSONBoolean(value), let bool = value as? Bool {
+            return bool
+        }
+        if let string = value as? String {
+            switch string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "true", "1", "yes": return true
+            case "false", "0", "no": return false
+            default: return nil
+            }
+        }
+        return nil
+    }
+
+    private func parseOptionalInt(_ value: Any?) -> Int? {
+        guard let value, !(value is NSNull), !isJSONBoolean(value) else { return nil }
+        return navInt(value)
     }
 
     private func fr24JSONResponse(_ object: Any, status: Int = 200) -> RuntimeResponse {

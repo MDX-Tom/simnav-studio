@@ -24,6 +24,10 @@ export function registerSettingsPage(context) {
     applyMapTileZoomOffset,
     setStatus,
     setErrorStatus,
+    exportWorkspace,
+    importWorkspace,
+    applyTelemetryUdpConfig,
+    clearTelemetryTrail,
   } = context;
 
   elements.selectDatabaseButton?.addEventListener("click", requestDatabaseSelection);
@@ -95,4 +99,26 @@ export function registerSettingsPage(context) {
   elements.mapTileZoomOffsetInput?.addEventListener("change", () => {
     applyMapTileZoomOffset(elements.mapTileZoomOffsetInput.value, { announce: true });
   });
+  if (typeof exportWorkspace === "function") {
+    (elements.settingsExportWorkspaceButton || document.getElementById("settingsExportWorkspaceBtn"))
+      ?.addEventListener("click", () => Promise.resolve(exportWorkspace()).catch(setErrorStatus));
+  }
+  if (typeof importWorkspace === "function") {
+    (elements.settingsImportWorkspaceButton || document.getElementById("settingsImportWorkspaceBtn"))
+      ?.addEventListener("click", () => Promise.resolve(importWorkspace()).catch(setErrorStatus));
+  }
+  if (typeof applyTelemetryUdpConfig === "function") {
+    (elements.telemetryUdpToggle || document.getElementById("telemetryUdpToggle"))
+      ?.addEventListener("change", (event) => {
+        Promise.resolve(applyTelemetryUdpConfig({ enabled: Boolean(event.target.checked) })).catch(setErrorStatus);
+      });
+    (elements.telemetryUdpApplyButton || document.getElementById("telemetryUdpApplyBtn"))
+      ?.addEventListener("click", () => {
+        Promise.resolve(applyTelemetryUdpConfig()).catch(setErrorStatus);
+      });
+  }
+  if (typeof clearTelemetryTrail === "function") {
+    (elements.telemetryClearTrailButton || document.getElementById("telemetryClearTrailBtn"))
+      ?.addEventListener("click", () => Promise.resolve(clearTelemetryTrail()).catch(setErrorStatus));
+  }
 }

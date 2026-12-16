@@ -24,6 +24,7 @@
 		B00000000000000000000001 /* NavPlannerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000001 /* NavPlannerApp.swift */; };
 		B00000000000000000000002 /* AppEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000002 /* AppEnvironment.swift */; };
 		B00000000000000000000003 /* AppRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000003 /* AppRootView.swift */; };
+		B00000000000000000000006 /* SimNavShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000006 /* SimNavShortcuts.swift */; };
 		B00000000000000000000004 /* MapContainerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000004 /* MapContainerView.swift */; };
 		B00000000000000000000005 /* MapWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000005 /* MapWebView.swift */; };
 		B00000000000000000000011 /* NavModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000011 /* NavModels.swift */; };
@@ -41,6 +42,7 @@
 		B00000000000000000000023 /* RuntimeHTTPRequestAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000023 /* RuntimeHTTPRequestAdapter.swift */; };
 		B00000000000000000000024 /* OnlineTileCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000024 /* OnlineTileCache.swift */; };
 		B00000000000000000000025 /* WeatherProxy.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000025 /* WeatherProxy.swift */; };
+		B00000000000000000000030 /* TelemetryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000030 /* TelemetryService.swift */; };
 		B00000000000000000000026 /* FR24Service.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000026 /* FR24Service.swift */; };
 		B00000000000000000000027 /* SimNavWebResourceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000027 /* SimNavWebResourceStore.swift */; };
 		B00000000000000000000028 /* RuntimeWebKitResponseAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000028 /* RuntimeWebKitResponseAdapter.swift */; };
@@ -58,6 +60,7 @@
 		F00000000000000000000001 /* NavPlannerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavPlannerApp.swift; sourceTree = "<group>"; };
 		F00000000000000000000002 /* AppEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppEnvironment.swift; sourceTree = "<group>"; };
 		F00000000000000000000003 /* AppRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppRootView.swift; sourceTree = "<group>"; };
+		F00000000000000000000006 /* SimNavShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SimNavShortcuts.swift; sourceTree = "<group>"; };
 		F00000000000000000000004 /* MapContainerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapContainerView.swift; sourceTree = "<group>"; };
 		F00000000000000000000005 /* MapWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapWebView.swift; sourceTree = "<group>"; };
 		F00000000000000000000011 /* NavModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavModels.swift; sourceTree = "<group>"; };
@@ -75,6 +78,7 @@
 		F00000000000000000000023 /* RuntimeHTTPRequestAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuntimeHTTPRequestAdapter.swift; sourceTree = "<group>"; };
 		F00000000000000000000024 /* OnlineTileCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnlineTileCache.swift; sourceTree = "<group>"; };
 		F00000000000000000000025 /* WeatherProxy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherProxy.swift; sourceTree = "<group>"; };
+		F00000000000000000000030 /* TelemetryService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TelemetryService.swift; sourceTree = "<group>"; };
 		F00000000000000000000026 /* FR24Service.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FR24Service.swift; sourceTree = "<group>"; };
 		F00000000000000000000027 /* SimNavWebResourceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SimNavWebResourceStore.swift; sourceTree = "<group>"; };
 		F00000000000000000000028 /* RuntimeWebKitResponseAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuntimeWebKitResponseAdapter.swift; sourceTree = "<group>"; };
@@ -149,6 +153,7 @@
 				F00000000000000000000001 /* NavPlannerApp.swift */,
 				F00000000000000000000002 /* AppEnvironment.swift */,
 				F00000000000000000000003 /* AppRootView.swift */,
+				F00000000000000000000006 /* SimNavShortcuts.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -246,6 +251,7 @@
 				F00000000000000000000021 /* RuntimeURLRequestAdapter.swift */,
 				F00000000000000000000023 /* RuntimeHTTPRequestAdapter.swift */,
 				F00000000000000000000025 /* WeatherProxy.swift */,
+				F00000000000000000000030 /* TelemetryService.swift */,
 				F00000000000000000000022 /* SimNavRuntimeRouter.swift */,
 				F00000000000000000000027 /* SimNavWebResourceStore.swift */,
 				F00000000000000000000028 /* RuntimeWebKitResponseAdapter.swift */,
@@ -385,6 +391,7 @@
 				B00000000000000000000001 /* NavPlannerApp.swift in Sources */,
 				B00000000000000000000002 /* AppEnvironment.swift in Sources */,
 				B00000000000000000000003 /* AppRootView.swift in Sources */,
+				B00000000000000000000006 /* SimNavShortcuts.swift in Sources */,
 				B00000000000000000000004 /* MapContainerView.swift in Sources */,
 				B00000000000000000000005 /* MapWebView.swift in Sources */,
 				B00000000000000000000011 /* NavModels.swift in Sources */,
@@ -402,6 +409,7 @@
 				B00000000000000000000021 /* RuntimeURLRequestAdapter.swift in Sources */,
 				B00000000000000000000023 /* RuntimeHTTPRequestAdapter.swift in Sources */,
 				B00000000000000000000025 /* WeatherProxy.swift in Sources */,
+				B00000000000000000000030 /* TelemetryService.swift in Sources */,
 				B00000000000000000000026 /* FR24Service.swift in Sources */,
 				B00000000000000000000029 /* FR24BrowserScripts.swift in Sources */,
 				B00000000000000000000022 /* SimNavRuntimeRouter.swift in Sources */,

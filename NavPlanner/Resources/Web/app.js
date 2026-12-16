@@ -1,6 +1,6 @@
 import { TRANSLATIONS } from "./shared/translations.js";
 import { installPathBuffer, installZoomInput } from "./map/camera.js";
-import { loadVectorRuntime, loadOnlineStyle, vectorView, connectVectorCamera, createTerrainSource } from "./map/vector-runtime.js";
+import * as vectorRuntime from "./map/vector-runtime.js";
 import { NavigationLayer } from "./map/navigation.js";
 import {
   LabelIndex, chartDetail, chartLabelRank, finishNavLabel, placeCallout, placeNavLabel, reserveChartPoint, reserveRunway,
@@ -8,10 +8,20 @@ import {
 import { AirwayLines, decodeAirways } from "./map/airways.js";
 import { createAsyncCachedTileLayer, tileCoverage, ASYNC_CACHED_TILE_REQUEST_TIMEOUT_MS } from "./map/raster.js";
 import { registerAirportPage } from "./pages/airport.js";
-import { createCalculatePage } from "./pages/calculate.js";
+import * as calculateModule from "./pages/calculate.js";
 import { registerPlanPage } from "./pages/plan.js";
 import { registerQueryPage } from "./pages/query.js";
 import { registerSettingsPage } from "./pages/settings.js";
+import * as routeExchange from "./shared/route-exchange.js";
+
+const {
+  loadVectorRuntime,
+  loadOnlineStyle,
+  vectorView,
+  connectVectorCamera,
+  createTerrainSource,
+} = vectorRuntime;
+const { createCalculatePage } = calculateModule;
 
 const runtime = window.SimNavRuntime;
 if (!runtime) {
@@ -30,6 +40,7 @@ const savedOnlineMapProvider = readLocalStorageValue("navplannerOnlineMapProvide
 const savedMapTileZoomOffset = readLocalStorageValue("navplannerMapTileZoomOffset");
 const savedWeightUnit = readLocalStorageValue("navplannerWeightUnit");
 const savedPressureUnit = readLocalStorageValue("navplannerPressureUnit");
+const savedSimBriefUsername = readLocalStorageValue("navplannerSimBriefUsername") || "";
 const savedUIZoomLevel = uiZoomRuntime.current().level;
 const NAVPLANNER_API_ORIGIN = (window.location.protocol === "navplanner:"
   || window.location.protocol === "about:"
@@ -70,6 +81,7 @@ const LOCAL_SETTING_KEYS = Object.freeze([
   "navplannerUIZoomLevel",
   "navplannerWeightUnit",
   "navplannerPressureUnit",
+  "navplannerSimBriefUsername",
 ]);
 const ONLINE_MAP_PROVIDERS = Object.freeze({
   arcgis: {
@@ -161,13 +173,21 @@ function t(key, params = {}) {
 }
 
 function tFallback(key, params, fallbackZh, fallbackEn) {
-  const translated = t(key, params);
+  let resolvedParams = params;
+  let zh = fallbackZh;
+  let en = fallbackEn;
+  if (typeof params === "string") {
+    resolvedParams = {};
+    zh = params;
+    en = fallbackZh;
+  }
+  const translated = t(key, resolvedParams || {});
   if (translated && translated !== key) {
     return translated;
   }
-  const template = currentLanguage() === "zh-Hans" ? fallbackZh : fallbackEn;
+  const template = currentLanguage() === "zh-Hans" ? zh : en;
   return String(template ?? "").replace(/\{([a-zA-Z0-9_]+)\}/g, (_match, name) => (
-    params && params[name] !== null && params[name] !== undefined ? String(params[name]) : ""
+    resolvedParams && resolvedParams[name] !== null && resolvedParams[name] !== undefined ? String(resolvedParams[name]) : ""
   ));
 }
 
@@ -180,17 +200,20 @@ const state = {
   airportSlotMarkerKeys: {
     departure: null,
     arrival: null,
+    alternate: null,
     manual: null,
   },
   airportFocusVersions: {
     departure: 0,
     arrival: 0,
+    alternate: 0,
     manual: 0,
     point: 0,
   },
   airportFocusTimers: {
     departure: 0,
     arrival: 0,
+    alternate: 0,
     manual: 0,
     point: 0,
   },
@@ -202,7 +225,15 @@ const state = {
   routeLabelStats: null,
   departureAirport: null,
   arrivalAirport: null,
+  alternateAirport: null,
+  alternateAirportDetail: null,
   manualAirport: null,
+  airports: {
+    departure: null,
+    arrival: null,
+    alternate: null,
+    manual: null,
+  },
   activeAirportSlot: "departure",
   selectedProcedures: {
     sid: null,
@@ -212,16 +243,19 @@ const state = {
   selectedRunways: {
     departure: "ALL",
     arrival: "ALL",
+    alternate: "ALL",
     manual: "ALL",
   },
   airportProcedureData: {
     departure: null,
     arrival: null,
+    alternate: null,
     manual: null,
   },
   runwayButtonOptions: {
     departure: ["ALL"],
     arrival: ["ALL"],
+    alternate: ["ALL"],
     manual: ["ALL"],
   },
   procedureRequestVersion: {
@@ -318,6 +352,8 @@ const state = {
   calculateCruiseAltitudeFt: 30000,
   calculateCruiseMach: null,
   calculateDescentRateFpm: 1500,
+  calculateCostIndex: 35,
+  calculateStepAltMode: false,
   calculateWeatherSource: "ecmwf",
   calculateLayerVisibility: {
     wind: true,
@@ -406,8 +442,36 @@ const state = {
   airportPayloads: {
     departure: null,
     arrival: null,
+    alternate: null,
     manual: null,
   },
+  avoidFixes: [],
+  airportMetarCache: new Map(),
+  airportMetarRequests: new Map(),
+  etopsMinutes: 0,
+  etopsPopoverOpen: false,
+  liveTelemetry: null,
+  telemetryMode: "off",
+  telemetryPanelOpen: false,
+  telemetryFollow: true,
+  telemetryDemoPaused: false,
+  telemetryDemoSpeed: 8,
+  telemetryDemoProgressNm: 0,
+  telemetryDemoLastTickMs: 0,
+  telemetryDemoTrail: [],
+  telemetryPollTimer: 0,
+  telemetryPollInFlight: false,
+  telemetryDemoTimer: 0,
+  telemetryLastFollowPanAt: 0,
+  telemetryLastCalcSyncAt: 0,
+  telemetryServerState: {
+    enabled: false,
+    listening: false,
+    udp_port: 49003,
+    source: "none",
+    connected: false,
+  },
+  awaitingRuntimeFlightPlanPick: false,
   mobileFocusedControl: null,
   mobileKeyboardLift: 0,
   mobileVisualHeight: 0,
@@ -544,17 +608,36 @@ function effectiveOnlineMapDescriptor(provider = state.onlineMapProvider) {
   });
 }
 
+function supportsNativeDarkBaseMap(type = state.baseMap, provider = state.onlineMapProvider) {
+  if (type === "offline") {
+    return activeOfflineResource()?.kind === "vector";
+  }
+  if (VECTOR_BASE_MAP_TYPES.has(type)) {
+    return true;
+  }
+  if (type === "terrain") {
+    return Boolean(ONLINE_MAP_PROVIDERS[normalizeOnlineMapProvider(provider)]?.nativeDark);
+  }
+  return false;
+}
+
 function syncMapThemeAttributes() {
   const descriptor = effectiveOnlineMapDescriptor();
+  const isOfflineVector = currentMapSourceMode() === "offline"
+    && state.baseMap === "offline"
+    && activeOfflineResource()?.kind === "vector";
+  const isOnlineVector = currentMapSourceMode() === "online" && VECTOR_BASE_MAP_TYPES.has(state.baseMap);
   document.documentElement.dataset.mapSource = currentMapSourceMode();
   document.documentElement.dataset.onlineMapProvider = normalizeOnlineMapProvider(state.onlineMapProvider);
   document.documentElement.dataset.onlineMapEffectiveProvider = VECTOR_BASE_MAP_TYPES.has(state.baseMap)
     ? state.baseMap : descriptor.providerKey;
   document.documentElement.dataset.darkMapEnabled = String(state.darkMapEnabled);
   document.documentElement.dataset.darkMapActive = String(
-    descriptor.nativeDark
-      && currentMapSourceMode() === "online"
-      && state.baseMap === "terrain",
+    nativeDarkMapRequested() && (
+      isOfflineVector
+      || isOnlineVector
+      || (descriptor.nativeDark && currentMapSourceMode() === "online" && state.baseMap === "terrain")
+    ),
   );
 }
 
@@ -767,10 +850,12 @@ const BASE_MAPS = {
   vector: {
     labelKey: "map.vector.label",
     titleKey: "map.vector.title",
+    nativeDark: true,
   },
   aero: {
     labelKey: "map.aero.label",
     titleKey: "map.aero.title",
+    nativeDark: true,
   },
   offline: {
     labelKey: "map.offline.label",
@@ -803,12 +888,20 @@ const LABEL_COLLISION_HIDE_OVERLAP_RATIO = 0.6;
 const FR24_TRACK_GAP_NM = 10;
 const FR24_TRACK_CURVE_MIN_NM = 4;
 const FR24_TRACK_CURVE_TURN_DEG = 38;
-const AIRPORT_SLOTS = ["departure", "arrival", "manual"];
+const AIRPORT_SLOTS = ["departure", "arrival", "alternate", "manual"];
 const AIRPORT_SLOT_LABELS = {
   departure: "airport.slot.departure",
   arrival: "airport.slot.arrival",
+  alternate: "airport.slot.alternate",
   manual: "airport.slot.manual",
 };
+const ETOPS_DISTANCES_NM = Object.freeze({
+  0: 0,
+  60: 420,
+  120: 840,
+  180: 1260,
+});
+const METAR_CACHE_TTL_MS = 5 * 60 * 1000;
 const OFFLINE_MAP_DEFAULT_DOWNLOAD = Object.freeze({
   west: -180,
   south: -85,
@@ -824,10 +917,13 @@ const OFFLINE_MAP_GLOBAL_BOUNDS = Object.freeze({ west: -180, south: -85.0511, e
 const elements = {
   departureInput: document.querySelector("#departureInput"),
   arrivalInput: document.querySelector("#arrivalInput"),
+  alternateInput: document.querySelector("#alternateInput"),
   manualInput: document.querySelector("#manualInput"),
+  swapAirportsBtn: document.querySelector("#swapAirportsBtn"),
   routeInput: document.querySelector("#routeInput"),
   departureResults: document.querySelector("#departureResults"),
   arrivalResults: document.querySelector("#arrivalResults"),
+  alternateResults: document.querySelector("#alternateResults"),
   manualResults: document.querySelector("#manualResults"),
   planDepartureRunway: document.querySelector("#planDepartureRunway"),
   planArrivalRunway: document.querySelector("#planArrivalRunway"),
@@ -838,16 +934,35 @@ const elements = {
   stopRequestButton: document.querySelector("#stopRequestButton"),
   planStatus: document.querySelector("#planStatus"),
   statusText: document.querySelector("#statusText"),
+  planWaypointEditorDetails: document.querySelector("#planWaypointEditorDetails"),
+  waypointEditorChips: document.querySelector("#waypointEditorChips"),
+  customCoordInput: document.querySelector("#customCoordInput"),
+  addCustomCoordBtn: document.querySelector("#addCustomCoordBtn"),
+  waypointAvoidList: document.querySelector("#waypointAvoidList"),
+  planExchangeDetails: document.querySelector("#planExchangeDetails"),
+  simbriefUsernameInput: document.querySelector("#simbriefUsernameInput"),
+  simbriefImportBtn: document.querySelector("#simbriefImportBtn"),
+  planCopyRouteBtn: document.querySelector("#planCopyRouteBtn"),
+  planImportFlightPlanBtn: document.querySelector("#planImportFlightPlanBtn"),
+  planExportPlnBtn: document.querySelector("#planExportPlnBtn"),
+  planExportFmsBtn: document.querySelector("#planExportFmsBtn"),
+  planExportRteBtn: document.querySelector("#planExportRteBtn"),
+  planExportGpxBtn: document.querySelector("#planExportGpxBtn"),
+  planExportGeoJsonBtn: document.querySelector("#planExportGeoJsonBtn"),
+  planExportSimNavBtn: document.querySelector("#planExportSimNavBtn"),
   routeLegs: document.querySelector("#routeLegs"),
   selectedProcedures: document.querySelector("#selectedProcedures"),
   airportEmpty: document.querySelector("#airportEmpty"),
   airportPanels: document.querySelector("#airportPanels"),
+  airportSlotTabs: document.querySelector(".airport-slot-tabs"),
   departureAirportTab: document.querySelector("#departureAirportTab"),
   arrivalAirportTab: document.querySelector("#arrivalAirportTab"),
+  alternateAirportTab: document.querySelector("#alternateAirportTab"),
   manualAirportTab: document.querySelector("#manualAirportTab"),
   departureAirportIdent: document.querySelector("#departureAirportIdent"),
   departureAirportName: document.querySelector("#departureAirportName"),
   departureAirportMeta: document.querySelector("#departureAirportMeta"),
+  departureMetarCard: document.querySelector("#departureMetarCard"),
   departureRunwayList: document.querySelector("#departureRunwayList"),
   departureCommList: document.querySelector("#departureCommList"),
   departureSidList: document.querySelector("#departureSidList"),
@@ -857,15 +972,27 @@ const elements = {
   arrivalAirportIdent: document.querySelector("#arrivalAirportIdent"),
   arrivalAirportName: document.querySelector("#arrivalAirportName"),
   arrivalAirportMeta: document.querySelector("#arrivalAirportMeta"),
+  arrivalMetarCard: document.querySelector("#arrivalMetarCard"),
   arrivalRunwayList: document.querySelector("#arrivalRunwayList"),
   arrivalCommList: document.querySelector("#arrivalCommList"),
   arrivalSidList: document.querySelector("#arrivalSidList"),
   arrivalStarList: document.querySelector("#arrivalStarList"),
   arrivalApproachList: document.querySelector("#arrivalApproachList"),
   arrivalRunwaySelect: document.querySelector("#arrivalRunwaySelect"),
+  alternateAirportIdent: document.querySelector("#alternateAirportIdent"),
+  alternateAirportName: document.querySelector("#alternateAirportName"),
+  alternateAirportMeta: document.querySelector("#alternateAirportMeta"),
+  alternateMetarCard: document.querySelector("#alternateMetarCard"),
+  alternateRunwayList: document.querySelector("#alternateRunwayList"),
+  alternateCommList: document.querySelector("#alternateCommList"),
+  alternateSidList: document.querySelector("#alternateSidList"),
+  alternateStarList: document.querySelector("#alternateStarList"),
+  alternateApproachList: document.querySelector("#alternateApproachList"),
+  alternateRunwaySelect: document.querySelector("#alternateRunwaySelect"),
   manualAirportIdent: document.querySelector("#manualAirportIdent"),
   manualAirportName: document.querySelector("#manualAirportName"),
   manualAirportMeta: document.querySelector("#manualAirportMeta"),
+  manualMetarCard: document.querySelector("#manualMetarCard"),
   manualRunwayList: document.querySelector("#manualRunwayList"),
   manualCommList: document.querySelector("#manualCommList"),
   manualSidList: document.querySelector("#manualSidList"),
@@ -876,6 +1003,7 @@ const elements = {
   selectionInfo: document.querySelector("#selectionInfo"),
   focusDepartureButton: document.querySelector("#focusDepartureButton"),
   focusArrivalButton: document.querySelector("#focusArrivalButton"),
+  focusAlternateButton: document.querySelector("#focusAlternateButton"),
   focusManualButton: document.querySelector("#focusManualButton"),
   mapExpandButton: document.querySelector("#mapExpandButton"),
   sidebarExpandButton: document.querySelector("#sidebarExpandButton"),
@@ -936,6 +1064,8 @@ const elements = {
   calcManufacturerSelect: document.querySelector("#calcManufacturerSelect"),
   calcAircraftSelect: document.querySelector("#calcAircraftSelect"),
   calcAircraftLimits: document.querySelector("#calcAircraftLimits"),
+  calcImportPerfPackBtn: document.querySelector("#calcImportPerfPackBtn"),
+  calcExportPerfPackBtn: document.querySelector("#calcExportPerfPackBtn"),
   calcWeightSummary: document.querySelector("#calcWeightSummary"),
   calcZfwInput: document.querySelector("#calcZfwInput"),
   calcZfwValue: document.querySelector("#calcZfwValue"),
@@ -943,12 +1073,15 @@ const elements = {
   calcFuelInput: document.querySelector("#calcFuelInput"),
   calcFuelValue: document.querySelector("#calcFuelValue"),
   calcFuelTicks: document.querySelector("#calcFuelTicks"),
+  calcFillMinFuelBtn: document.querySelector("#calcFillMinFuelBtn"),
   calcCruiseAltitudeInput: document.querySelector("#calcCruiseAltitudeInput"),
   calcCruiseAltitudeValue: document.querySelector("#calcCruiseAltitudeValue"),
   calcCruiseAltitudeTicks: document.querySelector("#calcCruiseAltitudeTicks"),
   calcCruiseMachInput: document.querySelector("#calcCruiseMachInput"),
   calcCruiseMachValue: document.querySelector("#calcCruiseMachValue"),
   calcCruiseMachTicks: document.querySelector("#calcCruiseMachTicks"),
+  calcCostIndexInput: document.querySelector("#calcCostIndexInput"),
+  calcStepClimbHint: document.querySelector("#calcStepClimbHint"),
   calcDescentRateInput: document.querySelector("#calcDescentRateInput"),
   calcDescentRateValue: document.querySelector("#calcDescentRateValue"),
   calcDescentRateTicks: document.querySelector("#calcDescentRateTicks"),
@@ -961,10 +1094,19 @@ const elements = {
   calcProfileZoomInput: document.querySelector("#calcProfileZoomInput"),
   calcProfilePanInput: document.querySelector("#calcProfilePanInput"),
   calcResetProfileButton: document.querySelector("#calcResetProfileButton"),
+  calcStepAltModeBtn: document.querySelector("#calcStepAltModeBtn"),
+  calcResetStepAltBtn: document.querySelector("#calcResetStepAltBtn"),
   calcSpeedReadout: document.querySelector("#calcSpeedReadout"),
   calcSpeedProfileSvg: document.querySelector("#calcSpeedProfileSvg"),
   calcFuelSummary: document.querySelector("#calcFuelSummary"),
   calcFuelBrief: document.querySelector("#calcFuelBrief"),
+  settingsExportWorkspaceBtn: document.querySelector("#settingsExportWorkspaceBtn"),
+  settingsImportWorkspaceBtn: document.querySelector("#settingsImportWorkspaceBtn"),
+  telemetrySettingsStatus: document.querySelector("#telemetrySettingsStatus"),
+  telemetryUdpPortInput: document.querySelector("#telemetryUdpPortInput"),
+  telemetryUdpToggleBtn: document.querySelector("#telemetryUdpToggleBtn"),
+  telemetryClearTrailBtn: document.querySelector("#telemetryClearTrailBtn"),
+  telemetryRefreshStateBtn: document.querySelector("#telemetryRefreshStateBtn"),
   fr24FlightList: document.querySelector("#fr24FlightList"),
   fr24CacheSearchInput: document.querySelector("#fr24CacheSearchInput"),
   fr24CacheSearchButton: document.querySelector("#fr24CacheSearchButton"),
@@ -991,16 +1133,27 @@ const elements = {
 function applyStaticTranslations() {
   document.title = t("app.title");
   document.querySelectorAll("[data-i18n]").forEach((element) => {
-    element.textContent = t(element.dataset.i18n);
+    element.textContent = (element.dataset.i18nZh || element.dataset.i18nEn)
+      ? tFallback(element.dataset.i18n, {}, element.dataset.i18nZh || "", element.dataset.i18nEn || "")
+      : t(element.dataset.i18n);
   });
   document.querySelectorAll("[data-i18n-placeholder]").forEach((element) => {
-    element.setAttribute("placeholder", t(element.dataset.i18nPlaceholder));
+    const value = (element.dataset.i18nPlaceholderZh || element.dataset.i18nPlaceholderEn)
+      ? tFallback(element.dataset.i18nPlaceholder, {}, element.dataset.i18nPlaceholderZh || "", element.dataset.i18nPlaceholderEn || "")
+      : t(element.dataset.i18nPlaceholder);
+    element.setAttribute("placeholder", value);
   });
   document.querySelectorAll("[data-i18n-aria-label]").forEach((element) => {
-    element.setAttribute("aria-label", t(element.dataset.i18nAriaLabel));
+    const value = (element.dataset.i18nAriaLabelZh || element.dataset.i18nAriaLabelEn)
+      ? tFallback(element.dataset.i18nAriaLabel, {}, element.dataset.i18nAriaLabelZh || "", element.dataset.i18nAriaLabelEn || "")
+      : t(element.dataset.i18nAriaLabel);
+    element.setAttribute("aria-label", value);
   });
   document.querySelectorAll("[data-i18n-title]").forEach((element) => {
-    element.setAttribute("title", t(element.dataset.i18nTitle));
+    const value = (element.dataset.i18nTitleZh || element.dataset.i18nTitleEn)
+      ? tFallback(element.dataset.i18nTitle, {}, element.dataset.i18nTitleZh || "", element.dataset.i18nTitleEn || "")
+      : t(element.dataset.i18nTitle);
+    element.setAttribute("title", value);
   });
   updateMapOverlayControlLabels();
   syncCalculateControls();
@@ -1077,6 +1230,7 @@ let cachedRouteLabelMetrics = null;
 let terrainDemSource = null;
 let mapOverlayControlContainer = null;
 let trackHistoryControlContainer = null;
+let telemetryControlContainer = null;
 let offlineMapModalElement = null;
 let offlineMapModalTriggerElement = null;
 let offlineBoundsMiniMap = null;
@@ -1227,8 +1381,12 @@ const procedureLayerGroups = {
 };
 const manualProcedurePreviewLayerGroup = L.layerGroup().addTo(map);
 const procedureOverviewLayerGroup = L.layerGroup().addTo(map);
+const etopsLayerGroup = L.layerGroup().addTo(map);
+const alternateLegLayerGroup = L.layerGroup().addTo(map);
+const telemetryLayerGroup = L.layerGroup().addTo(map);
 createMapOverlayControl().addTo(map);
 createTrackHistoryControl().addTo(map);
+createTelemetryControl().addTo(map);
 applyMapOverlayVisibility();
 
 /**
@@ -1428,37 +1586,110 @@ function offlinePmtilesUrl(resource) {
  */
 function buildOfflineVectorStyle(resource, layerNames) {
   const source = "offline-vector";
+  const darkMode = nativeDarkMapRequested();
+  const tileSource = {
+    type: "vector",
+    ...(resource.storage_layout === "pmtiles_v1"
+      ? { url: `pmtiles://${offlinePmtilesUrl(resource)}` }
+      : { tiles: [offlineVectorTileUrl(resource)] }),
+    minzoom: Number(resource.min_zoom ?? 0),
+    maxzoom: offlineResourceSourceMaxZoom(resource),
+  };
+  const mergedLayers = new Set();
+  if (layerNames && typeof layerNames[Symbol.iterator] === "function") {
+    for (const name of layerNames) {
+      if (name) mergedLayers.add(String(name));
+    }
+  }
+  if (Array.isArray(resource.vector_layers)) {
+    for (const name of resource.vector_layers) {
+      if (name) mergedLayers.add(String(name));
+    }
+  }
+  const hasKnownLayers = mergedLayers.size > 0;
+  const vectorLayers = hasKnownLayers ? Array.from(mergedLayers) : null;
+  const vectorSchema = String(resource.vector_schema || "").toLowerCase();
+
+  if (typeof vectorRuntime.buildOfflineVectorStyle === "function") {
+    const built = vectorRuntime.buildOfflineVectorStyle({
+      sourceName: source,
+      tileSource,
+      vectorLayers,
+      vectorSchema,
+      darkMode,
+    });
+    if (built && Array.isArray(built.layers)) {
+      return built;
+    }
+  }
+
+  const isProtomaps = vectorSchema === "protomaps"
+    || (hasKnownLayers && (mergedLayers.has("earth") || mergedLayers.has("roads") || mergedLayers.has("boundaries")));
+  const palette = darkMode
+    ? {
+        bg: "#0f1a2a",
+        earth: "#162231",
+        landcover: "#1a2a38",
+        landuse: "#1d2d3d",
+        park: "#183033",
+        water: "#0c1828",
+        waterway: "#1b344d",
+        boundary: "rgba(148, 180, 212, 0.36)",
+        road: "rgba(126, 152, 182, 0.34)",
+        aeroway: "#3c5875",
+        label: "#cbd5e1",
+        labelHalo: "rgba(10, 18, 30, 0.88)",
+      }
+    : {
+        bg: "#e7eee8",
+        earth: "#e8eee8",
+        landcover: "#cfe0bd",
+        landuse: "#d6e2c6",
+        park: "#b8d7a3",
+        water: "#9fc2d0",
+        waterway: "#85b3c5",
+        boundary: "rgba(54, 68, 78, 0.45)",
+        road: "rgba(158, 122, 76, 0.34)",
+        aeroway: "#24384a",
+        label: "#1e2f40",
+        labelHalo: "rgba(244, 248, 244, 0.88)",
+      };
+
+  const layers = isProtomaps
+    ? [
+        { id: "offline-background", type: "background", paint: { "background-color": palette.water } },
+        { id: "offline-earth", type: "fill", source, "source-layer": "earth", paint: { "fill-color": palette.earth } },
+        { id: "offline-landcover", type: "fill", source, "source-layer": "landcover", paint: { "fill-color": palette.landcover, "fill-opacity": 0.4 } },
+        { id: "offline-landuse", type: "fill", source, "source-layer": "landuse", paint: { "fill-color": palette.landuse, "fill-opacity": 0.32 } },
+        { id: "offline-water", type: "fill", source, "source-layer": "water", paint: { "fill-color": palette.water, "fill-opacity": 0.94 } },
+        { id: "offline-boundaries", type: "line", source, "source-layer": "boundaries", minzoom: 2, paint: { "line-color": palette.boundary, "line-width": ["interpolate", ["linear"], ["zoom"], 3, 0.5, 8, 1.1, 12, 1.6] } },
+        { id: "offline-roads", type: "line", source, "source-layer": "roads", minzoom: 5, paint: { "line-color": palette.road, "line-width": ["interpolate", ["linear"], ["zoom"], 5, 0.3, 10, 0.9, 14, 1.8] } },
+        { id: "offline-transit", type: "line", source, "source-layer": "transit", minzoom: 7, paint: { "line-color": palette.aeroway, "line-width": ["interpolate", ["linear"], ["zoom"], 7, 0.9, 12, 2.2] } },
+      ]
+    : [
+        { id: "offline-background", type: "background", paint: { "background-color": palette.bg } },
+        { id: "offline-landcover", type: "fill", source, "source-layer": "landcover", paint: { "fill-color": palette.landcover, "fill-opacity": 0.34 } },
+        { id: "offline-landuse", type: "fill", source, "source-layer": "landuse", paint: { "fill-color": palette.landuse, "fill-opacity": 0.24 } },
+        { id: "offline-park", type: "fill", source, "source-layer": "park", paint: { "fill-color": palette.park, "fill-opacity": 0.34 } },
+        { id: "offline-water", type: "fill", source, "source-layer": "water", paint: { "fill-color": palette.water, "fill-opacity": 0.92 } },
+        { id: "offline-waterway", type: "line", source, "source-layer": "waterway", minzoom: 4, paint: { "line-color": palette.waterway, "line-width": ["interpolate", ["linear"], ["zoom"], 5, 0.35, 10, 0.85, 14, 1.4] } },
+        { id: "offline-boundary", type: "line", source, "source-layer": "boundary", minzoom: 3, paint: { "line-color": palette.boundary, "line-width": ["interpolate", ["linear"], ["zoom"], 3, 0.5, 8, 1.1, 12, 1.6] } },
+        {
+          id: "offline-roads",
+          type: "line",
+          source,
+          "source-layer": "transportation",
+          minzoom: 5,
+          filter: ["match", ["get", "class"], ["motorway", "trunk", "primary", "secondary", "tertiary"], true, false],
+          paint: { "line-color": palette.road, "line-width": ["interpolate", ["linear"], ["zoom"], 5, 0.25, 10, 0.85, 14, 1.8] },
+        },
+        { id: "offline-aeroway", type: "line", source, "source-layer": "aeroway", minzoom: 7, paint: { "line-color": palette.aeroway, "line-width": ["interpolate", ["linear"], ["zoom"], 7, 1.2, 12, 3.2, 14, 5] } },
+      ];
+
   return {
     version: 8,
-    sources: {
-      [source]: {
-        type: "vector",
-        ...(resource.storage_layout === "pmtiles_v1"
-          ? { url: `pmtiles://${offlinePmtilesUrl(resource)}` }
-          : { tiles: [offlineVectorTileUrl(resource)] }),
-        minzoom: Number(resource.min_zoom ?? 0),
-        maxzoom: offlineResourceSourceMaxZoom(resource),
-      },
-    },
-    layers: [
-      { id: "offline-background", type: "background", paint: { "background-color": "#e7eee8" } },
-      { id: "offline-landcover", type: "fill", source, "source-layer": "landcover", paint: { "fill-color": "#cfe0bd", "fill-opacity": 0.34 } },
-      { id: "offline-landuse", type: "fill", source, "source-layer": "landuse", paint: { "fill-color": "#d6e2c6", "fill-opacity": 0.24 } },
-      { id: "offline-park", type: "fill", source, "source-layer": "park", paint: { "fill-color": "#b8d7a3", "fill-opacity": 0.34 } },
-      { id: "offline-water", type: "fill", source, "source-layer": "water", paint: { "fill-color": "#9fc2d0", "fill-opacity": 0.92 } },
-      { id: "offline-waterway", type: "line", source, "source-layer": "waterway", minzoom: 4, paint: { "line-color": "#85b3c5", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 0.35, 10, 0.85, 14, 1.4] } },
-      { id: "offline-boundary", type: "line", source, "source-layer": "boundary", minzoom: 3, paint: { "line-color": "rgba(54, 68, 78, 0.45)", "line-width": ["interpolate", ["linear"], ["zoom"], 3, 0.5, 8, 1.1, 12, 1.6] } },
-      {
-        id: "offline-roads",
-        type: "line",
-        source,
-        "source-layer": "transportation",
-        minzoom: 5,
-        filter: ["match", ["get", "class"], ["motorway", "trunk", "primary", "secondary", "tertiary"], true, false],
-        paint: { "line-color": "rgba(158, 122, 76, 0.34)", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 0.25, 10, 0.85, 14, 1.8] },
-      },
-      { id: "offline-aeroway", type: "line", source, "source-layer": "aeroway", minzoom: 7, paint: { "line-color": "#24384a", "line-width": ["interpolate", ["linear"], ["zoom"], 7, 1.2, 12, 3.2, 14, 5] } },
-    ].filter(layer => !layer.source || !layerNames || layerNames.has(layer["source-layer"])),
+    sources: { [source]: tileSource },
+    layers: layers.filter((layer) => !layer.source || !hasKnownLayers || mergedLayers.has(layer["source-layer"])),
   };
 }
 
@@ -1468,11 +1699,12 @@ function buildOfflineVectorStyle(resource, layerNames) {
  * 输出：稳定样式标识字符串。
  */
 function currentVectorStyleKey() {
+  const darkSuffix = nativeDarkMapRequested() ? ":dark" : ":light";
   const resource = activeOfflineResource();
   if (state.baseMap === "offline" && resource?.kind === "vector") {
-    return `offline:${resource.id || resource.name}:${resource.format}:${offlineResourceSourceMaxZoom(resource)}:${state.offlineMapTileVersion}`;
+    return `offline:${resource.id || resource.name}:${resource.format}:${resource.vector_schema || ""}:${offlineResourceSourceMaxZoom(resource)}:${state.offlineMapTileVersion}${darkSuffix}`;
   }
-  return state.baseMap;
+  return `${state.baseMap}${darkSuffix}`;
 }
 
 /**
@@ -1507,16 +1739,24 @@ function installVectorTerrainLayers() {
     maxzoom: 13,
     tileSize: 256,
   });
+  const darkMode = nativeDarkMapRequested();
   vectorMap.addLayer({
     id: "terrain-hillshade",
     type: "hillshade",
     source: "terrain-dem",
-    paint: {
-      "hillshade-accent-color": "#8fa680",
-      "hillshade-exaggeration": 0.34,
-      "hillshade-highlight-color": "rgba(255, 255, 238, 0.78)",
-      "hillshade-shadow-color": "rgba(64, 54, 45, 0.44)",
-    },
+    paint: darkMode
+      ? {
+          "hillshade-accent-color": "#1e3448",
+          "hillshade-exaggeration": 0.26,
+          "hillshade-highlight-color": "rgba(148, 190, 224, 0.16)",
+          "hillshade-shadow-color": "rgba(3, 8, 16, 0.58)",
+        }
+      : {
+          "hillshade-accent-color": "#8fa680",
+          "hillshade-exaggeration": 0.34,
+          "hillshade-highlight-color": "rgba(255, 255, 238, 0.78)",
+          "hillshade-shadow-color": "rgba(64, 54, 45, 0.44)",
+        },
   }, beforeRoadLayer);
 
   vectorMap.addSource("terrain-contours", {
@@ -1549,8 +1789,8 @@ function installVectorTerrainLayers() {
         "match",
         ["get", "level"],
         1,
-        "rgba(116, 86, 52, 0.52)",
-        "rgba(116, 86, 52, 0.28)",
+        darkMode ? "rgba(130, 174, 206, 0.38)" : "rgba(116, 86, 52, 0.52)",
+        darkMode ? "rgba(110, 152, 186, 0.2)" : "rgba(116, 86, 52, 0.28)",
       ],
       "line-opacity": ["interpolate", ["linear"], ["zoom"], 5, 0.28, 8, 0.42, 12, 0.68],
       "line-width": ["match", ["get", "level"], 1, 0.9, 0.42],
@@ -1569,11 +1809,17 @@ function installVectorTerrainLayers() {
       "text-size": ["interpolate", ["linear"], ["zoom"], 9, 9, 13, 10],
       "text-padding": 3,
     },
-    paint: {
-      "text-color": "rgba(90, 67, 44, 0.78)",
-      "text-halo-color": "rgba(250, 248, 235, 0.88)",
-      "text-halo-width": 1.2,
-    },
+    paint: darkMode
+      ? {
+          "text-color": "rgba(182, 206, 228, 0.72)",
+          "text-halo-color": "rgba(11, 20, 32, 0.88)",
+          "text-halo-width": 1.2,
+        }
+      : {
+          "text-color": "rgba(90, 67, 44, 0.78)",
+          "text-halo-color": "rgba(250, 248, 235, 0.88)",
+          "text-halo-width": 1.2,
+        },
   }, beforeRoadLabelLayer);
   updateContourLabelOpacity();
 }
@@ -1672,7 +1918,12 @@ function applyTopoVectorStyle() {
   if (!vectorMap || state.baseMap !== "vector") {
     return;
   }
+  const darkMode = nativeDarkMapRequested();
   const layers = vectorMap.getStyle()?.layers || [];
+  if (darkMode && typeof vectorRuntime.buildOnlineVectorStyle !== "function") {
+    setVectorPaint("background", "background-color", "#14202e");
+    setVectorPaint("water", "fill-color", "#0c1828");
+  }
   layers.forEach((layer) => {
     if (!isVectorTextLayer(layer) || layer.id === "terrain-contour-labels") return;
     if (shouldHideTopoVectorLabel(layer.id)) {
@@ -1687,8 +1938,18 @@ function applyTopoVectorStyle() {
         ? ["interpolate", ["linear"], ["zoom"], 4, 0.56, 7, 0.36, 10, 0.18, 12, 0.08]
         : ["interpolate", ["linear"], ["zoom"], 4, 0.34, 7, 0.16, 9, 0.04, 10, 0],
     );
-    setVectorPaint(layer.id, "text-color", major ? "rgba(24, 31, 40, 0.72)" : "rgba(48, 58, 68, 0.42)");
-    setVectorPaint(layer.id, "text-halo-color", "rgba(246, 242, 234, 0.68)");
+    setVectorPaint(
+      layer.id,
+      "text-color",
+      darkMode
+        ? (major ? "rgba(216, 230, 244, 0.78)" : "rgba(176, 198, 220, 0.52)")
+        : (major ? "rgba(24, 31, 40, 0.72)" : "rgba(48, 58, 68, 0.42)"),
+    );
+    setVectorPaint(
+      layer.id,
+      "text-halo-color",
+      darkMode ? "rgba(10, 18, 30, 0.85)" : "rgba(246, 242, 234, 0.68)",
+    );
     setVectorPaint(layer.id, "text-halo-width", major ? 0.9 : 0.45);
     setVectorLayout(
       layer.id,
@@ -1709,21 +1970,40 @@ function applyAeroVectorStyle() {
   if (!vectorMap || state.baseMap !== "aero") {
     return;
   }
+  const darkMode = nativeDarkMapRequested();
+  const hasRuntimeOnlineStyler = typeof vectorRuntime.buildOnlineVectorStyle === "function";
 
-  setVectorPaint("background", "background-color", "#e8eee8");
-  setVectorPaint("natural_earth", "raster-opacity", 0.34);
-  setVectorPaint("water", "fill-color", "#a9c6d3");
-  setVectorPaint("water", "fill-opacity", 0.9);
-  setVectorPaint("landcover_wood", "fill-color", "rgba(146, 178, 132, 0.34)");
-  setVectorPaint("landcover_grass", "fill-color", "rgba(180, 199, 143, 0.22)");
-  setVectorPaint("landcover_wetland", "fill-color", "rgba(137, 176, 166, 0.2)");
-  setVectorPaint("park", "fill-color", "rgba(139, 183, 124, 0.24)");
-  setVectorPaint("boundary_2", "line-color", "rgba(62, 75, 86, 0.5)");
-  setVectorPaint("boundary_2", "line-width", ["interpolate", ["linear"], ["zoom"], 3, 0.8, 7, 1.2, 11, 1.7]);
-  setVectorPaint("boundary_3", "line-color", "rgba(82, 97, 109, 0.32)");
-  setVectorPaint("aeroway_runway", "line-color", "#263746");
-  setVectorPaint("aeroway_runway", "line-width", ["interpolate", ["linear"], ["zoom"], 7, 1.4, 12, 4.5]);
-  setVectorPaint("aeroway_taxiway", "line-color", "rgba(38, 55, 70, 0.42)");
+  if (!darkMode) {
+    setVectorPaint("background", "background-color", "#e8eee8");
+    setVectorPaint("natural_earth", "raster-opacity", 0.34);
+    setVectorPaint("water", "fill-color", "#a9c6d3");
+    setVectorPaint("water", "fill-opacity", 0.9);
+    setVectorPaint("landcover_wood", "fill-color", "rgba(146, 178, 132, 0.34)");
+    setVectorPaint("landcover_grass", "fill-color", "rgba(180, 199, 143, 0.22)");
+    setVectorPaint("landcover_wetland", "fill-color", "rgba(137, 176, 166, 0.2)");
+    setVectorPaint("park", "fill-color", "rgba(139, 183, 124, 0.24)");
+    setVectorPaint("boundary_2", "line-color", "rgba(62, 75, 86, 0.5)");
+    setVectorPaint("boundary_2", "line-width", ["interpolate", ["linear"], ["zoom"], 3, 0.8, 7, 1.2, 11, 1.7]);
+    setVectorPaint("boundary_3", "line-color", "rgba(82, 97, 109, 0.32)");
+    setVectorPaint("aeroway_runway", "line-color", "#263746");
+    setVectorPaint("aeroway_runway", "line-width", ["interpolate", ["linear"], ["zoom"], 7, 1.4, 12, 4.5]);
+    setVectorPaint("aeroway_taxiway", "line-color", "rgba(38, 55, 70, 0.42)");
+  } else if (!hasRuntimeOnlineStyler) {
+    setVectorPaint("background", "background-color", "#14202e");
+    setVectorPaint("natural_earth", "raster-opacity", 0.14);
+    setVectorPaint("water", "fill-color", "#0b1625");
+    setVectorPaint("water", "fill-opacity", 0.95);
+    setVectorPaint("landcover_wood", "fill-color", "rgba(30, 56, 58, 0.38)");
+    setVectorPaint("landcover_grass", "fill-color", "rgba(34, 58, 54, 0.28)");
+    setVectorPaint("landcover_wetland", "fill-color", "rgba(26, 56, 62, 0.28)");
+    setVectorPaint("park", "fill-color", "rgba(30, 58, 56, 0.3)");
+    setVectorPaint("boundary_2", "line-color", "rgba(148, 180, 212, 0.45)");
+    setVectorPaint("boundary_2", "line-width", ["interpolate", ["linear"], ["zoom"], 3, 0.8, 7, 1.2, 11, 1.7]);
+    setVectorPaint("boundary_3", "line-color", "rgba(128, 160, 192, 0.26)");
+    setVectorPaint("aeroway_runway", "line-color", "#466586");
+    setVectorPaint("aeroway_runway", "line-width", ["interpolate", ["linear"], ["zoom"], 7, 1.4, 12, 4.5]);
+    setVectorPaint("aeroway_taxiway", "line-color", "rgba(92, 126, 162, 0.45)");
+  }
 
   [
     "building",
@@ -1761,13 +2041,13 @@ function applyAeroVectorStyle() {
     "tunnel_trunk_primary",
     "tunnel_motorway",
   ].forEach((layerId) => {
-    setVectorPaint(layerId, "line-color", "rgba(178, 139, 82, 0.54)");
+    setVectorPaint(layerId, "line-color", darkMode ? "rgba(124, 152, 184, 0.36)" : "rgba(178, 139, 82, 0.54)");
     setVectorPaint(layerId, "line-opacity", ["interpolate", ["linear"], ["zoom"], 4, 0.05, 8, 0.18, 12, 0.34]);
   });
 
   ["label_country_1", "label_country_2", "label_country_3", "label_state", "label_city", "label_city_capital", "airport"].forEach((layerId) => {
-    setVectorPaint(layerId, "text-color", "#172536");
-    setVectorPaint(layerId, "text-halo-color", "rgba(242, 246, 238, 0.92)");
+    setVectorPaint(layerId, "text-color", darkMode ? "#cbd8e6" : "#172536");
+    setVectorPaint(layerId, "text-halo-color", darkMode ? "rgba(11, 20, 32, 0.9)" : "rgba(242, 246, 238, 0.92)");
     setVectorPaint(layerId, "text-halo-width", 1.2);
   });
 }
@@ -2018,11 +2298,17 @@ async function showVectorMap() {
   const load = { timer: 0 };
   pendingVectorLoad = load;
   const resource = state.baseMap === "offline" ? activeOfflineResource() : null;
+  const targetStyleKey = currentVectorStyleKey();
+  const darkMode = nativeDarkMapRequested();
+  const darkSuffix = darkMode ? ":dark" : ":light";
+  const currentOnlineBase = String(vectorMapStyleMode || "").split(":")[0];
   // There is no Leaflet tile layer to supply a maximum once GL takes over.
   map.setMaxZoom(20);
   const canSwitchOnlineInPlace = !resource
     && Boolean(vectorMap)
-    && VECTOR_BASE_MAP_TYPES.has(vectorMapStyleMode)
+    && VECTOR_BASE_MAP_TYPES.has(currentOnlineBase)
+    && String(vectorMapStyleMode || "").endsWith(darkSuffix)
+    && !darkMode
     && vectorMapStyleReady;
   const alreadyVisibleInPlace = canSwitchOnlineInPlace && vectorMapContainer?.classList.contains("is-visible");
   if (!resource && !canSwitchOnlineInPlace && navigator.onLine === false) {
@@ -2042,11 +2328,11 @@ async function showVectorMap() {
     if (canSwitchOnlineInPlace) {
       ensureVectorMapResizeObserver();
       load.checkCachedView = !alreadyVisibleInPlace;
-      if (vectorMapStyleMode !== state.baseMap) {
+      if (vectorMapStyleMode !== targetStyleKey) {
         for (const restore of restoreVectorProperties) restore();
         restoreVectorProperties.length = 0;
         vectorMapStyleReady = false;
-        vectorMapStyleMode = state.baseMap;
+        vectorMapStyleMode = targetStyleKey;
         markVectorStyleReady();
       } else {
         resizeAndSyncVectorMap();
@@ -2064,7 +2350,11 @@ async function showVectorMap() {
       resource ? null : loadOnlineStyle(VECTOR_MAP_STYLE),
     ]);
     if (load !== pendingVectorLoad || !isVectorBaseMap()) return;
-    const style = resource ? buildOfflineVectorStyle(resource, names) : onlineStyle;
+    const style = resource
+      ? buildOfflineVectorStyle(resource, names)
+      : (typeof vectorRuntime.buildOnlineVectorStyle === "function"
+        ? vectorRuntime.buildOnlineVectorStyle(onlineStyle, state.baseMap, { darkMode })
+        : onlineStyle);
     if (names && !style.layers.some(layer => layer.source)) {
       vectorLoadFailed(load, "map.noCompatibleLayers");
       return;
@@ -2500,7 +2790,17 @@ function ensureNativeDarkMapSelection({ persist = true, preserveOffline = false 
     syncMapThemeAttributes();
     return false;
   }
+  if (state.baseMap === "offline" && activeOfflineResource()?.kind === "vector") {
+    syncMapThemeAttributes();
+    updateMapTypeOptionState();
+    return false;
+  }
   if (preserveOffline && (currentMapSourceMode() === "offline" || state.baseMap === "offline")) {
+    syncMapThemeAttributes();
+    updateMapTypeOptionState();
+    return false;
+  }
+  if (currentMapSourceMode() === "online" && VECTOR_BASE_MAP_TYPES.has(state.onlineMapProvider)) {
     syncMapThemeAttributes();
     updateMapTypeOptionState();
     return false;
@@ -2546,7 +2846,8 @@ function setBaseMap(type, { preserveSettingsMode = false, openManagerWhenUnavail
   if (!BASE_MAPS[type]) {
     return false;
   }
-  if (nativeDarkMapRequested() && type !== "terrain") {
+  const candidateProvider = VECTOR_BASE_MAP_TYPES.has(type) ? type : state.onlineMapProvider;
+  if (nativeDarkMapRequested() && !supportsNativeDarkBaseMap(type, candidateProvider)) {
     const previousSignature = onlineMapTileLayerSignature();
     ensureNativeDarkMapSelection({ persist });
     if (previousSignature !== onlineMapTileLayerSignature()
@@ -2567,7 +2868,7 @@ function setBaseMap(type, { preserveSettingsMode = false, openManagerWhenUnavail
       writeLocalStorageValue("navplannerOnlineMapProvider", "arcgis");
     }
   }
-  if (state.baseMap === type && type !== "offline") {
+  if (state.baseMap === type && type !== "offline" && (!isVectorBaseMap(type) || vectorMapStyleMode === currentVectorStyleKey())) {
     setMapSourceMode(mapSourceModeForBaseMap(type), { persist });
     syncMapThemeAttributes();
     updateMapTypeOptionState();
@@ -2588,7 +2889,7 @@ function setBaseMap(type, { preserveSettingsMode = false, openManagerWhenUnavail
   map.getContainer().dataset.baseMap = type;
   if (isVectorBaseMap(type)) {
     if (type === "offline") {
-      if (VECTOR_BASE_MAP_TYPES.has(vectorMapStyleMode)) hideVectorMap();
+      if (VECTOR_BASE_MAP_TYPES.has(String(vectorMapStyleMode || "").split(":")[0])) hideVectorMap();
       setRasterBaseLayer("");
       setActiveMapAttribution(offlineVectorAttributionText());
     } else {
@@ -2734,15 +3035,16 @@ function isMapOverlayVisible(key) {
 }
 
 function updateMapOverlayControlState() {
-  document.querySelectorAll(".map-overlay-toggle").forEach((button) => {
+  document.querySelectorAll(".map-overlay-toggle[data-map-overlay]").forEach((button) => {
     const visible = isMapOverlayVisible(button.dataset.mapOverlay);
     button.classList.toggle("is-hidden", !visible);
     button.setAttribute("aria-pressed", String(visible));
   });
+  updateEtopsControlUi();
 }
 
 function updateMapOverlayControlLabels() {
-  document.querySelectorAll(".map-overlay-toggle").forEach((button) => {
+  document.querySelectorAll(".map-overlay-toggle[data-map-overlay]").forEach((button) => {
     const config = MAP_OVERLAY_CONTROLS.find((item) => item.key === button.dataset.mapOverlay);
     if (!config) {
       return;
@@ -2751,6 +3053,7 @@ function updateMapOverlayControlLabels() {
     button.title = label;
     button.setAttribute("aria-label", label);
   });
+  updateEtopsControlUi();
 }
 
 function applyMapOverlayVisibility() {
@@ -2765,6 +3068,9 @@ function applyMapOverlayVisibility() {
   setLayerGroupVisible(procedureOverviewLayerGroup, isMapOverlayVisible("procedures"));
   setLayerGroupVisible(fr24TrackLayerGroup, isMapOverlayVisible("fr24"));
   setLayerGroupVisible(fr24CursorLayerGroup, isMapOverlayVisible("fr24"));
+  setLayerGroupVisible(etopsLayerGroup, state.etopsMinutes > 0);
+  setLayerGroupVisible(alternateLegLayerGroup, isMapOverlayVisible(normalizeRouteLayerKind(state.currentRouteLayerKind)));
+  setLayerGroupVisible(telemetryLayerGroup, Boolean(state.liveTelemetry?.active));
   if (visibleProfileTrack !== (shouldShowFR24ProfilePanel() ? state.fr24TrackPayload : null)) updateFR24ProfilePanel();
   setLayerGroupVisible(markerLayerGroup, true);
   setLayerGroupVisible(
@@ -2789,6 +3095,160 @@ function toggleMapOverlay(key) {
   }
 }
 
+function etopsIconMarkup() {
+  return `
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="12" r="8.2" stroke-dasharray="3 2.5" />
+      <circle cx="12" cy="12" r="4.1" />
+      <circle cx="12" cy="12" r="1.2" fill="currentColor" />
+    </svg>
+  `;
+}
+
+function geodesicDestinationPoint(latDeg, lonDeg, bearingDeg, distanceNm) {
+  const earthRadiusNm = 3440.065;
+  const angularDistance = distanceNm / earthRadiusNm;
+  const lat1 = (latDeg * Math.PI) / 180;
+  const lon1 = (lonDeg * Math.PI) / 180;
+  const bearing = (bearingDeg * Math.PI) / 180;
+  const sinLat1 = Math.sin(lat1);
+  const cosLat1 = Math.cos(lat1);
+  const sinAd = Math.sin(angularDistance);
+  const cosAd = Math.cos(angularDistance);
+  const sinLat2 = sinLat1 * cosAd + cosLat1 * sinAd * Math.cos(bearing);
+  const lat2 = Math.asin(Math.max(-1, Math.min(1, sinLat2)));
+  const lon2 = lon1 + Math.atan2(
+    Math.sin(bearing) * sinAd * cosLat1,
+    cosAd - sinLat1 * Math.sin(lat2),
+  );
+  return {
+    lat: (lat2 * 180) / Math.PI,
+    lon: (lon2 * 180) / Math.PI,
+  };
+}
+
+function buildGreatCircleRingLatLngs(centerLat, centerLon, radiusNm, steps = 72) {
+  const ring = [];
+  let prevLon = centerLon;
+  for (let index = 0; index <= steps; index += 1) {
+    const bearing = (index * 360) / steps;
+    const dest = geodesicDestinationPoint(centerLat, centerLon, bearing, radiusNm);
+    const unwrappedLon = unwrapLongitudeNear(dest.lon, prevLon);
+    prevLon = unwrappedLon;
+    ring.push([dest.lat, unwrappedLon]);
+  }
+  return ring;
+}
+
+function renderEtopsCircles() {
+  etopsLayerGroup.clearLayers();
+  const minutes = Number(state.etopsMinutes) || 0;
+  const radiusNm = ETOPS_DISTANCES_NM[minutes] || 0;
+  if (!radiusNm) {
+    setLayerGroupVisible(etopsLayerGroup, false);
+    return;
+  }
+  const seen = new Set();
+  const centers = [
+    { airport: state.departureAirport, role: "departure" },
+    { airport: state.arrivalAirport, role: "arrival" },
+    { airport: state.alternateAirport, role: "alternate" },
+  ].filter(({ airport }) => {
+    const ident = String(airport?.airport_identifier || "").toUpperCase();
+    const lat = Number(airport?.airport_ref_latitude);
+    const lon = Number(airport?.airport_ref_longitude);
+    if (!ident || seen.has(ident) || !Number.isFinite(lat) || !Number.isFinite(lon)) {
+      return false;
+    }
+    seen.add(ident);
+    return true;
+  });
+
+  if (!centers.length) {
+    setLayerGroupVisible(etopsLayerGroup, false);
+    return;
+  }
+
+  const isDay = document.documentElement.dataset.theme === "day";
+  const worldOffsets = [-360, 0, 360];
+  centers.forEach(({ airport, role }) => {
+    const baseRing = buildGreatCircleRingLatLngs(
+      Number(airport.airport_ref_latitude),
+      Number(airport.airport_ref_longitude),
+      radiusNm,
+      72,
+    );
+    const strokeColor = role === "alternate"
+      ? (isDay ? "#c27803" : "#f59e0b")
+      : (isDay ? "#0284c7" : "#38bdf8");
+    worldOffsets.forEach((offset) => {
+      const shifted = offset === 0 ? baseRing : baseRing.map(([lat, lon]) => [lat, lon + offset]);
+      L.polygon(shifted, {
+        pane: "navPane",
+        color: strokeColor,
+        weight: 1.5,
+        opacity: isDay ? 0.72 : 0.68,
+        dashArray: "6 6",
+        fillColor: strokeColor,
+        fillOpacity: isDay ? 0.045 : 0.05,
+        interactive: false,
+      }).addTo(etopsLayerGroup);
+    });
+  });
+  setLayerGroupVisible(etopsLayerGroup, true);
+}
+
+function closeEtopsPopover() {
+  if (!state.etopsPopoverOpen) return;
+  state.etopsPopoverOpen = false;
+  updateEtopsControlUi();
+}
+
+function setEtopsMinutes(minutes, { announce = true } = {}) {
+  const numeric = Number(minutes) || 0;
+  const normalized = Object.prototype.hasOwnProperty.call(ETOPS_DISTANCES_NM, numeric) ? numeric : 0;
+  state.etopsMinutes = normalized;
+  updateEtopsControlUi();
+  renderEtopsCircles();
+  if (announce) {
+    const msg = normalized > 0
+      ? tFallback("map.etops.enabled", { minutes: normalized, nm: ETOPS_DISTANCES_NM[normalized] }, "已开启 ETOPS {minutes} 分钟覆盖圈（≈ {nm} NM）", "ETOPS {minutes} min rings enabled (≈ {nm} NM)")
+      : tFallback("map.etops.disabled", {}, "已关闭 ETOPS 覆盖圈", "ETOPS rings disabled");
+    setStatus(msg, false, "info", { toast: true });
+  }
+}
+
+function updateEtopsControlUi() {
+  if (!mapOverlayControlContainer) return;
+  const toggleBtn = mapOverlayControlContainer.querySelector("#etopsToggleBtn");
+  const popover = mapOverlayControlContainer.querySelector("#etopsPopover");
+  const active = state.etopsMinutes > 0;
+  const label = active
+    ? tFallback("map.etops.activeLabel", { minutes: state.etopsMinutes }, "ETOPS 覆盖圈 ({minutes} min)", "ETOPS Rings ({minutes} min)")
+    : tFallback("map.etops.label", {}, "ETOPS 覆盖圈", "ETOPS Rings");
+  if (toggleBtn) {
+    toggleBtn.title = label;
+    toggleBtn.setAttribute("aria-label", label);
+    toggleBtn.setAttribute("aria-expanded", String(state.etopsPopoverOpen));
+    toggleBtn.classList.toggle("is-hidden", !active);
+    toggleBtn.classList.toggle("is-active", active);
+  }
+  if (popover) {
+    popover.classList.toggle("hidden", !state.etopsPopoverOpen);
+    popover.querySelectorAll("[data-etops-minutes]").forEach((button) => {
+      const value = Number(button.dataset.etopsMinutes) || 0;
+      const isSelected = value === state.etopsMinutes;
+      button.classList.toggle("active", isSelected);
+      button.setAttribute("aria-pressed", String(isSelected));
+      if (value === 0) {
+        button.textContent = tFallback("map.etops.off", {}, "关闭", "Off");
+      } else {
+        button.textContent = `${value}`;
+      }
+    });
+  }
+}
+
 function createMapOverlayControl() {
   const control = L.control({ position: "topleft" });
   control.onAdd = () => {
@@ -2802,6 +3262,41 @@ function createMapOverlayControl() {
       button.innerHTML = mapOverlayIconMarkup(config.icon);
       button.addEventListener("click", () => toggleMapOverlay(config.key));
     });
+
+    const etopsWrap = L.DomUtil.create("div", "map-overlay-etops-wrap", container);
+    etopsWrap.style.position = "relative";
+    const etopsToggle = L.DomUtil.create("button", "map-overlay-toggle map-overlay-etops is-hidden", etopsWrap);
+    etopsToggle.id = "etopsToggleBtn";
+    etopsToggle.type = "button";
+    etopsToggle.setAttribute("aria-haspopup", "true");
+    etopsToggle.setAttribute("aria-expanded", "false");
+    etopsToggle.innerHTML = etopsIconMarkup();
+    etopsToggle.addEventListener("click", (event) => {
+      event.stopPropagation();
+      state.etopsPopoverOpen = !state.etopsPopoverOpen;
+      updateEtopsControlUi();
+    });
+
+    const popover = L.DomUtil.create("div", "etops-popover hidden", etopsWrap);
+    popover.id = "etopsPopover";
+    popover.setAttribute("role", "group");
+    popover.innerHTML = `
+      <div class="etops-pill-group" role="group" aria-label="ETOPS">
+        <button type="button" class="etops-pill active" data-etops-minutes="0" aria-pressed="true">${escapeHtml(tFallback("map.etops.off", {}, "关闭", "Off"))}</button>
+        <button type="button" class="etops-pill" data-etops-minutes="60" aria-pressed="false">60</button>
+        <button type="button" class="etops-pill" data-etops-minutes="120" aria-pressed="false">120</button>
+        <button type="button" class="etops-pill" data-etops-minutes="180" aria-pressed="false">180</button>
+      </div>
+    `;
+    popover.addEventListener("click", (event) => {
+      const btn = event.target instanceof Element ? event.target.closest("[data-etops-minutes]") : null;
+      if (!btn) return;
+      event.stopPropagation();
+      setEtopsMinutes(Number(btn.dataset.etopsMinutes) || 0);
+      state.etopsPopoverOpen = false;
+      updateEtopsControlUi();
+    });
+
     updateMapOverlayControlLabels();
     updateMapOverlayControlState();
     L.DomEvent.disableClickPropagation(container);
@@ -3072,6 +3567,8 @@ function clearRouteDrawingState() {
   clearMatchRestore();
   state.calculateAltitudeOverrides.clear();
   scheduleCalculateRender();
+  renderWaypointEditor();
+  renderAlternateLeg();
 }
 
 function clearProcedureDrawingState(type) {
@@ -3315,6 +3812,619 @@ function createTrackHistoryControl() {
   return control;
 }
 
+function telemetryPlaneIconMarkup(headingDeg = 0) {
+  const rot = Number.isFinite(Number(headingDeg)) ? Number(headingDeg) : 0;
+  return `
+    <svg viewBox="0 0 24 24" aria-hidden="true" style="transform: rotate(${rot.toFixed(1)}deg);">
+      <path d="M12 2.4 13.8 9l6.7 3.2v1.8l-6.7-1.6-.2 4.8 2.4 1.8v1.4L12 19.3l-4 1.1V19l2.4-1.8-.2-4.8L3.5 14v-1.8L10.2 9 12 2.4Z" />
+    </svg>
+  `;
+}
+
+function estimateTelemetryTodRemainingNm(telemetry) {
+  const points = state.currentRoutePayload?.points || [];
+  if (!telemetry || !Number.isFinite(Number(telemetry.lat)) || !Number.isFinite(Number(telemetry.lon)) || points.length < 2) {
+    return null;
+  }
+  const dest = points[points.length - 1];
+  const distToDestNm = greatCircleDistanceNm(
+    { lat: Number(telemetry.lat), lon: Number(telemetry.lon) },
+    { lat: Number(dest.lat), lon: Number(dest.lon) },
+  );
+  const currentAltFt = Number(telemetry.altitude_ft) || 0;
+  const destElevFt = Number(state.arrivalAirport?.elevation) || 0;
+  const profileTodFromEnd = (() => {
+    const profile = state.calculateProfileData;
+    const totalNm = Number(profile?.totalDistanceNm);
+    const todNm = Number(profile?.todDistanceNm ?? profile?.todNm);
+    if (Number.isFinite(totalNm) && Number.isFinite(todNm) && totalNm > todNm) {
+      return totalNm - todNm;
+    }
+    const descentHeightFt = Math.max(0, currentAltFt - destElevFt);
+    return (descentHeightFt / 1000) * 3.1;
+  })();
+  return Math.max(0, distToDestNm - profileTodFromEnd);
+}
+
+function formatTelemetryAltitude(altFt) {
+  const numeric = Number(altFt);
+  if (!Number.isFinite(numeric)) return "--";
+  if (numeric >= 18000) {
+    return `FL${String(Math.round(numeric / 100)).padStart(3, "0")}`;
+  }
+  return `${Math.round(numeric).toLocaleString(currentLanguage())} ft`;
+}
+
+function renderTelemetryOverlay() {
+  telemetryLayerGroup.clearLayers();
+  const data = state.liveTelemetry;
+  if (!data?.active || !Number.isFinite(Number(data.lat)) || !Number.isFinite(Number(data.lon))) {
+    setLayerGroupVisible(telemetryLayerGroup, false);
+    return;
+  }
+  const lat = Number(data.lat);
+  const lon = Number(data.lon);
+  const heading = Number.isFinite(Number(data.heading_deg)) ? ((Number(data.heading_deg) % 360) + 360) % 360 : 0;
+  const trail = Array.isArray(data.trail) ? data.trail : [];
+  const projected = geodesicDestinationPoint(lat, lon, heading, 24);
+  const projectedLon = unwrapLongitudeNear(projected.lon, lon);
+  const isDay = document.documentElement.dataset.theme === "day";
+  const trailColor = isDay ? "#0284c7" : "#38bdf8";
+  const vectorColor = isDay ? "#d97706" : "#ffd166";
+
+  const worldOffsets = [-360, 0, 360];
+  worldOffsets.forEach((offset) => {
+    if (trail.length >= 2) {
+      const latlngs = [];
+      let prevLon = lon + offset;
+      for (let i = 0; i < trail.length; i += 1) {
+        const pt = trail[i];
+        const tLat = Number(Array.isArray(pt) ? pt[0] : pt?.lat);
+        const tLon = Number(Array.isArray(pt) ? pt[1] : pt?.lon);
+        if (!Number.isFinite(tLat) || !Number.isFinite(tLon)) continue;
+        const unwrapped = i === 0 ? unwrapLongitudeNear(tLon + offset, lon + offset) : unwrapLongitudeNear(tLon + offset, prevLon);
+        prevLon = unwrapped;
+        latlngs.push([tLat, unwrapped]);
+      }
+      if (latlngs.length >= 2) {
+        L.polyline(latlngs, {
+          pane: "routePane",
+          color: trailColor,
+          weight: 2.6,
+          opacity: 0.85,
+          interactive: false,
+        }).addTo(telemetryLayerGroup);
+      }
+    }
+
+    L.polyline([[lat, lon + offset], [projected.lat, projectedLon + offset]], {
+      pane: "routePane",
+      color: vectorColor,
+      weight: 1.6,
+      dashArray: "5 5",
+      opacity: 0.86,
+      interactive: false,
+    }).addTo(telemetryLayerGroup);
+
+    L.marker([lat, lon + offset], {
+      pane: "labelPane",
+      interactive: false,
+      keyboard: false,
+      icon: L.divIcon({
+        className: "telemetry-aircraft-icon",
+        html: telemetryPlaneIconMarkup(heading),
+        iconSize: [28, 28],
+        iconAnchor: [14, 14],
+      }),
+    }).addTo(telemetryLayerGroup);
+  });
+
+  setLayerGroupVisible(telemetryLayerGroup, true);
+}
+
+function updateTelemetryUi() {
+  if (!telemetryControlContainer) return;
+  const toggleBtn = telemetryControlContainer.querySelector("#telemetryToggleBtn");
+  const panel = telemetryControlContainer.querySelector("#telemetryPanel");
+  const mode = state.telemetryMode;
+  const active = mode !== "off";
+  if (toggleBtn) {
+    const label = tFallback("map.telemetry.toggle", {}, "跟飞", "Track");
+    toggleBtn.classList.toggle("is-active", active);
+    toggleBtn.setAttribute("aria-expanded", String(state.telemetryPanelOpen));
+    toggleBtn.title = tFallback("map.telemetry.toggleTitle", {}, "模拟器实时跟飞 / 演示飞行", "Live Moving Map / Demo Flight");
+    const labelSpan = toggleBtn.querySelector(".telemetry-toggle-label");
+    if (labelSpan) labelSpan.textContent = label;
+  }
+  if (!panel) return;
+  panel.classList.toggle("hidden", !state.telemetryPanelOpen);
+
+  const titleNode = panel.querySelector("[data-telemetry-title]");
+  if (titleNode) {
+    titleNode.textContent = tFallback("map.telemetry.panelTitle", {}, "实时跟飞", "Moving Map");
+  }
+  const badgeNode = panel.querySelector("#telemetryStatusBadge");
+  if (badgeNode) {
+    let badgeText = tFallback("map.telemetry.statusIdle", {}, "待机", "Idle");
+    if (mode === "demo") {
+      badgeText = state.telemetryDemoPaused
+        ? tFallback("map.telemetry.statusPaused", {}, "演示已暂停", "Demo Paused")
+        : tFallback("map.telemetry.statusDemo", {}, "演示飞行", "Demo Flight");
+    } else if (mode === "live") {
+      badgeText = state.liveTelemetry?.connected
+        ? tFallback("map.telemetry.statusConnected", {}, "实时连接", "Live Connected")
+        : tFallback("map.telemetry.statusWaiting", {}, "等待遥测", "Waiting UDP/HTTP");
+    }
+    badgeNode.textContent = badgeText;
+    badgeNode.dataset.telemetryState = mode === "demo"
+      ? (state.telemetryDemoPaused ? "paused" : "demo")
+      : (mode === "live" ? (state.liveTelemetry?.connected ? "connected" : "waiting") : "idle");
+  }
+
+  const liveBtn = panel.querySelector("#telemetryLiveBtn");
+  const demoBtn = panel.querySelector("#telemetryDemoBtn");
+  const stopBtn = panel.querySelector("#telemetryStopBtn");
+  const followToggle = panel.querySelector("#telemetryFollowToggle");
+  const followLabel = panel.querySelector("[data-telemetry-follow-label]");
+  const demoControls = panel.querySelector("#telemetryDemoControls");
+  const demoPauseBtn = panel.querySelector("#telemetryDemoPauseBtn");
+  const demoSpeedBtn = panel.querySelector("#telemetryDemoSpeedBtn");
+
+  if (liveBtn) {
+    liveBtn.textContent = tFallback("map.telemetry.live", {}, "实时遥测", "Live");
+    liveBtn.classList.toggle("active", mode === "live");
+  }
+  if (demoBtn) {
+    demoBtn.textContent = tFallback("map.telemetry.demo", {}, "演示飞行", "Demo");
+    demoBtn.classList.toggle("active", mode === "demo");
+  }
+  if (stopBtn) {
+    stopBtn.textContent = tFallback("map.telemetry.stop", {}, "停止", "Stop");
+    stopBtn.disabled = !active;
+  }
+  if (followToggle) {
+    followToggle.checked = Boolean(state.telemetryFollow);
+  }
+  if (followLabel) {
+    followLabel.textContent = tFallback("map.telemetry.follow", {}, "视角跟随", "Follow");
+  }
+  if (demoControls) {
+    demoControls.classList.toggle("hidden", mode !== "demo");
+  }
+  if (demoPauseBtn) {
+    demoPauseBtn.textContent = state.telemetryDemoPaused
+      ? tFallback("map.telemetry.resume", {}, "继续", "Resume")
+      : tFallback("map.telemetry.pause", {}, "暂停", "Pause");
+  }
+  if (demoSpeedBtn) {
+    demoSpeedBtn.textContent = `${state.telemetryDemoSpeed}×`;
+  }
+
+  const data = state.liveTelemetry;
+  const altNode = panel.querySelector("#telemetryReadoutAlt");
+  const gsNode = panel.querySelector("#telemetryReadoutGs");
+  const hdgNode = panel.querySelector("#telemetryReadoutHdg");
+  const vsNode = panel.querySelector("#telemetryReadoutVs");
+  const todNode = panel.querySelector("#telemetryReadoutTod");
+  if (altNode) altNode.textContent = data?.active ? formatTelemetryAltitude(data.altitude_ft) : "--";
+  if (gsNode) gsNode.textContent = data?.active && Number.isFinite(Number(data.ground_speed_kt)) ? `${Math.round(Number(data.ground_speed_kt))} kt` : "--";
+  if (hdgNode) hdgNode.textContent = data?.active && Number.isFinite(Number(data.heading_deg)) ? `${String(Math.round(((Number(data.heading_deg) % 360) + 360) % 360)).padStart(3, "0")}°` : "--";
+  if (vsNode) {
+    if (data?.active && Number.isFinite(Number(data.vertical_speed_fpm))) {
+      const vs = Math.round(Number(data.vertical_speed_fpm));
+      vsNode.textContent = `${vs > 0 ? "+" : ""}${vs} fpm`;
+    } else {
+      vsNode.textContent = "--";
+    }
+  }
+  if (todNode) {
+    const todRem = data?.active ? estimateTelemetryTodRemainingNm(data) : null;
+    todNode.textContent = todRem === null
+      ? "--"
+      : (todRem <= 1
+        ? tFallback("map.telemetry.pastTod", {}, "已过 TOD", "Past TOD")
+        : `${Math.round(todRem)} NM`);
+  }
+}
+
+function updateTelemetrySettingsUi() {
+  const srv = state.telemetryServerState || {};
+  const port = Number(srv.udp_port) || 49003;
+  if (elements.telemetryUdpPortInput && document.activeElement !== elements.telemetryUdpPortInput) {
+    elements.telemetryUdpPortInput.value = String(port);
+  }
+  if (elements.telemetryUdpToggleBtn) {
+    elements.telemetryUdpToggleBtn.textContent = srv.listening
+      ? tFallback("settings.telemetryDisable", {}, "停止监听", "Stop UDP")
+      : tFallback("settings.telemetryEnable", {}, "启用监听", "Enable UDP");
+    elements.telemetryUdpToggleBtn.classList.toggle("active", Boolean(srv.listening));
+  }
+  if (elements.telemetrySettingsStatus) {
+    if (srv.listening) {
+      elements.telemetrySettingsStatus.textContent = srv.connected
+        ? tFallback("settings.telemetryConnected", { port, source: srv.source || "udp" }, "已连接 ({source}) · 127.0.0.1:{port}", "Connected ({source}) · 127.0.0.1:{port}")
+        : tFallback("settings.telemetryListening", { port }, "监听中 · 127.0.0.1:{port}（等待数据）", "Listening · 127.0.0.1:{port} (waiting)");
+    } else {
+      elements.telemetrySettingsStatus.textContent = tFallback("settings.telemetryIdlePort", { port }, "未启用 · 端口 {port}", "Disabled · Port {port}");
+    }
+  }
+}
+
+async function refreshTelemetrySettingsState({ announce = false } = {}) {
+  try {
+    const payload = await fetchJson("/api/telemetry/state");
+    if (payload && typeof payload === "object") {
+      state.telemetryServerState = {
+        enabled: Boolean(payload.listening),
+        listening: Boolean(payload.listening),
+        udp_port: Number(payload.udp_port) || 49003,
+        source: String(payload.source || "none"),
+        connected: Boolean(payload.connected),
+      };
+      updateTelemetrySettingsUi();
+      if (announce) {
+        showGlobalToast(elements.telemetrySettingsStatus?.textContent || "", "info");
+      }
+      return payload;
+    }
+  } catch (_) {
+    // Graceful degradation if endpoint unavailable.
+  }
+  return null;
+}
+
+async function configureTelemetryUdp({ enabled, port, clearTrail = false } = {}) {
+  const parsedPort = clampNumber(Number.parseInt(String(port ?? elements.telemetryUdpPortInput?.value ?? 49003), 10) || 49003, 1024, 65535);
+  try {
+    const payload = await fetchJson("/api/telemetry/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        enabled: enabled === undefined ? Boolean(state.telemetryServerState?.listening) : Boolean(enabled),
+        port: parsedPort,
+        clear_trail: Boolean(clearTrail),
+      }),
+    });
+    if (payload && typeof payload === "object") {
+      state.telemetryServerState = {
+        enabled: Boolean(payload.listening),
+        listening: Boolean(payload.listening),
+        udp_port: Number(payload.udp_port) || parsedPort,
+        source: String(payload.source || "none"),
+        connected: Boolean(payload.connected),
+      };
+      updateTelemetrySettingsUi();
+      if (clearTrail && state.liveTelemetry) {
+        state.liveTelemetry.trail = [];
+        renderTelemetryOverlay();
+      }
+      showGlobalToast(
+        clearTrail
+          ? tFallback("settings.telemetryTrailCleared", {}, "已清空遥测尾迹。", "Telemetry trail cleared.")
+          : (state.telemetryServerState.listening
+            ? tFallback("settings.telemetryStarted", { port: state.telemetryServerState.udp_port }, "已开启本机 UDP 监听 (127.0.0.1:{port})。", "Local UDP telemetry enabled on 127.0.0.1:{port}.")
+            : tFallback("settings.telemetryStopped", {}, "已停止本机 UDP 监听。", "Local UDP telemetry stopped.")),
+        "success",
+      );
+    }
+  } catch (error) {
+    showGlobalToast(localizedErrorMessage(error?.message || ""), "error");
+  }
+}
+
+function maybeFollowTelemetryPosition(lat, lon) {
+  if (!state.telemetryFollow) return;
+  const now = performance.now();
+  if (now - (state.telemetryLastFollowPanAt || 0) < 420) return;
+  if (now < (state.recentMapGestureUntil || 0)) return;
+  state.telemetryLastFollowPanAt = now;
+  state.programmaticMapViewUntil = now + 500;
+  map.panTo([lat, lon], { animate: true, duration: 0.32, noMoveStart: true });
+}
+
+function syncTelemetryToCalculate() {
+  const now = performance.now();
+  if (now - (state.telemetryLastCalcSyncAt || 0) < 480) return;
+  state.telemetryLastCalcSyncAt = now;
+  scheduleCalculateRender(40);
+}
+
+function stopTelemetry({ silent = false } = {}) {
+  if (state.telemetryPollTimer) {
+    window.clearInterval(state.telemetryPollTimer);
+    state.telemetryPollTimer = 0;
+  }
+  if (state.telemetryDemoTimer) {
+    window.clearInterval(state.telemetryDemoTimer);
+    state.telemetryDemoTimer = 0;
+  }
+  state.telemetryPollInFlight = false;
+  state.telemetryMode = "off";
+  state.telemetryDemoPaused = false;
+  state.telemetryDemoTrail = [];
+  state.liveTelemetry = null;
+  telemetryLayerGroup.clearLayers();
+  setLayerGroupVisible(telemetryLayerGroup, false);
+  updateTelemetryUi();
+  scheduleCalculateRender(40);
+  if (!silent) {
+    setStatus(tFallback("map.telemetry.stoppedMsg", {}, "已停止跟飞。", "Moving map stopped."));
+  }
+}
+
+async function pollLiveTelemetryOnce() {
+  if (state.telemetryMode !== "live" || state.telemetryPollInFlight) return;
+  state.telemetryPollInFlight = true;
+  try {
+    const res = await fetch(apiResourceUrl("/api/telemetry/state"), runtime.authorizeFetchOptions());
+    if (!res.ok) return;
+    const payload = await res.json();
+    if (state.telemetryMode !== "live" || !payload || typeof payload !== "object") return;
+    state.telemetryServerState = {
+      enabled: Boolean(payload.listening),
+      listening: Boolean(payload.listening),
+      udp_port: Number(payload.udp_port) || 49003,
+      source: String(payload.source || "none"),
+      connected: Boolean(payload.connected),
+    };
+    updateTelemetrySettingsUi();
+    if (payload.active && Number.isFinite(Number(payload.lat)) && Number.isFinite(Number(payload.lon))) {
+      state.liveTelemetry = {
+        active: true,
+        connected: Boolean(payload.connected),
+        mode: "live",
+        source: payload.source || "udp",
+        lat: Number(payload.lat),
+        lon: Number(payload.lon),
+        altitude_ft: Number(payload.altitude_ft) || 0,
+        heading_deg: Number(payload.heading_deg) || 0,
+        ground_speed_kt: Number(payload.ground_speed_kt) || 0,
+        vertical_speed_fpm: Number(payload.vertical_speed_fpm) || 0,
+        updated_at: payload.updated_at || new Date().toISOString(),
+        trail: Array.isArray(payload.trail) ? payload.trail : [],
+      };
+      renderTelemetryOverlay();
+      maybeFollowTelemetryPosition(state.liveTelemetry.lat, state.liveTelemetry.lon);
+      syncTelemetryToCalculate();
+    } else if (state.liveTelemetry) {
+      state.liveTelemetry.connected = false;
+    }
+    updateTelemetryUi();
+  } catch (_) {
+    // Silent fallback while waiting for backend/simulator data.
+  } finally {
+    state.telemetryPollInFlight = false;
+  }
+}
+
+function startLiveTelemetry() {
+  stopTelemetry({ silent: true });
+  state.telemetryMode = "live";
+  state.telemetryPanelOpen = true;
+  updateTelemetryUi();
+  pollLiveTelemetryOnce();
+  state.telemetryPollTimer = window.setInterval(pollLiveTelemetryOnce, 750);
+  setStatus(tFallback("map.telemetry.liveStarted", {}, "已开启实时遥测轮询，等待模拟器位置数据。", "Live telemetry polling started; waiting for simulator position."));
+}
+
+function buildDemoRouteTrack() {
+  const rawPoints = state.currentRoutePayload?.points || [];
+  if (rawPoints.length < 2) return null;
+  const pts = withDisplayLongitudes(rawPoints);
+  const cumulativeNm = [0];
+  for (let i = 1; i < pts.length; i += 1) {
+    const seg = Math.max(0.01, greatCircleDistanceNm(pts[i - 1], pts[i]));
+    cumulativeNm.push(cumulativeNm[i - 1] + seg);
+  }
+  return {
+    points: pts,
+    cumulativeNm,
+    totalNm: cumulativeNm[cumulativeNm.length - 1],
+  };
+}
+
+function tickDemoFlight() {
+  if (state.telemetryMode !== "demo" || state.telemetryDemoPaused) return;
+  const track = buildDemoRouteTrack();
+  if (!track || track.totalNm <= 0.1) {
+    stopTelemetry({ silent: true });
+    return;
+  }
+  const now = performance.now();
+  const dtSec = Math.min(0.5, Math.max(0.04, (now - (state.telemetryDemoLastTickMs || now)) / 1000));
+  state.telemetryDemoLastTickMs = now;
+
+  const cruiseAltFt = Number(state.calculateCruiseAltitudeFt) || 32000;
+  const depElevFt = Number(state.departureAirport?.elevation) || 200;
+  const arrElevFt = Number(state.arrivalAirport?.elevation) || 200;
+  const descentRate = Math.max(800, Number(state.calculateDescentRateFpm) || 1500);
+  const climbDistNm = Math.min(track.totalNm * 0.35, Math.max(12, ((cruiseAltFt - depElevFt) / 1000) * 2.6));
+  const descentDistNm = Math.min(track.totalNm * 0.4, Math.max(12, ((cruiseAltFt - arrElevFt) / 1000) * 3.1));
+  const todNm = Math.max(climbDistNm, track.totalNm - descentDistNm);
+
+  let altFt = cruiseAltFt;
+  let vsFpm = 0;
+  if (state.telemetryDemoProgressNm < climbDistNm) {
+    const frac = clampNumber(state.telemetryDemoProgressNm / climbDistNm, 0, 1);
+    altFt = depElevFt + (cruiseAltFt - depElevFt) * frac;
+    vsFpm = 1800;
+  } else if (state.telemetryDemoProgressNm > todNm) {
+    const frac = clampNumber((state.telemetryDemoProgressNm - todNm) / Math.max(1, track.totalNm - todNm), 0, 1);
+    altFt = cruiseAltFt - (cruiseAltFt - arrElevFt) * frac;
+    vsFpm = -descentRate;
+  }
+
+  const gsKt = Math.round(230 + clampNumber(altFt / 32000, 0, 1) * 225);
+  state.telemetryDemoProgressNm += (gsKt / 3600) * dtSec * (Number(state.telemetryDemoSpeed) || 8);
+
+  if (state.telemetryDemoProgressNm >= track.totalNm) {
+    state.telemetryDemoProgressNm = track.totalNm;
+    const endPt = track.points[track.points.length - 1];
+    state.liveTelemetry = {
+      active: true,
+      connected: true,
+      mode: "demo",
+      source: "demo",
+      lat: Number(endPt.lat),
+      lon: normalizeLongitude(Number(endPt.lon)),
+      altitude_ft: arrElevFt,
+      heading_deg: state.liveTelemetry?.heading_deg || 0,
+      ground_speed_kt: 135,
+      vertical_speed_fpm: 0,
+      updated_at: new Date().toISOString(),
+      trail: state.telemetryDemoTrail.slice(),
+    };
+    renderTelemetryOverlay();
+    state.telemetryDemoPaused = true;
+    updateTelemetryUi();
+    syncTelemetryToCalculate();
+    showGlobalToast(tFallback("map.telemetry.demoArrived", {}, "演示飞行已抵达目的地。", "Demo flight reached destination."), "success");
+    return;
+  }
+
+  let segIdx = 0;
+  for (let i = 1; i < track.cumulativeNm.length; i += 1) {
+    if (track.cumulativeNm[i] >= state.telemetryDemoProgressNm) {
+      segIdx = i - 1;
+      break;
+    }
+  }
+  const startPt = track.points[segIdx];
+  const endPt = track.points[Math.min(track.points.length - 1, segIdx + 1)];
+  const segStart = track.cumulativeNm[segIdx];
+  const segLen = Math.max(0.001, track.cumulativeNm[segIdx + 1] - segStart);
+  const ratio = clampNumber((state.telemetryDemoProgressNm - segStart) / segLen, 0, 1);
+  const lat = Number(startPt.lat) + (Number(endPt.lat) - Number(startPt.lat)) * ratio;
+  const lon = normalizeLongitude(Number(startPt.lon) + (Number(endPt.lon) - Number(startPt.lon)) * ratio);
+  const heading = initialBearingDeg(startPt, endPt);
+
+  const lastTrail = state.telemetryDemoTrail[state.telemetryDemoTrail.length - 1];
+  if (!lastTrail || greatCircleDistanceNm({ lat: lastTrail[0], lon: lastTrail[1] }, { lat, lon }) >= 1.2) {
+    state.telemetryDemoTrail.push([lat, lon, Math.round(altFt)]);
+    if (state.telemetryDemoTrail.length > 600) {
+      state.telemetryDemoTrail.shift();
+    }
+  }
+
+  state.liveTelemetry = {
+    active: true,
+    connected: true,
+    mode: "demo",
+    source: "demo",
+    lat,
+    lon,
+    altitude_ft: Math.round(altFt),
+    heading_deg: heading,
+    ground_speed_kt: gsKt,
+    vertical_speed_fpm: Math.round(vsFpm),
+    updated_at: new Date().toISOString(),
+    trail: state.telemetryDemoTrail,
+  };
+  renderTelemetryOverlay();
+  maybeFollowTelemetryPosition(lat, lon);
+  updateTelemetryUi();
+  syncTelemetryToCalculate();
+}
+
+function startDemoFlight() {
+  const track = buildDemoRouteTrack();
+  if (!track) {
+    showGlobalToast(
+      tFallback("map.telemetry.demoNeedRoute", {}, "请先生成一条航路，再启动离线演示飞行。", "Build a route first to start offline demo playback."),
+      "warning",
+    );
+    return;
+  }
+  stopTelemetry({ silent: true });
+  state.telemetryMode = "demo";
+  state.telemetryPanelOpen = true;
+  state.telemetryDemoPaused = false;
+  state.telemetryDemoProgressNm = 0;
+  state.telemetryDemoLastTickMs = performance.now();
+  const firstPt = track.points[0];
+  state.telemetryDemoTrail = [[Number(firstPt.lat), normalizeLongitude(Number(firstPt.lon)), Number(state.departureAirport?.elevation) || 200]];
+  tickDemoFlight();
+  state.telemetryDemoTimer = window.setInterval(tickDemoFlight, 120);
+  updateTelemetryUi();
+  setStatus(tFallback("map.telemetry.demoStarted", {}, "已启动沿当前航路的离线演示飞行。", "Offline demo playback started along the active route."));
+}
+
+function createTelemetryControl() {
+  const control = L.control({ position: "bottomleft" });
+  control.onAdd = () => {
+    const container = L.DomUtil.create("div", "leaflet-control telemetry-floating-control");
+    telemetryControlContainer = container;
+    container.innerHTML = `
+      <div id="telemetryPanel" class="telemetry-panel hidden" role="region" aria-label="Moving Map">
+        <div class="telemetry-panel-head">
+          <strong data-telemetry-title>${escapeHtml(tFallback("map.telemetry.panelTitle", {}, "实时跟飞", "Moving Map"))}</strong>
+          <span id="telemetryStatusBadge" class="telemetry-status-badge" data-telemetry-state="idle">${escapeHtml(tFallback("map.telemetry.statusIdle", {}, "待机", "Idle"))}</span>
+        </div>
+        <div class="telemetry-mode-row">
+          <button id="telemetryLiveBtn" class="ghost-button compact-button" type="button">${escapeHtml(tFallback("map.telemetry.live", {}, "实时遥测", "Live"))}</button>
+          <button id="telemetryDemoBtn" class="ghost-button compact-button" type="button">${escapeHtml(tFallback("map.telemetry.demo", {}, "演示飞行", "Demo"))}</button>
+          <button id="telemetryStopBtn" class="ghost-button compact-button" type="button" disabled>${escapeHtml(tFallback("map.telemetry.stop", {}, "停止", "Stop"))}</button>
+        </div>
+        <div class="telemetry-options-row">
+          <label class="telemetry-follow-check">
+            <input id="telemetryFollowToggle" type="checkbox" checked />
+            <span data-telemetry-follow-label>${escapeHtml(tFallback("map.telemetry.follow", {}, "视角跟随", "Follow"))}</span>
+          </label>
+          <div id="telemetryDemoControls" class="telemetry-demo-controls hidden">
+            <button id="telemetryDemoPauseBtn" class="ghost-button compact-button" type="button">${escapeHtml(tFallback("map.telemetry.pause", {}, "暂停", "Pause"))}</button>
+            <button id="telemetryDemoSpeedBtn" class="ghost-button compact-button" type="button">8×</button>
+          </div>
+        </div>
+        <div class="telemetry-readout-grid">
+          <div><span>ALT</span><strong id="telemetryReadoutAlt">--</strong></div>
+          <div><span>GS</span><strong id="telemetryReadoutGs">--</strong></div>
+          <div><span>HDG</span><strong id="telemetryReadoutHdg">--</strong></div>
+          <div><span>VS</span><strong id="telemetryReadoutVs">--</strong></div>
+          <div><span>TOD</span><strong id="telemetryReadoutTod">--</strong></div>
+        </div>
+      </div>
+      <button id="telemetryToggleBtn" class="telemetry-toggle-btn" type="button" aria-expanded="false">
+        <span class="telemetry-toggle-icon" aria-hidden="true">${telemetryPlaneIconMarkup(45)}</span>
+        <span class="telemetry-toggle-label">${escapeHtml(tFallback("map.telemetry.toggle", {}, "跟飞", "Track"))}</span>
+      </button>
+    `;
+
+    container.querySelector("#telemetryToggleBtn")?.addEventListener("click", (event) => {
+      event.stopPropagation();
+      state.telemetryPanelOpen = !state.telemetryPanelOpen;
+      updateTelemetryUi();
+    });
+    container.querySelector("#telemetryLiveBtn")?.addEventListener("click", () => startLiveTelemetry());
+    container.querySelector("#telemetryDemoBtn")?.addEventListener("click", () => startDemoFlight());
+    container.querySelector("#telemetryStopBtn")?.addEventListener("click", () => stopTelemetry());
+    container.querySelector("#telemetryFollowToggle")?.addEventListener("change", (event) => {
+      state.telemetryFollow = Boolean(event.target.checked);
+    });
+    container.querySelector("#telemetryDemoPauseBtn")?.addEventListener("click", () => {
+      if (state.telemetryMode !== "demo") return;
+      if (state.telemetryDemoProgressNm >= (buildDemoRouteTrack()?.totalNm || 0)) {
+        startDemoFlight();
+        return;
+      }
+      state.telemetryDemoPaused = !state.telemetryDemoPaused;
+      state.telemetryDemoLastTickMs = performance.now();
+      updateTelemetryUi();
+    });
+    container.querySelector("#telemetryDemoSpeedBtn")?.addEventListener("click", () => {
+      const speeds = [1, 4, 8, 20];
+      const idx = speeds.indexOf(state.telemetryDemoSpeed);
+      state.telemetryDemoSpeed = speeds[(idx + 1) % speeds.length];
+      updateTelemetryUi();
+    });
+
+    updateTelemetryUi();
+    L.DomEvent.disableClickPropagation(container);
+    L.DomEvent.disableScrollPropagation(container);
+    return container;
+  };
+  return control;
+}
+
 /**
  * 功能：确保离线地图管理弹窗 DOM 已创建。
  * 输入：无。
@@ -3325,6 +4435,7 @@ function ensureOfflineMapModal() {
     return offlineMapModalElement;
   }
   offlineMapModalElement = document.createElement("div");
+  offlineMapModalElement.id = "offlineMapModal";
   offlineMapModalElement.className = "offline-map-modal hidden";
   offlineMapModalElement.innerHTML = `
     <div class="offline-map-backdrop" data-offline-close="true"></div>
@@ -3634,6 +4745,11 @@ async function resetAllSettingsAndCaches() {
     Object.keys(state.mapOverlayVisibility).forEach((key) => {
       state.mapOverlayVisibility[key] = true;
     });
+    setEtopsMinutes(0, { announce: false });
+    stopTelemetry({ silent: true });
+    if (elements.simbriefUsernameInput) {
+      elements.simbriefUsernameInput.value = "";
+    }
     state.fr24CacheFlights.clear();
     state.fr24CacheItems = [];
     updateMapCacheSummary(mapCachePayload);
@@ -4245,9 +5361,126 @@ function ensureOfflineBoundsMiniMap() {
  * 输入：action 为 global、clear 或 select。
  * 输出：无返回值；更新表单或框选模式。
  */
+function computeRouteCorridorBoundsCompat(points, radiusNm = 50) {
+  if (typeof routeExchange.computeRouteCorridorBounds === "function") {
+    const computed = routeExchange.computeRouteCorridorBounds(points, radiusNm);
+    if (computed && Number.isFinite(computed.south) && Number.isFinite(computed.north)
+        && Number.isFinite(computed.west) && Number.isFinite(computed.east)) {
+      return computed;
+    }
+  }
+  const valid = (points || []).filter((pt) => Number.isFinite(Number(pt?.lat)) && Number.isFinite(Number(pt?.lon)));
+  if (!valid.length) return null;
+  const latPad = radiusNm / 60;
+  let south = 90;
+  let north = -90;
+  let west = 180;
+  let east = -180;
+  valid.forEach((pt) => {
+    const lat = Number(pt.lat);
+    const lon = Number(pt.lon);
+    const cosLat = Math.max(0.18, Math.cos((lat * Math.PI) / 180));
+    const lonPad = radiusNm / (60 * cosLat);
+    south = Math.min(south, lat - latPad);
+    north = Math.max(north, lat + latPad);
+    west = Math.min(west, lon - lonPad);
+    east = Math.max(east, lon + lonPad);
+  });
+  return {
+    south: Number(clampNumber(south, -85, 85).toFixed(4)),
+    north: Number(clampNumber(north, -85, 85).toFixed(4)),
+    west: Number(clampNumber(west, -180, 180).toFixed(4)),
+    east: Number(clampNumber(east, -180, 180).toFixed(4)),
+  };
+}
+
+function getCalculateWeatherSnapshotStatusCompat() {
+  const fn = calculatePage?.getCalculateWeatherSnapshotStatus
+    || calculatePage?.getWeatherSnapshotStatus
+    || calculateModule?.getCalculateWeatherSnapshotStatus;
+  try {
+    return typeof fn === "function" ? fn(state) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function saveCalculateWeatherSnapshotCompat() {
+  const fn = calculatePage?.saveCalculateWeatherSnapshot
+    || calculatePage?.saveWeatherSnapshot
+    || calculateModule?.saveCalculateWeatherSnapshot;
+  try {
+    return typeof fn === "function" ? fn(state) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function warmCorridorDemTiles(points) {
+  const valid = (points || []).filter((pt) => Number.isFinite(Number(pt?.lat)) && Number.isFinite(Number(pt?.lon)));
+  if (valid.length < 2) return;
+  const zoom = 10;
+  const tileKeys = new Set();
+  const samplePoint = (lat, lon) => {
+    const x = offlineLonToTileX(lon, zoom);
+    const y = offlineLatToTileY(lat, zoom);
+    tileKeys.add(`${x}/${y}`);
+  };
+  for (let i = 0; i < valid.length - 1; i += 1) {
+    const a = valid[i];
+    const b = valid[i + 1];
+    const distNm = greatCircleDistanceNm(a, b);
+    const steps = Math.max(1, Math.min(20, Math.ceil(distNm / 15)));
+    for (let s = 0; s <= steps; s += 1) {
+      const ratio = s / steps;
+      samplePoint(
+        Number(a.lat) + (Number(b.lat) - Number(a.lat)) * ratio,
+        Number(a.lon) + (Number(b.lon) - Number(a.lon)) * ratio,
+      );
+      if (tileKeys.size >= 64) break;
+    }
+    if (tileKeys.size >= 64) break;
+  }
+  const list = Array.from(tileKeys).slice(0, 64);
+  for (let idx = 0; idx < list.length; idx += 4) {
+    const batch = list.slice(idx, idx + 4);
+    await Promise.all(batch.map(async (xy) => {
+      try {
+        const res = await fetch(apiResourceUrl(`/api/terrain/terrarium/${zoom}/${xy}.png`), runtime.authorizeFetchOptions());
+        await res.arrayBuffer().catch(() => {});
+      } catch (_) {
+        // Offline or DEM unavailable: degrade silently.
+      }
+    }));
+  }
+}
+
 function handleOfflineBoundsAction(action) {
   const form = offlineDownloadFormElement();
   if (!form) {
+    return;
+  }
+  if (action === "corridor") {
+    const points = state.currentRoutePayload?.points || [];
+    if (points.length < 2) {
+      showGlobalToast(
+        tFallback("offline.corridor.needRoute", {}, "请先在计划页生成航路，再自动框选走廊范围。", "Build a route on Plan first to select the corridor."),
+        "warning",
+      );
+      return;
+    }
+    const corridor = computeRouteCorridorBoundsCompat(points, 50);
+    if (!corridor) return;
+    setOfflineBoundsSelecting(false);
+    applyOfflineBoundsSelection(corridor);
+    const leafletBounds = leafletBoundsFromOfflineBounds(corridor);
+    if (leafletBounds && offlineBoundsMiniMap) {
+      offlineBoundsMiniMap.fitBounds(leafletBounds, { padding: [18, 18], maxZoom: 8 });
+    }
+    showGlobalToast(
+      tFallback("offline.corridor.selected", {}, "已沿当前航路 ±50 NM 自动框选下载区域。", "Selected ±50 NM corridor bounds along the active route."),
+      "success",
+    );
     return;
   }
   if (action === "global") {
@@ -4467,10 +5700,33 @@ function offlineDownloadPanelHtml(status) {
   const initialBounds = state.offlineDownloadBounds || null;
   const defaultName = buildOfflineResourceName(defaultProvider?.key || "", OFFLINE_MAP_DEFAULT_DOWNLOAD.minZoom, defaultMaxZoom, initialBounds, defaultSourceMaxZoom);
   const downloadError = state.offlineDownloadError ? localizedErrorMessage(state.offlineDownloadError) : "";
+  const hasRoute = (state.currentRoutePayload?.points?.length || 0) >= 2;
+  const weatherSnapshotStatus = getCalculateWeatherSnapshotStatusCompat();
+  const weatherSnapshotHint = weatherSnapshotStatus?.saved
+    ? tFallback("offline.corridor.snapshotReady", {}, "已有离线气象快照", "Weather snapshot saved")
+    : "";
   return `
     <form id="offlineDownloadForm" class="offline-download-form">
       <div id="offlineDownloadError" class="offline-download-alert ${downloadError ? "" : "hidden"}" role="alert">
         ${escapeHtml(downloadError)}
+      </div>
+      <div class="offline-corridor-bar">
+        <button
+          type="button"
+          id="offlineCorridorBoundsBtn"
+          class="offline-action-button"
+          data-offline-bounds-action="corridor"
+          ${hasRoute ? "" : "disabled"}
+        >${escapeHtml(tFallback("offline.corridor.selectBounds", {}, "沿当前航路 ±50 NM 自动框选", "Auto-select ±50 NM Route Corridor"))}</button>
+        <label class="offline-inline-check">
+          <input id="offlineCorridorCacheDem" name="cache_dem" type="checkbox" ${hasRoute ? "checked" : ""} />
+          <span>${escapeHtml(tFallback("offline.corridor.cacheDem", {}, "同时缓存沿线 Terrarium DEM", "Also cache corridor Terrarium DEM"))}</span>
+        </label>
+        <label class="offline-inline-check">
+          <input id="offlineCorridorSaveWeather" name="save_weather_snapshot" type="checkbox" ${hasRoute ? "checked" : ""} />
+          <span>${escapeHtml(tFallback("offline.corridor.saveWeather", {}, "保存当前气象快照", "Save current weather snapshot"))}</span>
+        </label>
+        <span id="offlineCorridorStatus" class="offline-corridor-status">${escapeHtml(weatherSnapshotHint)}</span>
       </div>
       <div class="offline-download-layout">
         <div class="offline-form-grid">
@@ -4605,6 +5861,17 @@ function renderOfflineMapModal({ partial = false } = {}) {
       alert.classList.toggle("hidden", !downloadError);
     }
     if (!partial && state.offlineMapManagerTab === "download") {
+      const corridorBtn = downloadPanel.querySelector("#offlineCorridorBoundsBtn");
+      if (corridorBtn) {
+        corridorBtn.disabled = (state.currentRoutePayload?.points?.length || 0) < 2;
+      }
+      const corridorStatus = downloadPanel.querySelector("#offlineCorridorStatus");
+      if (corridorStatus) {
+        const snapshotStatus = getCalculateWeatherSnapshotStatusCompat();
+        corridorStatus.textContent = snapshotStatus?.saved
+          ? tFallback("offline.corridor.snapshotReady", {}, "已有离线气象快照", "Weather snapshot saved")
+          : "";
+      }
       ensureOfflineBoundsMiniMap();
     }
     return;
@@ -4817,6 +6084,16 @@ function handleOfflineDownloadSubmit(event) {
       renderOfflineMapModal({ partial: true });
       scheduleOfflineMapPoll();
       setStatus(t("offline.startedDownload", { name: response.download_job.name }));
+      if (event.target.elements.cache_dem?.checked && (state.currentRoutePayload?.points?.length || 0) >= 2) {
+        warmCorridorDemTiles(state.currentRoutePayload.points).catch(() => {});
+      }
+      if (event.target.elements.save_weather_snapshot?.checked) {
+        const saved = saveCalculateWeatherSnapshotCompat();
+        const statusNode = event.target.querySelector("#offlineCorridorStatus");
+        if (statusNode && saved) {
+          statusNode.textContent = tFallback("offline.corridor.snapshotReady", {}, "已有离线气象快照", "Weather snapshot saved");
+        }
+      }
     })
     .catch((error) => {
       const message = localizedErrorMessage(error.message);
@@ -6392,6 +7669,56 @@ async function refreshHeaderStatus({ announce = true } = {}) {
  * 输入：无。
  * 输出：无返回值；下一次刷新会重新读取本地数据库。
  */
+function syncAirportCalculateRefs() {
+  const altnPayload = state.airportPayloads.alternate;
+  const altnAirport = state.alternateAirport || altnPayload?.airport || null;
+  if (altnAirport && Number.isFinite(Number(altnAirport.airport_ref_latitude)) && Number.isFinite(Number(altnAirport.airport_ref_longitude))) {
+    state.alternateAirportDetail = {
+      ...altnAirport,
+      ident: altnAirport.airport_identifier,
+      icao: altnAirport.airport_identifier,
+      name: altnAirport.airport_name || "",
+      lat: Number(altnAirport.airport_ref_latitude),
+      lon: Number(altnAirport.airport_ref_longitude),
+      airport: altnAirport,
+      runways: altnPayload?.runways || [],
+    };
+  } else {
+    state.alternateAirportDetail = null;
+  }
+  state.airports = {
+    departure: state.departureAirport,
+    arrival: state.arrivalAirport,
+    alternate: state.alternateAirportDetail,
+    manual: state.manualAirport,
+  };
+}
+
+function renderAlternateLeg() {
+  alternateLegLayerGroup.clearLayers();
+  const arr = state.arrivalAirport;
+  const altn = state.alternateAirport;
+  if (!arr || !altn) return;
+  const arrLat = Number(arr.airport_ref_latitude);
+  const arrLon = Number(arr.airport_ref_longitude);
+  const altnLat = Number(altn.airport_ref_latitude);
+  const altnLon = Number(altn.airport_ref_longitude);
+  if (![arrLat, arrLon, altnLat, altnLon].every(Number.isFinite)) return;
+  const unwrappedAltnLon = unwrapLongitudeNear(altnLon, arrLon);
+  const isDay = document.documentElement.dataset.theme === "day";
+  const color = isDay ? "#c27803" : "#f59e0b";
+  [-360, 0, 360].forEach((offset) => {
+    L.polyline([[arrLat, arrLon + offset], [altnLat, unwrappedAltnLon + offset]], {
+      pane: "routePane",
+      color,
+      weight: 2,
+      opacity: 0.78,
+      dashArray: "6 6",
+      interactive: false,
+    }).addTo(alternateLegLayerGroup);
+  });
+}
+
 function clearAirportDetails(slot, endpoint = null) {
   state.airportRequests.get(slot)?.abort();
   state[`${slot}Airport`] = null;
@@ -6399,16 +7726,32 @@ function clearAirportDetails(slot, endpoint = null) {
   state.airportProcedureData[slot] = null;
   state.selectedRunways[slot] = "ALL";
   clearAirportSlotMarker(slot);
-  elements[`${slot}AirportIdent`].textContent = endpoint?.ident || "—";
-  elements[`${slot}AirportName`].textContent = endpoint?.name || endpoint?.kind || "";
-  elements[`${slot}AirportMeta`].textContent = endpoint
-    ? `${formatCoord(endpoint.lat, ["N", "S"])} • ${formatCoord(endpoint.lon, ["E", "W"])}` : "";
+  if (elements[`${slot}AirportIdent`]) elements[`${slot}AirportIdent`].textContent = endpoint?.ident || "—";
+  if (elements[`${slot}AirportName`]) elements[`${slot}AirportName`].textContent = endpoint?.name || endpoint?.kind || "";
+  if (elements[`${slot}AirportMeta`]) {
+    elements[`${slot}AirportMeta`].textContent = endpoint
+      ? `${formatCoord(endpoint.lat, ["N", "S"])} • ${formatCoord(endpoint.lon, ["E", "W"])}` : "";
+  }
+  const metarCard = elements[`${slot}MetarCard`];
+  if (metarCard) {
+    metarCard.innerHTML = "";
+    metarCard.classList.add("hidden");
+  }
   for (const list of ["RunwayList", "CommList", "SidList", "StarList", "ApproachList"]) {
     elements[`${slot}${list}`]?.replaceChildren();
   }
+  if (slot === "alternate" && state.activeAirportSlot === "alternate") {
+    state.activeAirportSlot = "departure";
+  }
+  syncAirportCalculateRefs();
   populateRunwayFilter(slot, []);
   updateAirportTabs();
   updateAirportPanelVisibility();
+  renderAlternateLeg();
+  renderEtopsCircles();
+  if (slot === "alternate") {
+    scheduleCalculateRender();
+  }
 }
 
 function resetDatabaseDependentCaches() {
@@ -6569,6 +7912,9 @@ function refreshLocalizedDynamicText() {
   updateDarkMapControl();
   updateMapOverlayControlLabels();
   updateTrackHistoryControlLabels();
+  updateTelemetryUi();
+  updateTelemetrySettingsUi();
+  renderWaypointEditor();
   syncProcedureOverviewHeadings();
   if (state.databaseStatus) {
     updateDatabaseStatus(state.databaseStatus);
@@ -6696,6 +8042,7 @@ function applyPressureUnit(unit, { persist = true, announce = true } = {}) {
   }
   syncCalculateControls();
   scheduleCalculateRender();
+  AIRPORT_SLOTS.forEach((slot) => renderAirportMetarCard(slot));
   if (announce) {
     setStatus(t("settings.pressureUnitChanged", { unit: normalized === "in" ? "inHg" : "hPa" }));
   }
@@ -6723,6 +8070,9 @@ function applyDarkMapEnabled(enabled, { persist = true, announce = true } = {}) 
   syncMapThemeAttributes();
   updateDarkMapControl();
   updateMapTypeOptionState();
+  if (isVectorBaseMap() && vectorMapStyleMode !== currentVectorStyleKey()) {
+    showVectorMap();
+  }
   if (previousSignature !== onlineMapTileLayerSignature()) {
     if (baseLayers.terrain?._plannerLayerSignature !== onlineMapTileLayerSignature()) {
       refreshOnlineBaseLayer();
@@ -6770,6 +8120,12 @@ function applyThemeMode(mode, { persist = true, preserveOffline = false } = {}) 
       refreshOnlineBaseLayer();
     }
     invalidateNavLayout();
+  }
+  if (isVectorBaseMap() && vectorMapStyleMode !== currentVectorStyleKey()) {
+    showVectorMap();
+  }
+  if (state.etopsMinutes > 0) {
+    renderEtopsCircles();
   }
   if (state.fr24TrackPayload && previousDarkActive !== document.documentElement.dataset.darkMapActive) {
     drawTrackGeometry(state.fr24TrackPayload);
@@ -6980,6 +8336,8 @@ function refreshDetailTabData(tab) {
       .catch((error) => console.warn("离线地图状态刷新失败", error));
     refreshDetailResource("map-cache-status", () => refreshMapCacheStatus())
       .catch((error) => console.warn("在线地图缓存状态刷新失败", error));
+    refreshDetailResource("telemetry-state", () => refreshTelemetrySettingsState(), 5_000)
+      .catch(() => {});
   } else if (tab === "query") {
     refreshDetailResource("fr24-cache-status", () => refreshFR24CacheStatus())
       .catch((error) => console.warn("FR24 缓存状态刷新失败", error));
@@ -7285,7 +8643,7 @@ function formatCoord(value, suffixes) {
  */
 function renderSearchResults(container, items, onSelect, query = "") {
   container.innerHTML = "";
-  [elements.departureResults, elements.arrivalResults, elements.manualResults]
+  [elements.departureResults, elements.arrivalResults, elements.alternateResults, elements.manualResults]
     .filter((item) => item && item !== container)
     .forEach((item) => item.classList.add("hidden"));
   if (!items.length) {
@@ -7319,9 +8677,10 @@ function hideSearchResults() {
   for (const controller of state.searchRequests.values()) controller.abort();
   state.searchRequests.clear();
   state.searchSuppressedUntil = performance.now() + 350;
-  elements.departureResults.classList.add("hidden");
-  elements.arrivalResults.classList.add("hidden");
-  elements.manualResults.classList.add("hidden");
+  elements.departureResults?.classList.add("hidden");
+  elements.arrivalResults?.classList.add("hidden");
+  elements.alternateResults?.classList.add("hidden");
+  elements.manualResults?.classList.add("hidden");
 }
 
 /**
@@ -7332,6 +8691,9 @@ function hideSearchResults() {
 function airportSlotForInput(target) {
   if (target === elements.arrivalInput) {
     return "arrival";
+  }
+  if (target === elements.alternateInput) {
+    return "alternate";
   }
   if (target === elements.manualInput) {
     return "manual";
@@ -8868,7 +10230,24 @@ function formatAirportPopupActions(point) {
     <div class="nav-popup-actions" aria-label="${escapeHtml(t("popup.actionsAria"))}">
       <button type="button" class="nav-popup-action" data-airport-action="departure" data-airport-ident="${ident}">${escapeHtml(t("popup.setDeparture"))}</button>
       <button type="button" class="nav-popup-action" data-airport-action="arrival" data-airport-ident="${ident}">${escapeHtml(t("popup.setArrival"))}</button>
+      <button type="button" class="nav-popup-action" data-airport-action="alternate" data-airport-ident="${ident}">${escapeHtml(tFallback("popup.setAlternate", {}, "备降", "ALTN"))}</button>
       <button type="button" class="nav-popup-action" data-airport-action="manual" data-airport-ident="${ident}">${escapeHtml(t("popup.setManual"))}</button>
+    </div>
+  `;
+}
+
+function formatRouteBuilderPopupActions(point) {
+  const ident = String(point?.ident || "").trim().toUpperCase();
+  if (!ident || point?.kind === "airway") {
+    return "";
+  }
+  const safeIdent = escapeHtml(ident);
+  const isAvoided = state.avoidFixes.includes(ident);
+  return `
+    <div class="nav-popup-actions nav-popup-route-actions" aria-label="${escapeHtml(tFallback("popup.routeActionsAria", {}, "航路编辑操作", "Route editing actions"))}">
+      <button type="button" class="nav-popup-action" data-route-point-action="insert" data-route-point-ident="${safeIdent}">${escapeHtml(tFallback("popup.addToRoute", {}, "+ 航路", "+ Route"))}</button>
+      <button type="button" class="nav-popup-action" data-route-point-action="dct" data-route-point-ident="${safeIdent}">DCT</button>
+      <button type="button" class="nav-popup-action ${isAvoided ? "active" : ""}" data-route-point-action="avoid" data-route-point-ident="${safeIdent}">${escapeHtml(isAvoided ? tFallback("popup.unavoidFix", {}, "取消绕飞", "Unavoid") : tFallback("popup.avoidFix", {}, "绕飞", "Avoid"))}</button>
     </div>
   `;
 }
@@ -9133,6 +10512,7 @@ function showNavPointPopup(point, latlng) {
             ${formatAssociatedRoutes(routes)}
           </div>
           ${formatAirportPopupActions(point)}
+          ${formatRouteBuilderPopupActions(point)}
         </div>
       </div>
     `)
@@ -9923,6 +11303,13 @@ function handleAirportPopupActionClick(event) {
   event.preventDefault();
   event.stopPropagation();
   event.stopImmediatePropagation?.();
+  const routeAction = button.dataset.routePointAction;
+  const routeIdent = String(button.dataset.routePointIdent || "").trim().toUpperCase();
+  if (routeAction && routeIdent) {
+    handleRouteBuilderPopupAction(routeAction, routeIdent);
+    map.closePopup();
+    return;
+  }
   const ident = button.dataset.airportIdent;
   const slot = button.dataset.airportAction;
   if (!ident || !AIRPORT_SLOTS.includes(slot)) {
@@ -10932,17 +12319,233 @@ function updateRunwayChoice(slot, value) {
  * 输入：slot。
  * 输出：函数处理结果，或对应的界面/地图副作用。
  */
+function getCachedAirportMetar(icao) {
+  const code = String(icao || "").trim().toUpperCase();
+  if (!/^[A-Z0-9]{4}$/.test(code)) return null;
+  const entry = state.airportMetarCache.get(code);
+  if (!entry) return null;
+  if (Date.now() - entry.fetchedAt > METAR_CACHE_TTL_MS) {
+    state.airportMetarCache.delete(code);
+    return null;
+  }
+  return entry.data;
+}
+
+async function fetchAirportMetar(icao) {
+  const code = String(icao || "").trim().toUpperCase();
+  if (!/^[A-Z0-9]{4}$/.test(code)) return null;
+  const cached = getCachedAirportMetar(code);
+  if (cached !== null) return cached;
+  if (state.airportMetarRequests.has(code)) {
+    return state.airportMetarRequests.get(code);
+  }
+  const request = (async () => {
+    try {
+      const response = await fetch(
+        apiResourceUrl(`/api/weather/metar?icao=${encodeURIComponent(code)}`),
+        runtime.authorizeFetchOptions(),
+      );
+      if (!response.ok) return null;
+      const data = await response.json();
+      if (!data || typeof data !== "object" || Array.isArray(data) || !data.available) {
+        return null;
+      }
+      state.airportMetarCache.set(code, { fetchedAt: Date.now(), data });
+      return data;
+    } catch (_) {
+      return null;
+    } finally {
+      state.airportMetarRequests.delete(code);
+    }
+  })();
+  state.airportMetarRequests.set(code, request);
+  return request;
+}
+
+function computeRunwayWindCompat(runwayBearingDeg, metar) {
+  const bearing = Number(runwayBearingDeg);
+  if (!metar?.available || !Number.isFinite(bearing)) return null;
+  const speed = Number(metar.wind_speed_kt);
+  if (!Number.isFinite(speed)) return null;
+  if (speed <= 0) {
+    return {
+      valid: true,
+      headwindKt: 0,
+      crosswindKt: 0,
+      crosswindSide: "",
+      isTailwind: false,
+      favorable: true,
+      label: "CALM",
+    };
+  }
+  if (metar.wind_variable && !Number.isFinite(Number(metar.wind_dir_deg))) {
+    return {
+      valid: true,
+      headwindKt: 0,
+      crosswindKt: speed,
+      crosswindSide: "",
+      isTailwind: false,
+      favorable: false,
+      label: `VRB ${Math.round(speed)}kt`,
+    };
+  }
+  const windDir = Number(metar.wind_dir_deg);
+  if (!Number.isFinite(windDir)) return null;
+  const gust = Number.isFinite(Number(metar.wind_gust_kt)) ? Number(metar.wind_gust_kt) : null;
+  if (typeof routeExchange.computeRunwayWind === "function") {
+    const computed = routeExchange.computeRunwayWind(bearing, windDir, speed, gust);
+    if (computed && computed.valid) return computed;
+  }
+  const diffRad = (((windDir - bearing + 540) % 360) - 180) * (Math.PI / 180);
+  const headwindKt = Math.round(speed * Math.cos(diffRad));
+  const crossSigned = speed * Math.sin(diffRad);
+  const crosswindKt = Math.round(Math.abs(crossSigned));
+  const crosswindSide = crosswindKt === 0 ? "" : (crossSigned > 0 ? "R" : "L");
+  const isTailwind = headwindKt < 0;
+  const hwLabel = isTailwind ? `TW ${Math.abs(headwindKt)}kt` : `HW ${headwindKt}kt`;
+  const xwLabel = crosswindKt > 0 ? ` · XW ${crosswindKt}kt${crosswindSide ? ` ${crosswindSide}` : ""}` : "";
+  return {
+    valid: true,
+    headwindKt,
+    crosswindKt,
+    crosswindSide,
+    isTailwind,
+    favorable: !isTailwind && headwindKt >= 0,
+    label: `${hwLabel}${xwLabel}`,
+  };
+}
+
+function findBestHeadwindRunwayIdent(runways, metar) {
+  if (!metar?.available || !Array.isArray(runways) || !runways.length) return "";
+  let bestIdent = "";
+  let bestHw = -Infinity;
+  runways.forEach((runway) => {
+    const bearing = runway.runway_magnetic_bearing ?? runway.runway_true_bearing;
+    const wind = computeRunwayWindCompat(bearing, metar);
+    if (wind?.valid && !wind.isTailwind && Number(wind.headwindKt) > bestHw) {
+      bestHw = Number(wind.headwindKt);
+      bestIdent = String(runway.runway_identifier || "").toUpperCase();
+    }
+  });
+  return bestHw > 0 ? bestIdent : "";
+}
+
+function formatMetarWindSummary(metar) {
+  if (!metar?.available) return "--";
+  const speed = Number(metar.wind_speed_kt);
+  const gust = Number(metar.wind_gust_kt);
+  const dir = Number(metar.wind_dir_deg);
+  if (Number.isFinite(speed) && speed === 0) return "CALM";
+  const dirText = metar.wind_variable && !Number.isFinite(dir)
+    ? "VRB"
+    : (Number.isFinite(dir) ? `${String(Math.round(dir)).padStart(3, "0")}°` : "---");
+  const spdText = Number.isFinite(speed) ? `${Math.round(speed)}${Number.isFinite(gust) && gust > speed ? `G${Math.round(gust)}` : ""}kt` : "--";
+  return `${dirText} ${spdText}`;
+}
+
+function formatMetarPressureSummary(metar) {
+  if (!metar?.available) return "--";
+  const hpa = Number(metar.altimeter_hpa);
+  const inhg = Number(metar.altimeter_inhg);
+  if (state.pressureUnit === "hpa") {
+    if (Number.isFinite(hpa)) return `QNH ${Math.round(hpa)} hPa`;
+    if (Number.isFinite(inhg)) return `QNH ${Math.round(inhg * 33.8639)} hPa`;
+    return "--";
+  }
+  if (Number.isFinite(inhg)) return `QNH ${inhg.toFixed(2)} inHg`;
+  if (Number.isFinite(hpa)) return `QNH ${(hpa / 33.8639).toFixed(2)} inHg`;
+  return "--";
+}
+
+function renderAirportMetarCard(slot) {
+  const card = elements[`${slot}MetarCard`];
+  if (!card) return;
+  const airport = state[`${slot}Airport`];
+  const icao = airport?.airport_identifier;
+  const metar = getCachedAirportMetar(icao);
+  if (!metar?.available) {
+    card.innerHTML = "";
+    card.classList.add("hidden");
+    return;
+  }
+  const cat = String(metar.flight_category || "VFR").toUpperCase();
+  const catClass = ["VFR", "MVFR", "IFR", "LIFR"].includes(cat) ? `is-${cat.toLowerCase()}` : "is-vfr";
+  const windText = formatMetarWindSummary(metar);
+  const qnhText = formatMetarPressureSummary(metar);
+  const tempVal = Number.isFinite(Number(metar.temp_c)) ? `${Math.round(Number(metar.temp_c))}°C` : "--";
+  const dewVal = Number.isFinite(Number(metar.dewpoint_c)) ? `${Math.round(Number(metar.dewpoint_c))}°C` : "--";
+  const rawMetar = String(metar.raw_metar || "").trim();
+  const rawTaf = String(metar.raw_taf || "").trim();
+  const rawSummaryLabel = rawTaf
+    ? tFallback("airport.metar.rawMetarTaf", {}, "展开 METAR / TAF 原文", "View raw METAR / TAF")
+    : tFallback("airport.metar.rawMetar", {}, "展开 METAR 原文", "View raw METAR");
+  card.innerHTML = `
+    <div class="airport-metar-summary">
+      <span class="metar-badge ${catClass}">${escapeHtml(cat)}</span>
+      <span class="airport-metar-item">${escapeHtml(windText)}</span>
+      <span class="airport-metar-item">${escapeHtml(qnhText)}</span>
+      <span class="airport-metar-item">${escapeHtml(`${tempVal}/${dewVal}`)}</span>
+    </div>
+    ${(rawMetar || rawTaf) ? `
+      <details class="airport-metar-raw">
+        <summary>${escapeHtml(rawSummaryLabel)}</summary>
+        ${rawMetar ? `<pre class="airport-metar-pre">${escapeHtml(rawMetar)}</pre>` : ""}
+        ${rawTaf ? `<pre class="airport-metar-pre">${escapeHtml(rawTaf)}</pre>` : ""}
+      </details>
+    ` : ""}
+  `;
+  card.classList.remove("hidden");
+}
+
 function renderRunwayButtons(slot) {
   const options = state.runwayButtonOptions[slot] || ["ALL"];
   const value = normalizeRunwayChoice(slot, state.selectedRunways[slot]);
   state.selectedRunways[slot] = value;
   const filterContainer = elements[`${slot}RunwaySelect`];
-  const planContainer = slot === "arrival" ? elements.planArrivalRunway : elements.planDepartureRunway;
+  const planContainer = slot === "arrival"
+    ? elements.planArrivalRunway
+    : (slot === "departure" ? elements.planDepartureRunway : null);
+
+  const payload = state.airportPayloads[slot];
+  const metar = getCachedAirportMetar(payload?.airport?.airport_identifier);
+  const runways = payload?.runways || [];
+  const bestRunway = findBestHeadwindRunwayIdent(runways, metar);
+  const bearingByIdent = new Map();
+  runways.forEach((item) => {
+    const id = String(item?.runway_identifier || "").toUpperCase();
+    const brg = item?.runway_magnetic_bearing ?? item?.runway_true_bearing;
+    if (id && Number.isFinite(Number(brg))) {
+      bearingByIdent.set(id, Number(brg));
+    }
+  });
+
+  const buildRunwayOptions = (emptyLabel) => options.map((raw) => {
+    if (raw === "ALL") {
+      return { value: "ALL", label: emptyLabel };
+    }
+    const id = String(raw).toUpperCase();
+    const wind = bearingByIdent.has(id) ? computeRunwayWindCompat(bearingByIdent.get(id), metar) : null;
+    const roundedHeadwind = wind?.valid ? Math.round(Number(wind.headwindKt) || 0) : 0;
+    const compactWind = wind?.valid
+      ? (wind.label === "CALM"
+        ? "CALM"
+        : (roundedHeadwind < 0 ? `TW ${Math.abs(roundedHeadwind)}` : `HW ${roundedHeadwind}`))
+      : "";
+    return {
+      value: raw,
+      label: raw,
+      windBadge: compactWind,
+      windTooltip: wind?.label || "",
+      favorable: Boolean(wind?.favorable && (!bestRunway || id === bestRunway)),
+      isTailwind: Boolean(wind?.isTailwind),
+    };
+  });
+
   if (filterContainer) {
-    renderChoiceGroup(filterContainer, options, value, (choice) => updateRunwayChoice(slot, choice), t("common.allRunways"));
+    renderChoiceGroup(filterContainer, buildRunwayOptions(t("common.allRunways")), value, (choice) => updateRunwayChoice(slot, choice), t("common.allRunways"));
   }
-  if (slot !== "manual" && planContainer) {
-    renderChoiceGroup(planContainer, options, value, (choice) => updateRunwayChoice(slot, choice), t("common.auto"));
+  if ((slot === "departure" || slot === "arrival") && planContainer) {
+    renderChoiceGroup(planContainer, buildRunwayOptions(t("common.auto")), value, (choice) => updateRunwayChoice(slot, choice), t("common.auto"));
   }
   syncProcedureOverviewHeadings();
 }
@@ -10962,7 +12565,18 @@ function renderChoiceGroup(container, options, activeValue, onSelect, emptyLabel
     const button = document.createElement("button");
     button.type = "button";
     button.className = "choice-button";
-    button.textContent = option.label;
+    if (option.windBadge) {
+      const tagClass = [
+        "runway-wind-tag",
+        option.favorable ? "is-favorable" : "",
+        option.isTailwind ? "is-tailwind" : "",
+      ].filter(Boolean).join(" ");
+      button.innerHTML = `${escapeHtml(option.label)} <span class="${tagClass}">${escapeHtml(option.windBadge)}</span>`;
+      if (option.windTooltip) button.title = option.windTooltip;
+      if (option.favorable) button.classList.add("is-favorable-runway");
+    } else {
+      button.textContent = option.label;
+    }
     if (option.value === activeValue) {
       button.classList.add("active");
     }
@@ -10993,7 +12607,7 @@ function renderProcedureList(container, items, type, airportIdent, slot) {
     return;
   }
 
-  const selected = slot === "manual"
+  const selected = (slot === "manual" || slot === "alternate")
     ? (state.manualProcedurePreview?.type === type ? state.manualProcedurePreview : null)
     : state.selectedProcedures[type];
 
@@ -11076,7 +12690,7 @@ function renderProcedureList(container, items, type, airportIdent, slot) {
             chip.classList.add("active");
           }
           chip.addEventListener("click", () => {
-            if (slot === "manual") {
+            if (slot === "manual" || slot === "alternate") {
               const currentManual = state.manualProcedurePreview;
               if (currentManual
                   && currentManual.type === type
@@ -11153,11 +12767,18 @@ function airportForSlot(slot) {
  * 输入：slot。
  * 输出：函数处理结果，或对应的界面/地图副作用。
  */
+function airportSlotDisplayLabel(slot) {
+  if (slot === "alternate") {
+    return tFallback("airport.slot.alternate", {}, "备降", "ALTN");
+  }
+  return t(AIRPORT_SLOT_LABELS[slot]);
+}
+
 function airportEmptyText(slot) {
   if (slot === "manual") {
     return t("airport.empty.manual");
   }
-  return t("airport.empty.slot", { slot: t(AIRPORT_SLOT_LABELS[slot]) });
+  return t("airport.empty.slot", { slot: airportSlotDisplayLabel(slot) });
 }
 
 /**
@@ -11166,6 +12787,13 @@ function airportEmptyText(slot) {
  * 输出：函数处理结果，或对应的界面/地图副作用。
  */
 function updateAirportTabs() {
+  const hasAlternate = Boolean(state.alternateAirport);
+  if (elements.alternateAirportTab) {
+    elements.alternateAirportTab.classList.toggle("hidden", !hasAlternate);
+  }
+  if (elements.airportSlotTabs) {
+    elements.airportSlotTabs.style.gridTemplateColumns = hasAlternate ? "repeat(4, minmax(0, 1fr))" : "";
+  }
   AIRPORT_SLOTS.forEach((slot) => {
     const button = elements[`${slot}AirportTab`];
     if (!button) {
@@ -11175,7 +12803,7 @@ function updateAirportTabs() {
     button.classList.toggle("active", state.activeAirportSlot === slot);
     button.setAttribute("aria-selected", String(state.activeAirportSlot === slot));
     button.innerHTML = `
-      <span>${escapeHtml(t(AIRPORT_SLOT_LABELS[slot]))}</span>
+      <span>${escapeHtml(airportSlotDisplayLabel(slot))}</span>
       <strong>${escapeHtml(airport?.airport_identifier || "----")}</strong>
     `;
   });
@@ -11239,13 +12867,32 @@ function renderAirportPayload(prefix, payload) {
     `TA ${airport.transition_altitude ?? "--"}`,
   ].join("  •  ");
 
-  renderList(elements[`${prefix}RunwayList`], payload.runways || [], (item) =>
-    rowTemplate(
+  renderAirportMetarCard(prefix);
+  const metar = getCachedAirportMetar(airport.airport_identifier);
+  const bestRunway = findBestHeadwindRunwayIdent(payload.runways || [], metar);
+  renderList(elements[`${prefix}RunwayList`], payload.runways || [], (item) => {
+    const row = rowTemplate(
       item.runway_identifier,
       `${item.runway_length ?? "--"} x ${item.runway_width ?? "--"} ft  •  ${t("airport.magneticBearing")} ${item.runway_magnetic_bearing ?? "--"}°  •  ${t("airport.surface")} ${item.surface_code ?? "--"}`,
-    ),
-    { className: "runway-list-table" },
-  );
+    );
+    const wind = computeRunwayWindCompat(item.runway_magnetic_bearing ?? item.runway_true_bearing, metar);
+    if (wind?.valid) {
+      const id = String(item.runway_identifier || "").toUpperCase();
+      const isBest = Boolean(bestRunway && id === bestRunway);
+      const tag = document.createElement("span");
+      tag.className = [
+        "runway-wind-tag",
+        (wind.favorable && (!bestRunway || isBest)) ? "is-favorable" : "",
+        wind.isTailwind ? "is-tailwind" : "",
+      ].filter(Boolean).join(" ");
+      tag.textContent = wind.label;
+      row.querySelector(".list-title")?.appendChild(tag);
+      if (isBest) {
+        row.classList.add("is-favorable-runway");
+      }
+    }
+    return row;
+  }, { className: "runway-list-table" });
   renderCompactCommunications(elements[`${prefix}CommList`], payload.communications || []);
 
   populateRunwayFilter(prefix, payload.runways || []);
@@ -11283,9 +12930,12 @@ async function loadAirportIntoPanel(ident, slot, options = {}) {
   state[`${prefix}Airport`] = payload.airport;
   state.airportProcedureData[prefix] = payload.procedures;
   state.airportPayloads[prefix] = payload;
+  syncAirportCalculateRefs();
   renderAirportPayload(prefix, payload);
   if (options.activate !== false) {
     setActiveAirportSlot(prefix);
+  } else {
+    updateAirportTabs();
   }
 
   const airportPoint = {
@@ -11304,6 +12954,20 @@ async function loadAirportIntoPanel(ident, slot, options = {}) {
     cancelPendingPointFocus(prefix);
     drawAirportSlotMarker(prefix, airportPoint);
   }
+  renderAlternateLeg();
+  renderEtopsCircles();
+  if (prefix === "alternate") {
+    scheduleCalculateRender();
+  }
+
+  // Silently hydrate live METAR/TAF + runway wind components (never throws or blocks offline).
+  const loadedIdent = payload.airport.airport_identifier;
+  fetchAirportMetar(loadedIdent).then((metar) => {
+    if (!metar?.available) return;
+    if (state[`${prefix}Airport`]?.airport_identifier !== loadedIdent) return;
+    renderAirportPayload(prefix, state.airportPayloads[prefix]);
+  });
+
   return payload;
 }
 
@@ -12088,6 +13752,18 @@ async function applyRoutePayload(payload, departure, arrival, options = {}) {
     rerenderProcedureLists("arrival", state.arrivalAirport.airport_identifier);
   }
   await applyAutoSelectedProcedures(payload.selected_procedures || {}, { signal: options.signal });
+  if (state.alternateAirport) {
+    drawAirportSlotMarker("alternate", {
+      ident: state.alternateAirport.airport_identifier,
+      kind: "airport",
+      lat: state.alternateAirport.airport_ref_latitude,
+      lon: state.alternateAirport.airport_ref_longitude,
+      label: state.alternateAirport.airport_name,
+    });
+  }
+  renderWaypointEditor();
+  renderAlternateLeg();
+  renderEtopsCircles();
   scheduleRouteAutoFitAfterLayout(180);
   updateTrackHistoryControlState();
 }
@@ -12108,6 +13784,9 @@ async function buildRoute(options = {}) {
   const route = shouldForceAuto ? "" : inputRoute;
   const departureRunway = state.selectedRunways.departure || "ALL";
   const arrivalRunway = state.selectedRunways.arrival || "ALL";
+  const avoidQuery = state.avoidFixes.length
+    ? `&avoid=${encodeURIComponent(state.avoidFixes.join(","))}`
+    : "";
 
   if (!departure || !arrival) {
     setStatus(t("route.needAirports"), true);
@@ -12118,7 +13797,7 @@ async function buildRoute(options = {}) {
   setStatus(t("route.parsing"), false, "progress");
   try {
     const payload = await fetchJson(
-      `/api/route/resolve?departure=${encodeURIComponent(departure)}&arrival=${encodeURIComponent(arrival)}&route=${encodeURIComponent(route)}&departure_runway=${encodeURIComponent(departureRunway)}&arrival_runway=${encodeURIComponent(arrivalRunway)}`,
+      `/api/route/resolve?departure=${encodeURIComponent(departure)}&arrival=${encodeURIComponent(arrival)}&route=${encodeURIComponent(route)}&departure_runway=${encodeURIComponent(departureRunway)}&arrival_runway=${encodeURIComponent(arrivalRunway)}${avoidQuery}`,
       { signal: controller.signal },
     );
     throwIfAborted(controller.signal);
@@ -12129,16 +13808,27 @@ async function buildRoute(options = {}) {
       routeLayerKind: (!route || hasAutoWildcard || payload.generated) ? "route" : "manualRoute",
       recordHistory: options.recordHistory,
     });
-    setStatus(
-      payload.generated
-        ? t("route.generatedStatus", {
-            message: currentLanguage() === "zh-Hans" && payload.message ? payload.message : t("route.generatedFallback"),
-            distance: Math.round(payload.distance_nm || 0),
-          })
-        : t("route.resolvedStatus", { count: payload.points.length }),
-      false,
-      "success",
-    );
+    const alternateCode = elements.alternateInput?.value.trim().toUpperCase() || "";
+    const loadedAlternate = state.alternateAirport?.airport_identifier?.toUpperCase() || "";
+    if (alternateCode && alternateCode !== loadedAlternate) {
+      await loadAirportIntoPanel(alternateCode, "alternate", {
+        activate: false,
+        focusMap: false,
+        signal: controller.signal,
+      }).catch(() => {});
+    } else if (!alternateCode && loadedAlternate) {
+      clearAirportDetails("alternate");
+    }
+    const statusText = payload.generated
+      ? t("route.generatedStatus", {
+          message: currentLanguage() === "zh-Hans" && payload.message ? payload.message : t("route.generatedFallback"),
+          distance: Math.round(payload.distance_nm || 0),
+        })
+      : t("route.resolvedStatus", { count: payload.points.length });
+    setStatus(statusText, false, "success");
+    if (Array.isArray(payload.warnings) && payload.warnings.length) {
+      showGlobalToast(String(payload.warnings[0]), "warning");
+    }
   } catch (error) {
     if (isAbortError(error)) {
       setStatus(t("route.resolveStopped"));
@@ -12147,6 +13837,706 @@ async function buildRoute(options = {}) {
     }
   } finally {
     endRouteOperation(controller);
+  }
+}
+
+// ============================================================================
+// Phase 3: Plan Swap, Visual Waypoint Editor, Route Exchange, .simnav & SimBrief
+// ============================================================================
+
+const CUSTOM_COORD_PATTERN = /^(?:\d{4}[NS]\/?\d{5}[EW]|[NS]\d{4}[EW]\d{5}|\d{2}[NS]\d{3}[EW]|-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?)$/i;
+
+function isLikelyAirwayToken(token) {
+  const up = String(token || "").trim().toUpperCase();
+  if (!up || up === "DCT" || up === "***") return false;
+  if (CUSTOM_COORD_PATTERN.test(up)) return false;
+  return /^[A-Z]{1,2}\d{1,4}[A-Z]?$/.test(up);
+}
+
+function tokenizeRouteInput() {
+  const raw = String(elements.routeInput?.value || "").trim().toUpperCase();
+  if (!raw) return [];
+  return raw.split(/\s+/).filter(Boolean);
+}
+
+function getEditableWaypointEntries() {
+  const tokens = tokenizeRouteInput();
+  if (tokens.length) {
+    const entries = [];
+    tokens.forEach((token, tokenIndex) => {
+      if (token === "DCT" || token === "***" || isLikelyAirwayToken(token)) return;
+      entries.push({ ident: token, tokenIndex });
+    });
+    if (entries.length) return entries;
+  }
+  const points = state.currentRoutePayload?.points || [];
+  if (points.length > 2) {
+    return points.slice(1, -1).map((pt, idx) => ({
+      ident: String(pt.ident || "").toUpperCase(),
+      tokenIndex: idx,
+      fromPayload: true,
+    })).filter((entry) => entry.ident);
+  }
+  return [];
+}
+
+function writeRouteTokensAndReplan(tokens, { forceAuto = false } = {}) {
+  const cleaned = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = String(tokens[i] || "").trim().toUpperCase();
+    if (!tok) continue;
+    if (tok === "DCT" && (cleaned.length === 0 || cleaned[cleaned.length - 1] === "DCT")) continue;
+    cleaned.push(tok);
+  }
+  while (cleaned.length && (cleaned[0] === "DCT" || isLikelyAirwayToken(cleaned[0]))) {
+    cleaned.shift();
+  }
+  while (cleaned.length && (cleaned[cleaned.length - 1] === "DCT" || isLikelyAirwayToken(cleaned[cleaned.length - 1]))) {
+    cleaned.pop();
+  }
+  if (elements.routeInput) {
+    elements.routeInput.value = cleaned.join(" ");
+  }
+  state.lastGeneratedRouteDisplay = "";
+  state.lastRouteWasGenerated = false;
+  renderWaypointEditor();
+  const dep = elements.departureInput?.value.trim();
+  const arr = elements.arrivalInput?.value.trim();
+  if (dep && arr) {
+    buildRoute({ forceAuto }).catch(setErrorStatus);
+  }
+}
+
+function renderWaypointEditor() {
+  const container = elements.waypointEditorChips;
+  if (container) {
+    const entries = getEditableWaypointEntries();
+    if (!entries.length) {
+      container.innerHTML = `<div class="helper-text">${escapeHtml(tFallback("plan.waypointEditor.empty", {}, "暂无航路点；可在地图弹窗点“+ 航路”或下方添加自定义经纬度航点。", "No enroute waypoints yet. Use '+ Route' on a map popup or add coordinates below."))}</div>`;
+    } else {
+      container.innerHTML = entries.map((entry, idx) => `
+        <div class="waypoint-chip" data-wp-index="${idx}">
+          <span class="waypoint-chip-ident">${escapeHtml(entry.ident)}</span>
+          <button type="button" class="waypoint-chip-btn" data-wp-action="up" data-wp-index="${idx}" ${idx === 0 ? "disabled" : ""} aria-label="Up">↑</button>
+          <button type="button" class="waypoint-chip-btn" data-wp-action="down" data-wp-index="${idx}" ${idx === entries.length - 1 ? "disabled" : ""} aria-label="Down">↓</button>
+          <button type="button" class="waypoint-chip-btn is-remove" data-wp-action="remove" data-wp-index="${idx}" aria-label="Remove">×</button>
+        </div>
+      `).join("");
+    }
+  }
+  const avoidContainer = elements.waypointAvoidList;
+  if (avoidContainer) {
+    if (!state.avoidFixes.length) {
+      avoidContainer.innerHTML = "";
+      avoidContainer.classList.add("hidden");
+    } else {
+      avoidContainer.classList.remove("hidden");
+      const label = escapeHtml(tFallback("plan.waypointEditor.avoidLabel", {}, "绕飞排除：", "Avoid:"));
+      const clearLabel = escapeHtml(tFallback("plan.waypointEditor.clearAvoid", {}, "清除全部", "Clear All"));
+      avoidContainer.innerHTML = `
+        <span class="waypoint-avoid-title">${label}</span>
+        ${state.avoidFixes.map((fix) => `
+          <button type="button" class="waypoint-chip is-avoid" data-avoid-remove="${escapeHtml(fix)}">${escapeHtml(fix)} ×</button>
+        `).join("")}
+        <button type="button" class="ghost-button compact-button" data-avoid-clear="true">${clearLabel}</button>
+      `;
+    }
+  }
+}
+
+function moveWaypointEntry(index, delta) {
+  const entries = getEditableWaypointEntries();
+  const targetIdx = index + delta;
+  if (index < 0 || index >= entries.length || targetIdx < 0 || targetIdx >= entries.length) return;
+  const fixes = entries.map((entry) => entry.ident);
+  const [moved] = fixes.splice(index, 1);
+  fixes.splice(targetIdx, 0, moved);
+  writeRouteTokensAndReplan(fixes);
+}
+
+function removeWaypointEntry(index) {
+  const entries = getEditableWaypointEntries();
+  if (index < 0 || index >= entries.length) return;
+  const tokens = tokenizeRouteInput();
+  if (tokens.length && !entries[index].fromPayload) {
+    const pos = entries[index].tokenIndex;
+    const nextTokens = tokens.slice();
+    nextTokens.splice(pos, 1);
+    if (pos < nextTokens.length && (nextTokens[pos] === "DCT" || isLikelyAirwayToken(nextTokens[pos]))) {
+      nextTokens.splice(pos, 1);
+    }
+    if (pos - 1 >= 0 && (nextTokens[pos - 1] === "DCT" || isLikelyAirwayToken(nextTokens[pos - 1]))) {
+      nextTokens.splice(pos - 1, 1);
+    }
+    writeRouteTokensAndReplan(nextTokens);
+    return;
+  }
+  const fixes = entries.map((entry) => entry.ident);
+  fixes.splice(index, 1);
+  writeRouteTokensAndReplan(fixes);
+}
+
+function addCustomCoordinateWaypoint() {
+  const raw = String(elements.customCoordInput?.value || "").trim().toUpperCase();
+  if (!raw) return;
+  if (!CUSTOM_COORD_PATTERN.test(raw)) {
+    showGlobalToast(
+      tFallback("plan.waypointEditor.invalidCoord", {}, "坐标格式无效，示例：5030N/02000W、50N020W 或 50.5,-20.0。", "Invalid coordinate format. Examples: 5030N/02000W, 50N020W, or 50.5,-20.0."),
+      "warning",
+    );
+    return;
+  }
+  const tokens = tokenizeRouteInput();
+  if (tokens[tokens.length - 1] !== raw) {
+    tokens.push(raw);
+  }
+  if (elements.customCoordInput) elements.customCoordInput.value = "";
+  writeRouteTokensAndReplan(tokens);
+}
+
+function toggleAvoidFix(ident, { replan = true } = {}) {
+  const fix = String(ident || "").trim().toUpperCase();
+  if (!fix) return;
+  const idx = state.avoidFixes.indexOf(fix);
+  const removed = idx >= 0;
+  if (removed) {
+    state.avoidFixes.splice(idx, 1);
+  } else {
+    state.avoidFixes.push(fix);
+  }
+  renderWaypointEditor();
+  showGlobalToast(
+    removed
+      ? tFallback("plan.waypointEditor.avoidRemoved", { fix }, "已取消绕飞：{fix}", "Removed {fix} from avoid list")
+      : tFallback("plan.waypointEditor.avoidAdded", { fix }, "已加入绕飞排除：{fix}", "Avoiding {fix}"),
+    "info",
+  );
+  if (!replan) return;
+  const dep = elements.departureInput?.value.trim();
+  const arr = elements.arrivalInput?.value.trim();
+  if (!dep || !arr) return;
+  const tokens = tokenizeRouteInput();
+  if (!removed && tokens.includes(fix)) {
+    const filtered = [];
+    for (let i = 0; i < tokens.length; i += 1) {
+      if (tokens[i] === fix) {
+        if (filtered.length && isLikelyAirwayToken(filtered[filtered.length - 1])) filtered.pop();
+        if (i + 1 < tokens.length && isLikelyAirwayToken(tokens[i + 1])) i += 1;
+        continue;
+      }
+      filtered.push(tokens[i]);
+    }
+    writeRouteTokensAndReplan(filtered, { forceAuto: filtered.length === 0 });
+  } else {
+    buildRoute({ forceAuto: state.lastRouteWasGenerated || !tokens.length }).catch(setErrorStatus);
+  }
+}
+
+function clearAvoidFixes() {
+  if (!state.avoidFixes.length) return;
+  state.avoidFixes = [];
+  renderWaypointEditor();
+  if (elements.departureInput?.value.trim() && elements.arrivalInput?.value.trim()) {
+    buildRoute({ forceAuto: state.lastRouteWasGenerated }).catch(setErrorStatus);
+  }
+}
+
+function handleRouteBuilderPopupAction(action, ident) {
+  const fix = String(ident || "").trim().toUpperCase();
+  if (!fix) return;
+  if (action === "avoid") {
+    toggleAvoidFix(fix, { replan: true });
+    return;
+  }
+  const tokens = tokenizeRouteInput();
+  if (action === "dct") {
+    if (!tokens.length) {
+      writeRouteTokensAndReplan(["DCT", fix]);
+    } else if (tokens[tokens.length - 1] !== fix) {
+      if (tokens[tokens.length - 1] !== "DCT") tokens.push("DCT");
+      tokens.push(fix);
+      writeRouteTokensAndReplan(tokens);
+    }
+    showGlobalToast(
+      tFallback("plan.waypointEditor.dctAdded", { fix }, "已添加直飞航点：DCT {fix}", "Added direct fix: DCT {fix}"),
+      "success",
+    );
+    return;
+  }
+  if (action === "insert") {
+    if (tokens[tokens.length - 1] !== fix) {
+      tokens.push(fix);
+    }
+    writeRouteTokensAndReplan(tokens);
+    showGlobalToast(
+      tFallback("plan.waypointEditor.fixAdded", { fix }, "已插入航路点：{fix}", "Inserted waypoint: {fix}"),
+      "success",
+    );
+  }
+}
+
+async function swapDepartureAndArrival() {
+  hideSearchResults();
+  const prevDep = elements.departureInput?.value.trim().toUpperCase() || "";
+  const prevArr = elements.arrivalInput?.value.trim().toUpperCase() || "";
+  if (!prevDep && !prevArr) return;
+  if (elements.departureInput) elements.departureInput.value = prevArr;
+  if (elements.arrivalInput) elements.arrivalInput.value = prevDep;
+
+  state.selectedRunways.departure = "ALL";
+  state.selectedRunways.arrival = "ALL";
+  state.runwayButtonOptions.departure = ["ALL"];
+  state.runwayButtonOptions.arrival = ["ALL"];
+  state.lastRouteWasGenerated = false;
+  state.lastGeneratedRouteDisplay = "";
+  clearProcedureOverview({ announce: false });
+  clearAllProcedures({ recordHistory: false, deferCalculate: true });
+
+  const tasks = [];
+  if (prevArr) {
+    tasks.push(loadAirportIntoPanel(prevArr, "departure", { activate: true, focusMap: false }).catch(() => clearAirportDetails("departure")));
+  } else {
+    clearAirportDetails("departure");
+  }
+  if (prevDep) {
+    tasks.push(loadAirportIntoPanel(prevDep, "arrival", { activate: false, focusMap: false }).catch(() => clearAirportDetails("arrival")));
+  } else {
+    clearAirportDetails("arrival");
+  }
+  await Promise.all(tasks);
+  renderRunwayButtons("departure");
+  renderRunwayButtons("arrival");
+  renderAlternateLeg();
+  renderEtopsCircles();
+  scheduleCalculateRender();
+  showGlobalToast(
+    tFallback("plan.swappedAirports", { dep: prevArr || "--", arr: prevDep || "--" }, "已互换起降机场：{dep} → {arr}", "Swapped airports: {dep} → {arr}"),
+    "info",
+  );
+}
+
+async function exportTextFileCompat({ filename, content, mimeType = "text/plain;charset=utf-8" }) {
+  if (typeof runtime.exportTextFile === "function") {
+    return runtime.exportTextFile({ filename, content, mimeType });
+  }
+  const blob = new Blob([String(content ?? "")], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.rel = "noopener";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return { downloaded: true, filename };
+}
+
+async function copyTextCompat(text) {
+  if (typeof runtime.copyTextToClipboard === "function") {
+    return runtime.copyTextToClipboard(text);
+  }
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return true;
+  }
+  const area = document.createElement("textarea");
+  area.value = String(text ?? "");
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.appendChild(area);
+  area.select();
+  const ok = document.execCommand("copy");
+  area.remove();
+  return ok;
+}
+
+async function pickFlightPlanFileCompat() {
+  if (typeof runtime.pickFlightPlanFile === "function") {
+    return runtime.pickFlightPlanFile();
+  }
+  return new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = ".pln,.fms,.rte,.gpx,.simnav,.json";
+    input.hidden = true;
+    document.body.appendChild(input);
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      input.remove();
+      resolve(result);
+    };
+    input.addEventListener("change", async () => {
+      const file = input.files?.[0];
+      if (!file) {
+        finish({ cancelled: true });
+        return;
+      }
+      try {
+        finish({ filename: file.name, text: await file.text() });
+      } catch (error) {
+        finish({ error: error?.message || "Read failed" });
+      }
+    }, { once: true });
+    input.addEventListener("cancel", () => finish({ cancelled: true }), { once: true });
+    input.click();
+  });
+}
+
+function buildRouteExchangeMeta() {
+  return {
+    departure: elements.departureInput?.value.trim().toUpperCase() || state.departureAirport?.airport_identifier || "",
+    arrival: elements.arrivalInput?.value.trim().toUpperCase() || state.arrivalAirport?.airport_identifier || "",
+    alternate: elements.alternateInput?.value.trim().toUpperCase() || state.alternateAirport?.airport_identifier || "",
+    departureAirport: state.departureAirport || null,
+    arrivalAirport: state.arrivalAirport || null,
+    alternateAirport: state.alternateAirport || null,
+    cruiseAltitudeFt: Number(state.calculateCruiseAltitudeFt) || 30000,
+    selectedProcedures: cloneJSON(state.selectedProcedures || {}),
+    selectedRunways: cloneJSON(state.selectedRunways || {}),
+    avoidFixes: [...state.avoidFixes],
+    routeString: elements.routeInput?.value.trim().toUpperCase() || "",
+  };
+}
+
+function buildWorkspaceSnapshot() {
+  return {
+    departure: elements.departureInput?.value.trim().toUpperCase() || "",
+    arrival: elements.arrivalInput?.value.trim().toUpperCase() || "",
+    alternate: elements.alternateInput?.value.trim().toUpperCase() || "",
+    route: elements.routeInput?.value.trim().toUpperCase() || "",
+    avoidFixes: [...state.avoidFixes],
+    selectedRunways: cloneJSON(state.selectedRunways || {}),
+    selectedProcedures: cloneJSON(state.selectedProcedures || {}),
+    etopsMinutes: Number(state.etopsMinutes) || 0,
+    aircraft: {
+      manufacturer: state.calculateManufacturer,
+      code: state.calculateAircraft,
+    },
+    calc: {
+      manufacturer: state.calculateManufacturer,
+      aircraft: state.calculateAircraft,
+      zfwKg: state.calculateZfwKg,
+      fuelKg: state.calculateFuelKg,
+      cruiseAltitudeFt: state.calculateCruiseAltitudeFt,
+      cruiseMach: state.calculateCruiseMach,
+      descentRateFpm: state.calculateDescentRateFpm,
+      costIndex: state.calculateCostIndex,
+      weatherSource: state.calculateWeatherSource,
+      altitudeOverrides: Array.from(state.calculateAltitudeOverrides?.entries?.() || []),
+    },
+    routePayload: state.currentRoutePayload ? cloneJSON(state.currentRoutePayload) : null,
+  };
+}
+
+async function handleRouteExportFormat(format) {
+  const meta = buildRouteExchangeMeta();
+  const baseName = `${meta.departure || "SIMNAV"}-${meta.arrival || "PLAN"}`.replace(/[^A-Z0-9_-]/gi, "");
+  if (format === "copy") {
+    const routeText = typeof routeExchange.formatStandardRouteString === "function"
+      ? routeExchange.formatStandardRouteString(state.currentRoutePayload, meta)
+      : [meta.departure, meta.routeString, meta.arrival].filter(Boolean).join(" ");
+    if (!routeText.trim()) {
+      showGlobalToast(tFallback("plan.exchange.needRoute", {}, "请先填写或生成航路。", "Please build or enter a route first."), "warning");
+      return;
+    }
+    await copyTextCompat(routeText.trim());
+    showGlobalToast(tFallback("plan.exchange.copied", {}, "已复制标准航路串到剪贴板。", "Route string copied to clipboard."), "success");
+    return;
+  }
+
+  if (format === "simnav") {
+    const snapshot = buildWorkspaceSnapshot();
+    const content = typeof routeExchange.exportSimNavWorkspace === "function"
+      ? routeExchange.exportSimNavWorkspace(snapshot)
+      : JSON.stringify({ schema: "simnav-workspace-v1", exported_at: new Date().toISOString(), ...snapshot }, null, 2);
+    await exportTextFileCompat({
+      filename: `${baseName}.simnav`,
+      content,
+      mimeType: "application/json;charset=utf-8",
+    });
+    showGlobalToast(tFallback("plan.exchange.exported", { file: `${baseName}.simnav` }, "已导出 {file}", "Exported {file}"), "success");
+    return;
+  }
+
+  if (!state.currentRoutePayload?.points || state.currentRoutePayload.points.length < 2) {
+    showGlobalToast(tFallback("plan.exchange.needBuiltRoute", {}, "请先计算并绘制航路后再导出。", "Build and draw a route before exporting."), "warning");
+    return;
+  }
+
+  const exporters = {
+    pln: { fn: routeExchange.exportMSFSPln, ext: "pln", mime: "application/xml;charset=utf-8" },
+    fms: { fn: routeExchange.exportXPlaneFms, ext: "fms", mime: "text/plain;charset=utf-8" },
+    rte: { fn: routeExchange.exportPMDGRte, ext: "rte", mime: "text/plain;charset=utf-8" },
+    gpx: { fn: routeExchange.exportRouteGpx, ext: "gpx", mime: "application/gpx+xml;charset=utf-8" },
+    geojson: { fn: routeExchange.exportRouteGeoJson, ext: "geojson", mime: "application/geo+json;charset=utf-8" },
+  };
+  const spec = exporters[format];
+  if (!spec || typeof spec.fn !== "function") {
+    showGlobalToast(tFallback("plan.exchange.unavailable", {}, "当前格式导出模块暂不可用。", "Export format unavailable."), "warning");
+    return;
+  }
+  const content = spec.fn(state.currentRoutePayload, meta);
+  const filename = `${baseName}.${spec.ext}`;
+  await exportTextFileCompat({ filename, content, mimeType: spec.mime });
+  showGlobalToast(tFallback("plan.exchange.exported", { file: filename }, "已导出 {file}", "Exported {file}"), "success");
+}
+
+function applyCalculateAircraftByIcao(icao) {
+  const code = String(icao || "").trim().toUpperCase();
+  if (!code) return false;
+  const manufacturers = Array.from(elements.calcManufacturerSelect?.options || []).map((opt) => opt.value);
+  const candidates = manufacturers.length ? manufacturers : ["boeing", "airbus", "embraer", "bombardier", "comac", "cessna"];
+  for (const mfr of candidates) {
+    const normalized = normalizeCalculateAircraft(code, mfr);
+    if (String(normalized || "").toUpperCase() === code) {
+      state.calculateManufacturer = normalizeCalculateManufacturer(mfr);
+      state.calculateAircraft = normalized;
+      return true;
+    }
+  }
+  // Common ICAO family aliases (e.g. A20N -> A320, B38M -> B738)
+  const aliases = {
+    A20N: ["airbus", "A320"],
+    A21N: ["airbus", "A321"],
+    A19N: ["airbus", "A319"],
+    B38M: ["boeing", "B738"],
+    B39M: ["boeing", "B739"],
+    B77W: ["boeing", "B77W"],
+    B77L: ["boeing", "B772"],
+    B78X: ["boeing", "B789"],
+  };
+  if (aliases[code]) {
+    const [mfr, fallbackCode] = aliases[code];
+    state.calculateManufacturer = normalizeCalculateManufacturer(mfr);
+    state.calculateAircraft = normalizeCalculateAircraft(fallbackCode, state.calculateManufacturer);
+    return true;
+  }
+  return false;
+}
+
+function applyImportedCalcSettings(calcData = {}, aircraftData = null) {
+  const src = calcData && typeof calcData === "object" ? calcData : {};
+  const aircraftIcao = aircraftData?.code || aircraftData?.icao || src.aircraft || src.aircraft_icao || "";
+  if (src.manufacturer) {
+    state.calculateManufacturer = normalizeCalculateManufacturer(src.manufacturer);
+    if (aircraftIcao) {
+      state.calculateAircraft = normalizeCalculateAircraft(aircraftIcao, state.calculateManufacturer);
+    }
+  } else if (aircraftIcao) {
+    applyCalculateAircraftByIcao(aircraftIcao);
+  }
+  if (Number.isFinite(Number(src.cruiseAltitudeFt))) {
+    state.calculateCruiseAltitudeFt = clampNumber(Number(src.cruiseAltitudeFt), 10000, 60000);
+  }
+  if (Number.isFinite(Number(src.cruiseMach))) {
+    state.calculateCruiseMach = Number(src.cruiseMach);
+  }
+  if (Number.isFinite(Number(src.descentRateFpm))) {
+    state.calculateDescentRateFpm = clampNumber(Number(src.descentRateFpm), 0, 4000);
+  }
+  if (Number.isFinite(Number(src.costIndex))) {
+    state.calculateCostIndex = clampNumber(Math.round(Number(src.costIndex)), 0, 99);
+    if (elements.calcCostIndexInput) elements.calcCostIndexInput.value = String(state.calculateCostIndex);
+  }
+  if (Number.isFinite(Number(src.zfwKg)) && Number(src.zfwKg) > 0) {
+    state.calculateZfwKg = Number(src.zfwKg);
+  }
+  if (Number.isFinite(Number(src.fuelKg)) && Number(src.fuelKg) > 0) {
+    state.calculateFuelKg = Number(src.fuelKg);
+  }
+  if (src.weatherSource && isCalculateWeatherSource(src.weatherSource)) {
+    state.calculateWeatherSource = src.weatherSource;
+  }
+  if (Array.isArray(src.altitudeOverrides)) {
+    state.calculateAltitudeOverrides.clear();
+    src.altitudeOverrides.forEach((entry) => {
+      if (Array.isArray(entry) && entry.length >= 2) {
+        state.calculateAltitudeOverrides.set(entry[0], entry[1]);
+      }
+    });
+  }
+  syncCalculateControls();
+  scheduleCalculateRender();
+}
+
+async function importFlightPlanText(filename, text) {
+  let parsed = null;
+  if (typeof routeExchange.parseImportedFlightPlan === "function") {
+    parsed = routeExchange.parseImportedFlightPlan(filename, text);
+  } else if (String(filename || "").toLowerCase().endsWith(".simnav") || String(filename || "").toLowerCase().endsWith(".json")) {
+    try {
+      const json = JSON.parse(String(text || "{}"));
+      parsed = {
+        ok: true,
+        format: "simnav",
+        departure: json.departure || "",
+        arrival: json.arrival || "",
+        alternate: json.alternate || "",
+        route: json.route || "",
+        avoidFixes: Array.isArray(json.avoidFixes) ? json.avoidFixes : [],
+        selectedProcedures: json.selectedProcedures || null,
+        aircraft: json.aircraft || null,
+        calc: json.calc || null,
+        workspace: json,
+      };
+    } catch (error) {
+      parsed = { ok: false, error: error?.message || "Invalid JSON" };
+    }
+  }
+  if (!parsed || !parsed.ok) {
+    showGlobalToast(
+      parsed?.error || tFallback("plan.exchange.importFailed", {}, "无法解析该航路文件。", "Could not parse the flight plan file."),
+      "error",
+    );
+    return false;
+  }
+
+  const dep = String(parsed.departure || "").trim().toUpperCase();
+  const arr = String(parsed.arrival || "").trim().toUpperCase();
+  const altn = String(parsed.alternate || "").trim().toUpperCase();
+  const routeStr = String(parsed.route || "").trim().toUpperCase();
+
+  if (elements.departureInput && dep) elements.departureInput.value = dep;
+  if (elements.arrivalInput && arr) elements.arrivalInput.value = arr;
+  if (elements.alternateInput) elements.alternateInput.value = altn;
+  if (elements.routeInput) elements.routeInput.value = routeStr;
+
+  state.avoidFixes = Array.from(new Set(
+    (Array.isArray(parsed.avoidFixes) ? parsed.avoidFixes : [])
+      .map((item) => String(item || "").trim().toUpperCase())
+      .filter(Boolean),
+  ));
+  state.lastRouteWasGenerated = false;
+  state.lastGeneratedRouteDisplay = "";
+  renderWaypointEditor();
+
+  const workspace = parsed.workspace || {};
+  if (workspace.selectedRunways) {
+    if (workspace.selectedRunways.departure) state.selectedRunways.departure = workspace.selectedRunways.departure;
+    if (workspace.selectedRunways.arrival) state.selectedRunways.arrival = workspace.selectedRunways.arrival;
+  }
+  if (Number.isFinite(Number(workspace.etopsMinutes))) {
+    setEtopsMinutes(Number(workspace.etopsMinutes), { announce: false });
+  }
+  if (parsed.calc || parsed.aircraft || workspace.calc) {
+    applyImportedCalcSettings(parsed.calc || workspace.calc || {}, parsed.aircraft || workspace.aircraft || null);
+  }
+
+  if (altn) {
+    loadAirportIntoPanel(altn, "alternate", { activate: false, focusMap: false }).catch(() => {});
+  } else {
+    clearAirportDetails("alternate");
+  }
+
+  if (isMobileWorkbenchLayout()) {
+    setMobileBottomTab("plan");
+  }
+
+  if (dep && arr) {
+    await buildRoute({ forceAuto: !routeStr });
+    const procedures = parsed.selectedProcedures || workspace.selectedProcedures;
+    if (procedures && (procedures.sid || procedures.star || procedures.approach)) {
+      await applyAutoSelectedProcedures(procedures);
+    }
+  }
+  showGlobalToast(
+    tFallback("plan.exchange.imported", { file: filename || parsed.format || "plan" }, "已导入计划：{file}", "Imported flight plan: {file}"),
+    "success",
+  );
+  return true;
+}
+
+async function handleImportFlightPlan() {
+  state.awaitingRuntimeFlightPlanPick = true;
+  try {
+    const picked = await pickFlightPlanFileCompat();
+    if (!picked || picked.cancelled || picked.pending_native) {
+      return;
+    }
+    if (picked.error) {
+      showGlobalToast(String(picked.error), "error");
+      return;
+    }
+    await importFlightPlanText(picked.filename || "flightplan", picked.text || "");
+  } catch (error) {
+    showGlobalToast(localizedErrorMessage(error?.message || ""), "error");
+  } finally {
+    state.awaitingRuntimeFlightPlanPick = false;
+  }
+}
+
+async function importSimBriefOFP() {
+  const username = String(elements.simbriefUsernameInput?.value || "").trim();
+  if (!username) {
+    showGlobalToast(
+      tFallback("plan.simbrief.needUsername", {}, "请先输入 SimBrief Pilot ID 或用户名。", "Enter your SimBrief Pilot ID or username first."),
+      "warning",
+    );
+    elements.simbriefUsernameInput?.focus();
+    return;
+  }
+  writeLocalStorageValue("navplannerSimBriefUsername", username);
+  const button = elements.simbriefImportBtn;
+  if (button) button.disabled = true;
+  try {
+    const response = await fetch(
+      apiResourceUrl(`/api/simbrief/ofp?username=${encodeURIComponent(username)}`),
+      runtime.authorizeFetchOptions(),
+    );
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data || !data.available) {
+      showGlobalToast(
+        data?.error || tFallback("plan.simbrief.unavailable", {}, "当前离线或无法获取 SimBrief OFP，请检查网络与用户名。", "Unable to fetch SimBrief OFP. Check network or Pilot ID."),
+        "warning",
+      );
+      return;
+    }
+    const dep = String(data.departure || "").trim().toUpperCase();
+    const arr = String(data.arrival || "").trim().toUpperCase();
+    const altn = String(data.alternate || "").trim().toUpperCase();
+    const route = String(data.route || "").trim().toUpperCase();
+    if (elements.departureInput && dep) elements.departureInput.value = dep;
+    if (elements.arrivalInput && arr) elements.arrivalInput.value = arr;
+    if (elements.alternateInput) elements.alternateInput.value = altn;
+    if (elements.routeInput) elements.routeInput.value = route;
+    state.avoidFixes = [];
+    state.lastRouteWasGenerated = false;
+    state.lastGeneratedRouteDisplay = "";
+    renderWaypointEditor();
+
+    applyImportedCalcSettings({
+      aircraft_icao: data.aircraft_icao,
+      cruiseAltitudeFt: data.cruise_altitude_ft,
+      costIndex: data.cost_index,
+      zfwKg: data.zfw_kg,
+      fuelKg: data.block_fuel_kg,
+    });
+
+    if (altn) {
+      loadAirportIntoPanel(altn, "alternate", { activate: false, focusMap: false }).catch(() => {});
+    } else {
+      clearAirportDetails("alternate");
+    }
+
+    if (dep && arr) {
+      await buildRoute({ forceAuto: !route });
+    }
+    const flightLabel = data.flight_number ? `${data.flight_number} ` : "";
+    showGlobalToast(
+      tFallback("plan.simbrief.imported", { flight: flightLabel, dep, arr }, "已导入 SimBrief OFP：{flight}{dep} → {arr}", "Imported SimBrief OFP: {flight}{dep} → {arr}"),
+      "success",
+    );
+  } catch (_) {
+    showGlobalToast(
+      tFallback("plan.simbrief.offline", {}, "网络不可用，无法连接 SimBrief；离线航路规划不受影响。", "Offline — cannot reach SimBrief. Local planning remains available."),
+      "warning",
+    );
+  } finally {
+    if (button) button.disabled = false;
   }
 }
 
@@ -12188,7 +14578,9 @@ async function resetAndReplan() {
 
   clearAllMapDrawings();
   clearMatchRestore();
+  state.avoidFixes = [];
   elements.routeInput.value = "";
+  renderWaypointEditor();
   setFR24QueryStatus(t("query.empty"));
   setStatus(t("plan.resettingForReplan"), false, "progress");
   scheduleCalculateRender();
@@ -14552,6 +16944,7 @@ const calculatePage = createCalculatePage({
   state,
   elements,
   t,
+  tFallback,
   currentLanguage,
   escapeHtml,
   clampNumber,
@@ -14564,6 +16957,8 @@ const calculatePage = createCalculatePage({
   formatAltitudeRestriction,
   svgPathForProfile,
   apiResourceUrl,
+  showGlobalToast,
+  runtime,
 });
 
 function syncCalculateControls(options = {}) {
@@ -14738,8 +17133,14 @@ function watchDevicePixelRatio() {
 watchDevicePixelRatio();
 
 navigator.connection?.addEventListener?.("change", refreshTileDensity);
-window.addEventListener("pagehide", stopFR24VerificationAutoSync);
-window.addEventListener("beforeunload", stopFR24VerificationAutoSync);
+window.addEventListener("pagehide", () => {
+  stopFR24VerificationAutoSync();
+  stopTelemetry({ silent: true });
+});
+window.addEventListener("beforeunload", () => {
+  stopFR24VerificationAutoSync();
+  stopTelemetry({ silent: true });
+});
 window.addEventListener("resize", () => {
   const mobileLayoutChanged = syncMobileWorkbenchLayout();
   invalidateRouteLabelMetrics();
@@ -14795,8 +17196,151 @@ window.navplannerNativeFR24SessionUpdated = handleNativeFR24SessionUpdated;
 window.navplannerNativeFR24CacheDirectoryOpened = handleNativeFR24CacheDirectoryOpened;
 window.navplannerNativeFR24GPXImported = handleNativeFR24GPXImported;
 
+window.__simnavHandleShortcutRoute = async function handleShortcutRoute(dep, arr) {
+  const departure = String(dep || "").trim().toUpperCase();
+  const arrival = String(arr || "").trim().toUpperCase();
+  if (!departure || !arrival) return false;
+  if (isMobileWorkbenchLayout()) {
+    setMobileBottomTab("plan");
+  }
+  if (elements.departureInput) elements.departureInput.value = departure;
+  if (elements.arrivalInput) elements.arrivalInput.value = arrival;
+  if (elements.routeInput) elements.routeInput.value = "";
+  state.selectedRunways.departure = "ALL";
+  state.selectedRunways.arrival = "ALL";
+  state.lastRouteWasGenerated = false;
+  state.lastGeneratedRouteDisplay = "";
+  await buildRoute({ forceAuto: true });
+  showGlobalToast(
+    tFallback("shortcut.routePlanned", { dep: departure, arr: arrival }, "快捷指令已规划：{dep} → {arr}", "Shortcut planned: {dep} → {arr}"),
+    "success",
+  );
+  return true;
+};
+
+const existingNativeFlightPlanCallback = typeof window.__simnavImportedFlightPlanFile === "function"
+  ? window.__simnavImportedFlightPlanFile
+  : null;
+window.__simnavImportedFlightPlanFile = function handleNativeImportedFlightPlanFile(filenameOrPayload, maybeText) {
+  if (existingNativeFlightPlanCallback && state.awaitingRuntimeFlightPlanPick) {
+    return existingNativeFlightPlanCallback(filenameOrPayload, maybeText);
+  }
+  if (filenameOrPayload && typeof filenameOrPayload === "object") {
+    if (filenameOrPayload.cancelled) return;
+    if (filenameOrPayload.error) {
+      showGlobalToast(String(filenameOrPayload.error), "error");
+      return;
+    }
+    importFlightPlanText(filenameOrPayload.filename || "flightplan", filenameOrPayload.text || "").catch(setErrorStatus);
+    return;
+  }
+  if (filenameOrPayload == null && maybeText == null) {
+    return;
+  }
+  if (!filenameOrPayload && !maybeText) {
+    return;
+  }
+  importFlightPlanText(String(filenameOrPayload || "flightplan"), String(maybeText || "")).catch(setErrorStatus);
+};
+
+// Phase 3 UI event listeners
+elements.swapAirportsBtn?.addEventListener("click", () => {
+  swapDepartureAndArrival().catch(setErrorStatus);
+});
+
+elements.focusAlternateButton?.addEventListener("click", () => {
+  const airport = airportForSlot("alternate");
+  if (!airport) return;
+  map.flyTo([airport.airport_ref_latitude, airport.airport_ref_longitude], 9, { duration: 0.7 });
+});
+
+elements.routeInput?.addEventListener("input", debounce(() => {
+  renderWaypointEditor();
+}, 180));
+
+elements.waypointEditorChips?.addEventListener("click", (event) => {
+  const btn = event.target instanceof Element ? event.target.closest("[data-wp-action]") : null;
+  if (!btn) return;
+  const action = btn.dataset.wpAction;
+  const index = Number.parseInt(String(btn.dataset.wpIndex || ""), 10);
+  if (!Number.isFinite(index)) return;
+  if (action === "up") moveWaypointEntry(index, -1);
+  else if (action === "down") moveWaypointEntry(index, 1);
+  else if (action === "remove") removeWaypointEntry(index);
+});
+
+elements.addCustomCoordBtn?.addEventListener("click", addCustomCoordinateWaypoint);
+elements.customCoordInput?.addEventListener("keydown", (event) => {
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.key === "Enter") {
+    event.preventDefault();
+    addCustomCoordinateWaypoint();
+  }
+});
+
+elements.waypointAvoidList?.addEventListener("click", (event) => {
+  const target = event.target instanceof Element ? event.target : null;
+  if (!target) return;
+  if (target.closest("[data-avoid-clear]")) {
+    clearAvoidFixes();
+    return;
+  }
+  const removeBtn = target.closest("[data-avoid-remove]");
+  if (removeBtn) {
+    toggleAvoidFix(removeBtn.dataset.avoidRemove, { replan: true });
+  }
+});
+
+document.querySelectorAll("[data-route-export]").forEach((button) => {
+  button.addEventListener("click", () => {
+    handleRouteExportFormat(button.dataset.routeExport).catch(setErrorStatus);
+  });
+});
+
+elements.planImportFlightPlanBtn?.addEventListener("click", () => {
+  handleImportFlightPlan().catch(setErrorStatus);
+});
+
+elements.simbriefImportBtn?.addEventListener("click", () => {
+  importSimBriefOFP().catch(setErrorStatus);
+});
+
+elements.simbriefUsernameInput?.addEventListener("keydown", (event) => {
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.key === "Enter") {
+    event.preventDefault();
+    importSimBriefOFP().catch(setErrorStatus);
+  }
+});
+
+elements.settingsExportWorkspaceBtn?.addEventListener("click", () => {
+  handleRouteExportFormat("simnav").catch(setErrorStatus);
+});
+elements.settingsImportWorkspaceBtn?.addEventListener("click", () => {
+  handleImportFlightPlan().catch(setErrorStatus);
+});
+
+elements.telemetryUdpToggleBtn?.addEventListener("click", () => {
+  const nextEnabled = !state.telemetryServerState?.listening;
+  configureTelemetryUdp({ enabled: nextEnabled }).catch(setErrorStatus);
+});
+elements.telemetryClearTrailBtn?.addEventListener("click", () => {
+  if (state.telemetryMode === "demo") {
+    state.telemetryDemoTrail = [];
+    if (state.liveTelemetry) state.liveTelemetry.trail = [];
+    renderTelemetryOverlay();
+    showGlobalToast(tFallback("settings.telemetryTrailCleared", {}, "已清空遥测尾迹。", "Telemetry trail cleared."), "success");
+    return;
+  }
+  configureTelemetryUdp({ clearTrail: true }).catch(setErrorStatus);
+});
+elements.telemetryRefreshStateBtn?.addEventListener("click", () => {
+  refreshTelemetrySettingsState({ announce: true }).catch(setErrorStatus);
+});
+
 for (const slot of AIRPORT_SLOTS) {
   const input = elements[`${slot}Input`];
+  if (!input) continue;
   input.addEventListener("input", () => {
     state.searchSuppressedUntil = 0;
     state.searchRequests.get(input)?.abort();
@@ -14804,6 +17348,10 @@ for (const slot of AIRPORT_SLOTS) {
     cancelPendingPointFocus(slot);
     const typed = input.value.trim().toUpperCase();
     const loadedIdent = state[`${slot}Airport`]?.airport_identifier || "";
+    if (slot === "alternate" && !typed && loadedIdent) {
+      clearAirportDetails("alternate");
+      return;
+    }
     if (typed !== loadedIdent && (state.selectedRunways[slot] !== "ALL" || (state.runwayButtonOptions[slot]?.length || 0) > 1)) {
       state.selectedRunways[slot] = "ALL";
       state.runwayButtonOptions[slot] = ["ALL"];
@@ -14815,6 +17363,20 @@ for (const slot of AIRPORT_SLOTS) {
   });
   input.addEventListener("blur", () => state.searchRequests.get(input)?.abort());
 }
+
+elements.alternateInput?.addEventListener("keydown", (event) => {
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.key === "Enter") {
+    event.preventDefault();
+    const code = elements.alternateInput.value.trim().toUpperCase();
+    hideSearchResults();
+    if (!code) {
+      clearAirportDetails("alternate");
+      return;
+    }
+    loadAirportIntoPanel(code, "alternate", { activate: false, focusMap: false }).catch(setErrorStatus);
+  }
+});
 
 document.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229) {
@@ -14834,11 +17396,22 @@ document.addEventListener("keydown", (event) => {
       closeOfflineMapManager();
       return;
     }
-    const openSearch = [elements.departureResults, elements.arrivalResults, elements.manualResults]
+    const openSearch = [elements.departureResults, elements.arrivalResults, elements.alternateResults, elements.manualResults]
       .some((container) => container && !container.classList.contains("hidden"));
     if (openSearch) {
       event.preventDefault();
       hideSearchResults();
+      return;
+    }
+    if (state.etopsPopoverOpen) {
+      event.preventDefault();
+      closeEtopsPopover();
+      return;
+    }
+    if (state.telemetryPanelOpen) {
+      event.preventDefault();
+      state.telemetryPanelOpen = false;
+      updateTelemetryUi();
       return;
     }
     const openMapMenu = document.querySelector(".map-type-control.is-open");
@@ -14894,26 +17467,52 @@ elements.arrivalInput.addEventListener(
   "input",
   debounce(() => searchEntities(elements.arrivalInput, elements.arrivalResults)),
 );
+elements.alternateInput?.addEventListener("change", () => {
+  const code = elements.alternateInput.value.trim().toUpperCase();
+  if (!code) {
+    clearAirportDetails("alternate");
+    return;
+  }
+  if (code !== (state.alternateAirport?.airport_identifier || "").toUpperCase()) {
+    loadAirportIntoPanel(code, "alternate", { activate: false, focusMap: false }).catch(() => {});
+  }
+});
+elements.alternateInput?.addEventListener(
+  "input",
+  debounce(() => searchEntities(elements.alternateInput, elements.alternateResults)),
+);
 elements.manualInput.addEventListener(
   "input",
   debounce(() => searchEntities(elements.manualInput, elements.manualResults)),
 );
 elements.departureInput.addEventListener("focus", () => {
   elements.arrivalResults.classList.add("hidden");
+  elements.alternateResults?.classList.add("hidden");
   elements.manualResults.classList.add("hidden");
 });
 elements.arrivalInput.addEventListener("focus", () => {
   elements.departureResults.classList.add("hidden");
+  elements.alternateResults?.classList.add("hidden");
+  elements.manualResults.classList.add("hidden");
+});
+elements.alternateInput?.addEventListener("focus", () => {
+  elements.departureResults.classList.add("hidden");
+  elements.arrivalResults.classList.add("hidden");
   elements.manualResults.classList.add("hidden");
 });
 elements.manualInput.addEventListener("focus", () => {
   elements.departureResults.classList.add("hidden");
   elements.arrivalResults.classList.add("hidden");
+  elements.alternateResults?.classList.add("hidden");
 });
 
 document.addEventListener("click", (event) => {
-  if (!event.target.closest(".search-wrap")) {
+  const target = event.target instanceof Element ? event.target : null;
+  if (!target?.closest(".search-wrap")) {
     hideSearchResults();
+  }
+  if (state.etopsPopoverOpen && !target?.closest(".map-overlay-etops-wrap")) {
+    closeEtopsPopover();
   }
 });
 
@@ -15006,6 +17605,12 @@ async function init() {
   updateMapTypeOptionState();
   updateMapTileZoomOffsetControl();
   updateRuntimeCapabilityLabels();
+  if (elements.simbriefUsernameInput && savedSimBriefUsername) {
+    elements.simbriefUsernameInput.value = savedSimBriefUsername;
+  }
+  renderWaypointEditor();
+  updateTelemetryUi();
+  updateTelemetrySettingsUi();
   setDetailTab("airport");
   setMobileBottomTab("plan");
   state.appInitialized = true;
@@ -15013,6 +17618,7 @@ async function init() {
     await refreshHeaderStatus({ announce: false });
     renderRunwayButtons("departure");
     renderRunwayButtons("arrival");
+    renderRunwayButtons("alternate");
     renderRunwayButtons("manual");
     updateAirportPanelVisibility();
     // 先让 header、机场输入和本地规划可交互，再在短暂空闲窗口加载
