@@ -62,7 +62,22 @@ input {
 
 select {
   min-height: 42px;
+  padding-right: 32px;
   appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.25 6 7.75l3.5-3.5' fill='none' stroke='%23cfe6ff' stroke-width='1.55' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0));
+  background-repeat: no-repeat, repeat;
+  background-position: right 11px center, 0 0;
+  background-size: 12px 12px, auto;
+}
+
+html[data-theme="day"] select {
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.25 6 7.75l3.5-3.5' fill='none' stroke='%23254961' stroke-width='1.55' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.86), rgba(240, 247, 250, 0.72));
 }
 
 input:focus,
@@ -166,8 +181,23 @@ textarea {
 
 button:focus-visible,
 input:focus-visible,
-textarea:focus-visible {
+textarea:focus-visible,
+select:focus-visible,
+a:focus-visible,
+summary:focus-visible,
+[tabindex]:focus-visible {
   outline: 2px solid rgba(255, 209, 102, 0.72);
+  outline-offset: 2px;
+}
+
+html[data-theme="day"] button:focus-visible,
+html[data-theme="day"] input:focus-visible,
+html[data-theme="day"] textarea:focus-visible,
+html[data-theme="day"] select:focus-visible,
+html[data-theme="day"] a:focus-visible,
+html[data-theme="day"] summary:focus-visible,
+html[data-theme="day"] [tabindex]:focus-visible {
+  outline: 2px solid rgba(12, 98, 169, 0.78);
   outline-offset: 2px;
 }
 
@@ -338,6 +368,28 @@ textarea:focus-visible {
   .procedure-heading-button.is-loading .procedure-heading-preview-icon {
     animation: none;
     border-right-color: currentColor;
+  }
+
+  .query-flight-progress-spinner {
+    animation: none;
+  }
+
+  .waypoint-highlight-pulse,
+  .waypoint-highlight-core {
+    animation: none;
+  }
+
+  .layout-rail-button,
+  .layout-rail-icon,
+  .primary-button,
+  .ghost-button,
+  .status-action,
+  .search-item,
+  .procedure-chip,
+  .mobile-bottom-tabs,
+  .global-toast {
+    transition: none !important;
+    animation: none !important;
   }
 }
 
@@ -571,6 +623,18 @@ textarea:focus-visible {
   border-color: rgba(255, 113, 133, 0.5);
   background: rgba(255, 113, 133, 0.16);
   color: #ffd9df;
+}
+
+html[data-theme="day"] .selected-remove {
+  border-color: rgba(47, 80, 103, 0.24);
+  background: rgba(47, 80, 103, 0.08);
+  color: #294558;
+}
+
+html[data-theme="day"] .selected-remove:hover {
+  border-color: rgba(189, 52, 72, 0.45);
+  background: rgba(189, 52, 72, 0.14);
+  color: #9e1e33;
 }
 
 .search-wrap {
@@ -823,7 +887,6 @@ textarea:focus-visible {
 .procedure-heading-button:focus-visible {
   border-color: color-mix(in srgb, var(--accent) 36%, transparent);
   background: color-mix(in srgb, var(--accent) 7%, transparent);
-  outline: none;
 }
 
 .procedure-heading-button.active {
@@ -1839,6 +1902,22 @@ body.left-panel-expanded .selection-table {
     0 0 0 2px rgba(4, 54, 104, 0.16);
 }
 
+.calculate-slider-control:has(.calculate-slider:disabled) {
+  opacity: 0.44;
+  filter: grayscale(0.72);
+  cursor: not-allowed;
+}
+
+.calculate-slider-control:has(.calculate-slider:disabled)::after {
+  background: linear-gradient(180deg, #64748b, #475569);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+}
+
+.calculate-slider:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
 .calculate-slider-control .calculate-slider {
   position: absolute;
   inset: 0;
@@ -2385,6 +2464,12 @@ body.left-panel-expanded .selection-table {
   font-weight: 820;
   line-height: 1;
   white-space: nowrap;
+}
+
+html[data-theme="day"] .database-badge {
+  border-color: rgba(24, 108, 148, 0.34);
+  background: rgba(24, 108, 148, 0.08);
+  color: #145474;
 }
 
 .database-actions {
@@ -3078,9 +3163,10 @@ html[data-theme="day"] .query-flight-card.is-cancelled .ghost-button {
   color: rgba(247, 250, 252, 0.96);
 }
 
-html[data-theme="day"] .query-flight-card.is-planned .query-flight-badge {
-  border-color: rgba(214, 224, 234, 0.38);
-  color: rgba(240, 245, 249, 0.95);
+html[data-theme="day"] .query-flight-card.is-planned .query-flight-badge,
+html[data-theme="day"] .query-flight-card.is-cancelled .query-flight-badge {
+  border-color: rgba(214, 224, 234, 0.42);
+  color: rgba(242, 246, 250, 0.96);
 }
 
 html[data-theme="day"] .danger-button {

@@ -217,7 +217,7 @@ final class PerformanceRemediationTests: XCTestCase {
         XCTAssertEqual(hit.body, PerformanceTileURLProtocol.tileData)
         XCTAssertEqual(PerformanceTileURLProtocol.requestCount, 1)
         let status = fixture.cache.statusPayload()
-        XCTAssertEqual(status["queue_capacity"] as? Int, 120)
+        XCTAssertEqual(status["queue_capacity"] as? Int, 384)
         XCTAssertEqual(status["failed_count"] as? Int, 0)
         XCTAssertEqual(status["successful_download_count"] as? Int, 1)
     }

@@ -28,7 +28,12 @@ struct LocalWebSettings: Sendable {
         var dataRoot = environment["SIMNAV_DATA_DIR"].flatMap(fileURL)
         var databaseURL = environment["SIMNAV_DATABASE"].flatMap(fileURL)
         var webRoot = environment["SIMNAV_WEB_ROOT"].flatMap(fileURL)
-        var writeToken = environment["SIMNAV_WRITE_TOKEN"]
+        // Prefer reading the write token from SIMNAV_WRITE_TOKEN rather than CLI arguments,
+        // because command-line flags are visible to other local processes (e.g. `ps` / `/proc`).
+        // `--write-token` is retained only as a backwards-compatible fallback when the env var is unset.
+        let envWriteToken = environment["SIMNAV_WRITE_TOKEN"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        var cliWriteToken: String?
         let bindHost = try validatedBindHost(environment: environment)
 
         var index = 0
@@ -44,7 +49,8 @@ struct LocalWebSettings: Sendable {
             case "--web-root":
                 webRoot = try pathValue(after: argument, arguments: arguments, index: &index)
             case "--write-token":
-                writeToken = try stringValue(after: argument, arguments: arguments, index: &index)
+                // Compatibility fallback; SIMNAV_WRITE_TOKEN takes precedence to avoid process-list exposure.
+                cliWriteToken = try stringValue(after: argument, arguments: arguments, index: &index)
             default:
                 throw LocalWebSettingsError.invalidArgument(argument)
             }
@@ -98,7 +104,14 @@ struct LocalWebSettings: Sendable {
             environment: environment,
             fileManager: fileManager
         )).standardizedFileURL
-        let resolvedToken = writeToken ?? UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        let resolvedToken: String
+        if let envWriteToken, !envWriteToken.isEmpty {
+            resolvedToken = envWriteToken
+        } else if let cliWriteToken {
+            resolvedToken = cliWriteToken
+        } else {
+            resolvedToken = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        }
         guard isValidToken(resolvedToken) else {
             throw LocalWebSettingsError.invalidToken
         }

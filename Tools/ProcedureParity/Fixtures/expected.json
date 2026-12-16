@@ -11,10 +11,10 @@
   "results": {
     "approach ZULS R10L LS995": {
       "item_count": 36,
-      "missed_count": 366,
-      "path_count": 588,
-      "primary_count": 223,
-      "summary_sha256": "063d6c2c2c5df4cfec609383305565f34b0c0fa37566851dfb93338e52ee2beb"
+      "missed_count": 200,
+      "path_count": 302,
+      "primary_count": 103,
+      "summary_sha256": "d13e3b7876675af733e10c259b3f6428561d9c01b1878ddcbe3964af05b7cd28"
     },
     "approach missed holding 07FA R05-P ALL": {
       "item_count": 7,
@@ -40,16 +40,16 @@
     "sid RF BIAR ASKU1D RW19": {
       "item_count": 5,
       "missed_count": 0,
-      "path_count": 28,
-      "primary_count": 28,
-      "summary_sha256": "38efef0d92ab58b521001d16213b5bb1d4ec2e53674c5fb9ce8ec06f35033e74"
+      "path_count": 12,
+      "primary_count": 12,
+      "summary_sha256": "1d38ba5cc6f81935ea80570051d8297e3abd80201f194875a2e60a98084df609"
     },
     "star RF MTCH NOSO1L RW05": {
       "item_count": 3,
       "missed_count": 0,
-      "path_count": 26,
-      "primary_count": 26,
-      "summary_sha256": "b32220f283e2ff41d44e00e1afab041a618f896965bb654cb6e1c69aa4b685de"
+      "path_count": 17,
+      "primary_count": 17,
+      "summary_sha256": "4394fa6d76b40a4626e8ff2974df4cc9f2ebf7e50a929c138b9ffaf713a2889d"
     }
   },
   "schema_version": 1

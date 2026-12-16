@@ -9,7 +9,27 @@ database_provided=0
 server_args=()
 
 usage() {
-  sed -n '1,28p' "${script_dir}/README.md"
+  cat <<'USAGE'
+usage: Tools/LocalWeb/run.sh [options]
+
+Start the native SimNav Studio Local Web server on http://127.0.0.1:<port>
+serving NavPlanner/Resources/Web directly.
+
+Options:
+  --port <port>          Listen on 127.0.0.1 (default: 8010)
+  --database <path>      Seed the independent Web data root from SQLite / S3DB
+  --data-dir <path>      Override the independent Local Web data root
+  --web-root <path>      Override the served Web UI directory
+  --write-token <token>  Compatibility fallback; prefer SIMNAV_WRITE_TOKEN env var
+  --no-open              Do not open the default browser after readiness
+  --help, -h             Show this help
+
+Environment variables:
+  SIMNAV_WRITE_TOKEN     Preferred way to pass a custom 16-128 char write token
+  SIMNAV_SWIFT_BIN       Path to a Swift 6.1+ binary
+  SIMNAV_WEB_ROOT        Override the default NavPlanner/Resources/Web path
+  SIMNAV_HTTP_TRANSPORT  Set to "nio" to test the portable SwiftNIO transport
+USAGE
 }
 
 while (($#)); do
@@ -80,7 +100,7 @@ if [[ -z "${swift_bin}" || ! -x "${swift_bin}" ]]; then
   exit 1
 fi
 
-if ! swift_version="$(${swift_bin} --version 2>&1)"; then
+if ! swift_version="$("${swift_bin}" --version 2>&1)"; then
   echo "Unable to execute Swift at ${swift_bin}. Set SIMNAV_SWIFT_BIN to a working Swift 6.1+ binary." >&2
   exit 1
 fi
@@ -110,7 +130,7 @@ url="http://127.0.0.1:${port}"
 
 (
   cd -- "${project_root}"
-  exec "${swift_bin}" run simnav-local-web "${server_args[@]}"
+  exec "${swift_bin}" run simnav-local-web "${server_args[@]+"${server_args[@]}"}"
 ) &
 server_pid=$!
 

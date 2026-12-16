@@ -40,6 +40,7 @@ export function registerQueryPage(context) {
     searchFR24ManualHistory().catch(setErrorStatus);
   });
   elements.fr24ManualHistoryInput?.addEventListener("keydown", (event) => {
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter") {
       event.preventDefault();
       searchFR24ManualHistory().catch(setErrorStatus);
@@ -50,6 +51,7 @@ export function registerQueryPage(context) {
     searchFR24Cache().catch(setErrorStatus);
   });
   elements.fr24CacheSearchInput?.addEventListener("keydown", (event) => {
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter") {
       event.preventDefault();
       searchFR24Cache().catch(setErrorStatus);

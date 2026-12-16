@@ -11,7 +11,14 @@ const ASYNC_CACHED_TILE_RETRY_DELAYS_MS = [120, 260, 520, 1000, 1800, 3200, 5200
  */
 function asyncCachedTileCanvasPixelRatio(layer) {
   const zoomOffset = Number(layer.options.zoomOffset || 0);
-  if (zoomOffset <= 0) {
+  if (zoomOffset < 0) {
+    // Negative zoomOffset enlarges a 256px source tile in CSS (e.g. 512px at -1).
+    // Clamp the Canvas backing store to 256x256 so CSS upscales and saves 75% VRAM.
+    const tileSize = layer.getTileSize();
+    const maxCssSide = Math.max(1, tileSize.x, tileSize.y);
+    return Math.min(1, 256 / maxCssSide);
+  }
+  if (zoomOffset === 0) {
     return 1;
   }
   const sourcePixelRatio = Math.pow(2, zoomOffset);
@@ -102,17 +109,27 @@ async function checkReadiness(layer) {
   layer.readinessController = controller;
   const timeout = setTimeout(() => controller.abort(), 1200);
   let improved = false;
+  let failed = false;
   try {
     const response = await fetch(`${layer.options.readinessURL}&tiles=${keys}`, {
       cache: "no-store", signal: controller.signal,
     });
-    if (!response.ok) return;
+    if (!response.ok) {
+      failed = true;
+      return;
+    }
     const { levels } = await response.json();
-    if (!Array.isArray(levels) || levels.length !== batch.length || controller.signal.aborted) return;
+    if (!Array.isArray(levels) || levels.length !== batch.length || controller.signal.aborted) {
+      failed = true;
+      return;
+    }
     for (const [index, tile] of batch.entries()) {
       if (!tile._plannerVisible || !tile._plannerRetryTimer || tile._plannerCancelled) continue;
       const level = levels[index];
-      if (level !== 0 && !(level === 1 && tile.dataset.plannerFallbackLevels !== "1")) continue;
+      const currentFallback = Number.parseInt(tile.dataset.plannerFallbackLevels || "", 10);
+      const isBetterFallback = Number.isFinite(level) && level > 0
+        && (!Number.isFinite(currentFallback) || level < currentFallback);
+      if (level !== 0 && !isBetterFallback) continue;
       clearTimeout(tile._plannerRetryTimer);
       tile._plannerRetryTimer = 0;
       enqueue(layer, tile);
@@ -120,13 +137,24 @@ async function checkReadiness(layer) {
     }
   } catch {
     // A disconnected transport or an older core still uses the retry timer.
-    return;
+    failed = true;
   } finally {
     clearTimeout(timeout);
     if (layer.readinessController === controller) layer.readinessController = null;
+    if (layer._map && !document.hidden && navigator.onLine !== false) {
+      const afterNow = performance.now();
+      const stillWaiting = Object.values(layer._tiles).some(({ el }) =>
+        el._plannerVisible && el._plannerRetryTimer && el._plannerWatchUntil > afterNow);
+      if (stillWaiting) {
+        layer.readinessDelay = improved
+          ? 32
+          : failed
+            ? Math.min(480, Math.max(160, layer.readinessDelay * 2))
+            : Math.min(160, layer.readinessDelay + 16);
+        scheduleReadiness(layer, layer.readinessDelay);
+      }
+    }
   }
-  layer.readinessDelay = improved ? 32 : Math.min(160, layer.readinessDelay + 16);
-  scheduleReadiness(layer, layer.readinessDelay);
 }
 
 function retry(layer, tile, response) {
@@ -421,10 +449,20 @@ const AsyncCachedTileLayer = L.TileLayer.extend({
     const events = L.TileLayer.prototype.getEvents.call(this);
     // viewprereset normally removes *all* tiles (even the already loaded ones).
     delete events.viewprereset;
+    const baseViewReset = events.viewreset;
+    events.viewreset = (event) => {
+      clearTimeout(this._detailTimer);
+      this._detailTimer = 0;
+      this._detailLevel = null;
+      this._holdingZoom = false;
+      if (typeof baseViewReset === "function") baseViewReset.call(this, event);
+      else this._resetView(event);
+    };
     events.movestart = () => { this.generation++; };
     events.zoomstart = () => { this._holdingZoom = true; };
     events.zoomend = () => {
       clearTimeout(this._detailTimer);
+      this._detailTimer = 0;
       this._detailLevel = null;
       this._holdingZoom = false;
       if (this._map && (this._noPrune || this._tileZoom !== this._clampZoom(Math.round(this._map.getZoom())))) {
@@ -565,12 +603,18 @@ const AsyncCachedTileLayer = L.TileLayer.extend({
         && !tile._plannerDone
         && tile._plannerRequestSerial === requestSerial
       );
+      const zoomOffset = Number(this.options.zoomOffset || 0);
+      const progressive = Boolean(this.options.progressive) || (!this.options.preview && zoomOffset > 0);
+      const fallbackLevels = tile.dataset.plannerFallbackLevels || "";
       let priority = this.options.preview ? "/preview" : "";
-      if (this.options.progressive) {
+      if (progressive) {
         priority = tile._plannerAttempt === 0 ? "/cover" : "/detail";
-        if (tile.dataset.plannerFallbackLevels === "1") priority = "/refine";
+        if (fallbackLevels === "1") priority = "/refine";
       }
-      const tileUrl = `${coordinateUrl}/demand/${this.generation}/${this.consumer}${priority}`;
+      const baseTileUrl = `${coordinateUrl}/demand/${this.generation}/${this.consumer}${priority}`;
+      const tileUrl = fallbackLevels
+        ? `${baseTileUrl}${baseTileUrl.includes("?") ? "&" : "?"}fallback_levels=${encodeURIComponent(fallbackLevels)}`
+        : baseTileUrl;
       const controller = new AbortController();
       const timeoutTimer = ASYNC_CACHED_TILE_REQUEST_TIMEOUT_MS > 0
         ? window.setTimeout(() => controller.abort(), ASYNC_CACHED_TILE_REQUEST_TIMEOUT_MS)
@@ -674,12 +718,29 @@ export function createAsyncCachedTileLayer(urlTemplate, options = {}) {
   layer.requestLimit = layer.paceUploads ? 9 : MAX_LOCAL_REQUESTS;
   layer.readinessDelay = 32;
   layer.readinessOffset = 0;
-  const resume = () => {
-    if (!layer._map || document.hidden) return;
+  const resumeTransport = (event) => {
+    if (!layer._map || document.hidden || navigator.onLine === false) return;
+    const cameOnline = event?.type === "online";
     for (const { el } of Object.values(layer._tiles)) {
-      if (!el._plannerVisible || el._plannerDone) continue;
-      el._plannerAttempt = 0;
+      if (!el._plannerVisible || el._plannerDone || el._plannerCancelled) continue;
+      if (el._plannerRetryTimer) {
+        window.clearTimeout(el._plannerRetryTimer);
+        el._plannerRetryTimer = 0;
+        el._plannerWatchUntil = 0;
+      }
+      if (el._plannerSuspended || (cameOnline && el._plannerAttempt >= 5)) {
+        el._plannerSuspended = false;
+        el._plannerAttempt = el.dataset.plannerCacheState === "fallback" ? 1 : 0;
+      }
+      enqueue(layer, el);
+    }
+  };
+  const resumeSuspended = () => {
+    if (!layer._map || document.hidden || navigator.onLine === false) return;
+    for (const { el } of Object.values(layer._tiles)) {
+      if (!el._plannerVisible || el._plannerDone || el._plannerCancelled || !el._plannerSuspended) continue;
       el._plannerSuspended = false;
+      el._plannerAttempt = el.dataset.plannerCacheState === "fallback" ? 1 : 0;
       enqueue(layer, el);
     }
   };
@@ -689,9 +750,9 @@ export function createAsyncCachedTileLayer(urlTemplate, options = {}) {
   });
   layer.on("add", () => {
     if (overview) overview.addTo(layer._map);
-    window.addEventListener("online", resume);
-    document.addEventListener("visibilitychange", resume);
-    layer._map.on("moveend", resume);
+    window.addEventListener("online", resumeTransport);
+    document.addEventListener("visibilitychange", resumeTransport);
+    layer._map.on("moveend", resumeSuspended);
   });
   layer.on("remove", (event) => {
     clearTimeout(layer.readinessTimer);
@@ -699,12 +760,13 @@ export function createAsyncCachedTileLayer(urlTemplate, options = {}) {
     layer.readinessController?.abort();
     layer.readinessController = null;
     clearTimeout(layer._detailTimer);
+    layer._detailTimer = 0;
     layer._detailLevel = null;
     layer._holdingZoom = false;
     overview?.remove();
-    window.removeEventListener("online", resume);
-    document.removeEventListener("visibilitychange", resume);
-    event.target._map?.off("moveend", resume);
+    window.removeEventListener("online", resumeTransport);
+    document.removeEventListener("visibilitychange", resumeTransport);
+    event.target._map?.off("moveend", resumeSuspended);
   });
   return layer;
 }

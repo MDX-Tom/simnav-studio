@@ -5,18 +5,46 @@ import HTTPTypes
 import SimNavCore
 
 struct LocalWebHTTPServer: Sendable {
+    typealias TestResponseOverride = @Sendable (
+        LocalWebTransportRequest,
+        @escaping () -> Bool
+    ) -> RuntimeResponse?
+
+    private final class CancellationFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cancelled = false
+
+        var isCancelled: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return cancelled
+        }
+
+        func cancel() {
+            lock.lock()
+            cancelled = true
+            lock.unlock()
+        }
+    }
+
     let settings: LocalWebSettings
     let processor: LocalWebRequestProcessor
+    private let testResponseOverride: TestResponseOverride?
 
     var runtimeRouter: SimNavRuntimeRouter { processor.runtimeRouter }
     var webResourceStore: SimNavWebResourceStore { processor.webResourceStore }
 
-    init(settings: LocalWebSettings, fr24BrowserFetcher: FR24BrowserFetching? = nil) {
+    init(
+        settings: LocalWebSettings,
+        fr24BrowserFetcher: FR24BrowserFetching? = nil,
+        testResponseOverride: TestResponseOverride? = nil
+    ) {
         self.settings = settings
         self.processor = LocalWebRequestProcessor(
             settings: settings,
             fr24BrowserFetcher: fr24BrowserFetcher
         )
+        self.testResponseOverride = testResponseOverride
     }
 
     func buildRouter() -> Router<BasicRequestContext> {
@@ -37,7 +65,26 @@ struct LocalWebHTTPServer: Sendable {
 
     private static let fileIO: OperationQueue = {
         let queue = OperationQueue()
-        queue.maxConcurrentOperationCount = 4
+        queue.name = "com.simnav.localweb.file-io"
+        queue.maxConcurrentOperationCount = max(4, ProcessInfo.processInfo.activeProcessorCount)
+        return queue
+    }()
+
+    /// Dedicated bounded worker pool for synchronous blocking API/network requests so slow
+    /// upstream calls or heavy route matching never occupy Swift's cooperative thread pool
+    /// or starve `/healthz` and static assets.
+    private static let apiWorkerPool: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "com.simnav.localweb.api-worker"
+        queue.maxConcurrentOperationCount = 16
+        return queue
+    }()
+
+    /// Separate bounded worker pool for static asset reads.
+    private static let staticWorkerPool: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "com.simnav.localweb.static-worker"
+        queue.maxConcurrentOperationCount = max(4, ProcessInfo.processInfo.activeProcessorCount)
         return queue
     }()
 
@@ -49,10 +96,37 @@ struct LocalWebHTTPServer: Sendable {
     }
 
     private func perform(_ request: LocalWebTransportRequest) async -> RuntimeResponse {
-        let task = Task.detached(priority: .userInitiated) {
-            processor.response(to: request, shouldCancel: { Task.isCancelled })
+        // `/healthz` performs zero blocking I/O; serve directly so saturated worker queues never delay it.
+        if request.isHealthCheck, testResponseOverride == nil {
+            return processor.response(to: request, shouldCancel: { false })
         }
-        return await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
+
+        let targetQueue = request.isAPIRequest ? Self.apiWorkerPool : Self.staticWorkerPool
+        let flag = CancellationFlag()
+        let processor = self.processor
+        let override = self.testResponseOverride
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                targetQueue.addOperation {
+                    if flag.isCancelled {
+                        continuation.resume(returning: RuntimeResponse(
+                            status: 499,
+                            headers: ["Cache-Control": "no-store"]
+                        ))
+                        return
+                    }
+                    let shouldCancel: () -> Bool = { flag.isCancelled }
+                    if let response = override?(request, shouldCancel) {
+                        continuation.resume(returning: response)
+                        return
+                    }
+                    let response = processor.response(to: request, shouldCancel: shouldCancel)
+                    continuation.resume(returning: response)
+                }
+            }
+        } onCancel: {
+            flag.cancel()
+        }
     }
 
     private func respond(to request: Request) async -> Response {
@@ -97,17 +171,23 @@ struct LocalWebHTTPServer: Sendable {
         plan: LocalWebUploadPlan
     ) async -> Response {
         do {
-            try FileManager.default.createDirectory(
-                at: plan.rootURL,
-                withIntermediateDirectories: true
-            )
-            guard FileManager.default.createFile(atPath: plan.fileURL.path, contents: nil) else {
-                throw CocoaError(.fileWriteUnknown)
+            let file: FileHandle = try await Self.performIO {
+                try FileManager.default.createDirectory(
+                    at: plan.rootURL,
+                    withIntermediateDirectories: true
+                )
+                guard FileManager.default.createFile(atPath: plan.fileURL.path, contents: nil) else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                return try FileHandle(forWritingTo: plan.fileURL)
             }
-            defer { try? FileManager.default.removeItem(at: plan.rootURL) }
+            defer {
+                Self.fileIO.addOperation {
+                    try? file.close()
+                    try? FileManager.default.removeItem(at: plan.rootURL)
+                }
+            }
 
-            let file = try FileHandle(forWritingTo: plan.fileURL)
-            defer { try? file.close() }
             var receivedBytes = 0
             for try await buffer in request.body {
                 receivedBytes += buffer.readableBytes
@@ -118,9 +198,13 @@ struct LocalWebHTTPServer: Sendable {
                         request: transportRequest
                     ))
                 }
-                try await Self.performIO { try file.write(contentsOf: Data(buffer.readableBytesView)) }
+                let chunk = Data(buffer.readableBytesView)
+                try await Self.performIO { try file.write(contentsOf: chunk) }
             }
-            try await Self.performIO { try file.synchronize() }
+            try await Self.performIO {
+                try file.synchronize()
+                try file.close()
+            }
             guard receivedBytes > 0 else {
                 return makeResponse(processor.uploadFailure(
                     "\(plan.uploadKind) upload is empty.",
@@ -145,7 +229,7 @@ struct LocalWebHTTPServer: Sendable {
     private func makeTransportRequest(_ request: Request) -> LocalWebTransportRequest {
         var headers: [String: String] = [:]
         for field in request.headers {
-            let name = field.name.rawName
+            let name = field.name.rawName.lowercased()
             if let existing = headers[name] {
                 headers[name] = "\(existing), \(field.value)"
             } else {
@@ -155,7 +239,7 @@ struct LocalWebHTTPServer: Sendable {
         return LocalWebTransportRequest(
             method: request.method.rawValue,
             target: request.uri.string,
-            authority: request.head.authority,
+            authority: headers["host"] ?? request.head.authority,
             headers: headers
         )
     }

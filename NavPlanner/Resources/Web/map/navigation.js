@@ -1,4 +1,36 @@
-import { NavigationSprites, VectorInk } from './sprites.js';
+import { NavigationSprites, VectorInk, badgePath } from './sprites.js';
+
+const svgNS = 'http://www.w3.org/2000/svg';
+
+function effectiveUIZoomScale() {
+  const raw = Number.parseFloat(
+    document.documentElement.style.getPropertyValue('--ui-zoom-scale'),
+  );
+  return Number.isFinite(raw) && raw > 0 ? raw : 1;
+}
+
+function containerScreenScale(map, size) {
+  const fallback = effectiveUIZoomScale();
+  const container = map?.getContainer?.();
+  if (!container || !size?.x || !size?.y) return { scaleX: fallback, scaleY: fallback };
+  const rect = container.getBoundingClientRect();
+  const scaleX = rect.width > 0 ? rect.width / size.x : fallback;
+  const scaleY = rect.height > 0 ? rect.height / size.y : fallback;
+  return {
+    scaleX: Number.isFinite(scaleX) && scaleX > 0 ? scaleX : fallback,
+    scaleY: Number.isFinite(scaleY) && scaleY > 0 ? scaleY : fallback,
+  };
+}
+
+function frameCovers(prev, frame, factor, pad) {
+  return Boolean(
+    prev
+    && prev.left * factor <= frame.left + pad
+    && prev.top * factor <= frame.top + pad
+    && (prev.left + prev.width) * factor >= frame.left + frame.width - pad
+    && (prev.top + prev.height) * factor >= frame.top + frame.height - pad
+  );
+}
 
 // Linework, symbols and lettering share one projected origin. A phone never
 // has to enlarge a glyph bitmap or reserve two more screen-sized canvases.
@@ -88,9 +120,11 @@ export class NavigationLayer {
     this.lines = new Surface(map.getPane('navPane'), 'geometry');
     this.symbols = new Surface(map.getPane('navPane'), 'symbol', true);
     this.labels = new Surface(map.getPane('navLabelPane'), 'label', true);
+    this.installHoverSurface(map.getPane('navLabelPane'));
     this.visibility = {};
     this.selected = null;
     this.mode = '';
+    this.zoomSettleFrame = 0;
     this.installKeyboard(activate);
     map.on('zoom', () => this.render());
     map.on('move', () => {
@@ -102,6 +136,8 @@ export class NavigationLayer {
     });
     map.on('moveend viewreset resize', () => this.render());
     map.on('zoomanim', ({ center, zoom }) => {
+      this.cancelZoomSettle();
+      this.hideHoverSurface();
       const origin = map._getNewPixelOrigin(center, zoom);
       for (const surface of [this.lines, this.symbols, this.labels]) surface.transform(2 ** zoom, origin);
       this.animated = true;
@@ -177,18 +213,99 @@ export class NavigationLayer {
     target.hidden = true;
   }
 
+  installHoverSurface(pane) {
+    const svgNode = document.createElementNS(svgNS, 'svg');
+    svgNode.setAttribute('class', 'nav-surface nav-hover-surface leaflet-zoom-animated');
+    svgNode.setAttribute('aria-hidden', 'true');
+    svgNode.style.display = 'none';
+    const pathNode = document.createElementNS(svgNS, 'path');
+    pathNode.setAttribute('class', 'nav-airway-badge');
+    const textNode = document.createElementNS(svgNS, 'text');
+    textNode.setAttribute('stroke', 'none');
+    svgNode.append(pathNode, textNode);
+    pane.append(svgNode);
+    this.hoverSurface = { element: svgNode, path: pathNode, text: textNode };
+  }
+
+  hideHoverSurface() {
+    if (this.hoverSurface) this.hoverSurface.element.style.display = 'none';
+  }
+
+  paintHover() {
+    const hover = this.hoverSurface;
+    if (!hover) return;
+    const item = this.hovered;
+    if (!item || !item.drawn || !this.scene || !this.frame || this.mode || item.text === this.selected) {
+      hover.element.style.display = 'none';
+      return;
+    }
+    const { sprites } = this.scene;
+    const style = sprites?.styles?.get('active');
+    if (!style || !item.sprite) {
+      hover.element.style.display = 'none';
+      return;
+    }
+    const { frame } = this;
+    const { element, path, text } = hover;
+    element.style.width = `${frame.width}px`;
+    element.style.height = `${frame.height}px`;
+    element.style.display = '';
+    L.DomUtil.setTransform(element, frame.position);
+    path.setAttribute('fill', style.background);
+    path.setAttribute('stroke', sprites.halo);
+    path.setAttribute('d', badgePath(item, item.x, item.y));
+    const s = item.sprite;
+    const ratio = frame.snap || 1;
+    const baseX = item.x + s.inset;
+    const y = Math.round((item.y + s.baseline) * ratio) / ratio;
+    const xs = s.advances.map(advance => Math.round((baseX + advance) * ratio) / ratio);
+    text.setAttribute('fill', style.foreground);
+    text.style.font = style.font;
+    text.setAttribute('x', xs.join(' '));
+    text.setAttribute('y', String(y));
+    if (text.textContent !== s.text) text.textContent = s.text;
+  }
+
+  cancelZoomSettle() {
+    if (!this.zoomSettleFrame) return;
+    cancelAnimationFrame(this.zoomSettleFrame);
+    this.zoomSettleFrame = 0;
+  }
+
+  scheduleZoomSettle() {
+    this.cancelZoomSettle();
+    // Wait two idle animation frames (gesture pause while fingers remain down)
+    // before crisply repainting CSS-transformed symbols and labels.
+    this.zoomSettleFrame = requestAnimationFrame(() => {
+      this.zoomSettleFrame = requestAnimationFrame(() => {
+        this.zoomSettleFrame = 0;
+        if (!this.scene || !this.frame) return;
+        if (this.symbols.frame && this.symbols.frame !== this.frame) {
+          this.paintItems(this.symbols, this.scene.symbols, this.frame);
+        }
+        if (this.labels.frame && this.labels.frame !== this.frame) {
+          this.paintItems(this.labels, this.scene.labels, this.frame);
+        }
+      });
+    });
+  }
+
   setHover(label = null) {
     if (this.hovered === label) return;
     this.hovered = label;
-    if (this.scene && this.frame) this.paintItems(this.labels, this.scene.labels, this.frame);
+    this.paintHover();
   }
 
   prepareSprites(compact, badgeHeight, dark) {
     const { device } = document.documentElement.dataset;
     const size = this.map.getSize();
-    const nativeText = device === 'phone' || size.x * size.y <= 500000;
-    const key = [compact, badgeHeight, nativeText, dark, window.devicePixelRatio].join(':');
+    const { scaleX, scaleY } = containerScreenScale(this.map, size);
+    const screenArea = (size.x * scaleX) * (size.y * scaleY);
+    const nativeText = device === 'phone' || screenArea <= 500000;
+    const uiScale = effectiveUIZoomScale();
+    const key = [compact, badgeHeight, nativeText, dark, window.devicePixelRatio, uiScale.toFixed(3)].join(':');
     if (this.styleKey !== key) {
+      this.sprites?.dispose?.();
       this.styleKey = key;
       this.sprites = new NavigationSprites(this.map, compact, badgeHeight, nativeText, dark);
     }
@@ -196,7 +313,12 @@ export class NavigationLayer {
   }
 
   commit(scene) {
+    this.cancelZoomSettle();
+    if (this.scene && this.scene !== scene) {
+      this.scene.airways?.releaseWorld?.();
+    }
     this.hovered = null;
+    this.hideHoverSurface();
     // A pending fetch can finish between ArrowRight and Enter. Retain the
     // geographic feature, not its old array slot in a differently sorted batch.
     const focused = this.focused;
@@ -210,7 +332,9 @@ export class NavigationLayer {
     }
     if (scene.sprites && scene.sprites.nativeText !== this.labels.vector) {
       this.labels.element.remove();
-      this.labels = new Surface(this.map.getPane('navLabelPane'), 'label', scene.sprites.nativeText);
+      const labelPane = this.map.getPane('navLabelPane');
+      this.labels = new Surface(labelPane, 'label', scene.sprites.nativeText);
+      if (this.hoverSurface) labelPane.append(this.hoverSurface.element);
     }
     this.scene = scene;
     this.render(true);
@@ -218,6 +342,8 @@ export class NavigationLayer {
   }
 
   clear() {
+    this.cancelZoomSettle();
+    this.scene?.airways?.releaseWorld?.();
     this.scene = null;
     this.frame = null;
     this.hitGrid = null;
@@ -225,6 +351,7 @@ export class NavigationLayer {
     this.selected = null;
     this.focusTarget.hidden = true;
     this.focused = null;
+    this.hideHoverSurface();
     this.lines.clear();
     this.symbols.clear();
     this.labels.clear();
@@ -239,6 +366,7 @@ export class NavigationLayer {
       this.paintGeometry(this.frame);
       this.paintItems(this.symbols, this.scene.symbols, this.frame);
       this.paintItems(this.labels, this.scene.labels, this.frame);
+      this.paintHover();
       this.focusItem(0);
     }
   }
@@ -249,6 +377,7 @@ export class NavigationLayer {
     if (this.scene && this.frame) {
       this.paintGeometry(this.frame);
       this.paintItems(this.labels, this.scene.labels, this.frame);
+      this.paintHover();
     }
   }
 
@@ -261,40 +390,74 @@ export class NavigationLayer {
     const origin = map.getPixelOrigin();
     const pane = L.DomUtil.getPosition(map.getPane('mapPane'));
     const old = this.frame;
-    const pad = Math.max(64, Math.min(192, Math.ceil(Math.max(size.x, size.y) * 0.14)));
+    const isIOS = document.documentElement.dataset.platform === 'ios';
+    const maxPad = isIOS ? 128 : 192;
+    const pad = Math.max(64, Math.min(maxPad, Math.ceil(Math.max(size.x, size.y) * 0.14)));
     if (!force && !this.animated && old && old.scale === scale && old.width === size.x + 2 * pad
         && old.height === size.y + 2 * pad && old.left === origin.x + old.position.x && old.top === origin.y + old.position.y
         && Math.abs(old.position.x + pad + pane.x) < pad && Math.abs(old.position.y + pad + pane.y) < pad) return;
     const position = L.point(-pane.x - pad, -pane.y - pad).round();
     const width = size.x + 2 * pad;
     const height = size.y + 2 * pad;
-    const snap = window.devicePixelRatio || 1;
-    const density = scene.sprites && this.labels.ctx ? Math.max(2, snap) : snap;
-    const ratio = Math.min(3, density, Math.sqrt(12_000_000 / (width * height)));
+    const { scaleX, scaleY } = containerScreenScale(map, size);
+    const dpr = window.devicePixelRatio || 1;
+    const uiScale = effectiveUIZoomScale();
+    const snap = Math.max(1, dpr * uiScale);
+    const density = Math.max(1, Math.min(3, dpr * Math.max(scaleX, scaleY)));
+    const pixelBudget = isIOS ? 7_500_000 : 12_000_000;
+    const ratio = Math.min(3, density, Math.sqrt(pixelBudget / (width * height)));
     const frame = {
       left: origin.x + position.x, top: origin.y + position.y, width, height,
-      scale, position, pad, ratio, snap, colors: this.colors,
+      scale, position, pad, ratio, snap, dark: Boolean(scene.dark), colors: this.colors,
     };
     this.animated = false;
     this.frame = frame;
-    const prev = this.lines.frame;
-    const factor = prev && scale / prev.scale;
-    if (!force && this.mode === 'zoom' && prev && factor > 0.67 && factor < 1.5
-        && prev.left * factor <= frame.left + pad && prev.top * factor <= frame.top + pad
-        && (prev.left + prev.width) * factor >= frame.left + frame.width - pad
-        && (prev.top + prev.height) * factor >= frame.top + frame.height - pad) {
+    const zoomMotion = !force && this.mode === 'zoom';
+    const prevLines = this.lines.frame;
+    const linesFactor = prevLines && scale / prevLines.scale;
+    if (zoomMotion && prevLines && linesFactor > 0.67 && linesFactor < 1.5
+        && frameCovers(prevLines, frame, linesFactor, pad)) {
       // Reuse the painted geometry only while the camera is in motion.
       this.lines.transform(scale, origin);
     } else {
       this.paintGeometry(frame);
     }
-    this.paintItems(this.symbols, scene.symbols, frame);
-    this.paintItems(this.labels, scene.labels, frame);
+    let deferredTextOrSymbols = false;
+    const prevSymbols = this.symbols.frame;
+    const symbolsFactor = prevSymbols && scale / prevSymbols.scale;
+    if (zoomMotion && prevSymbols && symbolsFactor > 0.82 && symbolsFactor < 1.22
+        && frameCovers(prevSymbols, frame, symbolsFactor, pad)) {
+      this.symbols.transform(scale, origin);
+      deferredTextOrSymbols = true;
+    } else {
+      this.paintItems(this.symbols, scene.symbols, frame);
+    }
+    const prevLabels = this.labels.frame;
+    const labelsFactor = prevLabels && scale / prevLabels.scale;
+    if (zoomMotion && prevLabels && labelsFactor > 0.82 && labelsFactor < 1.22
+        && frameCovers(prevLabels, frame, labelsFactor, pad)) {
+      this.labels.transform(scale, origin);
+      deferredTextOrSymbols = true;
+    } else {
+      this.paintItems(this.labels, scene.labels, frame);
+    }
+    if (deferredTextOrSymbols) this.scheduleZoomSettle();
+    else this.cancelZoomSettle();
+    this.paintHover();
   }
 
   finish() {
+    this.cancelZoomSettle();
     this.mode = '';
-    if (this.frame && this.lines.frame && this.lines.frame !== this.frame) this.paintGeometry(this.frame);
+    if (!this.scene || !this.frame) return;
+    if (this.lines.frame && this.lines.frame !== this.frame) this.paintGeometry(this.frame);
+    if (this.symbols.frame && this.symbols.frame !== this.frame) {
+      this.paintItems(this.symbols, this.scene.symbols, this.frame);
+    }
+    if (this.labels.frame && this.labels.frame !== this.frame) {
+      this.paintItems(this.labels, this.scene.labels, this.frame);
+    }
+    this.paintHover();
   }
 
   paintGeometry(frame) {
@@ -339,7 +502,7 @@ export class NavigationLayer {
       const y = Math.round(item.world.y * frame.scale) - frame.top;
       if (x < -84 || x > frame.width + 84 || y < -24 || y > frame.height + 24) continue;
       if (symbols) item.sprite = sprites.symbol(item.type);
-      item.active = item.type === 'airway' && (item.text === this.selected || item === this.hovered);
+      item.active = item.type === 'airway' && item.text === this.selected;
       item.anchorX = x;
       item.anchorY = y;
       item.x = x + (item.offsetX ?? item.sprite.offsetX);

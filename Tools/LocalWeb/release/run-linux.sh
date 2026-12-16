@@ -8,7 +8,7 @@ data_home="${XDG_DATA_HOME:-${HOME}/.local/share}"
 state_root="${data_home}/simnav-studio-web/Runtime"
 profile_root="${data_home}/simnav-studio-web/FR24Browser"
 state_file="${state_root}/fr24-docker-${port}.state"
-relay_name="simnav-studio-web-fr24-relay"
+relay_name="simnav-studio-web-fr24-relay-${port}"
 relay_image="simnav-studio-fr24-relay:${SIMNAV_WEB_VERSION:-local}"
 browser_pid=""
 startup_complete=0
@@ -77,7 +77,7 @@ if [[ "${1:-}" != "--prepare-browser" ]]; then
     exit 1
   fi
   if [[ -n "${SIMNAV_FR24_CDP_ENDPOINT:-}" ]]; then
-    if curl --fail --silent --max-time 5 "http://127.0.0.1:${port}/api/fr24/browser/status" \
+    if curl --noproxy '*' --fail --silent --max-time 5 "http://127.0.0.1:${port}/api/fr24/browser/status" \
         | grep -E '"browser_adapter_available"[[:space:]]*:[[:space:]]*true' >/dev/null; then
       echo "FR24 managed browser bridge is ready."
     else
@@ -93,7 +93,14 @@ fi
 browser_started=0
 relay_started=0
 if docker container inspect "${relay_name}" >/dev/null 2>&1; then
-  fail "An existing relay is present; leaving it untouched."
+  existing_role="$(docker container inspect \
+    --format '{{index .Config.Labels "com.simnav-studio.role"}}' \
+    "${relay_name}" 2>/dev/null || true)"
+  if [[ "${existing_role}" == "fr24-browser-relay" ]]; then
+    docker container rm --force "${relay_name}" >/dev/null 2>&1 || true
+  else
+    fail "An existing unexpected container named ${relay_name} is present; leaving it untouched."
+  fi
 fi
 browser_executable="${SIMNAV_FR24_BROWSER:-}"
 if [[ -n "${browser_executable}" ]]; then
@@ -119,7 +126,7 @@ chmod 700 "${state_root}" "${profile_root}"
 browser_endpoint_is_ready() {
   local candidate_port="$1"
   [[ "${candidate_port}" =~ ^[0-9]+$ ]] || return 1
-  curl --fail --silent --max-time 2 \
+  curl --noproxy '*' --fail --silent --max-time 2 \
     "http://127.0.0.1:${candidate_port}/json/version" \
     | grep 'Protocol-Version' >/dev/null
 }
@@ -213,8 +220,8 @@ cd -- "${script_dir}"
 docker compose create simnav-web >/dev/null
 app_container="$(docker compose ps --all --quiet simnav-web)"
 [[ -n "${app_container}" ]] || fail "Unable to create the SimNav Local Web container."
-network_id="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.NetworkID}}{{end}}' "${app_container}")"
-gateway="$(docker network inspect --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}' "${network_id}")"
+network_id="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{println .NetworkID}}{{end}}' "${app_container}" | awk 'NF {print; exit}')"
+gateway="$(docker network inspect --format '{{range .IPAM.Config}}{{println .Gateway}}{{end}}' "${network_id}" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
 [[ "${gateway}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] \
   || fail "Unable to resolve the private SimNav Docker gateway."
 

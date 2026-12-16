@@ -9,8 +9,8 @@
 <p>
   <a href="https://github.com/MDX-Tom/simnav-studio/stargazers"><img src="https://img.shields.io/github/stars/MDX-Tom/simnav-studio?logo=github&label=Stars" alt="GitHub Stars" /></a>
   <img src="https://img.shields.io/badge/平台-iOS%20%7C%20macOS%20%7C%20Local%20Web-475569" alt="iOS、macOS 与 Local Web" />
-    <img src="https://img.shields.io/badge/Swift-5.0-F05138?logo=swift&logoColor=white" alt="Swift 5.0" />
-  <img src="https://img.shields.io/badge/版本-0.1.2-0F766E" alt="版本 0.1.2" />
+  <img src="https://img.shields.io/badge/Swift-6.1%2B%20(SwiftPM%205.10%20%7C%20Xcode%205.0%20模式)-F05138?logo=swift&logoColor=white" alt="Swift 6.1+（SwiftPM 5.10，Xcode Swift 5.0 语言模式）" />
+  <img src="https://img.shields.io/badge/归档-v0.1.2%20%7C%20当前源码%20v121-0F766E" alt="历史归档 v0.1.2 | 当前源码 v121" />
 </p>
 
 <p>
@@ -44,6 +44,9 @@
 SimNav Studio 是一款本地优先的模拟飞行规划工作台，正式提供 **iPhone / iPad App**、**macOS App** 与运行在同一台电脑浏览器中的 **Local Web**。它把 **航路规划**、**机场与 Procedure 查看**、**FR24 轨迹下载、对照与拟合**、**离线地图**、**本地导航数据库**集中在同一个工作区中，在核心功能离线可用的基础上，串联从航线构思到地图复盘的完整流程。
 
 Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完全相同的 `NavPlanner/Resources/Web/` 工作区。两种 transport 都调用同一个 Swift 规划与数据库 runtime，因此不需要维护第二套 UI 或业务后端。Apple 数据保存在 App 沙盒内，Local Web 使用独立数据根。
+
+> [!NOTE]
+> **当前源码状态与历史归档区分：** 当前源码开发树（`navplanner-resource-version` v117–v121）已包含连续浮点相机缩放、MapLibre 矢量底图（`地形矢量` / `航空图` 及共享 Terrarium DEM 山影与等高线）、Canvas/SVG/压缩航路混合渲染、按缩放层级分级密度控制，以及 Local Web 安全与并发性能优化。`releases/release-0.1.2` 为更早的 v0.1.2 历史归档，仅以自身 manifest 与校验清单为准，不代表当前源码树。
 
 | 正式平台 | 交付形式 | 当前源码状态 |
 |---|---|---|
@@ -100,7 +103,7 @@ Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完�
 2. 输入起飞机场和到达机场，例如 `KLAX` 与 `KJFK`。
 3. 选择起飞 / 到达跑道，或保持自动选择。
 4. 输入航路文本，留空自动规划整条航路，或在两个航点间输入 `***` 自动规划片段。
-5. 点击 **生成并绘制航路**。
+5. 点击 **计算并绘制**。
 
 <table align="center" width="92%">
   <tr>
@@ -268,8 +271,11 @@ sqlite3 -readonly custom.s3db \
   "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;"
 ```
 
-`PRAGMA quick_check` 应返回 `ok`。仅能正常打开、但缺少必需表或字段的数据库，
-可能会导入成功，但相关功能会返回空数据。自定义数据库的准确性、合法性以及
+`PRAGMA quick_check` 必须返回 `ok`。导入时，SimNav Studio 会校验 SQLite
+完整性、`tbl_header` 周期元数据以及必需核心表和关键字段（`tbl_airports`、
+`tbl_runways`、`tbl_enroute_waypoints`、`tbl_enroute_airways`）；缺少必需核心表
+或关键字段的数据库会在导入阶段**直接被拒绝**。缺少可选表（如特定导航台、
+Procedure 或 ILS 表）时，仅对应功能不可用。自定义数据库的准确性、合法性以及
 导入或再分发权利由使用者自行负责。
 
 </details>
@@ -319,8 +325,8 @@ Docker 启动方式需要已运行的容器引擎。主机上的 Chromium 会话
 
 ### 环境要求
 
-- Apple App：macOS 与 Xcode、iOS 17.0 及以上部署目标，以及 iPhone / iPad Simulator、Mac Catalyst 或真机目标
-- Local Web 源码运行：macOS 14 及以上、Swift 6.1 及以上和 `curl`
+- Apple App：macOS 与 Xcode（Xcode 工程目标采用 Swift 5.0 语言模式）、iOS 17.0 及以上部署目标，以及 iPhone / iPad Simulator、Mac Catalyst 或真机目标
+- Local Web 源码运行：macOS 14 及以上、Swift 6.1 及以上工具链（SwiftPM 清单 `swift-tools-version: 5.10`，配合锁定文件 `Package.resolved`）和 `curl`
 - Local Web 发布包：macOS 使用随包原生 server；Windows 在包含经 Windows smoke 的原生 bundle 时直接运行 SwiftNIO `.exe` 与 Swift/SQLite DLL，否则使用 Docker Desktop；Linux 需要 Docker Engine 与 Compose v2
 - 私有 App 或 Local Web 构建可选用本地导航数据库
 
@@ -389,7 +395,7 @@ Windows/Linux 仅在该显式操作中从实际环境选择隔离的 Chrome/Chro
 通过仅绑定 Compose 私有网关的 relay 连接，Windows 通过一次性随机 token 的宿主 relay 连接。
 验证页自动同步后关闭；普通 Query、历史和 playback 请求直接由共享 Swift 后端处理，无需官方
 API 或第二套 FR24 后端。
-v0.1.2 候选与 Apple 工件从同一个已审查源码 commit 生成。
+历史 v0.1.2 归档由更早的已审查源码 commit 生成；基于当前源码树重新打包将产出包含 v117–v121 改进的新候选版本。
 
 浏览器本身并不执行 Swift；各平台启动器会先启动一个只监听回环地址的 HTTP 进程。
 Hummingbird 2.22.0 用于 macOS/Linux，但它不支持 Windows，因此 Windows `.exe` 在同一
@@ -488,8 +494,7 @@ Docker 中以 Hummingbird transport 构建同一个 Swift 核心。Docker 模式
 FR24 业务仍只在共享 Swift core 实现。所有容器端口都只发布到 `127.0.0.1`；stop 脚本既能处理已记录
 的原生进程，也能停止 Docker，并保留 Local Web 数据根 / 命名 volume。ZIP 内的版本化根目录自动携带并
 启用与 IPA/DMG 完全同 SHA-256 的 release 导航数据库，但不携带用户地图、轨迹、会话、
-缓存或 token；用户仍可从浏览器导入自己有权使用的数据。受跟踪 release builder 与 audit 会在 v0.1.2 候选中生成并校验
-该 payload。
+缓存或 token；用户仍可从浏览器导入自己有权使用的数据。历史 v0.1.2 归档以自身 manifest 与校验清单核验；当前源码打包与审计覆盖最新 v117–v121 拆分模块与双 HTTP transport。
 
 </details>
 
@@ -503,12 +508,17 @@ FR24 业务仍只在共享 Swift core 实现。所有容器端口都只发布到
 ```bash
 node --check NavPlanner/Resources/Web/app.js
 node --check NavPlanner/Resources/Web/runtime.js
-node --check NavPlanner/Resources/Web/vendor/maplibre-gl/maplibre-gl.js
+node --check NavPlanner/Resources/Web/ui-zoom.js
+for f in NavPlanner/Resources/Web/{map,pages,shared,diagnostics}/*.js Tools/Parity/*.mjs; do
+  node --check "$f"
+done
 plutil -lint NavPlanner.xcodeproj/project.pbxproj NavPlanner/Support/PrivacyInfo.xcprivacy
 swift test --force-resolved-versions
-swift build --product simnav-local-web
-# 以下为私有数据验证：2603/n3 夹具和指定发布库
+swift build --product simnav-local-web --force-resolved-versions
+# 以下为私有数据验证：2608/1 完整轨迹回归、2603/n3 夹具与指定发布库
+SIMNAV_REQUIRE_FULL_DATABASE=1 swift test --force-resolved-versions
 python3 Tools/Parity/run_all_parity.py
+python3 Tools/Release/verify_archive.py releases/release-0.1.2
 Tools/LocalWeb/package_web_release.sh --output /tmp/SimNav-Web-check
 Tools/LocalWeb/audit_web_release.sh /tmp/SimNav-Web-check --docker-smoke
 ```
@@ -538,17 +548,24 @@ Tools/LocalWeb/audit_web_release.sh /tmp/SimNav-Web-check --docker-smoke
 ## 目录结构 🗂️
 
 ```text
+.github/                       GitHub Actions 工作流（Apple Debug、Linux 容器、Windows 原生）
+Config/                        公开签名 xcconfig（本机覆盖文件已被 Git 忽略）
 NavPlanner.xcodeproj/          Xcode 工程
 NavPlanner/
   App/                         SwiftUI App 入口和外壳
   Core/                        共享数据库、规划服务、地图存储、runtime 和 WebBridge
   Features/Map/                当前 WebView 外壳和原生文件入口
-  Features/                    保留的 SwiftUI 备用面板
   Resources/Web/               App + Local Web 唯一工作区源
+    map/                       相机、栅格、矢量运行时、导航绘制、符号、标签布局与压缩航路
+    pages/                     计划、机场、计算、查询与设置五个页面模块
+    shared/                    双语文案与共享辅助
+    styles/                    页面、地图与响应式样式表
+    diagnostics/               Debug 渲染与性能探针
+    vendor/                    本地内置 Leaflet、MapLibre GL JS、maplibre-contour、PMTiles
   Support/                     Asset Catalog 与隐私清单
 LocalWeb/                      共享 HTTP 处理器、Hummingbird/SwiftNIO adapter 与 SwiftPM 测试
-Package.swift                  共享核心与 Local Web 的 SwiftPM 依赖图
-Tools/                         Local Web、发布、签名、图标和 parity 工具
+Package.swift                  共享核心与 Local Web 的 SwiftPM 依赖图（tools-version 5.10；需 Swift 6.1+）
+Tools/                         Local Web、发布、签名、图标、截图和 parity 工具
 docs/                          架构、开发环境和验证矩阵
 Media/                         README 截图与视觉素材
 ```

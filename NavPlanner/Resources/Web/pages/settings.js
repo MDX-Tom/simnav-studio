@@ -34,6 +34,7 @@ export function registerSettingsPage(context) {
     restoreBundledDatabase().catch(setErrorStatus);
   });
   elements.databaseSearchInput?.addEventListener("keydown", (event) => {
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter") {
       event.preventDefault();
       refreshDatabaseList({ announce: true }).catch(setErrorStatus);

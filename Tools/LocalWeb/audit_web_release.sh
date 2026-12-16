@@ -38,6 +38,61 @@ if [[ -n "${expected_database}" ]]; then
   expected_database="$(cd -- "$(dirname -- "${expected_database}")" && pwd)/$(basename -- "${expected_database}")"
 fi
 
+search_re_q() {
+  local pattern="$1"
+  shift
+  if command -v rg >/dev/null 2>&1; then
+    rg -q -- "${pattern}" "$@"
+  else
+    grep -Eq -- "${pattern}" "$@"
+  fi
+}
+
+search_re_qi() {
+  local pattern="$1"
+  shift
+  if command -v rg >/dev/null 2>&1; then
+    rg -qi -- "${pattern}" "$@"
+  else
+    grep -Eqi -- "${pattern}" "$@"
+  fi
+}
+
+search_fixed_q() {
+  local pattern="$1"
+  shift
+  if command -v rg >/dev/null 2>&1; then
+    rg -Fq -- "${pattern}" "$@"
+  else
+    grep -Fq -- "${pattern}" "$@"
+  fi
+}
+
+search_tree_re_q() {
+  local pattern="$1"
+  shift
+  if command -v rg >/dev/null 2>&1; then
+    rg -q -- "${pattern}" "$@"
+  else
+    grep -rqE -- "${pattern}" "$@"
+  fi
+}
+
+search_tree_text_qi() {
+  local pattern="$1"
+  local root="$2"
+  if command -v rg >/dev/null 2>&1; then
+    rg -q -i -- "${pattern}" "${root}" \
+      --glob '*.json' --glob '*.md' --glob '*.txt' \
+      --glob '*.ps1' --glob '*.sh' --glob '*.swift'
+  else
+    grep -rqiE \
+      --include='*.json' --include='*.md' --include='*.txt' \
+      --include='*.ps1' --include='*.sh' --include='*.swift' \
+      -- "${pattern}" "${root}"
+  fi
+}
+
 required_files=(
   Dockerfile
   docker-compose.yml
@@ -55,12 +110,28 @@ required_files=(
   app/Package.resolved
   app/NavPlanner/Resources/Database/navdata.sqlite
   app/NavPlanner/Resources/Web/map.html
+  app/NavPlanner/Resources/Web/app.js
   app/NavPlanner/Resources/Web/runtime.js
-  app/NavPlanner/Resources/Web/map/camera.js
-  app/NavPlanner/Resources/Web/map/raster.js
+  app/NavPlanner/Resources/Web/ui-zoom.js
+  app/NavPlanner/Resources/Web/styles.css
   app/NavPlanner/Resources/Web/map/airways.js
+  app/NavPlanner/Resources/Web/map/camera.js
+  app/NavPlanner/Resources/Web/map/label-layout.js
+  app/NavPlanner/Resources/Web/map/navigation.js
+  app/NavPlanner/Resources/Web/map/raster.js
+  app/NavPlanner/Resources/Web/map/sprites.js
+  app/NavPlanner/Resources/Web/map/vector-runtime.js
+  app/NavPlanner/Resources/Web/pages/airport.js
+  app/NavPlanner/Resources/Web/pages/calculate.js
+  app/NavPlanner/Resources/Web/pages/plan.js
+  app/NavPlanner/Resources/Web/pages/query.js
+  app/NavPlanner/Resources/Web/pages/settings.js
+  app/NavPlanner/Resources/Web/shared/translations.js
   app/NavPlanner/Resources/Web/diagnostics/probes.js
+  app/NavPlanner/Resources/Web/diagnostics/rendering.js
   app/NavPlanner/Resources/Web/styles/map.css
+  app/NavPlanner/Resources/Web/styles/pages.css
+  app/NavPlanner/Resources/Web/styles/responsive.css
   app/NavPlanner/Core/PlannerCore/OverlayIndex.swift
   app/LocalWeb/Tests/SimNavCoreTests/Fixtures/Synthetic.sql
   app/NavPlanner/Core/Runtime/SimNavRuntimeRouter.swift
@@ -70,9 +141,14 @@ required_files=(
   app/LocalWeb/Sources/SimNavLocalWeb/LocalWebHTTPServer.swift
   app/LocalWeb/Sources/SimNavLocalWeb/LocalWebRequestProcessor.swift
   app/LocalWeb/Sources/SimNavLocalWeb/NIOHTTPServer.swift
+  app/LocalWeb/Tests/SimNavCoreTests/AuditRemediationRegressionTests.swift
   app/LocalWeb/Tests/SimNavCoreTests/PackageBoundaryTests.swift
+  app/LocalWeb/Tests/SimNavCoreTests/PerformanceRemediationTests.swift
+  app/LocalWeb/Tests/SimNavCoreTests/ResourceLifecycleTests.swift
+  app/LocalWeb/Tests/SimNavLocalWebTests/FR24PerformanceTests.swift
   app/LocalWeb/Tests/SimNavLocalWebTests/LocalWebHTTPServerTests.swift
   app/LocalWeb/Tests/SimNavLocalWebTests/LocalWebRequestProcessorTests.swift
+  app/LocalWeb/Tests/SimNavLocalWebTests/NIOLocalWebServerTests.swift
 )
 for required_file in "${required_files[@]}"; do
   if [[ ! -f "${package_dir}/${required_file}" ]]; then
@@ -91,15 +167,15 @@ if [[ "${web_source_count}" != "1" ]]; then
   echo "Web package must contain exactly one NavPlanner/Resources/Web source; found ${web_source_count}." >&2
   exit 3
 fi
-diff -qr "${project_root}/NavPlanner/Resources/Web" \
+diff -qr -x '.DS_Store' "${project_root}/NavPlanner/Resources/Web" \
   "${package_dir}/app/NavPlanner/Resources/Web" >/dev/null
-diff -qr "${project_root}/NavPlanner/Core" \
+diff -qr -x '.DS_Store' "${project_root}/NavPlanner/Core" \
   "${package_dir}/app/NavPlanner/Core" >/dev/null
-diff -qr "${project_root}/LocalWeb" \
+diff -qr -x '.DS_Store' "${project_root}/LocalWeb" \
   "${package_dir}/app/LocalWeb" >/dev/null
 
-if rg -n 'NavPlanner-web' "${package_dir}/app/Package.swift" \
-    "${package_dir}/app/LocalWeb/Sources" "${package_dir}/app/LocalWeb/Support" >/dev/null; then
+if search_tree_re_q 'NavPlanner-web' "${package_dir}/app/Package.swift" \
+    "${package_dir}/app/LocalWeb/Sources" "${package_dir}/app/LocalWeb/Support"; then
   echo "Web package has a runtime dependency on the deleted NavPlanner-web project." >&2
   exit 3
 fi
@@ -156,9 +232,8 @@ if [[ -n "${expected_database}" ]] && ! cmp -s "${bundled_database}" "${expected
   echo "Bundled Web database differs from the release-selected database." >&2
   exit 3
 fi
-if rg -n -i '/Users/[^/]+/|/home/[^/]+/|[A-Z]:\\Users\\[^\\]+\\|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY' \
-    "${package_dir}" --glob '*.json' --glob '*.md' --glob '*.txt' --glob '*.ps1' \
-    --glob '*.sh' --glob '*.swift' >/dev/null; then
+if search_tree_text_qi '/Users/[^/]+/|/home/[^/]+/|[A-Z]:\\Users\\[^\\]+\\|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY' \
+    "${package_dir}"; then
   echo "Web package contains a developer path or private-key marker." >&2
   exit 3
 fi
@@ -218,44 +293,46 @@ PY
 
 docker compose -f "${package_dir}/docker-compose.yml" config > /dev/null
 if ! docker compose -f "${package_dir}/docker-compose.yml" config \
-    | rg -q 'host_ip: 127\.0\.0\.1'; then
+    | search_re_q 'host_ip: 127\.0\.0\.1'; then
   echo "Compose does not publish the Web port exclusively on IPv4 loopback." >&2
   exit 3
 fi
-if ! rg -q '^USER 10001:10001$' "${package_dir}/Dockerfile" \
-    || ! rg -q 'read_only: true' "${package_dir}/docker-compose.yml" \
-    || ! rg -q 'no-new-privileges:true' "${package_dir}/docker-compose.yml"; then
+if ! search_re_q '^USER 10001:10001$' "${package_dir}/Dockerfile" \
+    || ! search_re_q 'read_only: true' "${package_dir}/docker-compose.yml" \
+    || ! search_re_q 'no-new-privileges:true' "${package_dir}/docker-compose.yml"; then
   echo "Container non-root/read-only/no-new-privileges gates are incomplete." >&2
   exit 3
 fi
-if ! rg -q '^FROM .* AS fr24-relay$' "${package_dir}/Dockerfile" \
-    || ! rg -q '^USER 65534:65534$' "${package_dir}/Dockerfile" \
-    || ! rg -q 'SIMNAV_FR24_CDP_ENDPOINT:' "${package_dir}/docker-compose.yml" \
-    || ! rg -q 'bind=\$\{gateway\}' "${package_dir}/run-linux.sh" \
-    || ! rg -q 'X-CDP-Token' "${package_dir}/fr24-browser-bridge.ps1"; then
+if ! search_re_q '^FROM .* AS fr24-relay$' "${package_dir}/Dockerfile" \
+    || ! search_re_q '^USER 65534:65534$' "${package_dir}/Dockerfile" \
+    || ! search_re_q 'SIMNAV_FR24_CDP_ENDPOINT:' "${package_dir}/docker-compose.yml" \
+    || ! search_re_q 'bind=\$\{gateway\}' "${package_dir}/run-linux.sh" \
+    || ! search_re_q 'X-CDP-Token' "${package_dir}/fr24-browser-bridge.ps1"; then
   echo "Managed-browser host bridge gates are incomplete." >&2
   exit 3
 fi
-if rg -Fq -- '--remote-debugging-port=0' \
+if search_fixed_q '--remote-debugging-port=0' \
     "${package_dir}/run-linux.sh" \
     "${package_dir}/run-windows.ps1"; then
   echo "A managed-browser launcher exposes Chromium's automation-identifying zero DevTools port." >&2
   exit 3
 fi
-if ! rg -Fq -- '--remote-debugging-port=${browser_port}' "${package_dir}/run-linux.sh" \
-    || ! rg -Fq -- '--remote-debugging-port=$BrowserPort' "${package_dir}/run-windows.ps1"; then
+if ! search_fixed_q '--remote-debugging-port=${browser_port}' "${package_dir}/run-linux.sh" \
+    || ! search_fixed_q '--remote-debugging-port=$BrowserPort' "${package_dir}/run-windows.ps1"; then
   echo "A managed-browser launcher does not allocate a non-zero private DevTools port." >&2
   exit 3
 fi
-if ! rg -Fq -- '--no-startup-window' "${package_dir}/run-linux.sh" "${package_dir}/run-windows.ps1" \
-    || ! rg -Fq -- '--window-position=-10000,-10000' "${package_dir}/run-linux.sh" "${package_dir}/run-windows.ps1"; then
+if ! search_fixed_q '--no-startup-window' "${package_dir}/run-linux.sh" \
+    || ! search_fixed_q '--no-startup-window' "${package_dir}/run-windows.ps1" \
+    || ! search_fixed_q '--window-position=-10000,-10000' "${package_dir}/run-linux.sh" \
+    || ! search_fixed_q '--window-position=-10000,-10000' "${package_dir}/run-windows.ps1"; then
   echo "A managed-browser launcher may expose a window before explicit FR24 verification." >&2
   exit 3
 fi
-if ! rg -q 'SIMNAV_DATABASE=/opt/simnav/Database/navdata.sqlite' "${package_dir}/Dockerfile" \
-    || ! rg -q 'SIMNAV_DATABASE: /opt/simnav/Database/navdata.sqlite' "${package_dir}/docker-compose.yml" \
-    || ! rg -q 'SIMNAV_DATABASE="\$\{bundled_database\}"' "${package_dir}/run-macos.command" \
-    || ! rg -q 'SIMNAV_DATABASE = \$BundledDatabase' "${package_dir}/run-windows.ps1"; then
+if ! search_re_q 'SIMNAV_DATABASE=/opt/simnav/Database/navdata.sqlite' "${package_dir}/Dockerfile" \
+    || ! search_re_q 'SIMNAV_DATABASE: /opt/simnav/Database/navdata.sqlite' "${package_dir}/docker-compose.yml" \
+    || ! search_re_q 'SIMNAV_DATABASE="\$\{bundled_database\}"' "${package_dir}/run-macos.command" \
+    || ! search_re_q 'SIMNAV_DATABASE = \$BundledDatabase' "${package_dir}/run-windows.ps1"; then
   echo "A Web launcher does not select the bundled release database." >&2
   exit 3
 fi
@@ -391,7 +468,7 @@ if any(payload.get(key) != value for key, value in expected.items()):
     raise SystemExit("Linux container did not activate the bundled release database on first launch")
 PY
   curl --noproxy '*' --fail --silent "http://127.0.0.1:${smoke_port}/" \
-    | rg -q 'SimNav Studio'
+    | search_re_q 'SimNav Studio'
   forbidden_status="$(curl --noproxy '*' --silent --output /dev/null --write-out '%{http_code}' \
     --header 'Host: example.invalid' "http://127.0.0.1:${smoke_port}/api/header")"
   if [[ "${forbidden_status}" != "403" ]]; then
@@ -498,7 +575,7 @@ PY
     exit 4
   fi
   curl --noproxy '*' --fail --silent "http://127.0.0.1:${smoke_port}/" \
-    | rg -q 'SimNav Studio'
+    | search_re_q 'SimNav Studio'
   nio_forbidden_status="$(curl --noproxy '*' --silent --output /dev/null --write-out '%{http_code}' \
     --header 'Host: example.invalid' "http://127.0.0.1:${smoke_port}/api/header")"
   if [[ "${nio_forbidden_status}" != "403" ]]; then
@@ -514,8 +591,8 @@ PY
     --dump-header "${nio_range_headers}" \
     --output "${nio_range_body}" \
     "http://127.0.0.1:${smoke_port}/api/offline-maps/pmtiles/nio-range.pmtiles"
-  if ! rg -q '^HTTP/[0-9.]+ 206' "${nio_range_headers}" \
-      || ! rg -qi '^Content-Range: bytes 4-11/64' "${nio_range_headers}" \
+  if ! search_re_q '^HTTP/[0-9.]+ 206' "${nio_range_headers}" \
+      || ! search_re_qi '^Content-Range: bytes 4-11/64' "${nio_range_headers}" \
       || [[ "$(cat "${nio_range_body}")" != '456789ab' ]]; then
     echo "SwiftNIO PMTiles Range transport parity failed." >&2
     exit 4

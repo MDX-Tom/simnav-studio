@@ -41,6 +41,11 @@ struct NavPlannerApp: App {
                 EmptyView()
                 #endif
             }
+            #if canImport(UIKit)
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                environment.plannerService.handleMemoryWarning()
+            }
+            #endif
     }
 }
 
@@ -93,9 +98,17 @@ private enum MacWindowSystemGeometry {
     private static let systemFrameKey = "systemFrame"
     private static let systemFrameSelector = NSSelectorFromString(systemFrameKey)
 
-    // Designed-for-iPad builds use the iOS SDK, while the Mac compatibility
-    // runtime supplies the public Mac scene-geometry objects at runtime.
+    // Designed-for-iPad builds use the iOS SDK, while Mac Catalyst exposes the
+    // public Mac scene-geometry API directly at compile time.
     static func frame(for windowScene: UIWindowScene) -> CGRect? {
+        #if targetEnvironment(macCatalyst)
+        if #available(macCatalyst 16.0, *) {
+            let frame = windowScene.effectiveGeometry.systemFrame
+            if !frame.isNull, !frame.isInfinite, frame.width > 0, frame.height > 0 {
+                return frame
+            }
+        }
+        #endif
         let geometry = windowScene.effectiveGeometry as NSObject
         guard geometry.responds(to: systemFrameSelector),
               let value = geometry.value(forKey: systemFrameKey) as? NSValue
@@ -115,6 +128,11 @@ private enum MacWindowSystemGeometry {
     }
 
     static func preferences(for frame: CGRect) -> UIWindowScene.GeometryPreferences? {
+        #if targetEnvironment(macCatalyst)
+        if #available(macCatalyst 16.0, *) {
+            return UIWindowScene.GeometryPreferences.Mac(systemFrame: frame)
+        }
+        #endif
         guard let preferencesType = NSClassFromString("UIWindowSceneGeometryPreferencesMac") as? NSObject.Type else {
             return nil
         }
@@ -142,13 +160,13 @@ private struct MacWindowGeometryConfigurator: UIViewControllerRepresentable {
 
     final class GeometryController: UIViewController {
         private var didRequestMacGeometry = false
-        private var geometryTimer: Timer?
+        private var persistSizeWorkItem: DispatchWorkItem?
         private var lifecycleObservers: [NSObjectProtocol] = []
         private var canPersistMacWindowSize = false
         private var lastPersistedSize: CGSize?
 
         deinit {
-            geometryTimer?.invalidate()
+            persistSizeWorkItem?.cancel()
             lifecycleObservers.forEach(NotificationCenter.default.removeObserver)
         }
 
@@ -160,6 +178,14 @@ private struct MacWindowGeometryConfigurator: UIViewControllerRepresentable {
         override func viewDidLayoutSubviews() {
             super.viewDidLayoutSubviews()
             requestMacGeometryIfNeeded()
+            scheduleMacWindowSizeCapture()
+        }
+
+        override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+            super.viewWillTransition(to: size, with: coordinator)
+            coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+                self?.scheduleMacWindowSizeCapture()
+            }
         }
 
         override func viewWillDisappear(_ animated: Bool) {
@@ -179,7 +205,7 @@ private struct MacWindowGeometryConfigurator: UIViewControllerRepresentable {
 
             didRequestMacGeometry = true
             if isRunningOnMac {
-                startMacGeometryPolling()
+                installMacLifecycleObservers()
 
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self, weak windowScene] in
                     guard let self, let windowScene else {
@@ -203,16 +229,10 @@ private struct MacWindowGeometryConfigurator: UIViewControllerRepresentable {
             #endif
         }
 
-        private func startMacGeometryPolling() {
-            guard geometryTimer == nil else {
+        private func installMacLifecycleObservers() {
+            guard lifecycleObservers.isEmpty else {
                 return
             }
-
-            let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
-                self?.captureMacWindowSize()
-            }
-            geometryTimer = timer
-            RunLoop.main.add(timer, forMode: .common)
 
             let center = NotificationCenter.default
             lifecycleObservers = [
@@ -225,6 +245,20 @@ private struct MacWindowGeometryConfigurator: UIViewControllerRepresentable {
                     self?.captureMacWindowSize()
                 }
             }
+        }
+
+        private func scheduleMacWindowSizeCapture() {
+            guard ProcessInfo.processInfo.navPlannerIsRunningOnMac,
+                  canPersistMacWindowSize
+            else {
+                return
+            }
+            persistSizeWorkItem?.cancel()
+            let workItem = DispatchWorkItem { [weak self] in
+                self?.captureMacWindowSize()
+            }
+            persistSizeWorkItem = workItem
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: workItem)
         }
 
         private func restoreMacWindowSize(in windowScene: UIWindowScene) {

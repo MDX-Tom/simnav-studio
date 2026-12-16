@@ -141,7 +141,11 @@ final class SQLiteDatabase {
             case .terminal: ["waypoint_identifier", "waypoint_name", "waypoint_latitude", "waypoint_longitude"]
             case .vor: ["vor_identifier", "vor_name", "vor_latitude", "vor_longitude"]
             case .ndb: ["ndb_identifier", "ndb_name", "ndb_latitude", "ndb_longitude"]
-            case .airways: ["direction_restriction", "outbound_course", "inbound_course", "area_code", "icao_code", "route_type"]
+            case .airways: [
+                "direction_restriction", "outbound_course", "inbound_course", "inbound_distance",
+                "waypoint_description_code", "minimum_altitude1", "maximum_altitude",
+                "area_code", "icao_code", "route_type"
+            ]
             }
         }
     }

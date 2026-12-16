@@ -2,6 +2,13 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#elseif canImport(Musl)
+import Musl
+#endif
 import NIOCore
 import NIOHTTP1
 import NIOPosix
@@ -381,6 +388,8 @@ final class LocalWebFR24BrowserFetch: @unchecked Sendable,
         }
     }
 
+    private static let profileMarkerFileName = ".simnav-browser-profile"
+
     private let configuration: Configuration
     private let fileManager: FileManager
     private let requestLock = NSLock()
@@ -388,6 +397,7 @@ final class LocalWebFR24BrowserFetch: @unchecked Sendable,
     private var ownedBrowserProcess: Process?
     private var endpointURL: URL?
     private var verificationTargetID: String?
+    private var sharedEventLoopGroup: MultiThreadedEventLoopGroup?
     private let nativeVerification: LocalWebFR24NativeVerificationSession?
 
     init(
@@ -418,6 +428,23 @@ final class LocalWebFR24BrowserFetch: @unchecked Sendable,
     deinit {
         nativeVerification?.close()
         terminateOwnedBrowser()
+        let group = stateLock.withLock { () -> MultiThreadedEventLoopGroup? in
+            let existing = sharedEventLoopGroup
+            sharedEventLoopGroup = nil
+            return existing
+        }
+        try? group?.syncShutdownGracefully()
+    }
+
+    private func eventLoopGroup() -> MultiThreadedEventLoopGroup {
+        stateLock.withLock {
+            if let existing = sharedEventLoopGroup {
+                return existing
+            }
+            let created = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+            sharedEventLoopGroup = created
+            return created
+        }
     }
 
     var performsBrowserDataRequests: Bool {
@@ -722,14 +749,19 @@ final class LocalWebFR24BrowserFetch: @unchecked Sendable,
             return
         }
         let root = configuration.profileRoot.standardizedFileURL
-        guard root.lastPathComponent == "FR24Browser"
-                || root.path.contains("SimNav")
-                || root.path.contains("simnav") else {
-            throw BrowserError(message: "Refusing to clear an unexpected browser profile path.")
+        guard fileManager.fileExists(atPath: root.path) else {
+            return
         }
-        if fileManager.fileExists(atPath: root.path) {
-            try fileManager.removeItem(at: root)
+        let values = try? root.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+        let markerFile = root.appendingPathComponent(Self.profileMarkerFileName)
+        var markerIsDirectory: ObjCBool = false
+        guard values?.isSymbolicLink != true,
+              values?.isDirectory == true,
+              fileManager.fileExists(atPath: markerFile.path, isDirectory: &markerIsDirectory),
+              !markerIsDirectory.boolValue else {
+            throw BrowserError(message: "Refusing to clear an unexpected browser profile path without a SimNav profile marker.")
         }
+        try fileManager.removeItem(at: root)
     }
 
     private var browserDisplayName: String {
@@ -781,6 +813,10 @@ final class LocalWebFR24BrowserFetch: @unchecked Sendable,
             [.posixPermissions: NSNumber(value: 0o700)],
             ofItemAtPath: profile.path
         )
+        let profileMarker = profile.appendingPathComponent(Self.profileMarkerFileName)
+        if !fileManager.fileExists(atPath: profileMarker.path) {
+            try Data("simnav-fr24-browser-profile\n".utf8).write(to: profileMarker, options: .atomic)
+        }
         clearRestoredTabState(in: profile)
         let legacyActivePortFile = profile.appendingPathComponent("DevToolsActivePort")
         let controlPortFile = profile.appendingPathComponent(".simnav-control-port")
@@ -847,8 +883,7 @@ final class LocalWebFR24BrowserFetch: @unchecked Sendable,
     }
 
     private func availableLoopbackPort() throws -> Int {
-        let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
-        defer { try? group.syncShutdownGracefully() }
+        let group = eventLoopGroup()
         let channel = try ServerBootstrap(group: group)
             .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
             .childChannelInitializer { channel in
@@ -1191,8 +1226,7 @@ final class LocalWebFR24BrowserFetch: @unchecked Sendable,
             headers.replaceOrAdd(name: name, value: value)
         }
 
-        let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
-        defer { try? group.syncShutdownGracefully() }
+        let group = eventLoopGroup()
         let eventLoop = group.next()
         let completion = eventLoop.makePromise(of: Data.self)
         let state = WebSocketCommandState(completion: completion)
@@ -1289,15 +1323,23 @@ final class LocalWebFR24BrowserFetch: @unchecked Sendable,
     }
 
     private func externalWebSocketURL(_ source: URL, endpoint: URL) -> URL? {
+        guard let sourceScheme = source.scheme?.lowercased(),
+              sourceScheme == "ws" || sourceScheme == "wss" else {
+            return nil
+        }
         guard configuration.externalEndpointURL != nil else {
+            guard sourceScheme == "ws", source.host != nil else {
+                return nil
+            }
             return source
         }
         guard var components = URLComponents(url: source, resolvingAgainstBaseURL: false),
               let endpointComponents = URLComponents(url: endpoint, resolvingAgainstBaseURL: false),
+              endpointComponents.scheme?.lowercased() == "http",
               let host = endpointComponents.host else {
             return nil
         }
-        components.scheme = endpointComponents.scheme == "https" ? "wss" : "ws"
+        components.scheme = "ws"
         components.host = host
         components.port = endpointComponents.port
         return components.url
@@ -1310,8 +1352,7 @@ final class LocalWebFR24BrowserFetch: @unchecked Sendable,
             throw BrowserError(message: "FR24 browser control requires a local HTTP endpoint.")
         }
         let port = url.port ?? 80
-        let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
-        defer { try? group.syncShutdownGracefully() }
+        let group = eventLoopGroup()
         let eventLoop = group.next()
         let completion = eventLoop.makePromise(of: ControlHTTPResult.self)
         let handler = ControlHTTPHandler(completion: completion)
@@ -1464,7 +1505,18 @@ final class LocalWebFR24BrowserFetch: @unchecked Sendable,
             Thread.sleep(forTimeInterval: 0.05)
         }
         if process.isRunning {
-            process.interrupt()
+#if os(Windows)
+            process.terminate()
+#else
+            let pid = process.processIdentifier
+            if pid > 0 {
+                _ = kill(pid, SIGKILL)
+            }
+#endif
+            let killDeadline = Date().addingTimeInterval(1)
+            while process.isRunning, Date() < killDeadline {
+                Thread.sleep(forTimeInterval: 0.05)
+            }
         }
     }
 }

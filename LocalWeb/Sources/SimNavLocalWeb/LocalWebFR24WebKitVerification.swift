@@ -101,9 +101,11 @@ private final class LocalWebFR24WebKitVerification:
                     configuration: configuration
                 )
                 webView.navigationDelegate = self
+#if DEBUG
                 if #available(macOS 13.3, *) {
                     webView.isInspectable = true
                 }
+#endif
                 window = NSWindow(
                     contentRect: NSRect(x: 0, y: 0, width: 1_240, height: 860),
                     styleMask: [.titled, .closable, .miniaturizable, .resizable],

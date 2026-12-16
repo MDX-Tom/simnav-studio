@@ -116,8 +116,18 @@ if [[ -z "${database_airac}" || -z "${database_revision}" ]]; then
 fi
 database_sha="$(shasum -a 256 "${database_source}" | awk '{print $1}')"
 database_size="$(wc -c < "${database_source}" | tr -d '[:space:]')"
-if rg -n 'NavPlanner-web' "${project_root}/Package.swift" \
-    "${project_root}/LocalWeb/Sources" "${project_root}/LocalWeb/Support" >/dev/null; then
+search_tree_re() {
+  local pattern="$1"
+  shift
+  if command -v rg >/dev/null 2>&1; then
+    rg -n -- "${pattern}" "$@"
+  else
+    grep -rnE -- "${pattern}" "$@"
+  fi
+}
+
+if search_tree_re 'NavPlanner-web' "${project_root}/Package.swift" \
+    "${project_root}/LocalWeb/Sources" "${project_root}/LocalWeb/Support" >/dev/null 2>&1; then
   echo "Local Web packaging must not depend on the deleted NavPlanner-web project." >&2
   exit 3
 fi
@@ -143,6 +153,7 @@ cp "${database_source}" \
 cp -R "${project_root}/LocalWeb/Sources" "${project_root}/LocalWeb/Support" \
   "${project_root}/LocalWeb/Tests" \
   "${package_root}/app/LocalWeb/"
+find "${package_root}" -name '.DS_Store' -delete
 
 for template in \
   Dockerfile docker-compose.yml .dockerignore README.md \
@@ -207,10 +218,11 @@ if [[ -n "${windows_native}" ]]; then
   fi
   mkdir -p "${package_root}/native/windows-x86_64"
   cp -R "${windows_native}/." "${package_root}/native/windows-x86_64/"
+  find "${package_root}/native/windows-x86_64" -name '.DS_Store' -delete
   windows_native_included=true
 fi
 
-diff -qr "${project_root}/NavPlanner/Resources/Web" \
+diff -qr -x '.DS_Store' "${project_root}/NavPlanner/Resources/Web" \
   "${package_root}/app/NavPlanner/Resources/Web" >/dev/null
 
 version="$(awk -F'= ' '/MARKETING_VERSION = / {gsub(/;/, "", $2); print $2; exit}' \
@@ -279,7 +291,7 @@ PY
 checksum_file="${staging_root}/SHA256SUMS.txt"
 (
   cd -- "${package_root}"
-  find . -type f ! -name SHA256SUMS.txt -print0 \
+  find . -type f ! -name SHA256SUMS.txt ! -name '.DS_Store' -print0 \
     | sort -z \
     | xargs -0 shasum -a 256 > "${checksum_file}"
 )

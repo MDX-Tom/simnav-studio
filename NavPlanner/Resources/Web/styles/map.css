@@ -128,7 +128,6 @@
   pointer-events: none;
   backface-visibility: hidden;
   contain: strict;
-  transition: opacity 0.16s ease;
 }
 
 .vector-maplibre-base.is-visible {
@@ -1232,16 +1231,16 @@ html[data-theme="day"] .offline-progress {
 
 .nav-point-popup .leaflet-popup-content-wrapper {
   background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.68), rgba(237, 244, 250, 0.52)),
-    rgba(246, 250, 253, 0.44);
+    linear-gradient(180deg, rgba(255, 255, 255, 0.84), rgba(237, 244, 250, 0.78)),
+    rgba(246, 250, 253, 0.74);
   color: #1b2531;
   border: 1px solid rgba(104, 130, 158, 0.34);
   border-radius: 12px;
   box-shadow:
     0 18px 38px rgba(10, 18, 31, 0.24),
     0 0 0 1px rgba(255, 255, 255, 0.58) inset;
-  backdrop-filter: blur(18px) saturate(1.28);
-  -webkit-backdrop-filter: blur(18px) saturate(1.28);
+  backdrop-filter: blur(10px) saturate(1.16);
+  -webkit-backdrop-filter: blur(10px) saturate(1.16);
   overflow: hidden;
 }
 
@@ -1269,11 +1268,9 @@ html[data-theme="day"] .offline-progress {
 }
 
 .nav-point-popup .leaflet-popup-tip {
-  background: rgba(238, 245, 250, 0.56);
+  background: rgba(242, 247, 251, 0.92);
   border: 1px solid rgba(91, 116, 148, 0.34);
   box-shadow: 6px 6px 12px rgba(10, 18, 31, 0.12);
-  backdrop-filter: blur(18px) saturate(1.28);
-  -webkit-backdrop-filter: blur(18px) saturate(1.28);
   border-radius: 2px;
 }
 
@@ -1311,12 +1308,10 @@ html[data-theme="day"] .offline-progress {
   margin: 8px 8px 0;
   background:
     radial-gradient(circle at top left, rgba(84, 189, 255, 0.2), transparent 50%),
-    linear-gradient(135deg, rgba(20, 37, 58, 0.78), rgba(42, 80, 112, 0.7));
+    linear-gradient(135deg, rgba(20, 37, 58, 0.9), rgba(42, 80, 112, 0.86));
   color: #ffffff;
   padding: 10px 42px 10px 12px;
   border-radius: 10px;
-  backdrop-filter: blur(14px) saturate(1.22);
-  -webkit-backdrop-filter: blur(14px) saturate(1.22);
 }
 
 .nav-popup-kicker {
@@ -1518,7 +1513,11 @@ html[data-theme="day"] .offline-progress {
   border-color: rgba(34, 111, 166, 0.74);
   background: rgba(34, 111, 166, 0.13);
   color: #123d63;
-  outline: 0;
+}
+
+.nav-popup-route-button:focus-visible {
+  outline: 2px solid rgba(12, 98, 169, 0.76);
+  outline-offset: 1px;
 }
 
 .nav-popup-route-meta {
@@ -1579,6 +1578,10 @@ html[data-theme="day"] .offline-progress {
   border-color: rgba(34, 111, 166, 0.72);
   background: rgba(34, 111, 166, 0.14);
   color: #0e446e;
-  outline: 0;
   transform: translateY(-1px);
+}
+
+.nav-popup-action:focus-visible {
+  outline: 2px solid rgba(12, 98, 169, 0.76);
+  outline-offset: 1px;
 }

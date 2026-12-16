@@ -9,8 +9,8 @@
 <p>
   <a href="https://github.com/MDX-Tom/simnav-studio/stargazers"><img src="https://img.shields.io/github/stars/MDX-Tom/simnav-studio?logo=github&label=Stars" alt="GitHub Stars" /></a>
   <img src="https://img.shields.io/badge/Platforms-iOS%20%7C%20macOS%20%7C%20Local%20Web-475569" alt="iOS, macOS, and Local Web" />
-  <img src="https://img.shields.io/badge/Swift-5.0-F05138?logo=swift&logoColor=white" alt="Swift 5.0" />
-  <img src="https://img.shields.io/badge/Version-0.1.2-0F766E" alt="Version 0.1.2" />
+  <img src="https://img.shields.io/badge/Swift-6.1%2B%20(SwiftPM%205.10%20%7C%20Xcode%205.0%20mode)-F05138?logo=swift&logoColor=white" alt="Swift 6.1+ (SwiftPM 5.10, Xcode Swift 5.0 language mode)" />
+  <img src="https://img.shields.io/badge/Archive-v0.1.2%20%7C%20Source%20v121-0F766E" alt="Archive v0.1.2 | Current source v121" />
 </p>
 
 <p>
@@ -44,6 +44,9 @@
 SimNav Studio is a local-first planning desk for flight simulation, delivered as an **iPhone / iPad App**, a **macOS App**, and **Local Web** for a browser on the same computer. It brings **route planning**, **airport and procedure inspection**, **FR24 track download, comparison, and matching**, **offline maps**, and **local navigation databases** into one workspace—connecting an end-to-end workflow from route idea to map review while keeping core features available offline.
 
 The Apple Apps use a SwiftUI shell around the shared Web workspace; Local Web serves that exact same `NavPlanner/Resources/Web/` tree over localhost. Both transports call the same Swift planner and database runtime, so there is no second UI or business backend to synchronize. Apple data remains in the App sandbox, while Local Web uses its own data root.
+
+> [!NOTE]
+> **Current source vs. historical archive:** The active development tree (`navplanner-resource-version` v117–v121) includes continuous floating-point camera zooming, MapLibre vector basemaps (`Topo Vector` / `Aero` with shared Terrarium DEM contours/hillshade), hybrid Canvas/SVG/packed-airway rendering, zoom-tiered nav-overlay density, and Local Web security/concurrency hardening. Historical `releases/release-0.1.2` packages represent the earlier v0.1.2 snapshot archived under its own manifest and checksums, not the latest source tree.
 
 | Formal platform | Delivery | Current source status |
 |---|---|---|
@@ -100,7 +103,7 @@ The Apple Apps use a SwiftUI shell around the shared Web workspace; Local Web se
 2. Enter departure and arrival airports, for example `KLAX` and `KJFK`.
 3. Pick runways or keep automatic selection.
 4. Enter a route string, leave it blank for full auto-planning, or use `***` between fixes to auto-plan a segment.
-5. Tap **Generate & Draw Route**.
+5. Tap **Calculate & Draw**.
 
 <table align="center" width="92%">
   <tr>
@@ -273,10 +276,14 @@ sqlite3 -readonly custom.s3db \
   "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;"
 ```
 
-`PRAGMA quick_check` should return `ok`. A database that merely opens but lacks
-the required tables or columns may import successfully while affected features
-return no data. You are responsible for the accuracy, legality, and import or
-redistribution rights of every custom database.
+`PRAGMA quick_check` must return `ok`. On import, SimNav Studio validates SQLite
+integrity, `tbl_header` cycle metadata, and required core tables and columns
+(`tbl_airports`, `tbl_runways`, `tbl_enroute_waypoints`, `tbl_enroute_airways`);
+a database missing required core tables or columns is **rejected directly on
+import**. Missing optional tables (such as specific navaids, procedures, or ILS
+tables) leave only those optional features unavailable. You are responsible for
+the accuracy, legality, and import or redistribution rights of every custom
+database.
 
 </details>
 
@@ -325,8 +332,8 @@ Docker needs a running engine. A Chromium host session is optional for core plan
 
 ### Requirements
 
-- Apple Apps: macOS with Xcode, an iOS 17.0-or-later deployment target, and an iPhone / iPad Simulator, Mac Catalyst destination, or physical device
-- Local Web from source: macOS 14 or later, Swift 6.1 or later, and `curl`
+- Apple Apps: macOS with Xcode (target compiled in Swift 5.0 language mode), an iOS 17.0-or-later deployment target, and an iPhone / iPad Simulator, Mac Catalyst destination, or physical device
+- Local Web from source: macOS 14 or later, Swift 6.1 or later toolchain (SwiftPM manifest `swift-tools-version: 5.10` with pinned `Package.resolved`), and `curl`
 - Packaged Local Web: the bundled macOS server runs natively; Windows runs the bundled SwiftNIO `.exe` directly when a Windows-smoked native bundle is included, otherwise it uses Docker Desktop; Linux requires Docker Engine with Compose v2
 - Optional local navigation database for private App or Local Web builds
 
@@ -404,9 +411,10 @@ an isolated Chrome/Chromium/Edge fallback selected from the actual environment o
 verification action; Linux connects through a private Compose-gateway relay, while Windows uses an
 ephemeral authenticated host relay. Normal Query, history, and playback requests use the shared Swift
 backend without a browser data page or a second FR24 backend. Chromium fallback keeps its randomized
-DevTools port on private loopback; only the private relay can reach it in Docker mode. The v0.1.2
-candidate is generated from the same reviewed source commit as the Apple
-artifacts.
+DevTools port on private loopback; only the private relay can reach it in Docker mode. The historical v0.1.2
+archive was generated from its own earlier reviewed commit; rebuilding from the
+current source tree produces a new release candidate reflecting v117–v121
+improvements.
 
 The browser does not execute Swift itself: each launcher starts a loopback HTTP
 process. Hummingbird 2.22.0 is used on macOS/Linux but does not support Windows,
@@ -513,9 +521,9 @@ published only to `127.0.0.1`; stop scripts handle recorded native processes or 
 the Local Web data root / named volume.
 The Web package includes the exact release-selected navigation database shipped in the IPA/DMG and
 activates a private copy on first launch. It contains no user map, track, FR24 session, cache, or token;
-import additional data you are permitted to use from the browser. The tracked release
-builder and audit generate and validate this payload as part of the v0.1.2
-candidate.
+import additional data you are permitted to use from the browser. The historical
+v0.1.2 archive was verified against its own manifest and checksums; current
+source packaging validates the latest v117–v121 modules and transports.
 
 </details>
 
@@ -529,12 +537,17 @@ candidate.
 ```bash
 node --check NavPlanner/Resources/Web/app.js
 node --check NavPlanner/Resources/Web/runtime.js
-node --check NavPlanner/Resources/Web/vendor/maplibre-gl/maplibre-gl.js
+node --check NavPlanner/Resources/Web/ui-zoom.js
+for f in NavPlanner/Resources/Web/{map,pages,shared,diagnostics}/*.js Tools/Parity/*.mjs; do
+  node --check "$f"
+done
 plutil -lint NavPlanner.xcodeproj/project.pbxproj NavPlanner/Support/PrivacyInfo.xcprivacy
 swift test --force-resolved-versions
-swift build --product simnav-local-web
-# Private-data checks: 2603/n3 fixtures, then release-selected database
+swift build --product simnav-local-web --force-resolved-versions
+# Private-data checks: 2608/1 full track regression, 2603/n3 parity fixtures, and release-selected database
+SIMNAV_REQUIRE_FULL_DATABASE=1 swift test --force-resolved-versions
 python3 Tools/Parity/run_all_parity.py
+python3 Tools/Release/verify_archive.py releases/release-0.1.2
 Tools/LocalWeb/package_web_release.sh --output /tmp/SimNav-Web-check
 Tools/LocalWeb/audit_web_release.sh /tmp/SimNav-Web-check --docker-smoke
 ```
@@ -564,18 +577,25 @@ Tools/LocalWeb/audit_web_release.sh /tmp/SimNav-Web-check --docker-smoke
 ## Project Layout 🗂️
 
 ```text
+.github/                       GitHub Actions workflows (Apple Debug, Linux container, Windows native)
+Config/                        Public signing xcconfig (local override is Git-ignored)
 NavPlanner.xcodeproj/          Xcode project
 NavPlanner/
   App/                         SwiftUI app entry and shell
   Core/                        Shared database, planner, map store, runtime, WebBridge
   Features/Map/                Active WebView shell and native file handling
-  Features/                    Retained alternate SwiftUI panels
   Resources/Web/               Single App + Local Web workspace source
+    map/                       Camera, raster, vector runtime, navigation, sprites, label layout, airways
+    pages/                     Plan, Airport, Calculate, Query, and Settings page modules
+    shared/                    Bilingual translations and shared helpers
+    styles/                    Page, map, and responsive stylesheets
+    diagnostics/               Debug rendering and performance probes
+    vendor/                    Vendored Leaflet, MapLibre GL JS, maplibre-contour, PMTiles
   Support/                     Asset catalog and privacy manifest
 LocalWeb/                      Shared HTTP processor, Hummingbird/SwiftNIO adapters, and SwiftPM tests
-Package.swift                  Shared-core and Local Web SwiftPM graph
-Tools/                         Local Web, release, signing, icon, and parity tools
-docs/                          Architecture, development and validation
+Package.swift                  Shared-core and Local Web SwiftPM graph (tools-version 5.10; Swift 6.1+)
+Tools/                         Local Web, release, signing, icon, screenshot, and parity tools
+docs/                          Architecture, development, and validation
 Media/                         README screenshots and visual assets
 ```
 

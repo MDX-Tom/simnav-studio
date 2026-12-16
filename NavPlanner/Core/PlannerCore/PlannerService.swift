@@ -17,6 +17,8 @@ final class PlannerService: @unchecked Sendable {
     private let planningCacheLock = NSLock()
     private var planningCacheDatabaseKey: String?
     private var airwayGraphCache: AirwayGraph?
+    private var airportCodeMapCache: [String: String]?
+    private var airportIdentSetCache: Set<String>?
     private var routeBetweenCache: [RouteBetweenCacheKey: RoutePath] = [:]
     private var trackMatchCache: [TrackMatchCacheKey: [String: Any]] = [:]
     private var trackMatchCacheOrder: [TrackMatchCacheKey] = []
@@ -138,6 +140,13 @@ final class PlannerService: @unchecked Sendable {
         planningCacheLock.unlock()
     }
 
+    func handleMemoryWarning() {
+        invalidatePlanningCaches()
+        dataStore.runOnOverlayLaneAsync { [weak self] in
+            self?.overlayIndex = nil
+        }
+    }
+
     func databaseListPayload(query: String = "", limit: Int = 200) -> [String: Any] {
         dataStore.databaseListPayload(query: query, limit: limit)
     }
@@ -187,8 +196,12 @@ final class PlannerService: @unchecked Sendable {
         guard !token.isEmpty else { return [] }
         let clampedLimit = max(1, min(limit, 50))
         let aliasIdentifiers = Self.airportAliasIdentifiers(for: query)
-        let pattern = "\(token)%"
-        let contains = "%\(token)%"
+        let escapedToken = token
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "%", with: "\\%")
+            .replacingOccurrences(of: "_", with: "\\_")
+        let pattern = "\(escapedToken)%"
+        let contains = "%\(escapedToken)%"
 
         let rows = dataStore.read(fallback: [[String: Any]]()) { database in
             let airports = try database.readSource(.airports)
@@ -221,7 +234,7 @@ final class PlannerService: @unchecked Sendable {
                            airport_ref_longitude as lon,
                            'airport' as kind
                     from \(airports)
-                    where airport_identifier like ? or iata_ata_designator like ? or airport_name like ?
+                    where airport_identifier like ? escape '\\' or iata_ata_designator like ? escape '\\' or airport_name like ? escape '\\'
                     union all
                     select waypoint_identifier as ident,
                            coalesce(waypoint_name, waypoint_identifier) as name,
@@ -229,7 +242,7 @@ final class PlannerService: @unchecked Sendable {
                            waypoint_longitude as lon,
                            'waypoint' as kind
                     from \(database.readSource(.waypoints))
-                    where waypoint_identifier like ? or waypoint_name like ?
+                    where waypoint_identifier like ? escape '\\' or waypoint_name like ? escape '\\'
                     union all
                     select vor_identifier as ident,
                            coalesce(vor_name, vor_identifier) as name,
@@ -237,7 +250,7 @@ final class PlannerService: @unchecked Sendable {
                            vor_longitude as lon,
                            'vor' as kind
                     from \(database.readSource(.vor))
-                    where vor_identifier like ? or vor_name like ?
+                    where vor_identifier like ? escape '\\' or vor_name like ? escape '\\'
                     union all
                     select ndb_identifier as ident,
                            coalesce(ndb_name, ndb_identifier) as name,
@@ -245,7 +258,7 @@ final class PlannerService: @unchecked Sendable {
                            ndb_longitude as lon,
                            'ndb' as kind
                     from \(database.readSource(.ndb))
-                    where ndb_identifier like ? or ndb_name like ?
+                    where ndb_identifier like ? escape '\\' or ndb_name like ? escape '\\'
                 )
                 where lat is not null and lon is not null
                 order by
@@ -366,7 +379,7 @@ final class PlannerService: @unchecked Sendable {
                 transition: transition.uppercased(),
                 database: database
             )
-            return buildProcedureGeometry(items: items)
+            return buildProcedureGeometry(items: items, procedureType: type)
         }
     }
 
@@ -459,16 +472,14 @@ final class PlannerService: @unchecked Sendable {
                 let items: [[String: Any]]
                 if transition == "ALL" {
                     items = commonRows
-                } else if table == "tbl_stars" {
-                    items = commonRows + transitionRows
                 } else {
-                    items = transitionRows + commonRows
+                    items = joinProcedureRows(table: table, commonRows: commonRows, transitionRows: transitionRows)
                 }
                 guard items.contains(where: { procedureItemPoint($0) != nil }) else {
                     return nil
                 }
 
-                let geometry = buildProcedureGeometry(items: items)
+                let geometry = buildProcedureGeometry(items: items, procedureType: type)
                 let waypoints = items.compactMap { item -> [String: Any]? in
                     guard let point = procedureItemPoint(item) else { return nil }
                     return [
@@ -532,10 +543,6 @@ final class PlannerService: @unchecked Sendable {
             }
             let packed = zoom < 6 ? packedGeneration : nil
             let index = try navOverlayData(database: database, zoom: packed == nil ? zoom : 4, shouldCancel: shouldCancel)
-            func candidates(_ table: String) -> [[String: Any]] {
-                index.candidates(table, south: requestSouth, west: westBound, north: requestNorth,
-                                 east: eastBound, offsets: worldOffsets)
-            }
             func enrich(_ point: [String: Any]) -> [String: Any] {
                 let segments = index.connections(for: navString(point["ident"]))
                 return enrichNavOverlayPoint(point, segments: segments)
@@ -547,15 +554,16 @@ final class PlannerService: @unchecked Sendable {
             let airports: [[String: Any]]
             if zoom >= 7 {
                 let maxAirports = zoom >= 8 ? 2400 : 800
-                airports = Array(candidates("airports")
-                    .filter { pointInBounds($0, south: requestSouth, west: westBound, north: requestNorth, east: eastBound, worldOffsets: worldOffsets) }
+                airports = Array(index.airports(south: requestSouth, west: westBound, north: requestNorth, east: eastBound, offsets: worldOffsets)
+                    .filter { coordinateInBounds(lat: $0.lat, lon: $0.lon, south: requestSouth, west: westBound, north: requestNorth, east: eastBound, worldOffsets: worldOffsets) }
                     .sorted { lhs, rhs in
-                        let lhsRank = navString(lhs["iata"]).isEmpty ? 1 : 0
-                        let rhsRank = navString(rhs["iata"]).isEmpty ? 1 : 0
+                        let lhsRank = lhs.iata.isEmpty ? 1 : 0
+                        let rhsRank = rhs.iata.isEmpty ? 1 : 0
                         if lhsRank != rhsRank { return lhsRank < rhsRank }
-                        return navString(lhs["ident"]) < navString(rhs["ident"])
+                        return lhs.ident < rhs.ident
                     }
-                    .prefix(maxAirports))
+                    .prefix(maxAirports)
+                    .map(\.dictionary))
             } else {
                 airports = []
             }
@@ -585,14 +593,16 @@ final class PlannerService: @unchecked Sendable {
             var navaids: [[String: Any]] = []
             if zoom >= 5 {
                 let maxNavaids = zoom >= 8 ? 700 : 260
-                navaids = Array(candidates("navaids")
-                    .filter { pointInBounds($0, south: requestSouth, west: westBound, north: requestNorth, east: eastBound, worldOffsets: worldOffsets) }
-                    .prefix(maxNavaids))
+                navaids = Array(index.navaids(terminal: false, south: requestSouth, west: westBound, north: requestNorth, east: eastBound, offsets: worldOffsets)
+                    .filter { coordinateInBounds(lat: $0.lat, lon: $0.lon, south: requestSouth, west: westBound, north: requestNorth, east: eastBound, worldOffsets: worldOffsets) }
+                    .prefix(maxNavaids)
+                    .map(\.dictionary))
             }
             if zoom >= 9 {
-                let terminalNavaids = candidates("terminal_navaids")
-                    .filter { pointInBounds($0, south: requestSouth, west: westBound, north: requestNorth, east: eastBound, worldOffsets: worldOffsets) }
+                let terminalNavaids = index.navaids(terminal: true, south: requestSouth, west: westBound, north: requestNorth, east: eastBound, offsets: worldOffsets)
+                    .filter { coordinateInBounds(lat: $0.lat, lon: $0.lon, south: requestSouth, west: westBound, north: requestNorth, east: eastBound, worldOffsets: worldOffsets) }
                     .prefix(500)
+                    .map(\.dictionary)
                 navaids.append(contentsOf: terminalNavaids)
             }
 
@@ -627,14 +637,16 @@ final class PlannerService: @unchecked Sendable {
             var waypoints: [[String: Any]] = []
             if zoom >= 7 {
                 let maxWaypoints = zoom >= 8 ? 1400 : 420
-                waypoints = Array(candidates("waypoints")
-                    .filter { pointInBounds($0, south: requestSouth, west: westBound, north: requestNorth, east: eastBound, worldOffsets: worldOffsets) }
-                    .prefix(maxWaypoints))
+                waypoints = Array(index.waypoints(terminal: false, south: requestSouth, west: westBound, north: requestNorth, east: eastBound, offsets: worldOffsets)
+                    .filter { coordinateInBounds(lat: $0.lat, lon: $0.lon, south: requestSouth, west: westBound, north: requestNorth, east: eastBound, worldOffsets: worldOffsets) }
+                    .prefix(maxWaypoints)
+                    .map(\.dictionary))
             }
             if zoom >= 9 {
-                let terminalWaypoints = candidates("terminal_waypoints")
-                    .filter { pointInBounds($0, south: requestSouth, west: westBound, north: requestNorth, east: eastBound, worldOffsets: worldOffsets) }
+                let terminalWaypoints = index.waypoints(terminal: true, south: requestSouth, west: westBound, north: requestNorth, east: eastBound, offsets: worldOffsets)
+                    .filter { coordinateInBounds(lat: $0.lat, lon: $0.lon, south: requestSouth, west: westBound, north: requestNorth, east: eastBound, worldOffsets: worldOffsets) }
                     .prefix(2400)
+                    .map(\.dictionary)
                 waypoints.append(contentsOf: terminalWaypoints)
             }
 
@@ -642,13 +654,15 @@ final class PlannerService: @unchecked Sendable {
                 return emptyOverlayPayload()
             }
 
-            let runways = zoom >= 9 ? Array(candidates("runways")
-                .filter { segmentIntersectsBounds($0, south: requestSouth, west: westBound, north: requestNorth, east: eastBound, worldOffsets: worldOffsets) }
-                .prefix(1200)) : []
+            let runways = zoom >= 9 ? Array(index.runways(south: requestSouth, west: westBound, north: requestNorth, east: eastBound, offsets: worldOffsets)
+                .filter { boundsIntersect(minLat: $0.minLat, maxLat: $0.maxLat, minLon: $0.minLon, maxLon: $0.maxLon, south: requestSouth, west: westBound, north: requestNorth, east: eastBound, worldOffsets: worldOffsets) }
+                .prefix(1200)
+                .map(\.dictionary)) : []
 
-            let ils = zoom >= 9 ? Array(candidates("ils")
-                .filter { segmentIntersectsBounds($0, south: requestSouth, west: westBound, north: requestNorth, east: eastBound, worldOffsets: worldOffsets) }
-                .prefix(400)) : []
+            let ils = zoom >= 9 ? Array(index.ils(south: requestSouth, west: westBound, north: requestNorth, east: eastBound, offsets: worldOffsets)
+                .filter { boundsIntersect(minLat: $0.minLat, maxLat: $0.maxLat, minLon: $0.minLon, maxLon: $0.maxLon, south: requestSouth, west: westBound, north: requestNorth, east: eastBound, worldOffsets: worldOffsets) }
+                .prefix(400)
+                .map(\.dictionary)) : []
 
             return [
                 "airports": airports,
@@ -676,20 +690,23 @@ final class PlannerService: @unchecked Sendable {
         let routeText = route.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedDepartureRunway = normalizedRunwayChoice(departureRunway)
         let normalizedArrivalRunway = normalizedRunwayChoice(arrivalRunway)
-        return dataStore.read(on: .planning, fallback: routeErrorPayload("本地导航数据库不可用。"), shouldCancel: shouldCancel) { database in
+        if shouldCancel() {
+            return ["cancelled": true, "error": "Request cancelled."]
+        }
+        let payload = dataStore.read(on: .planning, fallback: routeErrorPayload("本地导航数据库不可用。"), shouldCancel: shouldCancel) { database in
             guard let departurePoint = try lookupDepartureArrivalPoint(departureToken, database: database),
                   let arrivalPoint = try lookupDepartureArrivalPoint(arrivalToken, database: database) else {
                 return routeErrorPayload("Departure or arrival could not be resolved.")
             }
 
             if routeText.isEmpty,
-               let guidedRoute = try procedureGuidedRoutePayload(
+               let guidedRoute = (try? procedureGuidedRoutePayload(
                 departurePoint: departurePoint,
                 arrivalPoint: arrivalPoint,
                 departureRunway: normalizedDepartureRunway,
                 arrivalRunway: normalizedArrivalRunway,
                 database: database
-               ) {
+               )) ?? nil {
                 return guidedRoute
             }
             if routeText.isEmpty {
@@ -735,7 +752,7 @@ final class PlannerService: @unchecked Sendable {
                         return routeErrorPayload("DCT is missing the target fix.")
                     }
                     let targetToken = routeTokens[index + 1]
-                    guard let target = try lookupPoint(targetToken, database: database) else {
+                    guard let target = try lookupPoint(targetToken, near: points.last, database: database) else {
                         return routeErrorPayload("DCT target \(targetToken) not found.")
                     }
                     appendRoutePoint(target, to: &points, legs: &legs, preferredType: "direct")
@@ -753,7 +770,7 @@ final class PlannerService: @unchecked Sendable {
                     let sourceToken = routeTokens[index - 1]
                     let source = (points.last.map { navString($0["ident"]) } == sourceToken)
                         ? points.last
-                        : (try lookupPoint(sourceToken, database: database))
+                        : (try lookupPoint(sourceToken, near: points.last, database: database))
                     guard let source else {
                         return routeErrorPayload("*** source \(sourceToken) not found.")
                     }
@@ -822,7 +839,7 @@ final class PlannerService: @unchecked Sendable {
                     index += 2
                     continue
                 }
-                guard let point = try lookupPoint(token, database: database) else {
+                guard let point = try lookupPoint(token, near: points.last, database: database) else {
                     return routeErrorPayload("Waypoint \(token) not found.")
                 }
                 appendRoutePoint(point, to: &points, legs: &legs, preferredType: "fix")
@@ -846,6 +863,10 @@ final class PlannerService: @unchecked Sendable {
                 "distance_nm": distance
             ]
         }
+        if shouldCancel() {
+            return ["cancelled": true, "error": "Request cancelled."]
+        }
+        return payload
     }
 
     func airwayPayload(airway: String) -> [String: Any] {
@@ -859,7 +880,7 @@ final class PlannerService: @unchecked Sendable {
                 select route_identifier, seqno, waypoint_identifier, waypoint_latitude, waypoint_longitude,
                        waypoint_description_code, route_type, minimum_altitude1, maximum_altitude,
                        outbound_course, inbound_distance
-                from tbl_enroute_airways
+                from \(try database.readSource(.airways))
                 where route_identifier = ?
                 order by cast(seqno as integer), area_code, icao_code, route_type
                 """,
@@ -964,6 +985,9 @@ final class PlannerService: @unchecked Sendable {
             publishTrackMatchPerformance(context: context, cacheHit: false, outcome: "invalid_track")
             return payload
         }
+        if shouldCancel() {
+            return ["cancelled": true, "error": "Request cancelled."]
+        }
 
         let payload = dataStore.read(on: .planning, fallback: ["error": "本地导航数据库不可用。"], shouldCancel: shouldCancel) { database in
             let cacheKey = TrackMatchCacheKey(
@@ -1057,6 +1081,9 @@ final class PlannerService: @unchecked Sendable {
                 return ["error": error.localizedDescription]
             }
         }
+        if shouldCancel() {
+            return ["cancelled": true, "error": "Request cancelled."]
+        }
         publishTrackMatchPerformance(
             context: context,
             cacheHit: (context.counters["response_cache_hit"] ?? 0) > 0,
@@ -1079,6 +1106,7 @@ final class PlannerService: @unchecked Sendable {
         let procedure: String
         let transition: String
         let runway: String
+        let routeType: String
         let points: [[String: Any]]
         let endpoint: [String: Any]
         let distanceNM: Double
@@ -1136,7 +1164,11 @@ final class PlannerService: @unchecked Sendable {
         }
 
         private static func coordinateCacheKey(_ value: Double) -> Int {
-            Int((value * 100_000).rounded())
+            guard value.isFinite else { return 0 }
+            let scaled = (value * 100_000).rounded()
+            if scaled >= Double(Int.max) { return Int.max }
+            if scaled <= Double(Int.min) { return Int.min }
+            return Int(scaled)
         }
     }
 
@@ -1176,12 +1208,44 @@ final class PlannerService: @unchecked Sendable {
         case missing
     }
 
+    private struct LegEntryCacheKey: Hashable {
+        let type: String
+        let name: String
+        let entry: String
+        let exit: String
+        let entryLat: UInt64?
+        let entryLon: UInt64?
+        let exitLat: UInt64?
+        let exitLon: UInt64?
+    }
+
+    private struct LegCacheKey: Hashable {
+        let entries: [LegEntryCacheKey]
+
+        init(legs: [[String: Any]]) {
+            self.entries = legs.map { leg in
+                let entryPoint = leg["entry_point"] as? [String: Any]
+                let exitPoint = leg["exit_point"] as? [String: Any]
+                return LegEntryCacheKey(
+                    type: navString(leg["type"]),
+                    name: navString(leg["name"]),
+                    entry: navString(leg["entry"]),
+                    exit: navString(leg["exit"]),
+                    entryLat: navDouble(entryPoint?["lat"])?.bitPattern,
+                    entryLon: navDouble(entryPoint?["lon"])?.bitPattern,
+                    exitLat: navDouble(exitPoint?["lat"])?.bitPattern,
+                    exitLon: navDouble(exitPoint?["lon"])?.bitPattern
+                )
+            }
+        }
+    }
+
     private final class TrackMatchContext {
         let startedAt = DispatchTime.now().uptimeNanoseconds
         var phases: [String: Double] = [:]
         var nearestNodes: [TrackCoordinateKey: [(key: String, distanceNM: Double)]] = [:]
         var shortestPaths: [TrackGraphPathKey: TrackGraphPathMemoValue] = [:]
-        var legPoints: [Data: [[String: Any]]] = [:]
+        var legPoints: [LegCacheKey: [[String: Any]]] = [:]
         var counters: [String: Int] = [:]
 
         func record(_ name: String, startedAt: UInt64) {
@@ -1200,6 +1264,12 @@ final class PlannerService: @unchecked Sendable {
         let airway: String
     }
 
+    private struct AirwayChainFix {
+        let ident: String
+        let point: [String: Any]
+        let directionRestriction: String
+    }
+
     private struct AirwayGraph {
         let allKeys: Set<String>
         var nodes: [String: [String: Any]]
@@ -1207,6 +1277,7 @@ final class PlannerService: @unchecked Sendable {
         var nodeAirways: [String: Set<String>]
         var nodesByIdent: [String: [String]]
         var spatialBuckets: [GraphSpatialKey: [String]]
+        var airwayChains: [String: [[AirwayChainFix]]]
     }
 
     private struct GraphSpatialKey: Hashable {
@@ -1298,12 +1369,30 @@ final class PlannerService: @unchecked Sendable {
             return nil
         }
 
-        let sidShortlist = sidCandidates.sorted {
+        let sidShortlist = Array(sidCandidates.sorted {
             procedureDistanceSortKey($0, reference: arrivalPoint) < procedureDistanceSortKey($1, reference: arrivalPoint)
-        }.prefix(8)
-        let starShortlist = starCandidates.sorted {
+        }.prefix(8))
+        let starShortlist = Array(starCandidates.sorted {
             procedureDistanceSortKey($0, reference: departurePoint) < procedureDistanceSortKey($1, reference: departurePoint)
-        }.prefix(8)
+        }.prefix(8))
+
+        // Pre-filter the global airway graph once into a conservative superset corridor
+        // covering all 8x8 SID/STAR endpoint pairs so inner routing avoids 64 global scans.
+        let graph = try buildAirwayGraph(database: database)
+        let baseDirectNM = routeDistanceNM(departurePoint, arrivalPoint)
+        let maxSIDOffsetNM = sidShortlist.map { routeDistanceNM(departurePoint, $0.endpoint) }.max() ?? 0
+        let maxSTAROffsetNM = starShortlist.map { routeDistanceNM(arrivalPoint, $0.endpoint) }.max() ?? 0
+        let maxPairDirectNM = baseDirectNM + maxSIDOffsetNM + maxSTAROffsetNM
+        let maxSlackFactor = routeCorridorSlackFactors(
+            departurePoint: departurePoint,
+            arrivalPoint: arrivalPoint,
+            directDistanceNM: maxPairDirectNM
+        ).max() ?? 2.0
+        let supersetLimitNM = baseDirectNM + max(120.0, maxPairDirectNM * maxSlackFactor) + 2.0 * (maxSIDOffsetNM + maxSTAROffsetNM) + 10.0
+        let corridorNodeKeys: [String] = graph.nodes.compactMap { key, point in
+            let total = routeDistanceNM(departurePoint, point) + routeDistanceNM(point, arrivalPoint)
+            return total <= supersetLimitNM ? key : nil
+        }
 
         var bestSID: ProcedureRouteCandidate?
         var bestSTAR: ProcedureRouteCandidate?
@@ -1313,7 +1402,13 @@ final class PlannerService: @unchecked Sendable {
 
         for sid in sidShortlist {
             for star in starShortlist {
-                let enroute = try ifrrRouteBetween(sid.endpoint, star.endpoint, database: database)
+                try database.checkCancellation()
+                let enroute = try ifrrRouteBetween(
+                    sid.endpoint,
+                    star.endpoint,
+                    database: database,
+                    corridorSupersetKeys: corridorNodeKeys
+                )
                 let candidatePoints = dedupeRoutePoints([departurePoint] + sid.points + enroute.points + star.points + [arrivalPoint])
                 let runwayPenalty =
                     runwayPenalty(candidate: sid.runway, selected: departureRunway)
@@ -1399,7 +1494,7 @@ final class PlannerService: @unchecked Sendable {
         let rows = try database.rows(
             sql: """
             select procedure_identifier, transition_identifier, seqno, waypoint_identifier,
-                   waypoint_latitude, waypoint_longitude, path_termination
+                   waypoint_latitude, waypoint_longitude, path_termination, route_type
             from \(table)
             where airport_identifier = ?
             order by procedure_identifier, transition_identifier, seqno
@@ -1435,11 +1530,15 @@ final class PlannerService: @unchecked Sendable {
             }
             let points = group.rows.compactMap { procedureRoutePoint(from: $0, kind: mode) }
             guard !points.isEmpty else { continue }
+            let routeType = group.rows
+                .map { navString($0["route_type"]).trimmingCharacters(in: .whitespacesAndNewlines).uppercased() }
+                .first(where: { !$0.isEmpty }) ?? ""
             let endpoint = mode == "sid" ? points[points.count - 1] : points[0]
             candidates.append(ProcedureRouteCandidate(
                 procedure: procedure,
                 transition: transition,
                 runway: candidateRunway,
+                routeType: routeType,
                 points: points,
                 endpoint: endpoint,
                 distanceNM: pathLengthNM(points)
@@ -1506,12 +1605,19 @@ final class PlannerService: @unchecked Sendable {
                     output.append(candidate)
                     continue
                 }
-                let joinedPoints: [[String: Any]]
-                if normalizedMode == "star" {
-                    joinedPoints = dedupeRoutePoints(common.points + candidate.points)
-                } else {
-                    joinedPoints = dedupeRoutePoints(candidate.points + common.points)
-                }
+                let transitionFirst = shouldPlaceTransitionBeforeCommon(
+                    table: table,
+                    transitionRouteType: candidate.routeType,
+                    commonFirstIdent: common.points.first.map { navString($0["ident"]).uppercased() } ?? "",
+                    commonLastIdent: common.points.last.map { navString($0["ident"]).uppercased() } ?? "",
+                    transitionFirstIdent: candidate.points.first.map { navString($0["ident"]).uppercased() } ?? "",
+                    transitionLastIdent: candidate.points.last.map { navString($0["ident"]).uppercased() } ?? ""
+                )
+                let joinedPoints = dedupeRoutePoints(
+                    transitionFirst
+                        ? (candidate.points + common.points)
+                        : (common.points + candidate.points)
+                )
                 guard !joinedPoints.isEmpty else {
                     output.append(candidate)
                     continue
@@ -1523,6 +1629,7 @@ final class PlannerService: @unchecked Sendable {
                     procedure: candidate.procedure,
                     transition: candidate.transition,
                     runway: candidate.runway,
+                    routeType: candidate.routeType,
                     points: joinedPoints,
                     endpoint: endpoint,
                     distanceNM: pathLengthNM(joinedPoints)
@@ -1620,13 +1727,13 @@ final class PlannerService: @unchecked Sendable {
             "arrival": resolvedArrivalRunway
         ]
 
-        let sidCandidates = try procedureRouteCandidates(
+        let sidCandidates = (try? procedureRouteCandidates(
             table: "tbl_sids",
             airport: departureIdent,
             mode: "sid",
             runway: resolvedDepartureRunway,
             database: database
-        )
+        )) ?? []
         let trackSID = trackDepartureRunway == "ALL"
             ? nil
             : legacyBestProcedureCandidateForTrack(
@@ -1662,13 +1769,13 @@ final class PlannerService: @unchecked Sendable {
             )
         }
 
-        let starCandidates = try procedureRouteCandidates(
+        let starCandidates = (try? procedureRouteCandidates(
             table: "tbl_stars",
             airport: arrivalIdent,
             mode: "star",
             runway: resolvedArrivalRunway,
             database: database
-        )
+        )) ?? []
         matchedRoute = try replaceTerminalDirectWithSTARAirway(
             matched: matchedRoute,
             starCandidates: starCandidates,
@@ -1710,11 +1817,11 @@ final class PlannerService: @unchecked Sendable {
             )
         }
 
-        if let approach = try selectApproachCandidate(
+        if let approach = (try? selectApproachCandidate(
             airport: arrivalIdent,
             runway: selectedRunways["arrival"] ?? "ALL",
             database: database
-        ) {
+        )) ?? nil {
             selectedProcedures["approach"] = [
                 "airport": arrivalIdent,
                 "procedure": navString(approach["procedure_identifier"]),
@@ -1867,13 +1974,13 @@ final class PlannerService: @unchecked Sendable {
             )
         }
 
-        let sidCandidates = try trackProcedureRouteCandidates(
+        let sidCandidates = (try? trackProcedureRouteCandidates(
             table: "tbl_sids",
             airport: departureIdent,
             mode: "sid",
             runway: resolvedDepartureRunway,
             database: database
-        )
+        )) ?? []
         let runwaySIDCandidates = sidCandidates.filter { $0.runway != "ALL" }
         let sidPool = resolvedDepartureRunway != "ALL" && !runwaySIDCandidates.isEmpty
             ? runwaySIDCandidates
@@ -1894,13 +2001,13 @@ final class PlannerService: @unchecked Sendable {
             }
         }
 
-        let starCandidates = try trackProcedureRouteCandidates(
+        let starCandidates = (try? trackProcedureRouteCandidates(
             table: "tbl_stars",
             airport: arrivalIdent,
             mode: "star",
             runway: resolvedArrivalRunway,
             database: database
-        )
+        )) ?? []
         let star = bestProcedureAlignment(
             candidates: starCandidates,
             mode: "star",
@@ -1917,13 +2024,13 @@ final class PlannerService: @unchecked Sendable {
             }
         }
 
-        let approachCandidates = try trackProcedureRouteCandidates(
+        let approachCandidates = (try? trackProcedureRouteCandidates(
             table: "tbl_iaps",
             airport: arrivalIdent,
             mode: "approach",
             runway: resolvedArrivalRunway,
             database: database
-        )
+        )) ?? []
         let approach = bestApproachAlignment(
             candidates: approachCandidates,
             star: star,
@@ -1938,11 +2045,11 @@ final class PlannerService: @unchecked Sendable {
             if approachCandidate.runway != "ALL" {
                 selectedRunways["arrival"] = approachCandidate.runway
             }
-        } else if let fallbackApproach = try selectApproachCandidate(
+        } else if let fallbackApproach = (try? selectApproachCandidate(
             airport: arrivalIdent,
             runway: selectedRunways["arrival"] ?? resolvedArrivalRunway,
             database: database
-        ) {
+        )) ?? nil {
             selectedProcedures["approach"] = [
                 "airport": arrivalIdent,
                 "procedure": navString(fallbackApproach["procedure_identifier"]),
@@ -2068,6 +2175,32 @@ final class PlannerService: @unchecked Sendable {
             nearestTrackSegment(to: $0, trackPoints: trackPoints)
         }
         let maximumPointDistanceNM = 3.0
+        var prefixLegNM = [Double](repeating: 0, count: procedurePoints.count)
+        for index in 1..<procedurePoints.count {
+            prefixLegNM[index] = prefixLegNM[index - 1] + routeDistanceNM(procedurePoints[index - 1], procedurePoints[index])
+        }
+        var prefixProjectionNM = [Double](repeating: 0, count: procedurePoints.count + 1)
+        for index in procedurePoints.indices {
+            prefixProjectionNM[index + 1] = prefixProjectionNM[index] + projections[index].distanceNM
+        }
+        var cachedFullTrackFit: Double?
+        let normalizedMode = mode.lowercased()
+        let sidEndpointLatLon: (Double, Double)? = {
+            guard normalizedMode == "sid",
+                  let endpoint = candidate.points.last,
+                  let lat = navDouble(endpoint["lat"]),
+                  let lon = navDouble(endpoint["lon"]) else {
+                return nil
+            }
+            return (lat, lon)
+        }()
+        func fullTrackFitNM() -> Double {
+            if let cachedFullTrackFit { return cachedFullTrackFit }
+            let computed = procedureTrackFitNM(candidate: candidate, trackPoints: trackPoints)
+            cachedFullTrackFit = computed
+            return computed
+        }
+
         var best: ProcedureTrackAlignment?
 
         for startIndex in procedurePoints.indices {
@@ -2080,8 +2213,9 @@ final class PlannerService: @unchecked Sendable {
                     break
                 }
                 lastTrackIndex = projection.index
+                let matchedCount = endIndex - startIndex + 1
+                guard matchedCount >= 2 else { continue }
                 let matchedPoints = Array(procedurePoints[startIndex...endIndex])
-                guard matchedPoints.count >= 2 else { continue }
                 let matchedFit = matchedProcedureTrackFitNM(
                     procedurePoints: matchedPoints,
                     trackStartIndex: projections[startIndex].index,
@@ -2089,15 +2223,30 @@ final class PlannerService: @unchecked Sendable {
                     trackPoints: trackPoints
                 )
                 guard matchedFit.isFinite else { continue }
-                let distances = projections[startIndex...endIndex].map(\.distanceNM)
-                let coverage = pathLengthNM(matchedPoints) + Double(matchedPoints.count) * 4.0
-                let continuationFit = procedureContinuationFitNM(
-                    candidate: candidate,
-                    mode: mode,
-                    candidateEndIndex: endIndex,
-                    trackEndIndex: projection.index,
-                    trackPoints: trackPoints
-                )
+                let coverage = (prefixLegNM[endIndex] - prefixLegNM[startIndex]) + Double(matchedCount) * 4.0
+                let continuationFit: Double
+                if normalizedMode == "approach" {
+                    continuationFit = 0
+                } else if let (endLat, endLon) = sidEndpointLatLon,
+                          endIndex < candidate.points.count - 1,
+                          projection.index < trackPoints.count - 1 {
+                    var bestEndpointDist = Double.greatestFiniteMagnitude
+                    for idx in projection.index..<(trackPoints.count - 1) {
+                        bestEndpointDist = min(
+                            bestEndpointDist,
+                            distanceToTrackSegmentNM(
+                                lat: endLat,
+                                lon: endLon,
+                                start: trackPoints[idx],
+                                end: trackPoints[idx + 1]
+                            )
+                        )
+                    }
+                    continuationFit = bestEndpointDist
+                } else {
+                    continuationFit = fullTrackFitNM()
+                }
+                let meanDistance = (prefixProjectionNM[endIndex + 1] - prefixProjectionNM[startIndex]) / Double(matchedCount)
                 let alignment = ProcedureTrackAlignment(
                     candidate: candidate,
                     candidateStartIndex: startIndex,
@@ -2107,45 +2256,12 @@ final class PlannerService: @unchecked Sendable {
                     matchedFitNM: matchedFit,
                     fullFitNM: continuationFit,
                     coverageScore: coverage,
-                    meanPointDistanceNM: distances.reduce(0, +) / Double(distances.count)
+                    meanPointDistanceNM: meanDistance
                 )
                 if best == nil || procedureAlignmentIsBetter(alignment, than: best!) {
                     best = alignment
                 }
             }
-        }
-        return best
-    }
-
-    private func procedureContinuationFitNM(
-        candidate: ProcedureRouteCandidate,
-        mode: String,
-        candidateEndIndex: Int,
-        trackEndIndex: Int,
-        trackPoints: [TrackPoint]
-    ) -> Double {
-        if mode.lowercased() == "approach" {
-            return 0
-        }
-        guard mode.lowercased() == "sid",
-              candidateEndIndex < candidate.points.count - 1,
-              trackEndIndex < trackPoints.count - 1,
-              let endpoint = candidate.points.last,
-              let lat = navDouble(endpoint["lat"]),
-              let lon = navDouble(endpoint["lon"]) else {
-            return procedureTrackFitNM(candidate: candidate, trackPoints: trackPoints)
-        }
-        var best = Double.greatestFiniteMagnitude
-        for index in trackEndIndex..<(trackPoints.count - 1) {
-            best = min(
-                best,
-                distanceToTrackSegmentNM(
-                    lat: lat,
-                    lon: lon,
-                    start: trackPoints[index],
-                    end: trackPoints[index + 1]
-                )
-            )
         }
         return best
     }
@@ -2220,8 +2336,11 @@ final class PlannerService: @unchecked Sendable {
         end: TrackPoint
     ) -> Double {
         let referenceLat = (lat + start.lat + end.lat) / 3
-        let startLon = wrapLongitude(start.lon, near: lon)
-        let endLon = wrapLongitude(end.lon, near: lon)
+        let unwrappedEndLon = wrapLongitude(end.lon, near: start.lon)
+        let midLon = (start.lon + unwrappedEndLon) / 2
+        let shift = wrapLongitude(midLon, near: lon) - midLon
+        let startLon = start.lon + shift
+        let endLon = unwrappedEndLon + shift
         let point = projectXYNM(lat: lat, lon: lon, referenceLat: referenceLat)
         let a = projectXYNM(lat: start.lat, lon: startLon, referenceLat: referenceLat)
         let b = projectXYNM(lat: end.lat, lon: endLon, referenceLat: referenceLat)
@@ -2412,7 +2531,7 @@ final class PlannerService: @unchecked Sendable {
         database: SQLiteDatabase
     ) throws -> String {
         guard trackPoints.count >= 2 else { return "ALL" }
-        let rows = try database.rows(
+        let rows = (try? database.rows(
             sql: """
             select runway_identifier, runway_latitude, runway_longitude, runway_true_bearing
             from tbl_runways
@@ -2420,7 +2539,7 @@ final class PlannerService: @unchecked Sendable {
             order by runway_identifier
             """,
             arguments: [.text(airport.uppercased())]
-        )
+        )) ?? []
         guard !rows.isEmpty else { return "ALL" }
         let edgeCount = max(2, min(trackPoints.count, max(32, trackPoints.count / 3)))
         let searchIndices: Range<Int> = mode == "arrival"
@@ -3128,6 +3247,8 @@ final class PlannerService: @unchecked Sendable {
     private func resetPlanningCachesLocked(databaseKey: String?) {
         planningCacheDatabaseKey = databaseKey
         airwayGraphCache = nil
+        airportCodeMapCache = nil
+        airportIdentSetCache = nil
         routeBetweenCache.removeAll()
         trackMatchCache.removeAll()
         trackMatchCacheOrder.removeAll()
@@ -3143,7 +3264,8 @@ final class PlannerService: @unchecked Sendable {
         _ departurePoint: [String: Any],
         _ arrivalPoint: [String: Any],
         database: SQLiteDatabase,
-        excludedAirways: Set<String> = []
+        excludedAirways: Set<String> = [],
+        corridorSupersetKeys: [String]? = nil
     ) throws -> RoutePath {
         let normalizedExcludedAirways = Set(excludedAirways.map {
             $0.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
@@ -3166,6 +3288,7 @@ final class PlannerService: @unchecked Sendable {
             arrivalPoint,
             graph: buildAirwayGraph(database: database),
             excludedAirways: normalizedExcludedAirways,
+            corridorSupersetKeys: corridorSupersetKeys,
             shouldCancel: database.shouldCancel
         )
         try database.checkCancellation()
@@ -3187,13 +3310,23 @@ final class PlannerService: @unchecked Sendable {
         _ arrivalPoint: [String: Any],
         graph: AirwayGraph,
         excludedAirways: Set<String> = [],
+        corridorSupersetKeys: [String]? = nil,
         shouldCancel: () -> Bool
     ) -> RoutePath {
         let directDistance = routeDistanceNM(departurePoint, arrivalPoint)
         var preferredSingleAirway: RoutePath?
 
-        let detours = graph.nodes.mapValues { point in
-            routeDistanceNM(departurePoint, point) + routeDistanceNM(point, arrivalPoint)
+        var detours: [String: Double]
+        if let corridorSupersetKeys {
+            detours = Dictionary(minimumCapacity: corridorSupersetKeys.count)
+            for key in corridorSupersetKeys {
+                guard let point = graph.nodes[key] else { continue }
+                detours[key] = routeDistanceNM(departurePoint, point) + routeDistanceNM(point, arrivalPoint)
+            }
+        } else {
+            detours = graph.nodes.mapValues { point in
+                routeDistanceNM(departurePoint, point) + routeDistanceNM(point, arrivalPoint)
+            }
         }
         for (attemptIndex, slackFactor) in routeCorridorSlackFactors(
             departurePoint: departurePoint,
@@ -3275,12 +3408,21 @@ final class PlannerService: @unchecked Sendable {
         )
         let maxPartialTotal = partialRouteMaxTotalNM(directDistanceNM)
 
+        var heuristicCache: [String: Double] = [:]
+        func heuristic(for key: String) -> Double {
+            if let cached = heuristicCache[key] { return cached }
+            guard let point = graph.nodes[key] else { return 0 }
+            let h = routeDistanceNM(point, arrivalPoint)
+            heuristicCache[key] = h
+            return h
+        }
+
         for candidate in startCandidates {
             let cost = candidate.distanceNM * 1.15
             if cost < distances[candidate.key, default: .greatestFiniteMagnitude] {
                 distances[candidate.key] = cost
                 previous[candidate.key] = (source, "__connector__")
-                frontier.push(cost: cost, key: candidate.key)
+                frontier.push(cost: cost + heuristic(for: candidate.key), key: candidate.key)
             }
         }
 
@@ -3294,20 +3436,25 @@ final class PlannerService: @unchecked Sendable {
         while let current = frontier.popMin() {
             visited += 1
             if visited.isMultiple(of: 256), shouldCancel() { return nil }
-            guard current.cost <= distances[current.key, default: .greatestFiniteMagnitude] else {
+            if current.cost >= bestTotal + 1e-6 {
+                break
+            }
+            let currentDistance = distances[current.key, default: .greatestFiniteMagnitude]
+            let h = heuristic(for: current.key)
+            guard current.cost <= currentDistance + h + 1e-9 else {
                 continue
             }
             if let endCost = endCosts[current.key] {
-                let total = current.cost + endCost
+                let total = currentDistance + endCost
                 if total < bestTotal {
                     bestTotal = total
                     bestEnd = current.key
                 }
             }
-            if current.key != source, let point = graph.nodes[current.key] {
-                let remaining = routeDistanceNM(point, arrivalPoint)
+            if current.key != source, bestEnd == nil, graph.nodes[current.key] != nil {
+                let remaining = h
                 let progress = directDistanceNM - remaining
-                let totalWithDirectTail = current.cost + remaining
+                let totalWithDirectTail = currentDistance + remaining
                 if progress >= minPartialProgress, totalWithDirectTail <= maxPartialTotal {
                     let score = (total: totalWithDirectTail, remaining: remaining)
                     if partialScore == nil
@@ -3321,11 +3468,14 @@ final class PlannerService: @unchecked Sendable {
             for edge in graph.adjacency[current.key] ?? [] {
                 guard allowedNodes.contains(edge.to),
                       !excludedAirways.contains(edge.airway) else { continue }
-                let nextCost = current.cost + edge.distanceNM
+                let nextCost = currentDistance + edge.distanceNM
                 if nextCost < distances[edge.to, default: .greatestFiniteMagnitude] {
                     distances[edge.to] = nextCost
                     previous[edge.to] = (current.key, edge.airway)
-                    frontier.push(cost: nextCost, key: edge.to)
+                    let priority = nextCost + heuristic(for: edge.to)
+                    if priority < bestTotal + 1e-6 {
+                        frontier.push(cost: priority, key: edge.to)
+                    }
                 }
             }
         }
@@ -3372,8 +3522,7 @@ final class PlannerService: @unchecked Sendable {
         )
         if let preferredSingleAirway,
            legs.isEmpty
-            || pathLengthNM(preferredSingleAirway.points) <= pathLengthNM(mixed.points) + 80
-            || legs.count > 1 {
+            || pathLengthNM(preferredSingleAirway.points) <= pathLengthNM(mixed.points) + 80 {
             return preferredSingleAirway
         }
         return mixed
@@ -3568,11 +3717,11 @@ final class PlannerService: @unchecked Sendable {
             sql: """
             select route_identifier, seqno, waypoint_identifier, waypoint_latitude, waypoint_longitude,
                    direction_restriction, inbound_distance, area_code, icao_code, route_type
-            from tbl_enroute_airways
+            from \(try database.readSource(.airways))
             where waypoint_identifier is not null
               and waypoint_latitude is not null
               and waypoint_longitude is not null
-            order by route_identifier, seqno
+            order by route_identifier, cast(seqno as integer)
             """
         )
         var grouped: [(airway: String, rows: [[String: Any]])] = []
@@ -3590,15 +3739,31 @@ final class PlannerService: @unchecked Sendable {
         var nodeAirways: [String: Set<String>] = [:]
         var nodesByIdent: [String: [String]] = [:]
         var spatialBuckets: [GraphSpatialKey: [String]] = [:]
+        var airwayChains: [String: [[AirwayChainFix]]] = [:]
 
         for group in grouped {
             try database.checkCancellation()
+            let airwayKey = group.airway.uppercased()
             let ordered = group.rows.sorted {
                 (navInt($0["seqno"]) ?? 0) < (navInt($1["seqno"]) ?? 0)
             }
             for chunk in partitionAirwayRows(ordered) {
+                var chain: [AirwayChainFix] = []
+                chain.reserveCapacity(chunk.count)
                 var previousRow: [String: Any]?
                 for row in chunk {
+                    if navDouble(row["waypoint_latitude"]) != nil,
+                       navDouble(row["waypoint_longitude"]) != nil {
+                        let ident = navString(row["waypoint_identifier"]).uppercased()
+                        let restriction = navString(row["direction_restriction"])
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                            .uppercased()
+                        chain.append(AirwayChainFix(
+                            ident: ident,
+                            point: airwayPoint(from: row),
+                            directionRestriction: restriction
+                        ))
+                    }
                     guard let key = graphKey(row: row) else {
                         previousRow = row
                         continue
@@ -3644,6 +3809,9 @@ final class PlannerService: @unchecked Sendable {
                     nodeAirways[key, default: []].insert(airway)
                     previousRow = row
                 }
+                if !chain.isEmpty {
+                    airwayChains[airwayKey, default: []].append(chain)
+                }
             }
         }
 
@@ -3653,7 +3821,8 @@ final class PlannerService: @unchecked Sendable {
             adjacency: adjacency,
             nodeAirways: nodeAirways,
             nodesByIdent: nodesByIdent,
-            spatialBuckets: spatialBuckets
+            spatialBuckets: spatialBuckets,
+            airwayChains: airwayChains
         )
     }
 
@@ -3765,35 +3934,36 @@ final class PlannerService: @unchecked Sendable {
         limit: Int,
         maximumDistanceNM: Double? = nil
     ) -> [(key: String, distanceNM: Double)] {
-        guard limit > 0 else { return [] }
+        guard limit > 0, !allowedNodes.isEmpty else { return [] }
 
-        if allowedNodes.count == graph.nodes.count {
-            let nearbyKeys = nearbyGraphNodeKeys(lat: lat, lon: lon, graph: graph)
-            let nearby = nearestGraphNodes(
-                lat: lat,
-                lon: lon,
-                candidateKeys: nearbyKeys,
-                allowedNodes: allowedNodes,
-                graph: graph,
-                limit: limit
-            )
-            if let maximumDistanceNM {
-                // nearbyGraphNodeKeys spans at least two degrees in latitude and
-                // the longitude equivalent. That encloses the complete 80 NM
-                // snap radius, so a whole-graph scan cannot add an acceptable
-                // candidate and would only burn CPU over every airway node.
-                return nearby.filter { $0.distanceNM <= maximumDistanceNM }
-            }
-            if nearby.count == limit,
-               (nearby.last?.distanceNM ?? .greatestFiniteMagnitude) <= 80.0 {
-                return nearby
-            }
+        let nearbyKeys = nearbyGraphNodeKeys(lat: lat, lon: lon, graph: graph)
+        let nearby = nearestGraphNodes(
+            lat: lat,
+            lon: lon,
+            candidateKeys: nearbyKeys,
+            allowedNodes: allowedNodes,
+            graph: graph,
+            limit: limit
+        )
+        if let maximumDistanceNM {
+            // nearbyGraphNodeKeys spans at least two degrees in latitude and
+            // the longitude equivalent. That encloses the complete 80 NM
+            // snap radius, so a whole-graph scan cannot add an acceptable
+            // candidate and would only burn CPU over every airway node.
+            return nearby.filter { $0.distanceNM <= maximumDistanceNM }
+        }
+        if nearby.count == limit,
+           (nearby.last?.distanceNM ?? .greatestFiniteMagnitude) <= 80.0 {
+            return nearby
         }
 
+        let fallbackKeys = allowedNodes.count < graph.nodes.count
+            ? Array(allowedNodes)
+            : Array(graph.nodes.keys)
         return nearestGraphNodes(
             lat: lat,
             lon: lon,
-            candidateKeys: Array(graph.nodes.keys),
+            candidateKeys: fallbackKeys,
             allowedNodes: allowedNodes,
             graph: graph,
             limit: limit
@@ -3835,29 +4005,40 @@ final class PlannerService: @unchecked Sendable {
     }
 
     private func graphSpatialKey(lat: Double, lon: Double) -> GraphSpatialKey {
-        let normalizedLon = ((lon + 180).truncatingRemainder(dividingBy: 360) + 360)
+        let clampedLat = lat.isFinite ? min(89.999_999, max(-90, lat)) : 0
+        let safeLon = lon.isFinite ? lon : 0
+        let normalizedLon = ((safeLon + 180).truncatingRemainder(dividingBy: 360) + 360)
             .truncatingRemainder(dividingBy: 360) - 180
         return GraphSpatialKey(
-            latitude: Int(floor(min(89.999_999, max(-90, lat)))),
-            longitude: Int(floor(normalizedLon))
+            latitude: safeInt(floor(clampedLat)),
+            longitude: safeInt(floor(normalizedLon))
         )
     }
 
     private func nearbyGraphNodeKeys(lat: Double, lon: Double, graph: AirwayGraph) -> [String] {
         let center = graphSpatialKey(lat: lat, lon: lon)
         let latitudeRadius = 2
+        let polar = abs(lat) >= 85
         let cosine = max(0.08, abs(cos(lat * .pi / 180)))
-        let longitudeRadius = min(24, max(2, Int(ceil(2.0 / cosine))))
+        let longitudeRadius = min(24, max(2, safeInt(ceil(2.0 / cosine))))
         var keys: [String] = []
 
         for latitude in max(-90, center.latitude - latitudeRadius)...min(89, center.latitude + latitudeRadius) {
-            for longitudeOffset in (-longitudeRadius)...longitudeRadius {
-                var longitude = center.longitude + longitudeOffset
-                while longitude < -180 { longitude += 360 }
-                while longitude >= 180 { longitude -= 360 }
-                keys.append(contentsOf: graph.spatialBuckets[
-                    GraphSpatialKey(latitude: latitude, longitude: longitude)
-                ] ?? [])
+            if polar {
+                for longitude in -180..<180 {
+                    keys.append(contentsOf: graph.spatialBuckets[
+                        GraphSpatialKey(latitude: latitude, longitude: longitude)
+                    ] ?? [])
+                }
+            } else {
+                for longitudeOffset in (-longitudeRadius)...longitudeRadius {
+                    var longitude = center.longitude + longitudeOffset
+                    while longitude < -180 { longitude += 360 }
+                    while longitude >= 180 { longitude -= 360 }
+                    keys.append(contentsOf: graph.spatialBuckets[
+                        GraphSpatialKey(latitude: latitude, longitude: longitude)
+                    ] ?? [])
+                }
             }
         }
         return keys
@@ -4154,7 +4335,19 @@ final class PlannerService: @unchecked Sendable {
                 }
             } else {
                 context.increment("shortest_path_memo_miss")
-                segment = shortestGraphPath(startKey: startKey, endKey: endKey, graph: graph)
+                let maxCost = directDistance > 1.0
+                    ? min(directDistance * maxDetourRatio, directDistance + maxDetourExtraNM) + 1e-6
+                    : nil
+                segment = shortestGraphPath(
+                    startKey: startKey,
+                    endKey: endKey,
+                    graph: graph,
+                    maxCost: maxCost,
+                    shouldCancel: database.shouldCancel
+                )
+                if database.shouldCancel() {
+                    throw CancellationError()
+                }
                 if let segment {
                     context.shortestPaths[pathKey] = .path(nodes: segment.nodes, airways: segment.airways)
                 } else {
@@ -4464,7 +4657,7 @@ final class PlannerService: @unchecked Sendable {
         }.min() ?? .greatestFiniteMagnitude
     }
 
-    private func distanceToSegmentNM(
+    func distanceToSegmentNM(
         lat: Double,
         lon: Double,
         start: [String: Any],
@@ -4477,8 +4670,11 @@ final class PlannerService: @unchecked Sendable {
             return .greatestFiniteMagnitude
         }
         let referenceLat = (lat + startLat + endLat) / 3
-        let startLon = wrapLongitude(startLonRaw, near: lon)
-        let endLon = wrapLongitude(endLonRaw, near: lon)
+        let unwrappedEndLon = wrapLongitude(endLonRaw, near: startLonRaw)
+        let midLon = (startLonRaw + unwrappedEndLon) / 2
+        let shift = wrapLongitude(midLon, near: lon) - midLon
+        let startLon = startLonRaw + shift
+        let endLon = unwrappedEndLon + shift
         let point = projectXYNM(lat: lat, lon: lon, referenceLat: referenceLat)
         let a = projectXYNM(lat: startLat, lon: startLon, referenceLat: referenceLat)
         let b = projectXYNM(lat: endLat, lon: endLon, referenceLat: referenceLat)
@@ -4544,18 +4740,32 @@ final class PlannerService: @unchecked Sendable {
     private func shortestGraphPath(
         startKey: String,
         endKey: String,
-        graph: AirwayGraph
+        graph: AirwayGraph,
+        maxCost: Double? = nil,
+        shouldCancel: () -> Bool = { false }
     ) -> (nodes: [String], airways: [String])? {
         if startKey == endKey {
             return ([startKey], [])
+        }
+        let initialHeuristic = graphHeuristicNM(from: startKey, to: endKey, graph: graph)
+        if let maxCost, initialHeuristic > maxCost {
+            return nil
         }
 
         var distances: [String: Double] = [startKey: 0]
         var previous: [String: (from: String, airway: String)] = [:]
         var frontier = RouteHeap()
-        frontier.push(cost: graphHeuristicNM(from: startKey, to: endKey, graph: graph), key: startKey)
+        frontier.push(cost: initialHeuristic, key: startKey)
 
+        var popped = 0
         while let current = frontier.popMin() {
+            popped += 1
+            if popped.isMultiple(of: 256), shouldCancel() {
+                return nil
+            }
+            if let maxCost, current.cost > maxCost {
+                break
+            }
             if current.key == endKey {
                 break
             }
@@ -4566,10 +4776,16 @@ final class PlannerService: @unchecked Sendable {
             }
             for edge in graph.adjacency[current.key] ?? [] {
                 let nextDistance = currentDistance + edge.distanceNM
+                if let maxCost, nextDistance > maxCost {
+                    continue
+                }
                 if nextDistance < distances[edge.to, default: .greatestFiniteMagnitude] {
+                    let priority = nextDistance + graphHeuristicNM(from: edge.to, to: endKey, graph: graph)
+                    if let maxCost, priority > maxCost {
+                        continue
+                    }
                     distances[edge.to] = nextDistance
                     previous[edge.to] = (current.key, edge.airway)
-                    let priority = nextDistance + graphHeuristicNM(from: edge.to, to: endKey, graph: graph)
                     frontier.push(cost: priority, key: edge.to)
                 }
             }
@@ -4642,7 +4858,7 @@ final class PlannerService: @unchecked Sendable {
         database: SQLiteDatabase,
         context: TrackMatchContext
     ) throws -> [[String: Any]] {
-        let key = try JSONSerialization.data(withJSONObject: legs, options: [.sortedKeys])
+        let key = LegCacheKey(legs: legs)
         if let cached = context.legPoints[key] {
             context.increment("leg_points_memo_hit")
             return cached
@@ -4740,7 +4956,7 @@ final class PlannerService: @unchecked Sendable {
                 sql: """
                 select route_identifier, waypoint_identifier, waypoint_latitude, waypoint_longitude,
                        area_code, icao_code, route_type, seqno
-                from tbl_enroute_airways
+                from \(try database.readSource(.airways))
                 where route_identifier = ?
                   and waypoint_identifier = ?
                   and waypoint_latitude is not null
@@ -4768,7 +4984,7 @@ final class PlannerService: @unchecked Sendable {
                 return first
             }
         }
-        return try lookupPoint(ident, database: database)
+        return try lookupPoint(ident, near: neighbor, database: database)
     }
 
     private func lookupDepartureArrivalPoint(_ token: String, database: SQLiteDatabase) throws -> [String: Any]? {
@@ -4839,10 +5055,15 @@ final class PlannerService: @unchecked Sendable {
         ]
     }
 
-    private func lookupPoint(_ token: String, database: SQLiteDatabase) throws -> [String: Any]? {
+    private func lookupPoint(
+        _ token: String,
+        near referencePoint: [String: Any]? = nil,
+        database: SQLiteDatabase
+    ) throws -> [String: Any]? {
         guard !token.isEmpty else { return nil }
         let normalized = token.uppercased()
         let airports = try database.readSource(.airports)
+        let limitClause = referencePoint == nil ? "limit 1" : "limit 64"
         let queries: [(String, [SQLiteArgument])] = [
             (
                 """
@@ -4853,7 +5074,7 @@ final class PlannerService: @unchecked Sendable {
                        'airport' as kind
                 from \(airports)
                 where airport_identifier = ?
-                limit 1
+                \(limitClause)
                 """,
                 [.text(normalized)]
             ),
@@ -4866,7 +5087,7 @@ final class PlannerService: @unchecked Sendable {
                        'waypoint' as kind
                 from \(try database.readSource(.waypoints))
                 where waypoint_identifier = ?
-                limit 1
+                \(limitClause)
                 """,
                 [.text(normalized)]
             ),
@@ -4879,7 +5100,7 @@ final class PlannerService: @unchecked Sendable {
                        'waypoint' as kind
                 from \(try database.readSource(.terminal))
                 where waypoint_identifier = ?
-                limit 1
+                \(limitClause)
                 """,
                 [.text(normalized)]
             ),
@@ -4892,7 +5113,7 @@ final class PlannerService: @unchecked Sendable {
                        'vor' as kind
                 from \(try database.readSource(.vor))
                 where vor_identifier = ?
-                limit 1
+                \(limitClause)
                 """,
                 [.text(normalized)]
             ),
@@ -4905,7 +5126,7 @@ final class PlannerService: @unchecked Sendable {
                        'ndb' as kind
                 from \(try database.readSource(.ndb))
                 where ndb_identifier = ?
-                limit 1
+                \(limitClause)
                 """,
                 [.text(normalized)]
             ),
@@ -4918,20 +5139,21 @@ final class PlannerService: @unchecked Sendable {
                        'airport' as kind
                 from \(airports)
                 where iata_ata_designator = ?
-                limit 1
+                \(limitClause)
                 """,
                 [.text(normalized)]
             )
         ]
 
         for (sql, arguments) in queries {
-            guard let row = try database.first(sql: sql, arguments: arguments) else {
-                continue
+            let candidates = try database.rows(sql: sql, arguments: arguments).filter { row in
+                navDouble(row["lat"]) != nil && navDouble(row["lon"]) != nil
             }
-            if navDouble(row["lat"]) != nil,
-               navDouble(row["lon"]) != nil {
-                return row
+            guard !candidates.isEmpty else { continue }
+            if let referencePoint, candidates.count > 1 {
+                return candidates.min { routeDistanceNM($0, referencePoint) < routeDistanceNM($1, referencePoint) }
             }
+            return candidates[0]
         }
         return nil
     }
@@ -4943,9 +5165,16 @@ final class PlannerService: @unchecked Sendable {
     }
 
     private func airwayExists(_ airway: String, database: SQLiteDatabase) throws -> Bool {
+        let key = airway.uppercased()
+        planningCacheLock.lock()
+        let cachedGraph = planningCacheDatabaseKey == database.identity ? airwayGraphCache : nil
+        planningCacheLock.unlock()
+        if let cachedGraph {
+            return cachedGraph.airwayChains[key] != nil
+        }
         let row = try database.first(
-            sql: "select 1 as exists_flag from tbl_enroute_airways where route_identifier = ? limit 1",
-            arguments: [.text(airway.uppercased())]
+            sql: "select 1 as exists_flag from \(try database.readSource(.airways)) where route_identifier = ? limit 1",
+            arguments: [.text(key)]
         )
         return row != nil
     }
@@ -4956,41 +5185,45 @@ final class PlannerService: @unchecked Sendable {
         exit: String,
         database: SQLiteDatabase
     ) throws -> AirwayExpansion? {
-        let rows = try database.rows(
-            sql: """
-            select route_identifier, seqno, waypoint_identifier, waypoint_latitude, waypoint_longitude,
-                   waypoint_description_code, route_type, area_code, icao_code,
-                   minimum_altitude1, maximum_altitude, outbound_course, inbound_distance
-            from tbl_enroute_airways
-            where route_identifier = ?
-            order by seqno
-            """,
-            arguments: [.text(airway.uppercased())]
-        )
-        guard !rows.isEmpty else {
+        let airwayKey = airway.uppercased()
+        let entryKey = entry.uppercased()
+        let exitKey = exit.uppercased()
+        guard entryKey != exitKey else { return nil }
+
+        let graph = try buildAirwayGraph(database: database)
+        guard let chains = graph.airwayChains[airwayKey], !chains.isEmpty else {
             return nil
         }
-        for chunk in partitionAirwayRows(rows) {
-            let points = chunk.compactMap { row -> [String: Any]? in
-                guard navDouble(row["waypoint_latitude"]) != nil,
-                      navDouble(row["waypoint_longitude"]) != nil else {
-                    return nil
+
+        func expand(in chain: [AirwayChainFix], enforceDirection: Bool) -> [[String: Any]]? {
+            let entryIndices = chain.indices.filter { chain[$0].ident == entryKey }
+            let exitIndices = chain.indices.filter { chain[$0].ident == exitKey }
+            guard !entryIndices.isEmpty, !exitIndices.isEmpty else { return nil }
+            for start in entryIndices {
+                for end in exitIndices where start != end {
+                    if enforceDirection {
+                        if start < end {
+                            let allowed = ((start + 1)...end).allSatisfy { chain[$0].directionRestriction != "B" }
+                            guard allowed else { continue }
+                        } else {
+                            let allowed = ((end + 1)...start).allSatisfy { chain[$0].directionRestriction != "F" }
+                            guard allowed else { continue }
+                        }
+                    }
+                    let slice = start < end
+                        ? chain[start...end].map(\.point)
+                        : chain[end...start].reversed().map(\.point)
+                    if !slice.isEmpty {
+                        return slice
+                    }
                 }
-                return airwayPoint(from: row)
             }
-            let names = points.map {
-                navString($0["ident"]).uppercased()
-            }
-            guard let start = names.firstIndex(of: entry.uppercased()),
-                  let end = names.firstIndex(of: exit.uppercased()),
-                  start != end else {
-                continue
-            }
-            let segment = start < end
-                ? Array(points[start...end])
-                : Array(points[end...start].reversed())
-            if !segment.isEmpty {
-                return AirwayExpansion(entry: entry.uppercased(), exit: exit.uppercased(), points: segment)
+            return nil
+        }
+
+        for chain in chains {
+            if let segment = expand(in: chain, enforceDirection: true) {
+                return AirwayExpansion(entry: entryKey, exit: exitKey, points: segment)
             }
         }
         return nil
@@ -5206,9 +5439,10 @@ final class PlannerService: @unchecked Sendable {
             try index.insertAirways(airways, shouldCancel: shouldCancel)
         }
 
-        if zoom >= 5, !index.contains("navaids") {
+        if zoom >= 5, !index.hasNavaids {
             if shouldCancel() { throw CancellationError() }
-            let vors = (try? database.rows(
+            var navaids: [OverlayNavaid] = []
+            try? database.scan(
                 sql: """
                 select vor_identifier as ident,
                        area_code,
@@ -5217,15 +5451,27 @@ final class PlannerService: @unchecked Sendable {
                        case when dme_latitude is not null and dme_longitude is not null then 1 else 0 end as has_dme,
                        vor_frequency as frequency,
                        vor_latitude as lat,
-                       vor_longitude as lon,
-                       'vor' as kind
+                       vor_longitude as lon
                 from tbl_vhfnavaids
                 where vor_latitude is not null and vor_longitude is not null
                 order by vor_identifier
                 """
-            )) ?? []
+            ) { row in
+                guard let lat = navDouble(row["lat"]), let lon = navDouble(row["lon"]) else { return }
+                navaids.append(OverlayNavaid(
+                    ident: navString(row["ident"]),
+                    areaCode: row["area_code"] is NSNull ? nil : navString(row["area_code"]),
+                    name: navString(row["name"]),
+                    pointType: navString(row["point_type"]),
+                    hasDME: navInt(row["has_dme"]) ?? 0,
+                    frequency: navDouble(row["frequency"]),
+                    lat: lat,
+                    lon: lon,
+                    kind: "vor"
+                ))
+            }
 
-            let ndbs = (try? database.rows(
+            try? database.scan(
                 sql: """
                 select ndb_identifier as ident,
                        area_code,
@@ -5233,41 +5479,64 @@ final class PlannerService: @unchecked Sendable {
                        coalesce(navaid_class, '') as point_type,
                        ndb_frequency as frequency,
                        ndb_latitude as lat,
-                       ndb_longitude as lon,
-                       'ndb' as kind
+                       ndb_longitude as lon
                 from tbl_enroute_ndbnavaids
                 where ndb_latitude is not null and ndb_longitude is not null
                 order by ndb_identifier
                 """
-            )) ?? []
+            ) { row in
+                guard let lat = navDouble(row["lat"]), let lon = navDouble(row["lon"]) else { return }
+                navaids.append(OverlayNavaid(
+                    ident: navString(row["ident"]),
+                    areaCode: row["area_code"] is NSNull ? nil : navString(row["area_code"]),
+                    name: navString(row["name"]),
+                    pointType: navString(row["point_type"]),
+                    hasDME: nil,
+                    frequency: navDouble(row["frequency"]),
+                    lat: lat,
+                    lon: lon,
+                    kind: "ndb"
+                ))
+            }
             try database.checkCancellation()
-            index.insert("navaids", rows: vors + ndbs)
+            index.insertNavaids(navaids, terminal: false)
         }
 
-        if zoom >= 7, !index.contains("airports") {
+        if zoom >= 7, !index.hasAirports {
             if shouldCancel() { throw CancellationError() }
-            let airports = (try? database.rows(
+            var airports: [OverlayAirport] = []
+            try? database.scan(
                 sql: """
                 select airport_identifier as ident,
                        area_code,
                        coalesce(iata_ata_designator, '') as iata,
                        coalesce(airport_name, airport_identifier) as name,
                        airport_ref_latitude as lat,
-                       airport_ref_longitude as lon,
-                       'airport' as kind
-                from \(database.readSource(.airports))
+                       airport_ref_longitude as lon
+                from \(try database.readSource(.airports))
                 where airport_ref_latitude is not null
                   and airport_ref_longitude is not null
                 order by airport_identifier
                 """
-            )) ?? []
+            ) { row in
+                guard let lat = navDouble(row["lat"]), let lon = navDouble(row["lon"]) else { return }
+                airports.append(OverlayAirport(
+                    ident: navString(row["ident"]),
+                    areaCode: row["area_code"] is NSNull ? nil : navString(row["area_code"]),
+                    iata: navString(row["iata"]),
+                    name: navString(row["name"]),
+                    lat: lat,
+                    lon: lon
+                ))
+            }
             try database.checkCancellation()
-            index.insert("airports", rows: airports)
+            index.insertAirports(airports)
         }
 
-        if zoom >= 7, !index.contains("waypoints") {
+        if zoom >= 7, !index.hasWaypoints {
             if shouldCancel() { throw CancellationError() }
-            let waypoints = (try? database.rows(
+            var waypoints: [OverlayWaypoint] = []
+            try? database.scan(
                 sql: """
                 select waypoint_identifier as ident,
                        area_code,
@@ -5275,42 +5544,67 @@ final class PlannerService: @unchecked Sendable {
                        coalesce(waypoint_type, '') as point_type,
                        coalesce(waypoint_usage, '') as usage,
                        waypoint_latitude as lat,
-                       waypoint_longitude as lon,
-                       'waypoint' as kind
-                from \(database.readSource(.waypoints))
+                       waypoint_longitude as lon
+                from \(try database.readSource(.waypoints))
                 where waypoint_latitude is not null and waypoint_longitude is not null
                 order by waypoint_identifier
                 """
-            )) ?? []
+            ) { row in
+                guard let lat = navDouble(row["lat"]), let lon = navDouble(row["lon"]) else { return }
+                waypoints.append(OverlayWaypoint(
+                    ident: navString(row["ident"]),
+                    areaCode: row["area_code"] is NSNull ? nil : navString(row["area_code"]),
+                    regionCode: nil,
+                    name: navString(row["name"]),
+                    pointType: navString(row["point_type"]),
+                    usage: navString(row["usage"]),
+                    lat: lat,
+                    lon: lon,
+                    kind: "waypoint"
+                ))
+            }
             try database.checkCancellation()
-            index.insert("waypoints", rows: waypoints)
+            index.insertWaypoints(waypoints, terminal: false)
         }
 
-        if zoom >= 9, !index.contains("terminal_waypoints") {
+        if zoom >= 9, !index.hasTerminalWaypoints {
             if shouldCancel() { throw CancellationError() }
-            let terminalWaypoints = (try? database.rows(
+            var terminalWaypoints: [OverlayWaypoint] = []
+            try? database.scan(
                 sql: """
                 select waypoint_identifier as ident,
                        coalesce(waypoint_name, waypoint_identifier) as name,
                        coalesce(waypoint_type, '') as point_type,
                        region_code,
-                       region_code as area_code,
                        waypoint_latitude as lat,
-                       waypoint_longitude as lon,
-                       'terminal_waypoint' as kind,
-                       '' as usage
+                       waypoint_longitude as lon
                 from tbl_terminal_waypoints
                 where waypoint_latitude is not null and waypoint_longitude is not null
                 order by waypoint_identifier
                 """
-            )) ?? []
+            ) { row in
+                guard let lat = navDouble(row["lat"]), let lon = navDouble(row["lon"]) else { return }
+                let region = row["region_code"] is NSNull ? nil : navString(row["region_code"])
+                terminalWaypoints.append(OverlayWaypoint(
+                    ident: navString(row["ident"]),
+                    areaCode: region,
+                    regionCode: region,
+                    name: navString(row["name"]),
+                    pointType: navString(row["point_type"]),
+                    usage: "",
+                    lat: lat,
+                    lon: lon,
+                    kind: "terminal_waypoint"
+                ))
+            }
             try database.checkCancellation()
-            index.insert("terminal_waypoints", rows: terminalWaypoints)
+            index.insertWaypoints(terminalWaypoints, terminal: true)
         }
 
-        if zoom >= 9, !index.contains("terminal_navaids") {
+        if zoom >= 9, !index.hasTerminalNavaids {
             if shouldCancel() { throw CancellationError() }
-            let terminalNDBs = (try? database.rows(
+            var terminalNDBs: [OverlayNavaid] = []
+            try? database.scan(
                 sql: """
                 select ndb_identifier as ident,
                        area_code,
@@ -5318,20 +5612,33 @@ final class PlannerService: @unchecked Sendable {
                        coalesce(navaid_class, '') as point_type,
                        ndb_frequency as frequency,
                        ndb_latitude as lat,
-                       ndb_longitude as lon,
-                       'ndb' as kind
+                       ndb_longitude as lon
                 from tbl_terminal_ndbnavaids
                 where ndb_latitude is not null and ndb_longitude is not null
                 order by ndb_identifier
                 """
-            )) ?? []
+            ) { row in
+                guard let lat = navDouble(row["lat"]), let lon = navDouble(row["lon"]) else { return }
+                terminalNDBs.append(OverlayNavaid(
+                    ident: navString(row["ident"]),
+                    areaCode: row["area_code"] is NSNull ? nil : navString(row["area_code"]),
+                    name: navString(row["name"]),
+                    pointType: navString(row["point_type"]),
+                    hasDME: nil,
+                    frequency: navDouble(row["frequency"]),
+                    lat: lat,
+                    lon: lon,
+                    kind: "ndb"
+                ))
+            }
             try database.checkCancellation()
-            index.insert("terminal_navaids", rows: terminalNDBs)
+            index.insertNavaids(terminalNDBs, terminal: true)
         }
 
-        if zoom >= 9, !index.contains("runways") {
+        if zoom >= 9, !index.hasRunways {
             if shouldCancel() { throw CancellationError() }
-            let runwayRows = (try? database.rows(
+            var runways: [OverlayRunway] = []
+            try? database.scan(
                 sql: """
                 select airport_identifier as airport,
                        runway_identifier as ident,
@@ -5343,18 +5650,37 @@ final class PlannerService: @unchecked Sendable {
                 where runway_latitude is not null and runway_longitude is not null
                   and runway_true_bearing is not null and runway_length is not null
                 """
-            )) ?? []
-            let runways = runwayRows.compactMap { row -> [String: Any]? in
-                let lengthNM = max((navDouble(row["length_ft"]) ?? 0) / 6076.12, 0.05)
-                return courseSegment(item: row, lengthNM: lengthNM, bidirectional: false)
+            ) { row in
+                guard let lat = navDouble(row["lat"]),
+                      let lon = navDouble(row["lon"]),
+                      let bearing = navDouble(row["bearing"]),
+                      let lengthFt = navDouble(row["length_ft"]) else { return }
+                let lengthNM = max(lengthFt / 6076.12, 0.05)
+                let end = destinationPoint(lat: lat, lon: lon, bearing: bearing, distanceNM: lengthNM)
+                let lon1 = wrapLongitude(lon, near: lon)
+                let lon2 = wrapLongitude(end.1, near: lon1)
+                guard end.0.isFinite, lon1.isFinite, lon2.isFinite else { return }
+                runways.append(OverlayRunway(
+                    airport: navString(row["airport"]),
+                    ident: navString(row["ident"]),
+                    lat: lat,
+                    lon: lon,
+                    bearing: bearing,
+                    lengthFt: lengthFt,
+                    lat1: lat,
+                    lon1: lon1,
+                    lat2: end.0,
+                    lon2: lon2
+                ))
             }
             try database.checkCancellation()
-            index.insert("runways", rows: runways)
+            index.insertRunways(runways)
         }
 
-        if zoom >= 9, !index.contains("ils") {
+        if zoom >= 9, !index.hasILS {
             if shouldCancel() { throw CancellationError() }
-            let ilsRows = (try? database.rows(
+            var ilsList: [OverlayILS] = []
+            try? database.scan(
                 sql: """
                 select l.airport_identifier as airport,
                        l.runway_identifier as runway,
@@ -5374,19 +5700,40 @@ final class PlannerService: @unchecked Sendable {
                   and l.llz_longitude is not null
                   and l.llz_bearing is not null
                 """
-            )) ?? []
-            let ils = ilsRows.compactMap { row -> [String: Any]? in
-                var item = row
-                if navDouble(item["lat"]) == nil || navDouble(item["lon"]) == nil {
-                    item["lat"] = item["llz_lat"]
-                    item["lon"] = item["llz_lon"]
-                    item["runway_bearing"] = item["bearing"]
-                }
-                item["bearing"] = (navDouble(item["runway_bearing"]) ?? navDouble(item["bearing"]) ?? 0) + 180.0
-                return courseSegment(item: item, lengthNM: 8.0, bidirectional: false)
+            ) { row in
+                guard let llzLat = navDouble(row["llz_lat"]),
+                      let llzLon = navDouble(row["llz_lon"]),
+                      let rawBearing = navDouble(row["bearing"]) else { return }
+                let rowLat = navDouble(row["lat"])
+                let rowLon = navDouble(row["lon"])
+                let hasRunwayCoord = rowLat != nil && rowLon != nil
+                let lat = hasRunwayCoord ? rowLat! : llzLat
+                let lon = hasRunwayCoord ? rowLon! : llzLon
+                let runwayBearing = hasRunwayCoord ? navDouble(row["runway_bearing"]) : rawBearing
+                let bearing = (runwayBearing ?? rawBearing) + 180.0
+                let end = destinationPoint(lat: lat, lon: lon, bearing: bearing, distanceNM: 8.0)
+                let lon1 = wrapLongitude(lon, near: lon)
+                let lon2 = wrapLongitude(end.1, near: lon1)
+                guard end.0.isFinite, lon1.isFinite, lon2.isFinite else { return }
+                ilsList.append(OverlayILS(
+                    airport: navString(row["airport"]),
+                    runway: navString(row["runway"]),
+                    ident: navString(row["ident"]),
+                    llzLat: llzLat,
+                    llzLon: llzLon,
+                    bearing: bearing,
+                    frequency: navDouble(row["frequency"]),
+                    lat: lat,
+                    lon: lon,
+                    runwayBearing: runwayBearing,
+                    lat1: lat,
+                    lon1: lon1,
+                    lat2: end.0,
+                    lon2: lon2
+                ))
             }
             try database.checkCancellation()
-            index.insert("ils", rows: ils)
+            index.insertILS(ilsList)
         }
         return index
     }
@@ -5416,29 +5763,57 @@ final class PlannerService: @unchecked Sendable {
         return output
     }
 
+    private func airportCodeLookup(database: SQLiteDatabase) throws -> (map: [String: String], idents: Set<String>) {
+        let databaseKey = database.identity
+        planningCacheLock.lock()
+        preparePlanningCacheLocked(databaseKey: databaseKey)
+        if let cachedMap = airportCodeMapCache, let cachedIdents = airportIdentSetCache {
+            planningCacheLock.unlock()
+            return (cachedMap, cachedIdents)
+        }
+        planningCacheLock.unlock()
+
+        var iataMap: [String: String] = [:]
+        var identSet = Set<String>()
+        try database.scan(
+            sql: """
+            select airport_identifier, iata_ata_designator
+            from \(try database.readSource(.airports))
+            order by airport_identifier
+            """
+        ) { row in
+            let ident = navString(row["airport_identifier"]).trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            guard !ident.isEmpty else { return }
+            identSet.insert(ident)
+            let iata = navString(row["iata_ata_designator"]).trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            if !iata.isEmpty, iataMap[iata] == nil {
+                iataMap[iata] = ident
+            }
+        }
+        var combined = iataMap
+        for ident in identSet {
+            combined[ident] = ident
+        }
+
+        planningCacheLock.lock()
+        preparePlanningCacheLocked(databaseKey: databaseKey)
+        airportCodeMapCache = combined
+        airportIdentSetCache = identSet
+        planningCacheLock.unlock()
+        return (combined, identSet)
+    }
+
     private func resolveAirportIdentifier(_ ident: String, database: SQLiteDatabase) throws -> String? {
         let token = ident
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .uppercased()
         guard !token.isEmpty else { return nil }
-        let row = try database.first(
-            sql: """
-            select airport_identifier
-            from \(database.readSource(.airports))
-            where airport_identifier = ? or iata_ata_designator = ?
-            order by case when airport_identifier = ? then 0 else 1 end
-            limit 1
-            """,
-            arguments: [.text(token), .text(token), .text(token)]
-        )
-        if let row {
-            return navString(row["airport_identifier"])
+        let lookup = try airportCodeLookup(database: database)
+        if let resolved = lookup.map[token] {
+            return resolved
         }
         guard let alias = Self.fr24AirportCompatibilityAliases[token],
-              try database.first(
-                sql: "select airport_identifier from tbl_airports where airport_identifier = ? limit 1",
-                arguments: [.text(alias.databaseIdentifier)]
-              ) != nil else {
+              lookup.idents.contains(alias.databaseIdentifier) else {
             return nil
         }
         return alias.databaseIdentifier
@@ -5504,31 +5879,8 @@ final class PlannerService: @unchecked Sendable {
 
     private func procedureSummaries(table: String, airport: String, database: SQLiteDatabase) throws -> [[String: Any]] {
         let normalizedAirport = airport.uppercased()
-        let summaries = try database.rows(
-            sql: """
-            select procedure_identifier,
-                   case
-                       when coalesce(transition_identifier, '') = '' then 'ALL'
-                       else transition_identifier
-                   end as transition_identifier,
-                   min(seqno) as first_seq,
-                   count(*) as legs
-            from \(table)
-            where airport_identifier = ?
-            group by procedure_identifier,
-                     case
-                         when coalesce(transition_identifier, '') = '' then 'ALL'
-                         else transition_identifier
-                     end
-            order by procedure_identifier, transition_identifier
-            limit 200
-            """,
-            arguments: [.text(normalizedAirport)]
-        )
-
-        // Group the airport panel by operational endpoint instead of one long
-        // alphabetic list: SID uses the final outbound fix, STAR the first
-        // inbound fix, and APPROACH the runway waypoint in its final segment.
+        // Single scan of the airport's procedure table computes both per-variant summary
+        // statistics and operational grouping without the legacy 200-row cap.
         let legRows = try database.rows(
             sql: """
             select procedure_identifier, transition_identifier, seqno, waypoint_identifier
@@ -5539,12 +5891,41 @@ final class PlannerService: @unchecked Sendable {
             arguments: [.text(normalizedAirport)]
         )
 
+        struct VariantKey: Hashable {
+            let procedure: String
+            let transition: String
+        }
+        struct VariantStats {
+            let procedureRaw: String
+            let transitionRaw: String
+            var firstSeq: Int
+            var legs: Int
+        }
+
         var legsByProcedure: [String: [String: [[String: Any]]]] = [:]
+        var statsByVariant: [VariantKey: VariantStats] = [:]
         for row in legRows {
-            let procedure = navString(row["procedure_identifier"]).uppercased()
+            let procedureRaw = navString(row["procedure_identifier"])
+            let procedure = procedureRaw.uppercased()
+            let rawTransition = navString(row["transition_identifier"])
+            let transitionDisplay = rawTransition.isEmpty ? "ALL" : rawTransition
             let transition = normalizedProcedureTransition(row["transition_identifier"])
             guard !procedure.isEmpty else { continue }
             legsByProcedure[procedure, default: [:]][transition, default: []].append(row)
+            let key = VariantKey(procedure: procedure, transition: transition)
+            let seqno = navInt(row["seqno"]) ?? 0
+            if var existing = statsByVariant[key] {
+                existing.firstSeq = min(existing.firstSeq, seqno)
+                existing.legs += 1
+                statsByVariant[key] = existing
+            } else {
+                statsByVariant[key] = VariantStats(
+                    procedureRaw: procedureRaw,
+                    transitionRaw: transitionDisplay,
+                    firstSeq: seqno,
+                    legs: 1
+                )
+            }
         }
 
         func firstWaypoint(in rows: [[String: Any]]) -> String? {
@@ -5559,10 +5940,16 @@ final class PlannerService: @unchecked Sendable {
                 .first(where: { !$0.isEmpty })
         }
 
-        return summaries.map { summary in
-            var enriched = summary
-            let procedure = navString(summary["procedure_identifier"]).uppercased()
-            let transition = normalizedProcedureTransition(summary["transition_identifier"])
+        let sortedStats = statsByVariant.values.sorted { lhs, rhs in
+            if lhs.procedureRaw != rhs.procedureRaw {
+                return lhs.procedureRaw < rhs.procedureRaw
+            }
+            return lhs.transitionRaw < rhs.transitionRaw
+        }
+
+        return sortedStats.map { stats in
+            let procedure = stats.procedureRaw.uppercased()
+            let transition = normalizedProcedureTransition(stats.transitionRaw)
             let procedureLegs = legsByProcedure[procedure] ?? [:]
             let commonLegs = procedureLegs["ALL"] ?? []
             let transitionLegs = procedureLegs[transition] ?? []
@@ -5592,8 +5979,13 @@ final class PlannerService: @unchecked Sendable {
             default:
                 groupIdentifier = procedure
             }
-            enriched["group_identifier"] = groupIdentifier
-            return enriched
+            return [
+                "procedure_identifier": stats.procedureRaw,
+                "transition_identifier": stats.transitionRaw,
+                "first_seq": stats.firstSeq,
+                "legs": stats.legs,
+                "group_identifier": groupIdentifier
+            ]
         }
     }
 
@@ -5606,6 +5998,67 @@ final class PlannerService: @unchecked Sendable {
         }
     }
 
+    private func shouldPlaceTransitionBeforeCommon(
+        table: String,
+        transitionRouteType: String,
+        commonFirstIdent: String,
+        commonLastIdent: String,
+        transitionFirstIdent: String,
+        transitionLastIdent: String
+    ) -> Bool {
+        if table == "tbl_iaps" {
+            return true
+        }
+        if table == "tbl_stars" || table == "tbl_sids" {
+            if transitionRouteType == "1" || transitionRouteType == "4" {
+                return true
+            }
+            if transitionRouteType == "3" || transitionRouteType == "6" {
+                return false
+            }
+        }
+        if !transitionLastIdent.isEmpty, transitionLastIdent == commonFirstIdent {
+            return true
+        }
+        if !commonLastIdent.isEmpty, commonLastIdent == transitionFirstIdent {
+            return false
+        }
+        return table != "tbl_stars"
+    }
+
+    private func joinProcedureRows(
+        table: String,
+        commonRows: [[String: Any]],
+        transitionRows: [[String: Any]]
+    ) -> [[String: Any]] {
+        guard !commonRows.isEmpty else { return transitionRows }
+        guard !transitionRows.isEmpty else { return commonRows }
+        let routeType = transitionRows
+            .map { navString($0["route_type"]).trimmingCharacters(in: .whitespacesAndNewlines).uppercased() }
+            .first(where: { !$0.isEmpty }) ?? ""
+        let commonFirstIdent = commonRows
+            .map { navString($0["waypoint_identifier"]).uppercased() }
+            .first(where: { !$0.isEmpty }) ?? ""
+        let commonLastIdent = commonRows.reversed()
+            .map { navString($0["waypoint_identifier"]).uppercased() }
+            .first(where: { !$0.isEmpty }) ?? ""
+        let transitionFirstIdent = transitionRows
+            .map { navString($0["waypoint_identifier"]).uppercased() }
+            .first(where: { !$0.isEmpty }) ?? ""
+        let transitionLastIdent = transitionRows.reversed()
+            .map { navString($0["waypoint_identifier"]).uppercased() }
+            .first(where: { !$0.isEmpty }) ?? ""
+        let transitionFirst = shouldPlaceTransitionBeforeCommon(
+            table: table,
+            transitionRouteType: routeType,
+            commonFirstIdent: commonFirstIdent,
+            commonLastIdent: commonLastIdent,
+            transitionFirstIdent: transitionFirstIdent,
+            transitionLastIdent: transitionLastIdent
+        )
+        return transitionFirst ? (transitionRows + commonRows) : (commonRows + transitionRows)
+    }
+
     private func procedureDetails(
         airport: String,
         table: String,
@@ -5614,42 +6067,55 @@ final class PlannerService: @unchecked Sendable {
         database: SQLiteDatabase
     ) throws -> [[String: Any]] {
         let requestedTransition = transition.isEmpty ? "ALL" : transition
+        let wantsNamedTransition = !["", "ALL"].contains(requestedTransition)
+        let values = wantsNamedTransition ? [requestedTransition, "", "ALL"] : ["", "ALL"]
+        let placeholders = values.map { _ in "?" }.joined(separator: ", ")
+        let arguments: [SQLiteArgument] = [.text(airport), .text(procedure)] + values.map { .text($0) }
+        let allRows = try database.rows(
+            sql: """
+            select transition_identifier, seqno, waypoint_identifier, waypoint_latitude, waypoint_longitude,
+                   waypoint_description_code, turn_direction, rnp,
+                   path_termination, route_type, magnetic_course, route_distance_holding_distance_time,
+                   distance_time, altitude_description, altitude1, altitude2,
+                   transition_altitude, speed_limit_description, speed_limit, vertical_angle,
+                   arc_radius, theta, rho, center_waypoint,
+                   center_waypoint_latitude, center_waypoint_longitude
+            from \(table)
+            where airport_identifier = ?
+              and procedure_identifier = ?
+              and upper(coalesce(transition_identifier, '')) in (\(placeholders))
+            order by seqno
+            """,
+            arguments: arguments
+        )
 
-        func fetchRows(values: [String]) throws -> [[String: Any]] {
-            let placeholders = values.map { _ in "?" }.joined(separator: ", ")
-            let arguments: [SQLiteArgument] = [.text(airport), .text(procedure)] + values.map { .text($0) }
-            return try database.rows(
-                sql: """
-                select seqno, waypoint_identifier, waypoint_latitude, waypoint_longitude,
-                       waypoint_description_code, turn_direction, rnp,
-                       path_termination, route_type, magnetic_course, route_distance_holding_distance_time,
-                       distance_time, altitude_description, altitude1, altitude2,
-                       transition_altitude, speed_limit_description, speed_limit, vertical_angle,
-                       arc_radius, theta, rho, center_waypoint,
-                       center_waypoint_latitude, center_waypoint_longitude
-                from \(table)
-                where airport_identifier = ?
-                  and procedure_identifier = ?
-                  and upper(coalesce(transition_identifier, '')) in (\(placeholders))
-                order by seqno
-                """,
-                arguments: arguments
-            )
+        func strippingTransitionColumn(_ rows: [[String: Any]]) -> [[String: Any]] {
+            rows.map { row in
+                var copy = row
+                copy.removeValue(forKey: "transition_identifier")
+                return copy
+            }
         }
 
-        if !["", "ALL"].contains(requestedTransition) {
-            let transitionRows = normalizeProcedureRows(try fetchRows(values: [requestedTransition]))
-            let commonRows = normalizeProcedureRows(try fetchRows(values: ["", "ALL"]))
-            if table == "tbl_stars" {
-                return commonRows + transitionRows
+        if wantsNamedTransition {
+            var rawTransitionRows: [[String: Any]] = []
+            var rawCommonRows: [[String: Any]] = []
+            for row in allRows {
+                let rowTransition = normalizedProcedureTransition(row["transition_identifier"])
+                if rowTransition == requestedTransition {
+                    rawTransitionRows.append(row)
+                } else {
+                    rawCommonRows.append(row)
+                }
             }
-            if table == "tbl_sids" || table == "tbl_iaps" {
-                return transitionRows + commonRows
+            let transitionRows = normalizeProcedureRows(strippingTransitionColumn(rawTransitionRows))
+            let commonRows = normalizeProcedureRows(strippingTransitionColumn(rawCommonRows))
+            if table == "tbl_stars" || table == "tbl_sids" || table == "tbl_iaps" {
+                return joinProcedureRows(table: table, commonRows: commonRows, transitionRows: transitionRows)
             }
             return transitionRows
         }
-        let transitionValues = ["", "ALL"].contains(requestedTransition) ? ["", "ALL"] : [requestedTransition]
-        return normalizeProcedureRows(try fetchRows(values: transitionValues))
+        return normalizeProcedureRows(strippingTransitionColumn(allRows))
     }
 
     private func normalizeProcedureRows(_ rows: [[String: Any]]) -> [[String: Any]] {
@@ -5725,23 +6191,78 @@ final class PlannerService: @unchecked Sendable {
         )
     }
 
-    private func buildProcedureGeometry(items: [[String: Any]]) -> [String: Any] {
+    private func buildProcedureGeometry(items: [[String: Any]], procedureType: String = "approach") -> [String: Any] {
         var path: [[String: Double]] = []
         var primaryPath: [[String: Double]] = []
         var missedPath: [[String: Double]] = []
+        let allowMissedSplit = procedureType.lowercased() == "approach"
+        let hasExplicitARINCMissedMarker = allowMissedSplit && items.contains {
+            isARINCMissedApproachPoint($0) || isARINCMissedApproachLeg($0)
+        }
         var missedActive = false
+
+        func appendHoldIfNeeded(item: [String: Any], previousItem: [String: Any]?, hasLaterCoordinate: Bool) {
+            let pathTerm = navString(item["path_termination"]).uppercased()
+            let shouldDrawHold = (missedActive && isHoldingLeg(item) && !hasLaterCoordinate)
+                || (!missedActive && pathTerm == "HF")
+            guard shouldDrawHold else { return }
+            let holdingPoints = procedureHoldingPatternPoints(currentItem: item, previousItem: previousItem)
+            guard holdingPoints.count > 1 else { return }
+            var holdingSegment = holdingPoints
+            let targetLast = missedActive ? missedPath.last : primaryPath.last
+            if let last = targetLast,
+               let first = holdingPoints.first,
+               greatCircleNM(
+                   lat1: last["lat"] ?? 0,
+                   lon1: last["lon"] ?? 0,
+                   lat2: first["lat"] ?? 0,
+                   lon2: first["lon"] ?? 0
+               ) <= 0.03 {
+                holdingSegment = Array(holdingPoints.dropFirst())
+            }
+            path.append(contentsOf: holdingSegment)
+            if missedActive {
+                missedPath.append(contentsOf: holdingSegment)
+            } else {
+                primaryPath.append(contentsOf: holdingSegment)
+            }
+        }
 
         for (index, item) in items.enumerated() {
             guard let point = procedureItemPoint(item) else {
+                if allowMissedSplit, !missedActive, hasExplicitARINCMissedMarker, isARINCMissedApproachLeg(item) {
+                    missedActive = true
+                    if let lastPrimaryPoint = primaryPath.last {
+                        missedPath.append(lastPrimaryPoint)
+                    }
+                }
                 continue
+            }
+
+            if allowMissedSplit, !missedActive, hasExplicitARINCMissedMarker, isARINCMissedApproachLeg(item) {
+                missedActive = true
+                if let lastPrimaryPoint = primaryPath.last {
+                    missedPath.append(lastPrimaryPoint)
+                }
             }
 
             if path.isEmpty {
                 path.append(point)
-                primaryPath.append(point)
-                if isRunwayWaypoint(item) {
-                    missedActive = true
+                if missedActive {
                     missedPath.append(point)
+                } else {
+                    primaryPath.append(point)
+                }
+                let hasLaterCoordinate = nextCoordinateIndex(after: index, in: items) != nil
+                appendHoldIfNeeded(item: item, previousItem: nil, hasLaterCoordinate: hasLaterCoordinate)
+                if allowMissedSplit, !missedActive {
+                    let startsMissed = hasExplicitARINCMissedMarker
+                        ? isARINCMissedApproachPoint(item)
+                        : isRunwayWaypoint(item)
+                    if startsMissed {
+                        missedActive = true
+                        missedPath.append(point)
+                    }
                 }
                 continue
             }
@@ -5774,29 +6295,17 @@ final class PlannerService: @unchecked Sendable {
             }
 
             let hasLaterCoordinate = nextCoordinateIndex(after: index, in: items) != nil
-            if missedActive, isHoldingLeg(item), !hasLaterCoordinate {
-                let holdingPoints = procedureHoldingPatternPoints(currentItem: item, previousItem: previousItem)
-                if holdingPoints.count > 1 {
-                    var holdingSegment = holdingPoints
-                    if let last = missedPath.last,
-                       let first = holdingPoints.first,
-                       greatCircleNM(
-                           lat1: last["lat"] ?? 0,
-                           lon1: last["lon"] ?? 0,
-                           lat2: first["lat"] ?? 0,
-                           lon2: first["lon"] ?? 0
-                       ) <= 0.03 {
-                        holdingSegment = Array(holdingPoints.dropFirst())
-                    }
-                    path.append(contentsOf: holdingSegment)
-                    missedPath.append(contentsOf: holdingSegment)
-                }
-            }
+            appendHoldIfNeeded(item: item, previousItem: previousItem, hasLaterCoordinate: hasLaterCoordinate)
 
-            if isRunwayWaypoint(item) {
-                missedActive = true
-                if let lastPrimaryPoint = primaryPath.last {
-                    missedPath.append(lastPrimaryPoint)
+            if allowMissedSplit, !missedActive {
+                let startsMissed = hasExplicitARINCMissedMarker
+                    ? isARINCMissedApproachPoint(item)
+                    : isRunwayWaypoint(item)
+                if startsMissed {
+                    missedActive = true
+                    if let lastPrimaryPoint = primaryPath.last {
+                        missedPath.append(lastPrimaryPoint)
+                    }
                 }
             }
         }
@@ -5974,8 +6483,12 @@ final class PlannerService: @unchecked Sendable {
 
         let startAngle = normalizeAngle(atan2Degrees(y: startXY.y, x: startXY.x))
         let endAngle = normalizeAngle(atan2Degrees(y: endXY.y, x: endXY.x))
-        let clockwiseDelta = positiveRemainder(startAngle - endAngle, dividingBy: 360)
-        let counterDelta = positiveRemainder(endAngle - startAngle, dividingBy: 360)
+        var clockwiseDelta = positiveRemainder(startAngle - endAngle, dividingBy: 360)
+        var counterDelta = positiveRemainder(endAngle - startAngle, dividingBy: 360)
+        if clockwiseDelta < 1e-4 && counterDelta < 1e-4 && max(radius1, radius2) > 0.05 {
+            clockwiseDelta = 360
+            counterDelta = 360
+        }
         let clockwise = chooseArcClockwise(
             startAngle: startAngle,
             endAngle: endAngle,
@@ -5986,9 +6499,23 @@ final class PlannerService: @unchecked Sendable {
             nextItem: nextItem
         )
         let delta = clockwise ? -clockwiseDelta : counterDelta
-        let sampleCount = max(samples, min(72, Int(abs(delta) / 5) + 1))
+        let maxRadius = max(radius1, radius2)
+        let maxChordErrorNM = 0.004
+        let chordSamples: Int
+        if maxRadius > maxChordErrorNM {
+            let ratio = max(-1.0, min(1.0, 1.0 - maxChordErrorNM / maxRadius))
+            let maxStepRad = max(0.015, 2.0 * acos(ratio))
+            let sweepRad = abs(delta) * .pi / 180.0
+            chordSamples = safeInt(ceil(sweepRad / maxStepRad))
+        } else {
+            chordSamples = 8
+        }
+        let sampleCount = max(8, min(180, max(chordSamples, safeInt(ceil(abs(delta) / 10.0)))))
 
         var points: [[String: Double]] = []
+        points.reserveCapacity(sampleCount + 1)
+        let startLon = start["lon"] ?? 0
+        var prevLon = startLon
         for step in 0...sampleCount {
             let fraction = Double(step) / Double(sampleCount)
             let angle = (startAngle + delta * fraction) * .pi / 180
@@ -5999,11 +6526,14 @@ final class PlannerService: @unchecked Sendable {
                 centerLat: centerLat,
                 centerLon: centerLon
             )
-            points.append(["lat": coordinate.lat, "lon": coordinate.lon])
+            let unwrappedLon = wrapLongitude(coordinate.lon, near: prevLon)
+            prevLon = unwrappedLon
+            points.append(["lat": coordinate.lat, "lon": unwrappedLon])
         }
         if !points.isEmpty {
             points[0] = start
-            points[points.count - 1] = end
+            let endLon = wrapLongitude(end["lon"] ?? 0, near: prevLon)
+            points[points.count - 1] = ["lat": end["lat"] ?? 0, "lon": endLon]
         }
         return points
     }
@@ -6017,6 +6547,12 @@ final class PlannerService: @unchecked Sendable {
         end: [String: Double],
         nextItem: [String: Any]?
     ) -> Bool {
+        if let turnDirection = currentItem.map({
+            navString($0["turn_direction"]).trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        }) {
+            if turnDirection == "R" { return true }
+            if turnDirection == "L" { return false }
+        }
         let clockwiseDelta = positiveRemainder(startAngle - endAngle, dividingBy: 360)
         let counterDelta = positiveRemainder(endAngle - startAngle, dividingBy: 360)
         let shortestClockwise = clockwiseDelta <= counterDelta
@@ -6102,6 +6638,20 @@ final class PlannerService: @unchecked Sendable {
         navString(item["waypoint_identifier"]).uppercased().hasPrefix("RW")
     }
 
+    private func isARINCMissedApproachPoint(_ item: [String: Any]) -> Bool {
+        let code = navString(item["waypoint_description_code"]).uppercased()
+        guard code.count >= 4 else { return false }
+        let idx = code.index(code.startIndex, offsetBy: 3)
+        return code[idx] == "M"
+    }
+
+    private func isARINCMissedApproachLeg(_ item: [String: Any]) -> Bool {
+        let code = navString(item["waypoint_description_code"]).uppercased()
+        guard code.count >= 3 else { return false }
+        let idx = code.index(code.startIndex, offsetBy: 2)
+        return code[idx] == "M"
+    }
+
     private func isHoldingLeg(_ item: [String: Any]) -> Bool {
         ["HA", "HF", "HM"].contains(navString(item["path_termination"]).uppercased())
     }
@@ -6158,10 +6708,45 @@ final class PlannerService: @unchecked Sendable {
     }
 
     private func worldCopyOffsetsForBounds(west: Double, east: Double) -> [Double] {
-        let firstCopy = Int(floor((west - 180.0) / 360.0)) - 1
-        let lastCopy = Int(floor((east + 180.0) / 360.0)) + 1
-        guard firstCopy <= lastCopy else { return [0] }
+        let firstCopy = safeInt(floor((west - 180.0) / 360.0)) - 1
+        let lastCopy = safeInt(floor((east + 180.0) / 360.0)) + 1
+        guard firstCopy <= lastCopy, lastCopy - firstCopy <= 200 else { return [0] }
         return (firstCopy...lastCopy).map { Double($0) * 360.0 }
+    }
+
+    private func safeInt(_ value: Double, fallback: Int = 0) -> Int {
+        guard value.isFinite else { return fallback }
+        if value >= Double(Int.max) { return Int.max }
+        if value <= Double(Int.min) { return Int.min }
+        return Int(value)
+    }
+
+    private func coordinateInBounds(
+        lat: Double,
+        lon: Double,
+        south: Double,
+        west: Double,
+        north: Double,
+        east: Double,
+        worldOffsets: [Double]
+    ) -> Bool {
+        guard south <= lat, lat <= north else { return false }
+        return worldOffsets.contains { west <= lon + $0 && lon + $0 <= east }
+    }
+
+    private func boundsIntersect(
+        minLat: Double,
+        maxLat: Double,
+        minLon: Double,
+        maxLon: Double,
+        south: Double,
+        west: Double,
+        north: Double,
+        east: Double,
+        worldOffsets: [Double]
+    ) -> Bool {
+        if maxLat < south || minLat > north { return false }
+        return worldOffsets.contains { maxLon + $0 >= west && minLon + $0 <= east }
     }
 
     private func longitudeForBounds(_ lon: Double, west: Double, east: Double, worldOffsets: [Double]) -> Double {
@@ -6182,45 +6767,8 @@ final class PlannerService: @unchecked Sendable {
         positiveRemainder(lon + 540.0, dividingBy: 360.0) - 180.0
     }
 
-    private func pointInBounds(
-        _ item: [String: Any],
-        south: Double,
-        west: Double,
-        north: Double,
-        east: Double,
-        worldOffsets: [Double]
-    ) -> Bool {
-        guard let lat = navDouble(item["lat"]),
-              let lon = navDouble(item["lon"]),
-              south <= lat,
-              lat <= north else {
-            return false
-        }
-        return worldOffsets.contains { west <= lon + $0 && lon + $0 <= east }
-    }
-
     private func navPointKey(ident: String, lat: Double, lon: Double) -> String {
         "\(ident):\(String(format: "%.4f", lat)):\(String(format: "%.4f", normalizeLongitude(lon)))"
-    }
-
-    private func segmentIntersectsBounds(
-        _ item: [String: Any],
-        south: Double,
-        west: Double,
-        north: Double,
-        east: Double,
-        worldOffsets: [Double]
-    ) -> Bool {
-        guard let minLat = navDouble(item["min_lat"]),
-              let maxLat = navDouble(item["max_lat"]),
-              let minLon = navDouble(item["min_lon"]),
-              let maxLon = navDouble(item["max_lon"]) else {
-            return false
-        }
-        if maxLat < south || minLat > north {
-            return false
-        }
-        return worldOffsets.contains { maxLon + $0 >= west && minLon + $0 <= east }
     }
 
     private func spatiallyDistributeSegments(
@@ -6242,8 +6790,8 @@ final class PlannerService: @unchecked Sendable {
         for segment in segments {
             let center = segment.center
             let lon = longitudeForBounds(center.lon, west: west, east: east, worldOffsets: worldOffsets)
-            let row = min(rows - 1, max(0, Int((center.lat - south) / latSpan * Double(rows))))
-            let column = min(columns - 1, max(0, Int((lon - west) / lonSpan * Double(columns))))
+            let row = min(rows - 1, max(0, safeInt((center.lat - south) / latSpan * Double(rows))))
+            let column = min(columns - 1, max(0, safeInt((lon - west) / lonSpan * Double(columns))))
             buckets["\(row):\(column)", default: []].append(segment)
         }
 
@@ -6270,24 +6818,6 @@ final class PlannerService: @unchecked Sendable {
         return selected
     }
 
-    private func courseSegment(item: [String: Any], lengthNM: Double, bidirectional: Bool) -> [String: Any]? {
-        guard let lat = navDouble(item["lat"]),
-              let lon = navDouble(item["lon"]),
-              let bearing = navDouble(item["bearing"]) else {
-            return nil
-        }
-        let start = bidirectional ? destinationPoint(lat: lat, lon: lon, bearing: bearing + 180, distanceNM: lengthNM) : (lat, lon)
-        let end = destinationPoint(lat: lat, lon: lon, bearing: bearing, distanceNM: lengthNM)
-        let path = [[start.0, wrapLongitude(start.1, near: lon)], [end.0, wrapLongitude(end.1, near: start.1)]]
-        var output = item
-        output["path"] = path
-        output["min_lat"] = min(path[0][0], path[1][0])
-        output["max_lat"] = max(path[0][0], path[1][0])
-        output["min_lon"] = min(path[0][1], path[1][1])
-        output["max_lon"] = max(path[0][1], path[1][1])
-        return output
-    }
-
     private func wrapLongitude(_ lon: Double, near referenceLon: Double) -> Double {
         var adjusted = lon
         while adjusted - referenceLon > 180 { adjusted -= 360 }
@@ -6311,7 +6841,11 @@ final class PlannerService: @unchecked Sendable {
         let bearingRad = bearing * .pi / 180
         let latRad = lat * .pi / 180
         let lonRad = lon * .pi / 180
-        let destLat = asin(sin(latRad) * cos(angularDistance) + cos(latRad) * sin(angularDistance) * cos(bearingRad))
+        let sinDestLat = max(
+            -1.0,
+            min(1.0, sin(latRad) * cos(angularDistance) + cos(latRad) * sin(angularDistance) * cos(bearingRad))
+        )
+        let destLat = asin(sinDestLat)
         let destLon = lonRad + atan2(
             sin(bearingRad) * sin(angularDistance) * cos(latRad),
             cos(angularDistance) - sin(latRad) * sin(destLat)

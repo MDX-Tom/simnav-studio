@@ -22,6 +22,7 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
         RuntimeRouteDescriptor(method: "GET", path: "/route/resolve"),
         RuntimeRouteDescriptor(method: "POST", path: "/route/track-match"),
         RuntimeRouteDescriptor(method: "GET", path: "/route/fr24-match"),
+        RuntimeRouteDescriptor(method: "POST", path: "/route/fr24-match"),
         RuntimeRouteDescriptor(method: "GET", path: "/databases/list"),
         RuntimeRouteDescriptor(method: "POST", path: "/databases/import"),
         RuntimeRouteDescriptor(method: "POST", path: "/databases/select"),
@@ -165,7 +166,7 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
         }
 
         if path == "/header" {
-            return jsonResponse(plannerService.headerPayload())
+            return publicJSONResponse(plannerService.headerPayload())
         }
         if path == "/search" {
             return jsonResponse(plannerService.searchPayload(query: queryValue("q", "")))
@@ -206,12 +207,19 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
             }
             let zoom = Double(queryValue("zoom", "4")) ?? 4
             guard zoom.isFinite, (-1...30).contains(zoom) else { return jsonResponse(["error": "Invalid zoom"], status: 400) }
+            let south = Double(queryValue("south", "0")) ?? 0
+            let west = Double(queryValue("west", "0")) ?? 0
+            let north = Double(queryValue("north", "0")) ?? 0
+            let east = Double(queryValue("east", "0")) ?? 0
+            guard south.isFinite, west.isFinite, north.isFinite, east.isFinite else {
+                return jsonResponse(["error": "Invalid bounds"], status: 400)
+            }
             let encoding = queryValue("airways", "")
             var payload = plannerService.navOverlayPayload(
-                south: Double(queryValue("south", "0")) ?? 0,
-                west: Double(queryValue("west", "0")) ?? 0,
-                north: Double(queryValue("north", "0")) ?? 0,
-                east: Double(queryValue("east", "0")) ?? 0,
+                south: south,
+                west: west,
+                north: north,
+                east: east,
                 zoom: Int(zoom),
                 compactAirways: encoding == "rows-v1",
                 packedGeneration: encoding == "packed-v1" ? UInt32(exactly: generation) : nil,
@@ -227,13 +235,17 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
             }
             payload["generation"] = generation
             // Overlay rows contain only native SQLite values and numeric paths.
-            // Avoid recursively copying and sorting tens of thousands of rows.
-            if let body = try? JSONSerialization.data(withJSONObject: payload) {
+            // Verify finite numbers without copying/sorting tens of thousands of rows.
+            if isValidFiniteJSON(payload),
+               let body = try? JSONSerialization.data(withJSONObject: payload) {
                 return RuntimeResponse(status: 200, headers: ["Cache-Control": "no-store", "Content-Type": "application/json"], body: body)
             }
             return jsonResponse(payload)
         }
         if path == "/route/resolve" {
+            if shouldCancel() {
+                return cancelledJSONResponse()
+            }
             let payload = plannerService.routeResolvePayload(
                 departure: queryValue("departure", ""),
                 arrival: queryValue("arrival", ""),
@@ -242,11 +254,17 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
                 arrivalRunway: queryValue("arrival_runway", "ALL"),
                 shouldCancel: shouldCancel
             )
+            if shouldCancel() || (payload["cancelled"] as? Bool) == true {
+                return cancelledJSONResponse()
+            }
             return jsonResponse(payload, status: payload["error"] == nil ? 200 : 400)
         }
         if path == "/route/track-match" {
             guard request.method == "POST" else {
                 return jsonResponse(["error": "Track match requires POST."], status: 405)
+            }
+            if shouldCancel() {
+                return cancelledJSONResponse()
             }
             let body = jsonBody(request.body)
             let rawTrackPoints = body["track_points"] as? [Any] ?? []
@@ -256,6 +274,9 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
                 trackPoints: rawTrackPoints.compactMap { $0 as? [String: Any] },
                 shouldCancel: shouldCancel
             )
+            if shouldCancel() || (payload["cancelled"] as? Bool) == true {
+                return cancelledJSONResponse()
+            }
             return jsonResponse(payload, status: payload["error"] == nil ? 200 : 400)
         }
         if path == "/route/fr24-match" {
@@ -265,7 +286,8 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
             return fr24Response(
                 request: request,
                 path: path,
-                pathComponents: pathComponents
+                pathComponents: pathComponents,
+                shouldCancel: shouldCancel
             )
         }
         if path == "/databases/list" {
@@ -276,7 +298,7 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
                 query: queryValue("query", ""),
                 limit: Int(queryValue("limit", "200")) ?? 200
             )
-            return jsonResponse(payload, status: payload["error"] == nil ? 200 : 500)
+            return publicJSONResponse(payload, status: payload["error"] == nil ? 200 : 500)
         }
         if path == "/databases/import" {
             guard request.method == "POST" else {
@@ -286,7 +308,7 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
                 return jsonResponse(["error": "Database upload body is missing."], status: 400)
             }
             do {
-                return jsonResponse(try plannerService.importDatabasePayload(from: source))
+                return publicJSONResponse(try plannerService.importDatabasePayload(from: source))
             } catch {
                 return jsonResponse(["error": error.localizedDescription], status: 400)
             }
@@ -297,7 +319,7 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
             }
             do {
                 let body = jsonBody(request.body)
-                return jsonResponse(try plannerService.selectDatabasePayload(
+                return publicJSONResponse(try plannerService.selectDatabasePayload(
                     name: body["name"] as? String ?? ""
                 ))
             } catch {
@@ -310,7 +332,7 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
             }
             do {
                 let body = jsonBody(request.body)
-                return jsonResponse(try plannerService.deleteDatabasePayload(
+                return publicJSONResponse(try plannerService.deleteDatabasePayload(
                     name: body["name"] as? String ?? ""
                 ))
             } catch {
@@ -322,7 +344,7 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
                 return jsonResponse(["error": "Database restore requires POST."], status: 405)
             }
             do {
-                return jsonResponse(try plannerService.restoreBundledDatabasePayload())
+                return publicJSONResponse(try plannerService.restoreBundledDatabasePayload())
             } catch {
                 return jsonResponse(["error": error.localizedDescription], status: 400)
             }
@@ -338,7 +360,7 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
             guard let onlineTileCache else {
                 return jsonResponse(["error": "Online tile cache is unavailable."], status: 503)
             }
-            return jsonResponse(onlineTileCache.statusPayload())
+            return publicJSONResponse(onlineTileCache.statusPayload())
         }
         if path == "/map-cache/ready" {
             return tileReadiness(request)
@@ -351,23 +373,40 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
                 return jsonResponse(["error": "Online tile cache is unavailable."], status: 503)
             }
             let result = onlineTileCache.clearPayload()
-            return jsonResponse(result, status: result["error"] == nil ? 200 : 500)
+            return publicJSONResponse(result, status: result["error"] == nil ? 200 : 500)
         }
         if pathComponents.first == "map-cache" || pathComponents.first == "terrain" {
             return onlineTileResponse(request: request, pathComponents: pathComponents)
         }
         if path == "/weather/open-meteo" {
-            return weatherProxy.response(for: request)
+            return weatherProxy.response(for: request, shouldCancel: shouldCancel)
         }
         return jsonResponse(["error": "API not found"], status: 404)
     }
 
     private func fr24RouteMatchResponse(request: RuntimeRequest, shouldCancel: @escaping () -> Bool) -> RuntimeResponse {
-        guard request.method == "GET" else {
-            return jsonResponse(["error": "FR24 route matching requires GET."], status: 405)
+        guard request.method == "POST" || request.method == "GET" else {
+            return jsonResponse(["error": "FR24 route matching requires POST or GET."], status: 405)
         }
-        let departure = request.queryValue("departure")
-        let arrival = request.queryValue("arrival")
+        if shouldCancel() {
+            return cancelledJSONResponse()
+        }
+        let body = request.method == "POST" ? jsonBody(request.body) : [:]
+        func param(_ name: String, alternate: String? = nil) -> String {
+            let queryVal = request.queryValue(name).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !queryVal.isEmpty { return queryVal }
+            if let value = body[name] as? String, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return value
+            }
+            if let alternate,
+               let value = body[alternate] as? String,
+               !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return value
+            }
+            return ""
+        }
+        let departure = param("departure")
+        let arrival = param("arrival")
         let routeAirports = plannerService.fr24RouteAirportsPayload(
             departure: departure,
             arrival: arrival
@@ -375,15 +414,26 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
         if routeAirports["error"] != nil {
             return jsonResponse(routeAirports, status: 400)
         }
-        let flightHint = request.queryValue("flight_id")
+        if shouldCancel() {
+            return cancelledJSONResponse()
+        }
+        let flightHint = param("flight_id", alternate: "flightId")
         let downloadPayload: [String: Any]
         if let hintedFlightID = FR24Service.extractFlightID(from: flightHint) {
             downloadPayload = fr24Service.downloadPayload(
                 flightID: hintedFlightID,
-                flight: ["fr24_id": hintedFlightID]
+                flight: ["fr24_id": hintedFlightID],
+                shouldCancel: shouldCancel
             )
         } else {
-            let searchPayload = fr24Service.searchPayload(routeAirports: routeAirports, limit: 1)
+            let searchPayload = fr24Service.searchPayload(
+                routeAirports: routeAirports,
+                limit: 1,
+                shouldCancel: shouldCancel
+            )
+            if shouldCancel() || (searchPayload["cancelled"] as? Bool) == true {
+                return cancelledJSONResponse()
+            }
             guard searchPayload["error"] == nil,
                   let flights = searchPayload["flights"] as? [[String: Any]],
                   let firstFlight = flights.first,
@@ -391,7 +441,17 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
                   !flightID.isEmpty else {
                 return fr24JSONResponse(searchPayload, status: 503)
             }
-            downloadPayload = fr24Service.downloadPayload(flightID: flightID, flight: firstFlight)
+            if shouldCancel() {
+                return cancelledJSONResponse()
+            }
+            downloadPayload = fr24Service.downloadPayload(
+                flightID: flightID,
+                flight: firstFlight,
+                shouldCancel: shouldCancel
+            )
+        }
+        if shouldCancel() || (downloadPayload["cancelled"] as? Bool) == true {
+            return cancelledJSONResponse()
         }
         guard downloadPayload["error"] == nil,
               let trackPoints = downloadPayload["track_points"] as? [[String: Any]] else {
@@ -402,6 +462,9 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
             arrival: arrival,
             trackPoints: trackPoints, shouldCancel: shouldCancel
         )
+        if shouldCancel() || (payload["cancelled"] as? Bool) == true {
+            return cancelledJSONResponse()
+        }
         if payload["error"] != nil {
             return jsonResponse(payload, status: 400)
         }
@@ -418,7 +481,8 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
     private func fr24Response(
         request: RuntimeRequest,
         path: String,
-        pathComponents: [String]
+        pathComponents: [String],
+        shouldCancel: @escaping () -> Bool = { false }
     ) -> RuntimeResponse {
         if path == "/fr24/cache/status" {
             guard request.method == "GET" else {
@@ -511,20 +575,20 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
             guard request.method == "GET" else {
                 return jsonResponse(["error": "FR24 access status requires GET."], status: 405)
             }
-            return jsonResponse(fr24Service.accessStatusPayload())
+            return publicJSONResponse(fr24Service.accessStatusPayload())
         }
         if path == "/fr24/access/probe" {
             guard request.method == "POST" else {
                 return jsonResponse(["error": "FR24 access probe requires POST."], status: 405)
             }
-            return jsonResponse(fr24Service.probeAccessPayload())
+            return publicJSONResponse(fr24Service.probeAccessPayload())
         }
         if path == "/fr24/access/update" {
             guard request.method == "POST" else {
                 return jsonResponse(["error": "FR24 access update requires POST."], status: 405)
             }
             let body = jsonBody(request.body)
-            return jsonResponse(fr24Service.updateAccessPayload(
+            return publicJSONResponse(fr24Service.updateAccessPayload(
                 webCookie: body["web_cookie"] as? String,
                 frPl: body["frpl"] as? String
             ))
@@ -533,31 +597,34 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
             guard request.method == "POST" else {
                 return jsonResponse(["error": "FR24 access clear requires POST."], status: 405)
             }
-            return jsonResponse(fr24Service.clearAccessPayload())
+            return publicJSONResponse(fr24Service.clearAccessPayload())
         }
         if path == "/fr24/browser/open" {
             guard request.method == "POST" else {
                 return jsonResponse(["error": "FR24 browser open requires POST."], status: 405)
             }
             let payload = fr24Service.openBrowserVerificationPayload()
-            return jsonResponse(payload, status: payload["error"] == nil ? 200 : 503)
+            return publicJSONResponse(payload, status: payload["error"] == nil ? 200 : 503)
         }
         if path == "/fr24/browser/sync" {
             guard request.method == "POST" else {
                 return jsonResponse(["error": "FR24 browser sync requires POST."], status: 405)
             }
             let payload = fr24Service.syncBrowserSessionPayload()
-            return jsonResponse(payload, status: payload["error"] == nil ? 200 : 503)
+            return publicJSONResponse(payload, status: payload["error"] == nil ? 200 : 503)
         }
         if path == "/fr24/browser/status" {
             guard request.method == "GET" else {
                 return jsonResponse(["error": "FR24 browser status requires GET."], status: 405)
             }
-            return jsonResponse(fr24Service.accessStatusPayload())
+            return publicJSONResponse(fr24Service.accessStatusPayload())
         }
         if path == "/fr24/search" || path == "/fr24/history" {
             guard request.method == "GET" else {
                 return jsonResponse(["error": "FR24 query requires GET."], status: 405)
+            }
+            if shouldCancel() {
+                return cancelledJSONResponse()
             }
             let routeAirports = plannerService.fr24RouteAirportsPayload(
                 departure: request.queryValue("departure"),
@@ -570,21 +637,29 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
             if path == "/fr24/search" {
                 payload = fr24Service.searchPayload(
                     routeAirports: routeAirports,
-                    limit: Int(request.queryValue("limit", default: "10")) ?? 10
+                    limit: Int(request.queryValue("limit", default: "10")) ?? 10,
+                    shouldCancel: shouldCancel
                 )
             } else {
                 payload = fr24Service.historyPayload(
                     routeAirports: routeAirports,
                     flightNumber: request.queryValue("flight"),
                     callsign: request.queryValue("callsign"),
-                    limit: Int(request.queryValue("limit", default: "0")) ?? 0
+                    limit: Int(request.queryValue("limit", default: "0")) ?? 0,
+                    shouldCancel: shouldCancel
                 )
+            }
+            if shouldCancel() || (payload["cancelled"] as? Bool) == true {
+                return cancelledJSONResponse()
             }
             return fr24JSONResponse(payload, status: payload["error"] == nil ? 200 : 503)
         }
         if path == "/fr24/manual-history" {
             guard request.method == "GET" else {
                 return jsonResponse(["error": "FR24 manual history requires GET."], status: 405)
+            }
+            if shouldCancel() {
+                return cancelledJSONResponse()
             }
             let departure = request.queryValue("departure")
             let arrival = request.queryValue("arrival")
@@ -605,8 +680,12 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
             let payload = fr24Service.manualHistoryPayload(
                 routeAirports: routeAirports,
                 query: request.queryValue("query"),
-                limit: Int(request.queryValue("limit", default: "0")) ?? 0
+                limit: Int(request.queryValue("limit", default: "0")) ?? 0,
+                shouldCancel: shouldCancel
             )
+            if shouldCancel() || (payload["cancelled"] as? Bool) == true {
+                return cancelledJSONResponse()
+            }
             return fr24JSONResponse(payload, status: payload["error"] == nil ? 200 : 503)
         }
         if path == "/fr24/download" {
@@ -622,7 +701,14 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
             guard let flightID, !flightID.isEmpty else {
                 return jsonResponse(["error": "FR24 flightId missing."], status: 400)
             }
-            let payload = fr24Service.downloadPayload(flightID: flightID, flight: rawFlight)
+            let payload = fr24Service.downloadPayload(
+                flightID: flightID,
+                flight: rawFlight,
+                shouldCancel: shouldCancel
+            )
+            if shouldCancel() || (payload["cancelled"] as? Bool) == true {
+                return cancelledJSONResponse()
+            }
             return fr24JSONResponse(payload, status: payload["error"] == nil ? 200 : 503)
         }
         return jsonResponse(["error": "FR24 API not found"], status: 404)
@@ -731,10 +817,12 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
             return onlineTileHitResponse(data: data, contentType: contentType)
         }
 
-        // Never retransmit the same parent while a client already displaying
-        // it waits for its sharper replacement.
-        if mapTile && !preview && mode != "refine" && z > 0 {
-            for levels in 1...min(3, z) {
+        // Never retransmit the same or coarser parent while a client already
+        // displaying an ancestor waits for a sharper replacement.
+        let existingFallbackLevels = Int(request.queryValue("fallback_levels"))
+        let maxSharperFallback = existingFallbackLevels.map { min(min(3, z), $0 - 1) } ?? min(3, z)
+        if mapTile && !preview && mode != "refine" && z > 0 && maxSharperFallback >= 1 {
+            for levels in 1...maxSharperFallback {
                 if case let .hit(data, type) = onlineTileCache.cachedTile(
                     providerKey: providerKey, z: z - levels, x: x >> levels, y: y >> levels
                 ) {
@@ -866,40 +954,52 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
         }
         if pathComponents.count >= 4, pathComponents[1] == "tile" {
             let coordinateStart = versionAdjustedIndex(in: pathComponents, defaultIndex: 2)
+            let isVersioned = coordinateStart > 2
+            let tileFileSegment = pathComponents.count > coordinateStart + 2
+                ? pathComponents[coordinateStart + 2]
+                : ""
+            let isVectorRequest = isVectorTileExtension(tileFileSegment) || mapStore.isActiveResourceVector()
             guard pathComponents.count > coordinateStart + 2,
                   let z = Int(pathComponents[coordinateStart]),
                   let x = Int(pathComponents[coordinateStart + 1]),
-                  let y = Int((pathComponents[coordinateStart + 2] as NSString).deletingPathExtension),
+                  let y = Int((tileFileSegment as NSString).deletingPathExtension),
                   let tile = mapStore.activeTile(z: z, x: x, y: y) else {
-                return placeholderTileResponse()
+                return isVectorRequest ? emptyVectorTileResponse() : placeholderTileResponse()
             }
             return RuntimeResponse(
                 status: 200,
                 headers: [
-                    "Cache-Control": "no-store",
+                    "Cache-Control": isVersioned ? "public, max-age=31536000, immutable" : "no-store",
                     "Content-Type": tile.contentType
                 ].merging(tile.headers) { _, new in new },
                 body: tile.data
             )
         }
         if pathComponents.count >= 6, pathComponents[1] == "resource" {
+            let resourceName = decoded(pathComponents[2])
             let coordinateStart = versionAdjustedIndex(in: pathComponents, defaultIndex: 3)
+            let isVersioned = coordinateStart > 3
+            let tileFileSegment = pathComponents.count > coordinateStart + 2
+                ? pathComponents[coordinateStart + 2]
+                : ""
+            let isVectorRequest = isVectorTileExtension(tileFileSegment)
+                || mapStore.isResourceVector(name: resourceName)
             guard pathComponents.count > coordinateStart + 2,
                   let z = Int(pathComponents[coordinateStart]),
                   let x = Int(pathComponents[coordinateStart + 1]),
-                  let y = Int((pathComponents[coordinateStart + 2] as NSString).deletingPathExtension),
+                  let y = Int((tileFileSegment as NSString).deletingPathExtension),
                   let tile = mapStore.resourceTile(
-                    name: decoded(pathComponents[2]),
+                    name: resourceName,
                     z: z,
                     x: x,
                     y: y
                   ) else {
-                return placeholderTileResponse()
+                return isVectorRequest ? emptyVectorTileResponse() : placeholderTileResponse()
             }
             return RuntimeResponse(
                 status: 200,
                 headers: [
-                    "Cache-Control": "no-store",
+                    "Cache-Control": isVersioned ? "public, max-age=31536000, immutable" : "no-store",
                     "Content-Type": tile.contentType
                 ].merging(tile.headers) { _, new in new },
                 body: tile.data
@@ -930,6 +1030,26 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
             )
         }
         return jsonResponse(["error": "Offline maps API not found"], status: 404)
+    }
+
+    private func isVectorTileExtension(_ filename: String) -> Bool {
+        let ext = (filename as NSString).pathExtension.lowercased()
+        return ext == "pbf" || ext == "mvt"
+    }
+
+    private func emptyVectorTileResponse() -> RuntimeResponse {
+        RuntimeResponse(
+            status: 204,
+            headers: [
+                "Cache-Control": "no-store",
+                "X-Offline-Map": "MISS"
+            ],
+            body: Data()
+        )
+    }
+
+    private func cancelledJSONResponse() -> RuntimeResponse {
+        jsonResponse(["cancelled": true, "error": "Request cancelled."], status: 499)
     }
 
     private func placeholderTileResponse(
@@ -988,8 +1108,12 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
 
     private func fr24JSONResponse(_ object: Any, status: Int = 200) -> RuntimeResponse {
         let canonicalized = canonicalizedFR24AirportObject(object)
-        return jsonResponse(
-            exposesLocalFilePaths ? canonicalized : redactFR24LocalFilePaths(canonicalized),
+        return publicJSONResponse(canonicalized, status: status)
+    }
+
+    private func publicJSONResponse(_ object: Any, status: Int = 200) -> RuntimeResponse {
+        jsonResponse(
+            exposesLocalFilePaths ? object : redactLocalFilePaths(object),
             status: status
         )
     }
@@ -1015,16 +1139,21 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
         }
     }
 
-    private func redactFR24LocalFilePaths(_ value: Any) -> Any {
-        let privateKeys = Set(["root", "path", "gpx_path", "json_path", "share_path"])
+    private func redactLocalFilePaths(_ value: Any) -> Any {
+        let privateKeys = Set([
+            "root", "path", "database_path", "gpx_path", "json_path", "share_path"
+        ])
         switch value {
         case let dictionary as [String: Any]:
             return dictionary.reduce(into: [String: Any]()) { output, entry in
-                guard !privateKeys.contains(entry.key.lowercased()) else { return }
-                output[entry.key] = redactFR24LocalFilePaths(entry.value)
+                if privateKeys.contains(entry.key.lowercased()),
+                   entry.value is String || entry.value is NSNull {
+                    return
+                }
+                output[entry.key] = redactLocalFilePaths(entry.value)
             }
         case let array as [Any]:
-            return array.map(redactFR24LocalFilePaths)
+            return array.map(redactLocalFilePaths)
         default:
             return value
         }
@@ -1046,16 +1175,45 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
         )
     }
 
-    private func sanitizeJSON(_ value: Any) -> Any {
+    private func isValidFiniteJSON(_ value: Any) -> Bool {
+        switch value {
+        case let dictionary as [String: Any]:
+            return dictionary.values.allSatisfy(isValidFiniteJSON)
+        case let array as [Any]:
+            return array.allSatisfy(isValidFiniteJSON)
+        case is NSNull, is String:
+            return true
+        case let number as Double:
+            return number.isFinite
+        case let number as Float:
+            return number.isFinite
+        case is Bool, is Int, is Int8, is Int16, is Int32, is Int64,
+             is UInt, is UInt8, is UInt16, is UInt32, is UInt64:
+            return true
+        case let number as NSNumber:
+            return number.doubleValue.isFinite
+        default:
+            return false
+        }
+    }
+
+    func sanitizeJSON(_ value: Any) -> Any {
         switch value {
         case let dictionary as [String: Any]:
             return dictionary.mapValues(sanitizeJSON)
         case let array as [Any]:
             return array.map(sanitizeJSON)
-        case is NSNull, is String, is Int, is Double, is Bool:
+        case is NSNull, is String:
+            return value
+        case let number as Double:
+            return number.isFinite ? value : NSNull()
+        case let number as Float:
+            return number.isFinite ? value : NSNull()
+        case is Bool, is Int, is Int8, is Int16, is Int32, is Int64,
+             is UInt, is UInt8, is UInt16, is UInt32, is UInt64:
             return value
         case let number as NSNumber:
-            return number
+            return number.doubleValue.isFinite ? value : NSNull()
         default:
             return NSNull()
         }

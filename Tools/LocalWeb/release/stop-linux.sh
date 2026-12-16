@@ -7,20 +7,28 @@ data_home="${XDG_DATA_HOME:-${HOME}/.local/share}"
 state_root="${data_home}/simnav-studio-web/Runtime"
 profile_root="${data_home}/simnav-studio-web/FR24Browser"
 state_file="${state_root}/fr24-docker-${port}.state"
-relay_name="simnav-studio-web-fr24-relay"
+relay_name="simnav-studio-web-fr24-relay-${port}"
+if [[ -f "${state_file}" ]]; then
+  recorded_relay="$(sed -n 's/^relay_name=//p' "${state_file}" | head -n 1)"
+  if [[ -n "${recorded_relay}" ]]; then
+    relay_name="${recorded_relay}"
+  fi
+fi
 
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
-  if docker container inspect "${relay_name}" >/dev/null 2>&1; then
-    role="$(docker container inspect \
-      --format '{{index .Config.Labels "com.simnav-studio.role"}}' \
-      "${relay_name}")"
-    if [[ "${role}" != "fr24-browser-relay" ]]; then
-      echo "Refusing to stop an unexpected container named ${relay_name}." >&2
-      exit 1
+  for candidate_relay in "${relay_name}" "simnav-studio-web-fr24-relay"; do
+    if docker container inspect "${candidate_relay}" >/dev/null 2>&1; then
+      role="$(docker container inspect \
+        --format '{{index .Config.Labels "com.simnav-studio.role"}}' \
+        "${candidate_relay}")"
+      if [[ "${role}" != "fr24-browser-relay" ]]; then
+        echo "Refusing to stop an unexpected container named ${candidate_relay}." >&2
+        exit 1
+      fi
+      docker container stop "${candidate_relay}" >/dev/null
+      docker container rm "${candidate_relay}" >/dev/null
     fi
-    docker container stop "${relay_name}" >/dev/null
-    docker container rm "${relay_name}" >/dev/null
-  fi
+  done
   "${script_dir}/stop-container.sh"
 fi
 

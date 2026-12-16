@@ -4,11 +4,13 @@
 
 ## 公开克隆
 
-使用完整 Xcode 与项目的 SwiftPM 锁文件。`NavPlanner/Resources/Database/.gitkeep` 允许没有私有库的 Debug 构建；此时可从设置导入数据库，或先运行不需要私有数据的单测。App 文件选择器导入 GPX，浏览器还支持 CSV 和 KML。导库会校验完整性、周期和关键字段；缺少可选导航台、程序或 ILS 表时，相应数据可能不可用。
+使用完整 Xcode（工程目标采用 Swift 5.0 语言模式）、**Swift 6.1+** 工具链与项目的 SwiftPM 锁文件（`Package.swift` 声明 `swift-tools-version: 5.10`）。`NavPlanner/Resources/Database/.gitkeep` 允许没有私有库的 Debug 构建；此时可从设置导入数据库，或先运行不需要私有数据的单测。App 文件选择器导入 GPX，浏览器还支持 CSV 和 KML。导库会校验完整性、周期和必需核心表及关键字段（缺失核心表或字段将直接拒绝导入）；缺少可选导航台、程序或 ILS 表时，仅相应数据不可用。
 
 ```bash
 swift test --force-resolved-versions
 swift build --product simnav-local-web --force-resolved-versions
+# 自定义写 Token 优先通过环境变量传入（避免 CLI 参数暴露到进程列表）
+# SIMNAV_WRITE_TOKEN=... Tools/LocalWeb/run.sh
 Tools/LocalWeb/run.sh
 ```
 
@@ -26,5 +28,5 @@ Tools/LocalWeb/package_web_release.sh --database "$work/ci.sqlite" --output "$wo
 Tools/LocalWeb/audit_web_release.sh "$work/web" --expected-database "$work/ci.sqlite"
 ```
 
-- 私有完整检查按 [验证矩阵](validation.md) 选择准确的数据版本，不能用新周期覆盖旧的行为预期。发布步骤只见 [Tools/Release](../Tools/Release/README.md)，不得把合成库、用户导入或开发库作为正式输入。
+- 私有完整检查按 [验证矩阵](validation.md) 选择准确的数据版本（如 `SIMNAV_REQUIRE_FULL_DATABASE=1 swift test --force-resolved-versions`、`Tools/Parity/workbench.mjs` 与 `SIMNAV_VECTOR=1` 矢量回归），不能用新周期覆盖旧的行为预期。发布步骤只见 [Tools/Release](../Tools/Release/README.md)，不得把合成库、用户导入或开发库作为正式输入。
 - 版本与 Build 从 Xcode 配置读取，Web 资源标识由 `map.html` 的 `navplanner-resource-version` 给出。既有工件以自身 manifest、数据库指纹及校验清单为准，不代表当前代码。源码审计、历史归档核验和生成新版本是三个不同操作。

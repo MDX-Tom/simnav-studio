@@ -6,14 +6,29 @@ on:
       - NavPlanner/**
       - NavPlanner.xcodeproj/**
       - Config/**
+      - Tools/Parity/**
       - .github/workflows/apple-debug.yml
 permissions:
   contents: read
 jobs:
   apple:
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Check project, privacy manifest, signing hygiene, and JS syntax
+        run: |
+          plutil -lint NavPlanner.xcodeproj/project.pbxproj NavPlanner/Support/PrivacyInfo.xcprivacy
+          if git grep -nE 'DEVELOPMENT_TEAM[[:space:]]*=[[:space:]]*[A-Z0-9]{10}'; then
+            echo "Concrete DEVELOPMENT_TEAM leaked into tracked source." >&2
+            exit 1
+          fi
+          while IFS= read -r -d '' js_file; do
+            node --check "$js_file"
+          done < <(find NavPlanner/Resources/Web -path 'NavPlanner/Resources/Web/vendor' -prune -o -type f \( -name '*.js' -o -name '*.mjs' \) -print0)
+          while IFS= read -r -d '' mjs_file; do
+            node --check "$mjs_file"
+          done < <(find Tools -type f -name '*.mjs' -print0)
       - name: Build both Apple targets
         run: |
           for destination in 'generic/platform=iOS Simulator' 'generic/platform=macOS,variant=Mac Catalyst'; do

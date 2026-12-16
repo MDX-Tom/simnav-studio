@@ -21,9 +21,30 @@ def tree(entries):
     return result.hexdigest()
 
 
+def parse_checksums(path):
+    checksums = {}
+    for raw_line in path.read_text(encoding='utf-8').splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        parts = line.split(None, 1)
+        if len(parts) != 2:
+            raise ValueError(f'Invalid checksum line: {raw_line}')
+        digest_hex = parts[0].lower()
+        if len(digest_hex) != 64 or any(ch not in '0123456789abcdef' for ch in digest_hex):
+            raise ValueError(f'Invalid SHA-256 digest in line: {raw_line}')
+        rel_path = parts[1].strip()
+        if rel_path.startswith('*'):
+            rel_path = rel_path[1:]
+        if not rel_path or rel_path in checksums:
+            raise ValueError(f'Invalid or duplicate checksum path: {raw_line}')
+        checksums[rel_path] = digest_hex
+    return checksums
+
+
 def verify(root):
-    manifest = json.loads((root / 'metadata/build-manifest.json').read_text())
-    checksums = {line[66:]: line[:64] for line in (root / 'SHA256SUMS.txt').read_text().splitlines() if line}
+    manifest = json.loads((root / 'metadata/build-manifest.json').read_text(encoding='utf-8'))
+    checksums = parse_checksums(root / 'SHA256SUMS.txt')
     files = set()
     databases = {}
     for item in manifest['artifacts']:
@@ -58,13 +79,30 @@ def verify(root):
                 if len(db) == 1:
                     with archive.open(db[0]) as stream:
                         databases['ios' if path.suffix == '.ipa' else 'web'] = digest(stream)
-                if 'unpacked_tree_sha256' in item:
+                if 'unpacked_tree_sha256' in item or 'unpacked_size_bytes' in item:
+                    archive_root = item.get('archive_root')
                     hashes = {}
+                    unpacked_size = 0
                     for entry in entries:
+                        parts = entry.filename.split('/', 1)
+                        if len(parts) != 2 or not parts[0] or not parts[1]:
+                            raise ValueError(f'Unexpected archive entry path in {name}: {entry.filename}')
+                        if archive_root is not None and f'{parts[0]}/' != archive_root:
+                            raise ValueError(f'Unexpected archive root in {name}: {entry.filename}')
+                        rel_path = parts[1]
+                        rel_segments = rel_path.split('/')
+                        if any(seg in ('', '.', '..') for seg in rel_segments):
+                            raise ValueError(f'Unsafe archive entry path in {name}: {entry.filename}')
                         with archive.open(entry) as stream:
-                            hashes[entry.filename.split('/', 1)[1]] = digest(stream)
-                    if tree(hashes) != item['unpacked_tree_sha256']:
+                            entry_digest = hashlib.sha256()
+                            for block in iter(lambda: stream.read(1024 * 1024), b''):
+                                entry_digest.update(block)
+                                unpacked_size += len(block)
+                            hashes[rel_path] = entry_digest.hexdigest()
+                    if 'unpacked_tree_sha256' in item and tree(hashes) != item['unpacked_tree_sha256']:
                         raise ValueError(f'Unpacked Web tree mismatch: {name}')
+                    if 'unpacked_size_bytes' in item and unpacked_size != item['unpacked_size_bytes']:
+                        raise ValueError(f'Unpacked Web size mismatch: {name}')
     if manifest['schema_version'] == 4:
         for name in ('metadata/build-manifest.json', 'PUBLIC_RELEASE_NOTES.md'):
             with (root / name).open('rb') as stream:

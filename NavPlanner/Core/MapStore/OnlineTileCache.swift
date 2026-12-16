@@ -11,8 +11,11 @@ struct OnlineTileProvider {
     let maxZoom: Int
 
     func requestURLs(z: Int, x: Int, y: Int) -> [URL] {
-        templates.compactMap { template in
-            URL(string: template
+        guard !templates.isEmpty else { return [] }
+        let startIndex = abs(z + x + y) % templates.count
+        return (0..<templates.count).compactMap { offset in
+            let template = templates[(startIndex + offset) % templates.count]
+            return URL(string: template
                 .replacingOccurrences(of: "{z}", with: String(z))
                 .replacingOccurrences(of: "{x}", with: String(x))
                 .replacingOccurrences(of: "{y}", with: String(y)))
@@ -124,12 +127,14 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
     // Keep rapid pan/zoom bursts bounded below the UI regression threshold.
     // Overflow cancellation always prefers older/lower-priority work while the
     // current visible generation remains the shared cache's first concern.
-    private static let maxPendingDownloads = 120
+    private static let maxPendingDownloads = 384
     private static let maxDownloadTasksPerSession = 48
+    static let defaultDiskQuotaBytes: Int64 = 512 * 1024 * 1024
 
     private let fileManager: FileManager
     private let rootDirectory: URL
     private let previousRootDirectories: [URL]
+    private let diskQuotaBytes: Int64
     private var session: URLSession
     private let downloadSessionConfiguration: URLSessionConfiguration
     private let sessionLock = NSLock()
@@ -147,7 +152,10 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
     private var diskRevision: UInt64 = 0
     private var usage = (bytes: Int64(0), files: 0)
     private var usageChecked = Date.distantPast
-    private let hot = NSCache<NSURL, NSData>()
+    private var trimmingDisk = false
+    private var writesSinceQuotaCheck = 0
+    private let rasterHot = NSCache<NSURL, NSData>()
+    private let demHot = NSCache<NSURL, NSData>()
     private var missing: [URL: Date] = [:]
     private var nextJobSequence: UInt64 = 0
     private var peakPendingCount = 0
@@ -155,6 +163,12 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
     private var cancelledOverflowCount = 0
     private var successfulDownloadCount = 0
     private let failureCooldown: TimeInterval = 8
+
+    private enum DownloadAttemptOutcome {
+        case success(TilePayload)
+        case permanentNotFound
+        case retryableFailure
+    }
 
     static let providers: [String: OnlineTileProvider] = [
         "arcgis": OnlineTileProvider(
@@ -175,7 +189,7 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
                 "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
                 "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}"
             ],
-            maxZoom: 20
+            maxZoom: 16
         ),
         "openstreetmap": OnlineTileProvider(
             key: "openstreetmap",
@@ -207,23 +221,6 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
             ],
             maxZoom: 20
         ),
-        "google_terrain": OnlineTileProvider(
-            key: "google_terrain",
-            format: "jpg",
-            contentType: "image/jpeg",
-            templates: [
-                "https://mt0.google.com/vt/lyrs=p&x={x}&y={y}&z={z}&hl=en&gl=US",
-                "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
-                "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-                "https://a.tile.opentopomap.org/{z}/{x}/{y}.png",
-                "https://b.tile.opentopomap.org/{z}/{x}/{y}.png",
-                "https://c.tile.opentopomap.org/{z}/{x}/{y}.png",
-                "https://mt1.google.com/vt/lyrs=p&x={x}&y={y}&z={z}&hl=en&gl=US",
-                "https://mt2.google.com/vt/lyrs=p&x={x}&y={y}&z={z}&hl=en&gl=US",
-                "https://mt3.google.com/vt/lyrs=p&x={x}&y={y}&z={z}&hl=en&gl=US"
-            ],
-            maxZoom: 20
-        ),
         "terrain_terrarium": OnlineTileProvider(
             key: "terrain_terrarium",
             format: "png",
@@ -239,9 +236,11 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
     init(
         fileManager: FileManager = .default,
         rootDirectory: URL? = nil,
-        sessionConfiguration: URLSessionConfiguration? = nil
+        sessionConfiguration: URLSessionConfiguration? = nil,
+        diskQuotaBytes: Int64 = SimNavOnlineTileCache.defaultDiskQuotaBytes
     ) {
         self.fileManager = fileManager
+        self.diskQuotaBytes = max(16 * 1024 * 1024, diskQuotaBytes)
         if let rootDirectory {
             self.rootDirectory = rootDirectory.standardizedFileURL
             self.previousRootDirectories = []
@@ -264,8 +263,31 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
         queue.qualityOfService = .userInitiated
         queue.maxConcurrentOperationCount = Self.downloadWorkers
         self.downloadQueue = queue
-        hot.totalCostLimit = 16 * 1024 * 1024
+        rasterHot.totalCostLimit = 16 * 1024 * 1024
+        demHot.totalCostLimit = 8 * 1024 * 1024
         try? fileManager.createDirectory(at: self.rootDirectory, withIntermediateDirectories: true)
+        cleanupLegacyDirectoriesAsync()
+    }
+
+    deinit {
+        downloadQueue.cancelAllOperations()
+        let currentSession = sessionLock.simNavWithLock { session }
+        currentSession.invalidateAndCancel()
+    }
+
+    private func hotCache(for provider: OnlineTileProvider) -> NSCache<NSURL, NSData> {
+        provider.key == "terrain_terrarium" ? demHot : rasterHot
+    }
+
+    private func cleanupLegacyDirectoriesAsync() {
+        let directories = previousRootDirectories
+        guard !directories.isEmpty else { return }
+        DispatchQueue.global(qos: .background).async {
+            let fm = FileManager.default
+            for directory in directories where fm.fileExists(atPath: directory.path) {
+                try? fm.removeItem(at: directory)
+            }
+        }
     }
 
     func tile(
@@ -340,7 +362,7 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
                     .filter { !$0.operation.isExecuting }
                     .sorted {
                         $0.priority.rawValue == $1.priority.rawValue
-                            ? $0.sequence > $1.sequence
+                            ? $0.sequence < $1.sequence
                             : $0.priority.rawValue < $1.priority.rawValue
                     }
                     .prefix(overflow)
@@ -420,20 +442,36 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
     // Never touch disk, enqueue a download or block a transport worker waiting
     // for the network. An eviction simply leaves the existing retry in charge.
     func readyLevels(provider: OnlineTileProvider, tiles: [(z: Int, x: Int, y: Int)]) -> [Int] {
-        tiles.map { z, x, y in
+        let cache = hotCache(for: provider)
+        return tiles.map { z, x, y in
             let target = tileFileURL(provider: provider, z: z, x: x, y: y)
-            if hot.object(forKey: target as NSURL) != nil { return 0 }
+            if cache.object(forKey: target as NSURL) != nil { return 0 }
             if z > 0 {
                 let parent = tileFileURL(provider: provider, z: z - 1, x: x >> 1, y: y >> 1)
-                if hot.object(forKey: parent as NSURL) != nil { return 1 }
+                if cache.object(forKey: parent as NSURL) != nil { return 1 }
             }
             return -1
         }
     }
 
     func statusPayload() -> [String: Any] {
+        let (needsInitialScan, initialRevision) = lock.simNavWithLock { () -> (Bool, UInt64) in
+            if usageChecked == .distantPast {
+                usageChecked = Date()
+                return (true, diskRevision)
+            }
+            return (false, diskRevision)
+        }
+        if needsInitialScan {
+            let measured = diskUsage()
+            lock.simNavWithLock {
+                if diskRevision == initialRevision {
+                    usage = measured
+                }
+            }
+        }
         let usage = lock.simNavWithLock {
-            if Date().timeIntervalSince(usageChecked) >= 5 {
+            if !needsInitialScan, Date().timeIntervalSince(usageChecked) >= 5 {
                 usageChecked = Date()
                 let revision = diskRevision
                 DispatchQueue.global(qos: .utility).async { [weak self] in
@@ -470,6 +508,7 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
             "root": rootDirectory.path,
             "size_bytes": usage.bytes,
             "file_count": usage.files,
+            "disk_quota_bytes": diskQuotaBytes,
             "providers": Self.providers.values.sorted { $0.key < $1.key }.map {
                 ["key": $0.key, "format": $0.format, "max_zoom": $0.maxZoom]
             },
@@ -493,7 +532,8 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
     func clearPayload() -> [String: Any] {
         diskLock.lock()
         defer { diskLock.unlock() }
-        hot.removeAllObjects()
+        rasterHot.removeAllObjects()
+        demHot.removeAllObjects()
         missing.removeAll()
         let jobs = lock.simNavWithLock { () -> [TileDownloadJob] in
             clearing = true
@@ -508,6 +548,7 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
             cancelledStaleCount = 0
             cancelledOverflowCount = 0
             successfulDownloadCount = 0
+            writesSinceQuotaCheck = 0
             return jobs
         }
         jobs.forEach { $0.cancel() }
@@ -523,7 +564,7 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
         } catch { failure = error.localizedDescription }
         lock.simNavWithLock {
             usage = (0, 0)
-            usageChecked = .distantPast
+            usageChecked = Date()
             clearing = false
         }
         var payload = statusPayload()
@@ -533,9 +574,14 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
     }
 
     private func cachedTilePayload(provider: OnlineTileProvider, localURL: URL) -> TilePayload? {
+        let cache = hotCache(for: provider)
+        if let data = cache.object(forKey: localURL as NSURL) {
+            let bytes = data as Data
+            return TilePayload(data: bytes, contentType: contentType(for: bytes) ?? provider.contentType)
+        }
         diskLock.lock()
         defer { diskLock.unlock() }
-        if let data = hot.object(forKey: localURL as NSURL) {
+        if let data = cache.object(forKey: localURL as NSURL) {
             let bytes = data as Data
             return TilePayload(data: bytes, contentType: contentType(for: bytes) ?? provider.contentType)
         }
@@ -549,7 +595,9 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
             try? fileManager.removeItem(at: localURL)
             return nil
         }
-        hot.setObject(data as NSData, forKey: localURL as NSURL, cost: data.count)
+        if !lock.simNavWithLock({ clearing }) {
+            cache.setObject(data as NSData, forKey: localURL as NSURL, cost: data.count)
+        }
         return payload
     }
 
@@ -606,29 +654,48 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
                 }
             }
 
+            var permanentNotFound = false
             for retry in 0...Self.downloadRetries {
                 guard !job.operation.isCancelled else { return }
                 for remoteURL in remoteURLs {
                     guard !job.operation.isCancelled else { return }
-                    guard let payload = self.downloadTilePayload(
+                    let outcome = self.downloadTilePayload(
                         provider: provider,
                         remoteURL: remoteURL,
                         job: job
-                    ) else { continue }
-                    guard !job.operation.isCancelled else { return }
-                    let committed = self.diskLock.simNavWithLock { () -> Bool in
-                        guard self.lock.simNavWithLock({ self.pendingJobs[job.key] === job }),
-                              self.writeCacheData(payload.data, to: localURL) else { return false }
-                        self.missing.removeValue(forKey: localURL)
-                        self.hot.setObject(payload.data as NSData, forKey: localURL as NSURL, cost: payload.data.count)
-                        self.lock.simNavWithLock {
-                            self.failedAtByKey.removeValue(forKey: job.key)
-                            self.successfulDownloadCount += 1
+                    )
+                    switch outcome {
+                    case .permanentNotFound:
+                        permanentNotFound = true
+                    case .retryableFailure:
+                        continue
+                    case let .success(payload):
+                        guard !job.operation.isCancelled else { return }
+                        let cache = self.hotCache(for: provider)
+                        let committed = self.diskLock.simNavWithLock { () -> Bool in
+                            guard self.lock.simNavWithLock({ self.pendingJobs[job.key] === job }),
+                                  self.writeCacheData(payload.data, to: localURL) else { return false }
+                            self.missing.removeValue(forKey: localURL)
+                            cache.setObject(payload.data as NSData, forKey: localURL as NSURL, cost: payload.data.count)
+                            self.lock.simNavWithLock {
+                                self.failedAtByKey.removeValue(forKey: job.key)
+                                self.successfulDownloadCount += 1
+                                self.usage = (
+                                    bytes: self.usage.bytes + Int64(payload.data.count),
+                                    files: self.usage.files + 1
+                                )
+                                self.writesSinceQuotaCheck += 1
+                            }
+                            return true
                         }
-                        return true
+                        if committed {
+                            self.scheduleDiskQuotaTrimIfNeeded()
+                            return
+                        }
                     }
-                    if committed { return }
+                    if permanentNotFound { break }
                 }
+                if permanentNotFound { break }
                 if retry < Self.downloadRetries {
                     Thread.sleep(forTimeInterval: Self.retryDelay * Double(retry + 1))
                 }
@@ -650,31 +717,37 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
         provider: OnlineTileProvider,
         remoteURL: URL,
         job: TileDownloadJob
-    ) -> TilePayload? {
+    ) -> DownloadAttemptOutcome {
         let result = TileDownloadResult()
         let semaphore = DispatchSemaphore(value: 0)
-        let task = makeDownloadTask(for: tileRequest(for: remoteURL)) { data, response, _ in
+        let task = makeDownloadTask(for: tileRequest(for: remoteURL, provider: provider)) { data, response, _ in
             result.store(data: data, response: response)
             semaphore.signal()
         }
         task.priority = URLSessionTask.highPriority
         guard job.installActiveTask(task) else {
             task.cancel()
-            return nil
+            return .retryableFailure
         }
         task.resume()
         guard semaphore.wait(timeout: .now() + Self.resourceTimeout + 1) == .success else {
             task.cancel()
             job.clearActiveTask(task)
-            return nil
+            return .retryableFailure
         }
         job.clearActiveTask(task)
-        guard !job.operation.isCancelled else { return nil }
+        guard !job.operation.isCancelled else { return .retryableFailure }
         let value = result.value()
-        guard let response = value.1,
-              (200..<300).contains(response.statusCode),
-              let data = value.0 else { return nil }
-        return cacheTilePayload(from: data, provider: provider)
+        guard let response = value.1 else { return .retryableFailure }
+        if response.statusCode == 404 || response.statusCode == 410 {
+            return .permanentNotFound
+        }
+        guard (200..<300).contains(response.statusCode),
+              let data = value.0,
+              let payload = cacheTilePayload(from: data, provider: provider) else {
+            return .retryableFailure
+        }
+        return .success(payload)
     }
 
     private static func sessionConfiguration() -> URLSessionConfiguration {
@@ -706,17 +779,98 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
         return task
     }
 
-    private func tileRequest(for remoteURL: URL) -> URLRequest {
+    private func tileRequest(for remoteURL: URL, provider: OnlineTileProvider) -> URLRequest {
         var request = URLRequest(url: remoteURL)
         request.timeoutInterval = Self.requestTimeout
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.setValue(
-            "Mozilla/5.0 AppleWebKit/605.1.15 Safari/605.1.15 SimNav-Studio/1.0",
-            forHTTPHeaderField: "User-Agent"
-        )
+        let userAgent: String
+        if provider.key == "openstreetmap" || provider.key == "opentopomap" {
+            userAgent = "SimNav-Studio/1.0 (+https://github.com/mdxtom/SimNav-Studio)"
+        } else {
+            userAgent = "SimNav-Studio/1.0 (Navigation Map Tile Client)"
+        }
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
         request.setValue("image/jpeg,image/png,image/*;q=0.8,*/*;q=0.5", forHTTPHeaderField: "Accept")
         return request
+    }
+
+    private func scheduleDiskQuotaTrimIfNeeded() {
+        let shouldTrim = lock.simNavWithLock { () -> (Bool, UInt64) in
+            guard !clearing, !trimmingDisk else { return (false, diskRevision) }
+            let overQuota = usage.bytes > diskQuotaBytes
+            let periodic = writesSinceQuotaCheck >= 256
+            guard overQuota || periodic else { return (false, diskRevision) }
+            writesSinceQuotaCheck = 0
+            trimmingDisk = true
+            return (true, diskRevision)
+        }
+        guard shouldTrim.0 else { return }
+        let revision = shouldTrim.1
+        DispatchQueue.global(qos: .background).async { [weak self] in
+            guard let self else { return }
+            self.trimDiskCacheIfNeeded(expectedRevision: revision)
+        }
+    }
+
+    private func trimDiskCacheIfNeeded(expectedRevision: UInt64) {
+        defer {
+            lock.simNavWithLock { trimmingDisk = false }
+        }
+        let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey, .contentAccessDateKey, .contentModificationDateKey]
+        guard let enumerator = fileManager.enumerator(
+            at: rootDirectory,
+            includingPropertiesForKeys: keys,
+            options: [.skipsHiddenFiles]
+        ) else { return }
+
+        var entries: [(url: URL, size: Int64, lastUsed: Date)] = []
+        var totalBytes: Int64 = 0
+        for case let url as URL in enumerator {
+            guard let values = try? url.resourceValues(forKeys: Set(keys)),
+                  values.isRegularFile == true else { continue }
+            let size = Int64(values.fileSize ?? 0)
+            let lastUsed = values.contentAccessDate ?? values.contentModificationDate ?? .distantPast
+            entries.append((url: url, size: size, lastUsed: lastUsed))
+            totalBytes += size
+        }
+
+        if totalBytes <= diskQuotaBytes {
+            lock.simNavWithLock {
+                if diskRevision == expectedRevision {
+                    usage = (totalBytes, entries.count)
+                    usageChecked = Date()
+                }
+            }
+            return
+        }
+
+        let targetBytes = Int64(Double(diskQuotaBytes) * 0.85)
+        entries.sort { $0.lastUsed < $1.lastUsed }
+        var remainingBytes = totalBytes
+        var remainingFiles = entries.count
+        for entry in entries where remainingBytes > targetBytes {
+            if lock.simNavWithLock({ clearing || diskRevision != expectedRevision }) {
+                return
+            }
+            let removed = diskLock.simNavWithLock { () -> Bool in
+                guard (try? fileManager.removeItem(at: entry.url)) != nil else { return false }
+                rasterHot.removeObject(forKey: entry.url as NSURL)
+                demHot.removeObject(forKey: entry.url as NSURL)
+                missing.removeValue(forKey: entry.url)
+                return true
+            }
+            if removed {
+                remainingBytes = max(0, remainingBytes - entry.size)
+                remainingFiles = max(0, remainingFiles - 1)
+            }
+        }
+        lock.simNavWithLock {
+            if diskRevision == expectedRevision {
+                usage = (remainingBytes, remainingFiles)
+                usageChecked = Date()
+            }
+        }
     }
 
     private func writeCacheData(_ data: Data, to localURL: URL) -> Bool {

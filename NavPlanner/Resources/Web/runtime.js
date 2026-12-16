@@ -82,17 +82,32 @@
       input.hidden = true;
       document.body.appendChild(input);
       let settled = false;
+      let cancelFallbackTimer = 0;
+      const supportsCancelEvent = "oncancel" in input;
       const finish = (file) => {
         if (settled) {
           return;
         }
         settled = true;
+        if (cancelFallbackTimer) {
+          window.clearTimeout(cancelFallbackTimer);
+          cancelFallbackTimer = 0;
+        }
         window.removeEventListener("focus", detectCancellation, true);
         input.remove();
         resolve(file || null);
       };
       const detectCancellation = () => {
-        window.setTimeout(() => finish(input.files?.[0] || null), 300);
+        if (cancelFallbackTimer) {
+          window.clearTimeout(cancelFallbackTimer);
+        }
+        // Prefer the native cancel event when supported; keep a conservative
+        // focus fallback so slow OS dialogs are not prematurely cancelled.
+        const delayMs = supportsCancelEvent ? 1200 : 600;
+        cancelFallbackTimer = window.setTimeout(() => {
+          cancelFallbackTimer = 0;
+          finish(input.files?.[0] || null);
+        }, delayMs);
       };
       input.addEventListener("change", () => finish(input.files?.[0] || null), { once: true });
       input.addEventListener("cancel", () => finish(null), { once: true });
@@ -486,7 +501,7 @@
       postEvent("openFR24CacheDirectory");
       return { pending_native: true };
     }
-    document.querySelector("#fr24CacheResults")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    document.querySelector("#fr24CacheList")?.scrollIntoView({ behavior: "smooth", block: "start" });
     return {
       browser_cache_list: true,
       message: "Local Web cache files are available from the cached-flight list using Download.",

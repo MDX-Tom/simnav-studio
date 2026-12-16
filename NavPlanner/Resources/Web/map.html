@@ -2,7 +2,7 @@
 <html lang="zh-Hans">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <script>
       (() => {
         const usesAppleResourceBridge = window.location.protocol === "navplanner:"
@@ -11,7 +11,7 @@
       })();
     </script>
     <meta name="simnav-write-token" content="__SIMNAV_WRITE_TOKEN__" />
-    <meta name="navplanner-resource-version" content="20261216-waypoint-v120" />
+    <meta name="navplanner-resource-version" content="20261216-audit-remediation-v121" />
     <title>SimNav Studio</title>
     <link data-simnav-runtime-icon="true" rel="icon" href="/app-icons/style2-day-medium.png" />
     <script>
@@ -37,10 +37,24 @@
         document.documentElement.dataset.languageMode = mode;
         document.documentElement.dataset.language = language;
         const root = document.documentElement;
+        const isWebHTTP = window.location.protocol === "http:" || window.location.protocol === "https:";
+        if (isWebHTTP && !root.dataset.device) {
+          const coarsePointer = Boolean(window.matchMedia?.("(pointer: coarse)")?.matches);
+          const anyFinePointer = Boolean(window.matchMedia?.("(any-pointer: fine)")?.matches);
+          const shortSide = Math.min(window.innerWidth || 0, window.innerHeight || 0);
+          const compactViewport = shortSide > 0
+            ? shortSide <= 540
+            : Boolean(window.matchMedia?.("(max-width: 540px), (max-height: 540px)")?.matches);
+          const isCoarseCompact = coarsePointer && !anyFinePointer && compactViewport;
+          if (!root.dataset.platform) {
+            root.dataset.platform = "web";
+          }
+          root.dataset.device = isCoarseCompact ? "phone" : "desktop";
+        }
         if (!root.dataset.mobileLayout) {
           const portrait = !window.matchMedia || window.matchMedia("(orientation: portrait)").matches;
-          root.dataset.mobileLayout = root.dataset.device !== "pad"
-            || (root.dataset.platform === "ios" && portrait)
+          root.dataset.mobileLayout = root.dataset.device === "phone"
+            || (root.dataset.platform === "ios" && root.dataset.device === "pad" && portrait)
             ? "true"
             : "false";
         }
@@ -178,23 +192,23 @@
 
       <aside class="panel detail-panel">
         <div class="detail-mode-tabs" role="tablist" aria-label="详情、查询、计算与设置" data-i18n-aria-label="detail.tabsLabel">
-          <button id="detailAirportTab" class="detail-mode-tab active" type="button" data-detail-tab="airport" data-i18n="nav.airport">机场</button>
-          <button id="detailQueryTab" class="detail-mode-tab" type="button" data-detail-tab="query" data-i18n="nav.query">查询</button>
-          <button id="detailCalculateTab" class="detail-mode-tab" type="button" data-detail-tab="calculate" data-i18n="nav.calculate">计算</button>
-          <button id="detailSettingsTab" class="detail-mode-tab" type="button" data-detail-tab="settings" data-i18n="nav.settings">设置</button>
+          <button id="detailAirportTab" class="detail-mode-tab active" type="button" role="tab" aria-selected="true" data-detail-tab="airport" data-i18n="nav.airport">机场</button>
+          <button id="detailQueryTab" class="detail-mode-tab" type="button" role="tab" aria-selected="false" data-detail-tab="query" data-i18n="nav.query">查询</button>
+          <button id="detailCalculateTab" class="detail-mode-tab" type="button" role="tab" aria-selected="false" data-detail-tab="calculate" data-i18n="nav.calculate">计算</button>
+          <button id="detailSettingsTab" class="detail-mode-tab" type="button" role="tab" aria-selected="false" data-detail-tab="settings" data-i18n="nav.settings">设置</button>
         </div>
         <section id="airportDetailSection" class="detail-tab-panel" data-detail-panel="airport">
           <div class="section-label" data-i18n="nav.airport">机场</div>
           <div class="airport-slot-tabs" role="tablist" aria-label="机场详情" data-i18n-aria-label="airport.detailTabs">
-            <button id="departureAirportTab" class="airport-slot-tab active" type="button" data-airport-slot="departure">
+            <button id="departureAirportTab" class="airport-slot-tab active" type="button" role="tab" aria-selected="true" data-airport-slot="departure">
               <span>起飞</span>
               <strong>----</strong>
             </button>
-            <button id="arrivalAirportTab" class="airport-slot-tab" type="button" data-airport-slot="arrival">
+            <button id="arrivalAirportTab" class="airport-slot-tab" type="button" role="tab" aria-selected="false" data-airport-slot="arrival">
               <span>到达</span>
               <strong>----</strong>
             </button>
-            <button id="manualAirportTab" class="airport-slot-tab" type="button" data-airport-slot="manual">
+            <button id="manualAirportTab" class="airport-slot-tab" type="button" role="tab" aria-selected="false" data-airport-slot="manual">
               <span>手动</span>
               <strong>----</strong>
             </button>
@@ -516,8 +530,8 @@
             <div class="calculate-source-row">
               <span data-i18n="calculate.weatherSource">气象数据</span>
               <div class="calculate-source-choice-group" role="radiogroup" aria-label="气象数据" data-i18n-aria-label="calculate.weatherSource">
-                <button class="calculate-source-choice active" type="button" data-calc-weather-source="ecmwf">ECMWF</button>
-                <button class="calculate-source-choice" type="button" data-calc-weather-source="gfs">GFS</button>
+                <button class="calculate-source-choice active" type="button" role="radio" aria-checked="true" data-calc-weather-source="ecmwf">ECMWF</button>
+                <button class="calculate-source-choice" type="button" role="radio" aria-checked="false" data-calc-weather-source="gfs">GFS</button>
               </div>
             </div>
             <div id="calcStatusText" class="helper-text" data-i18n="calculate.statusInitial">生成航路后，计算页会读取计划页航路、Procedure 和本地剖面数据。</div>
@@ -584,9 +598,9 @@
           <div class="settings-card">
             <div class="subheading" data-i18n="settings.appearance">外观</div>
             <div class="theme-choice-group" role="radiogroup" aria-label="外观模式" data-i18n-aria-label="settings.appearanceMode">
-              <button class="theme-choice active" type="button" data-theme-choice="system" data-i18n="theme.system">系统自动</button>
-              <button class="theme-choice" type="button" data-theme-choice="day" data-i18n="theme.day">日间</button>
-              <button class="theme-choice" type="button" data-theme-choice="night" data-i18n="theme.night">夜间</button>
+              <button class="theme-choice active" type="button" role="radio" aria-checked="true" data-theme-choice="system" data-i18n="theme.system">系统自动</button>
+              <button class="theme-choice" type="button" role="radio" aria-checked="false" data-theme-choice="day" data-i18n="theme.day">日间</button>
+              <button class="theme-choice" type="button" role="radio" aria-checked="false" data-theme-choice="night" data-i18n="theme.night">夜间</button>
             </div>
             <div class="dark-map-setting">
               <div class="settings-row dark-map-setting-row">
@@ -605,7 +619,7 @@
               <div class="settings-row">
                 <div>
                   <strong data-i18n="settings.uiZoomTitle">UI 缩放</strong>
-                  <span id="uiZoomValue" data-i18n="settings.uiZoomValue">当前 0（100%）</span>
+                  <span id="uiZoomValue">当前 0（100%）</span>
                 </div>
               </div>
               <div id="uiZoomSliderFrame" class="map-zoom-offset-slider-frame">
@@ -624,23 +638,23 @@
           <div class="settings-card">
             <div class="subheading" data-i18n="settings.appIcon">应用图标</div>
             <div class="app-icon-style-group" role="radiogroup" aria-label="图标风格" data-i18n-aria-label="settings.appIconStyle">
-              <button class="app-icon-style" type="button" data-app-icon-style="style1" data-i18n="appIcon.style1">风格1</button>
-              <button class="app-icon-style active" type="button" data-app-icon-style="style2" data-i18n="appIcon.style2">风格2</button>
-              <button class="app-icon-style" type="button" data-app-icon-style="style3" data-i18n="appIcon.style3">风格3</button>
+              <button class="app-icon-style" type="button" role="radio" aria-checked="false" data-app-icon-style="style1" data-i18n="appIcon.style1">风格1</button>
+              <button class="app-icon-style active" type="button" role="radio" aria-checked="true" data-app-icon-style="style2" data-i18n="appIcon.style2">风格2</button>
+              <button class="app-icon-style" type="button" role="radio" aria-checked="false" data-app-icon-style="style3" data-i18n="appIcon.style3">风格3</button>
             </div>
             <div class="app-icon-choice-group" role="radiogroup" aria-label="应用图标" data-i18n-aria-label="settings.appIcon">
               <div class="app-icon-choice-section">
                 <div class="app-icon-choice-heading" data-i18n="theme.day">日间</div>
                 <div class="app-icon-choice-row">
-                  <button class="app-icon-choice" type="button" data-app-icon-variant="day-high">
+                  <button class="app-icon-choice" type="button" role="radio" aria-checked="false" data-app-icon-variant="day-high">
                     <img class="app-icon-preview" data-app-icon-preview="day-high" src="/app-icons/style2-day-high.png" alt="" />
                     <span data-i18n="appIcon.highSaturation">高饱和</span>
                   </button>
-                  <button class="app-icon-choice active" type="button" data-app-icon-variant="day-medium">
+                  <button class="app-icon-choice active" type="button" role="radio" aria-checked="true" data-app-icon-variant="day-medium">
                     <img class="app-icon-preview" data-app-icon-preview="day-medium" src="/app-icons/style2-day-medium.png" alt="" />
                     <span data-i18n="appIcon.default">默认</span>
                   </button>
-                  <button class="app-icon-choice" type="button" data-app-icon-variant="day-soft">
+                  <button class="app-icon-choice" type="button" role="radio" aria-checked="false" data-app-icon-variant="day-soft">
                     <img class="app-icon-preview" data-app-icon-preview="day-soft" src="/app-icons/style2-day-soft.png" alt="" />
                     <span data-i18n="appIcon.soft">柔和</span>
                   </button>
@@ -649,15 +663,15 @@
               <div class="app-icon-choice-section">
                 <div class="app-icon-choice-heading" data-i18n="theme.night">夜间</div>
                 <div class="app-icon-choice-row">
-                  <button class="app-icon-choice" type="button" data-app-icon-variant="night-high">
+                  <button class="app-icon-choice" type="button" role="radio" aria-checked="false" data-app-icon-variant="night-high">
                     <img class="app-icon-preview" data-app-icon-preview="night-high" src="/app-icons/style2-night-high.png" alt="" />
                     <span data-i18n="appIcon.highSaturation">高饱和</span>
                   </button>
-                  <button class="app-icon-choice" type="button" data-app-icon-variant="night-medium">
+                  <button class="app-icon-choice" type="button" role="radio" aria-checked="false" data-app-icon-variant="night-medium">
                     <img class="app-icon-preview" data-app-icon-preview="night-medium" src="/app-icons/style2-night-medium.png" alt="" />
                     <span data-i18n="appIcon.default">默认</span>
                   </button>
-                  <button class="app-icon-choice" type="button" data-app-icon-variant="night-soft">
+                  <button class="app-icon-choice" type="button" role="radio" aria-checked="false" data-app-icon-variant="night-soft">
                     <img class="app-icon-preview" data-app-icon-preview="night-soft" src="/app-icons/style2-night-soft.png" alt="" />
                     <span data-i18n="appIcon.soft">柔和</span>
                   </button>
@@ -670,11 +684,11 @@
           <div class="settings-card map-selection-card">
             <div class="subheading" data-i18n="settings.mapSelection">地图选择</div>
             <div class="map-source-choice-group" role="radiogroup" aria-label="地图模式" data-i18n-aria-label="settings.mapSelectionMode">
-              <button class="map-source-choice active" type="button" data-map-source-choice="online" aria-pressed="true">
+              <button class="map-source-choice active" type="button" role="radio" aria-checked="true" data-map-source-choice="online">
                 <span data-i18n="map.source.online">在线地图</span>
                 <small data-i18n="map.source.onlineHint">选择在线底图来源</small>
               </button>
-              <button class="map-source-choice" type="button" data-map-source-choice="offline" aria-pressed="false">
+              <button class="map-source-choice" type="button" role="radio" aria-checked="false" data-map-source-choice="offline">
                 <span data-i18n="map.source.offline">离线地图</span>
                 <small data-i18n="map.source.offlineHint">使用本机离线地图资源</small>
               </button>
@@ -682,27 +696,27 @@
             <div id="onlineMapSettingsPanel" class="map-choice-submenu">
               <div class="subheading" data-i18n="map.providerTitle">在线地图来源</div>
               <div class="online-map-provider-choice-group" role="radiogroup" aria-label="在线地图来源" data-i18n-aria-label="map.providerTitle">
-                <button class="online-map-provider-choice active" type="button" data-online-map-provider="arcgis" aria-pressed="true">
+                <button class="online-map-provider-choice active" type="button" role="radio" aria-checked="true" data-online-map-provider="arcgis">
                   <span data-i18n="map.provider.arcgis">ArcGIS</span>
                   <small data-i18n="map.provider.arcgisHint">默认地形底图 · 支持原生暗色</small>
                 </button>
-                <button class="online-map-provider-choice" type="button" data-online-map-provider="openstreetmap" aria-pressed="false">
+                <button class="online-map-provider-choice" type="button" role="radio" aria-checked="false" data-online-map-provider="openstreetmap">
                   <span data-i18n="map.provider.openstreetmap">OpenStreetMap</span>
                   <small data-i18n="map.provider.openstreetmapHint">OSM 标准底图</small>
                 </button>
-                <button class="online-map-provider-choice" type="button" data-online-map-provider="opentopomap" aria-pressed="false">
+                <button class="online-map-provider-choice" type="button" role="radio" aria-checked="false" data-online-map-provider="opentopomap">
                   <span data-i18n="map.provider.opentopomap">OpenTopoMap</span>
                   <small data-i18n="map.provider.opentopomapHint">开源地形底图</small>
                 </button>
-                <button class="online-map-provider-choice" type="button" data-online-map-provider="google" aria-pressed="false">
+                <button class="online-map-provider-choice" type="button" role="radio" aria-checked="false" data-online-map-provider="google">
                   <span data-i18n="map.provider.google">Google</span>
                   <small data-i18n="map.provider.googleHint">Google 地形底图</small>
                 </button>
-                <button class="online-map-provider-choice" type="button" data-online-map-provider="vector" aria-pressed="false">
+                <button class="online-map-provider-choice" type="button" role="radio" aria-checked="false" data-online-map-provider="vector">
                   <span data-i18n="map.vector.label">地形矢量</span>
                   <small data-i18n="map.vector.title">OpenFreeMap · 山影与等高线</small>
                 </button>
-                <button class="online-map-provider-choice" type="button" data-online-map-provider="aero" aria-pressed="false">
+                <button class="online-map-provider-choice" type="button" role="radio" aria-checked="false" data-online-map-provider="aero">
                   <span data-i18n="map.aero.label">航空图</span>
                   <small data-i18n="map.aero.title">OpenFreeMap · 简洁航空矢量底图</small>
                 </button>
@@ -711,7 +725,7 @@
                 <div class="settings-row">
                   <div>
                     <strong data-i18n="map.zoomOffsetTitle">地图清晰度 Offset</strong>
-                    <span id="mapTileZoomOffsetValue" data-i18n="map.zoomOffsetValue">当前 0</span>
+                    <span id="mapTileZoomOffsetValue">当前 0</span>
                   </div>
                 </div>
                 <div id="mapTileZoomOffsetSliderFrame" class="map-zoom-offset-slider-frame">
@@ -755,9 +769,9 @@
           <div class="settings-card">
             <div class="subheading" data-i18n="settings.language">语言</div>
             <div class="language-choice-group" role="radiogroup" aria-label="语言" data-i18n-aria-label="settings.language">
-              <button class="language-choice active" type="button" data-language-choice="system" data-i18n="language.system">系统语言</button>
-              <button class="language-choice" type="button" data-language-choice="zh-Hans" data-i18n="language.zhHans">简体中文</button>
-              <button class="language-choice" type="button" data-language-choice="en" data-i18n="language.en">English</button>
+              <button class="language-choice active" type="button" role="radio" aria-checked="true" data-language-choice="system" data-i18n="language.system">系统语言</button>
+              <button class="language-choice" type="button" role="radio" aria-checked="false" data-language-choice="zh-Hans" data-i18n="language.zhHans">简体中文</button>
+              <button class="language-choice" type="button" role="radio" aria-checked="false" data-language-choice="en" data-i18n="language.en">English</button>
             </div>
             <div class="helper-text" data-i18n="settings.languageHint">默认跟随系统语言；无论选择哪种语言，SID / STAR / APPROACH、DCT、IFR、AIRAC 等航空标识保持英文。</div>
           </div>
@@ -765,8 +779,8 @@
           <div class="settings-card">
             <div class="subheading" data-i18n="settings.weightUnit">重量单位</div>
             <div class="weight-unit-choice-group" role="radiogroup" aria-label="重量单位" data-i18n-aria-label="settings.weightUnit">
-              <button class="weight-unit-choice active" type="button" data-weight-unit-choice="lb" data-i18n="weight.lb">lb</button>
-              <button class="weight-unit-choice" type="button" data-weight-unit-choice="kg" data-i18n="weight.kg">kg</button>
+              <button class="weight-unit-choice active" type="button" role="radio" aria-checked="true" data-weight-unit-choice="lb" data-i18n="weight.lb">lb</button>
+              <button class="weight-unit-choice" type="button" role="radio" aria-checked="false" data-weight-unit-choice="kg" data-i18n="weight.kg">kg</button>
             </div>
             <div class="helper-text" data-i18n="settings.weightUnitHint">影响计算页重量、燃油和 SimBrief 样式输出显示；内部计算仍使用 kg。</div>
           </div>
@@ -774,8 +788,8 @@
           <div class="settings-card">
             <div class="subheading" data-i18n="settings.pressureUnit">修正海压单位</div>
             <div class="weight-unit-choice-group" role="radiogroup" aria-label="修正海压单位" data-i18n-aria-label="settings.pressureUnit">
-              <button class="weight-unit-choice active" type="button" data-pressure-unit-choice="in">inHg</button>
-              <button class="weight-unit-choice" type="button" data-pressure-unit-choice="hpa">hPa</button>
+              <button class="weight-unit-choice active" type="button" role="radio" aria-checked="true" data-pressure-unit-choice="in">inHg</button>
+              <button class="weight-unit-choice" type="button" role="radio" aria-checked="false" data-pressure-unit-choice="hpa">hPa</button>
             </div>
             <div class="helper-text" data-i18n="settings.pressureUnitHint">影响计算页起降机场 QNH 显示；默认 inHg，内部气象计算仍使用 hPa。</div>
           </div>
@@ -829,7 +843,7 @@
       </div>
 
       <nav class="mobile-bottom-tabs" aria-label="iPhone 下部页面" data-i18n-aria-label="mobile.tabsLabel">
-        <button class="mobile-bottom-tab active" type="button" data-mobile-tab="plan" aria-label="计划" data-i18n-aria-label="nav.plan">
+        <button class="mobile-bottom-tab active" type="button" data-mobile-tab="plan" aria-current="page" aria-label="计划" data-i18n-aria-label="nav.plan">
           <span class="mobile-tab-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24">
               <path d="M4 17.5 9 7l5.4 9.4 2.1-4.2L20 16" />
@@ -890,6 +904,7 @@
         </button>
       </nav>
     </div>
+    <div id="globalToastHost" class="global-toast-host" aria-live="polite" aria-atomic="true"></div>
 
     <script src="/vendor/leaflet/leaflet.js"></script>
     <script src="/runtime.js"></script>

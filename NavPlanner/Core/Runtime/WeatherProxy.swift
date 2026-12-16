@@ -9,6 +9,7 @@ final class SimNavWeatherProxy: @unchecked Sendable {
         let storedAt: Date
     }
 
+    private static let maxResponseBytes = 4 * 1_024 * 1_024
     private static let allowedQueryNames = Set([
         "latitude",
         "longitude",
@@ -50,9 +51,15 @@ final class SimNavWeatherProxy: @unchecked Sendable {
         self.now = now
     }
 
-    func response(for request: RuntimeRequest) -> RuntimeResponse {
+    func response(
+        for request: RuntimeRequest,
+        shouldCancel: () -> Bool = { false }
+    ) -> RuntimeResponse {
         guard request.method == "GET" else {
             return jsonError("Weather proxy requires GET.", status: 405)
+        }
+        if shouldCancel() {
+            return cancelledResponse()
         }
         let queryItems = canonicalQueryItems(request.query)
         guard queryItems.contains(where: { $0.name == "latitude" }),
@@ -87,9 +94,11 @@ final class SimNavWeatherProxy: @unchecked Sendable {
             }
         }
         if let active = inFlight[key] {
+            active.addWaiter()
             flight = active
         } else {
             let active = WeatherFlight()
+            active.addWaiter()
             inFlight[key] = active
             flight = active
             leadsFlight = true
@@ -100,18 +109,27 @@ final class SimNavWeatherProxy: @unchecked Sendable {
             return jsonError("Weather proxy state error.", status: 500)
         }
         if !leadsFlight {
-            if let completed = flight.wait(timeout: waitTimeout + 0.5) {
+            defer { flight.removeWaiter() }
+            switch flight.wait(timeout: waitTimeout + 0.5, shouldCancel: shouldCancel) {
+            case let .completed(completed):
                 return completed
+            case .cancelled:
+                return cancelledResponse()
+            case .timedOut:
+                if let staleEntry {
+                    return staleResponse(staleEntry, reason: "coalesced request timeout")
+                }
+                return jsonError("Weather request timed out.", status: 504)
             }
-            if let staleEntry {
-                return staleResponse(staleEntry, reason: "coalesced request timeout")
-            }
-            return jsonError("Weather request timed out.", status: 504)
         }
 
-        let fetched = fetch(url: url)
+        let fetched = fetch(url: url, shouldCancel: {
+            shouldCancel() && flight.waiterCount <= 1
+        })
         let finalResponse: RuntimeResponse
-        if (200..<300).contains(fetched.status) {
+        if fetched.status == 499 {
+            finalResponse = fetched
+        } else if (200..<300).contains(fetched.status) {
             let stored = response(fetched, cacheState: "MISS", age: 0)
             lock.lock()
             cache[key] = CacheEntry(response: stored, storedAt: now())
@@ -129,6 +147,7 @@ final class SimNavWeatherProxy: @unchecked Sendable {
             inFlight.removeValue(forKey: key)
         }
         lock.unlock()
+        flight.removeWaiter()
         flight.complete(finalResponse)
         return finalResponse
     }
@@ -143,7 +162,10 @@ final class SimNavWeatherProxy: @unchecked Sendable {
         }
     }
 
-    private func fetch(url: URL) -> RuntimeResponse {
+    private func fetch(url: URL, shouldCancel: () -> Bool) -> RuntimeResponse {
+        if shouldCancel() {
+            return cancelledResponse()
+        }
         var upstreamRequest = URLRequest(url: url)
         upstreamRequest.timeoutInterval = requestTimeout
         upstreamRequest.cachePolicy = .reloadIgnoringLocalCacheData
@@ -157,16 +179,46 @@ final class SimNavWeatherProxy: @unchecked Sendable {
             semaphore.signal()
         }
         task.resume()
-        guard semaphore.wait(timeout: .now() + waitTimeout) == .success else {
-            task.cancel()
-            return jsonError("Weather request timed out.", status: 504)
+        let deadline = Date().addingTimeInterval(waitTimeout)
+        while true {
+            if shouldCancel() {
+                task.cancel()
+                return cancelledResponse()
+            }
+            if task.countOfBytesReceived > Int64(Self.maxResponseBytes)
+                || task.countOfBytesExpectedToReceive > Int64(Self.maxResponseBytes) {
+                task.cancel()
+                return jsonError("Weather response exceeded 4 MB size limit.", status: 502)
+            }
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining <= 0 {
+                task.cancel()
+                return jsonError("Weather request timed out.", status: 504)
+            }
+            let step = min(0.05, remaining)
+            if semaphore.wait(timeout: .now() + step) == .success {
+                break
+            }
+        }
+        if shouldCancel() {
+            return cancelledResponse()
         }
         let output = result.value()
         if let error = output.error {
+            if (error as NSError).code == NSURLErrorCancelled, shouldCancel() {
+                return cancelledResponse()
+            }
             return jsonError("Weather request failed: \(error.localizedDescription)", status: 502)
         }
         guard let upstreamResponse = output.response else {
             return jsonError("Weather service returned no HTTP response.", status: 502)
+        }
+        if upstreamResponse.expectedContentLength > Int64(Self.maxResponseBytes) {
+            return jsonError("Weather response exceeded 4 MB size limit.", status: 502)
+        }
+        let body = output.data ?? Data()
+        if body.count > Self.maxResponseBytes {
+            return jsonError("Weather response exceeded 4 MB size limit.", status: 502)
         }
 
         let contentType = upstreamResponse.value(forHTTPHeaderField: "Content-Type") ?? "application/json"
@@ -182,7 +234,23 @@ final class SimNavWeatherProxy: @unchecked Sendable {
         return RuntimeResponse(
             status: upstreamResponse.statusCode,
             headers: headers,
-            body: output.data ?? Data()
+            body: body
+        )
+    }
+
+    private func cancelledResponse() -> RuntimeResponse {
+        let data = (try? JSONSerialization.data(
+            withJSONObject: ["cancelled": true, "error": "Weather request cancelled."],
+            options: [.sortedKeys]
+        )) ?? Data("{\"cancelled\":true,\"error\":\"Weather request cancelled.\"}".utf8)
+        return RuntimeResponse(
+            status: 499,
+            headers: [
+                "Cache-Control": "no-store",
+                "Content-Type": "application/json",
+                "X-Weather-Cache": "MISS"
+            ],
+            body: data
         )
     }
 
@@ -236,8 +304,33 @@ final class SimNavWeatherProxy: @unchecked Sendable {
 }
 
 private final class WeatherFlight: @unchecked Sendable {
+    enum WaitOutcome {
+        case completed(RuntimeResponse)
+        case cancelled
+        case timedOut
+    }
+
     private let condition = NSCondition()
     private var response: RuntimeResponse?
+    private var waiters = 0
+
+    var waiterCount: Int {
+        condition.lock()
+        defer { condition.unlock() }
+        return waiters
+    }
+
+    func addWaiter() {
+        condition.lock()
+        waiters += 1
+        condition.unlock()
+    }
+
+    func removeWaiter() {
+        condition.lock()
+        waiters = max(0, waiters - 1)
+        condition.unlock()
+    }
 
     func complete(_ response: RuntimeResponse) {
         condition.lock()
@@ -246,16 +339,22 @@ private final class WeatherFlight: @unchecked Sendable {
         condition.unlock()
     }
 
-    func wait(timeout: TimeInterval) -> RuntimeResponse? {
+    func wait(timeout: TimeInterval, shouldCancel: () -> Bool) -> WaitOutcome {
         let deadline = Date().addingTimeInterval(timeout)
         condition.lock()
         defer { condition.unlock() }
         while response == nil {
-            if !condition.wait(until: deadline) {
-                return nil
+            if shouldCancel() {
+                return .cancelled
             }
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining <= 0 {
+                return .timedOut
+            }
+            let stepDeadline = Date().addingTimeInterval(min(0.05, remaining))
+            _ = condition.wait(until: stepDeadline)
         }
-        return response
+        return .completed(response!)
     }
 }
 

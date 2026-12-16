@@ -27,13 +27,6 @@ temp/
 __pycache__/
 *.py[cod]
 
-# Local reference-project runtime caches; NavPlanner-web itself remains read-only source.
-NavPlanner-web/
-NavPlanner-web/__pycache__/
-NavPlanner-web/src/__pycache__/
-NavPlanner-web/map_cache/
-NavPlanner-web/map_offline/
-
 # Local private configuration
 .env
 .env.*
@@ -56,7 +49,7 @@ AuthKey_*.p8
 # Local Codex handoff notes and long-form implementation logs.
 codex/
 
-docs/Obsolete/
+codex/Docs/Obsolete/
 # Local navigation-database inputs and bundled build resources.
 /database/
 NavPlanner/Resources/Database/*

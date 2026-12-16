@@ -30,10 +30,45 @@ struct LocalWebTransportRequest: Sendable {
         return targetPath.isEmpty ? "/" : targetPath
     }
 
+    var normalizedPath: String {
+        Self.standardizePath(path.removingPercentEncoding ?? path)
+    }
+
+    var isHealthCheck: Bool {
+        normalizedPath == "/healthz"
+    }
+
+    var isAPIRequest: Bool {
+        let clean = normalizedPath
+        return clean == "/api" || clean.hasPrefix("/api/")
+    }
+
     func headerValue(_ name: String) -> String? {
-        headers.first { key, _ in
+        if let direct = headers[name.lowercased()] {
+            return direct
+        }
+        return headers.first { key, _ in
             key.caseInsensitiveCompare(name) == .orderedSame
         }?.value
+    }
+
+    static func standardizePath(_ rawPath: String) -> String {
+        var stack: [Substring] = []
+        for segment in rawPath.split(separator: "/", omittingEmptySubsequences: true) {
+            if segment == "." {
+                continue
+            }
+            if segment == ".." {
+                if let last = stack.last, last != ".." {
+                    stack.removeLast()
+                } else {
+                    stack.append(segment)
+                }
+                continue
+            }
+            stack.append(segment)
+        }
+        return "/" + stack.joined(separator: "/")
     }
 }
 
@@ -115,7 +150,17 @@ struct LocalWebRequestProcessor: Sendable {
                 request: request
             )
         }
-        if isWriteMethod(request.method),
+        if isFR24MatchPath(request) {
+            guard request.method == "POST" else {
+                return errorResponse(
+                    "FR24 route matching requires POST.",
+                    status: 405,
+                    additionalHeaders: ["Allow": "POST, OPTIONS"],
+                    request: request
+                )
+            }
+        }
+        if isWriteMethod(request.method) || isFR24MatchPath(request),
            !tokensEqual(request.headerValue("X-SimNav-Token") ?? "", settings.writeToken) {
             return errorResponse("Missing or invalid write token.", status: 403, request: request)
         }
@@ -131,7 +176,7 @@ struct LocalWebRequestProcessor: Sendable {
             extensions: Set<String>,
             uploadKind: String
         )
-        switch request.path {
+        switch request.normalizedPath {
         case "/api/databases/import":
             specification = (
                 Self.maxDatabaseUploadBytes,
@@ -196,7 +241,7 @@ struct LocalWebRequestProcessor: Sendable {
             return rejection
         }
 
-        if request.path == "/healthz" {
+        if request.isHealthCheck {
             return finalize(
                 RuntimeResponse(
                     status: 200,
@@ -210,13 +255,16 @@ struct LocalWebRequestProcessor: Sendable {
             )
         }
 
-        if request.path == "/api" || request.path.hasPrefix("/api/") {
+        if request.isAPIRequest {
             guard request.body.count <= Self.maxRequestBodyBytes || request.bodyFileURL != nil else {
                 return errorResponse("Request body is too large.", status: 413, request: request)
             }
+            let apiTarget = request.target.hasPrefix("//")
+                ? "/" + String(request.target.drop(while: { $0 == "/" }))
+                : request.target
             let runtimeRequest = RuntimeRequest(
                 httpMethod: request.method,
-                httpTarget: request.target,
+                httpTarget: apiTarget,
                 httpHeaders: request.headers,
                 body: request.body,
                 bodyFileURL: request.bodyFileURL
@@ -231,15 +279,17 @@ struct LocalWebRequestProcessor: Sendable {
             return errorResponse("Method not allowed.", status: 405, request: request)
         }
         var result = webResourceStore.response(for: request.path)
-        let decodedPath = request.path.removingPercentEncoding ?? request.path
         if result.status == 200,
-           ["/", "/map.html"].contains(decodedPath),
+           isEntryHTMLPath(request),
            var html = String(data: result.body, encoding: .utf8) {
             html = html.replacingOccurrences(
                 of: Self.tokenPlaceholder,
                 with: settings.writeToken
             )
             result.body = Data(html.utf8)
+            Self.removeHeaderCaseInsensitive("Cache-Control", from: &result.headers)
+            Self.removeHeaderCaseInsensitive("Content-Length", from: &result.headers)
+            result.headers["Cache-Control"] = "no-store"
         }
         return finalize(result, request: request)
     }
@@ -255,19 +305,24 @@ struct LocalWebRequestProcessor: Sendable {
     private func errorResponse(
         _ message: String,
         status: Int,
+        additionalHeaders: [String: String] = [:],
         request: LocalWebTransportRequest
     ) -> RuntimeResponse {
         let data = (try? JSONSerialization.data(
             withJSONObject: ["error": message],
             options: [.sortedKeys]
         )) ?? Data("{\"error\":\"Local Web error\"}".utf8)
+        var headers = [
+            "Cache-Control": "no-store",
+            "Content-Type": "application/json"
+        ]
+        for (name, value) in additionalHeaders {
+            headers[name] = value
+        }
         return finalize(
             RuntimeResponse(
                 status: status,
-                headers: [
-                    "Cache-Control": "no-store",
-                    "Content-Type": "application/json"
-                ],
+                headers: headers,
                 body: data
             ),
             request: request
@@ -286,15 +341,43 @@ struct LocalWebRequestProcessor: Sendable {
             response.headers["Access-Control-Expose-Headers"] = Self.exposedHeaders
         }
         if let origin = request.headerValue("Origin") {
-            response.headers["Access-Control-Allow-Origin"] = origin
+            if isAllowedOrigin(origin) {
+                response.headers["Access-Control-Allow-Origin"] = origin
+            } else {
+                Self.removeHeaderCaseInsensitive("Access-Control-Allow-Origin", from: &response.headers)
+            }
             response.headers["Vary"] = "Origin"
         }
         if request.method == "HEAD" {
-            if response.headers["Content-Length"] == nil { response.headers["Content-Length"] = String(response.body.count) }
+            let hasContentLength = response.headers.keys.contains {
+                $0.caseInsensitiveCompare("Content-Length") == .orderedSame
+            }
+            if !hasContentLength {
+                let length = response.fileBody?.length ?? response.body.count
+                response.headers["Content-Length"] = String(length)
+            }
             response.fileBody = nil
             response.body = Data()
         }
         return response
+    }
+
+    private static func removeHeaderCaseInsensitive(
+        _ name: String,
+        from headers: inout [String: String]
+    ) {
+        for key in headers.keys where key.caseInsensitiveCompare(name) == .orderedSame {
+            headers.removeValue(forKey: key)
+        }
+    }
+
+    private func isEntryHTMLPath(_ request: LocalWebTransportRequest) -> Bool {
+        let normalized = request.normalizedPath.lowercased()
+        return normalized == "/" || normalized == "/map.html"
+    }
+
+    private func isFR24MatchPath(_ request: LocalWebTransportRequest) -> Bool {
+        request.normalizedPath.lowercased() == "/api/route/fr24-match"
     }
 
     private func isAllowedHost(_ rawHost: String?) -> Bool {
@@ -314,10 +397,17 @@ struct LocalWebRequestProcessor: Sendable {
 
     private func isAllowedOrigin(_ origin: String?) -> Bool {
         guard let origin else { return true }
-        guard let components = URLComponents(string: origin),
+        let trimmed = origin.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let components = URLComponents(string: trimmed),
               components.scheme?.lowercased() == "http",
               let host = components.host?.lowercased(),
-              ["127.0.0.1", "localhost", "::1"].contains(host) else {
+              ["127.0.0.1", "localhost", "::1"].contains(host),
+              components.user == nil,
+              components.password == nil,
+              components.path.isEmpty,
+              components.query == nil,
+              components.fragment == nil else {
             return false
         }
         return (components.port ?? 80) == settings.port

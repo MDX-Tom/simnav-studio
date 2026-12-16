@@ -32,6 +32,13 @@ function svg(tag, attributes) {
   return node;
 }
 
+function effectiveUIZoomScale() {
+  const raw = Number.parseFloat(
+    document.documentElement.style.getPropertyValue('--ui-zoom-scale'),
+  );
+  return Number.isFinite(raw) && raw > 0 ? raw : 1;
+}
+
 // The same metrics feed placement, hit testing and rendering. Measure each
 // character once per font, not one hidden HTML prototype per label type.
 export class NavigationSprites {
@@ -46,8 +53,12 @@ export class NavigationSprites {
     this.measure = document.createElement('canvas').getContext('2d');
     this.measure.textRendering = 'geometricPrecision';
     const family = getComputedStyle(map.getContainer()).fontFamily;
-    // Keep large Canvas views legible at the Local Web baseline UI scale.
-    const terminalSize = compact && nativeText ? 7.25 : 8.5;
+    const uiScale = effectiveUIZoomScale();
+    // Keep large Canvas views legible at the Local Web baseline UI scale,
+    // and protect compact phone labels from shrinking below ~7px at UI Zoom -1.
+    const terminalSize = compact && nativeText
+      ? (uiScale < 0.96 ? Math.min(7.85, Number((7.25 / Math.max(0.85, uiScale)).toFixed(2))) : 7.25)
+      : 8.5;
     const sizes = {
       terminal: terminalSize, waypoint: terminalSize + 1, airport: compact ? 11 : 12,
       vor: compact ? 10 : 11, ndb: compact ? 10 : 11,
@@ -79,6 +90,11 @@ export class NavigationSprites {
 
   symbol(type) {
     return this.symbols.get(type);
+  }
+
+  dispose() {
+    this.canvasInk?.dispose?.();
+    this.labels.clear();
   }
 
   label(type, value) {
@@ -209,7 +225,7 @@ export class VectorInk {
   }
 }
 
-function badgePath({ sprite: { width, height }, arrow }, x, y) {
+export function badgePath({ sprite: { width, height }, arrow }, x, y) {
   const w = width - 4;
   const h = height - 4;
   const top = arrow === 'up' ? `h${w / 2 - 3}l3-3 3 3h${w / 2 - 3}` : `h${w}`;
@@ -230,26 +246,55 @@ class CanvasInk {
     this.sprites = sprites;
     if (!cacheLabels) return;
     this.ratio = Math.min(3, Math.max(2, Math.ceil(window.devicePixelRatio || 1)));
-    this.limit = Math.floor(32 * 1024 * 1024 / (pageWidth * pageHeight * 4 * this.ratio ** 2));
+    this.limit = Math.max(1, Math.floor(32 * 1024 * 1024 / (pageWidth * pageHeight * 4 * this.ratio ** 2)));
     this.pages = [];
+    this.activePage = null;
     this.cache = new Map();
+    this.useTick = 0;
   }
 
-  newPage() {
-    if (this.pages.length >= this.limit) {
-      const oldest = this.pages.shift();
-      for (const key of oldest.keys) this.cache.delete(key);
+  dispose() {
+    if (!this.pages) return;
+    for (const page of this.pages) {
+      page.canvas.width = 1;
+      page.canvas.height = 1;
+      page.keys.length = 0;
     }
-    const canvas = document.createElement('canvas');
-    canvas.width = pageWidth * this.ratio;
-    canvas.height = pageHeight * this.ratio;
-    const ctx = canvas.getContext('2d');
-    ctx.scale(this.ratio, this.ratio);
-    ctx.lineJoin = 'round';
-    ctx.textRendering = 'geometricPrecision';
-    const page = { canvas, ctx, keys: [], x: 0, y: 0, row: 0 };
-    this.pages.push(page);
-    return page;
+    this.pages.length = 0;
+    this.activePage = null;
+    this.cache?.clear();
+  }
+
+  acquirePage(frameTick) {
+    if (this.pages.length < this.limit) {
+      const canvas = document.createElement('canvas');
+      canvas.width = pageWidth * this.ratio;
+      canvas.height = pageHeight * this.ratio;
+      const ctx = canvas.getContext('2d');
+      ctx.scale(this.ratio, this.ratio);
+      ctx.lineJoin = 'round';
+      ctx.textRendering = 'geometricPrecision';
+      const page = { canvas, ctx, keys: [], x: 0, y: 0, row: 0, lastUsed: frameTick };
+      this.pages.push(page);
+      this.activePage = page;
+      return page;
+    }
+    let lru = null;
+    for (const candidate of this.pages) {
+      if (!lru || candidate.lastUsed < lru.lastUsed) lru = candidate;
+    }
+    // Every page in the pool is already referenced by this frame; fall back to
+    // direct paint for overflow items instead of thrashing the atlas 100%.
+    if (!lru || lru.lastUsed >= frameTick) return null;
+    for (const key of lru.keys) this.cache.delete(key);
+    lru.keys.length = 0;
+    lru.x = 0;
+    lru.y = 0;
+    lru.row = 0;
+    lru.lastUsed = frameTick;
+    lru.ctx.clearRect(0, 0, pageWidth, pageHeight);
+    this.activePage = lru;
+    return lru;
   }
 
   paint(ctx, item, x, y) {
@@ -272,24 +317,37 @@ class CanvasInk {
     ctx.fillText(s.text, x + s.inset, y + s.baseline);
   }
 
-  prepare(item) {
+  cacheKey(item) {
+    const s = item.sprite;
+    return item.airway ? `${s.key}:${item.arrow}:${item.active}` : s.key;
+  }
+
+  prepare(item, frameTick) {
     const { sprite: s } = item;
     const w = s.width + padding * 2;
     const h = s.height + padding * 2;
     if (w > pageWidth || h > pageHeight) return null;
-    const key = item.airway ? `${s.key}:${item.arrow}:${item.active}` : s.key;
+    const key = this.cacheKey(item);
     const cached = this.cache.get(key);
-    if (cached) return cached;
-    let page = this.pages.at(-1) || this.newPage();
+    if (cached) {
+      cached.page.lastUsed = frameTick;
+      return cached;
+    }
+    let page = this.activePage || this.acquirePage(frameTick);
+    if (!page) return null;
     if (page.x + w > pageWidth) {
       page.x = 0;
       page.y += page.row;
       page.row = 0;
     }
-    if (page.y + h > pageHeight) page = this.newPage();
+    if (page.y + h > pageHeight) {
+      page = this.acquirePage(frameTick);
+      if (!page) return null;
+    }
     const { ctx, x, y } = page;
     this.paint(ctx, item, x + padding, y + padding);
-    const tile = { canvas: page.canvas, sx: x * this.ratio, sy: y * this.ratio,
+    page.lastUsed = frameTick;
+    const tile = { page, canvas: page.canvas, sx: x * this.ratio, sy: y * this.ratio,
       sw: w * this.ratio, sh: h * this.ratio, w, h };
     page.x += w;
     page.row = Math.max(page.row, h);
@@ -301,19 +359,63 @@ class CanvasInk {
   draw(items, frame, ctx) {
     // Finish writing before sampling. Alternating reads and writes on a
     // shared GPU surface is particularly expensive in WebKit.
+    let hasDirectPaint = !this.cache;
     if (this.cache) {
+      const frameTick = ++this.useTick;
+      const missingOnScreen = [];
+      const missingOffScreen = [];
+      const minX = frame.pad;
+      const maxX = frame.width - frame.pad;
+      const minY = frame.pad;
+      const maxY = frame.height - frame.pad;
+      // Pass 1: preserve pages already hit by labels in this frame.
       for (const item of items) {
-        if (item.drawn) item.tile = this.prepare(item);
+        if (!item.drawn) continue;
+        const cached = this.cache.get(this.cacheKey(item));
+        if (cached) {
+          cached.page.lastUsed = frameTick;
+          item.tile = cached;
+        } else {
+          item.tile = null;
+          const s = item.sprite;
+          const onScreen = item.x + s.width >= minX && item.x <= maxX
+            && item.y + s.height >= minY && item.y <= maxY;
+          if (onScreen) missingOnScreen.push(item);
+          else missingOffScreen.push(item);
+        }
       }
-    } else {
+      // Pass 2: cache on-screen labels first, then off-screen buffer labels
+      // until the pool is full for this frame.
+      let poolExhausted = false;
+      for (const list of [missingOnScreen, missingOffScreen]) {
+        for (const item of list) {
+          if (poolExhausted) {
+            hasDirectPaint = true;
+            continue;
+          }
+          const tile = this.prepare(item, frameTick);
+          if (tile) {
+            item.tile = tile;
+          } else {
+            hasDirectPaint = true;
+            const s = item.sprite;
+            if (s.width + padding * 2 <= pageWidth && s.height + padding * 2 <= pageHeight) {
+              poolExhausted = true;
+            }
+          }
+        }
+      }
+    }
+    if (hasDirectPaint) {
       ctx.lineJoin = 'round';
       ctx.textRendering = 'geometricPrecision';
     }
+    const snap = frame.ratio || frame.snap || 1;
     for (const item of items) {
       if (!item.drawn) continue;
       const t = item.tile;
-      const x = Math.round(item.x * frame.ratio) / frame.ratio;
-      const y = Math.round(item.y * frame.ratio) / frame.ratio;
+      const x = Math.round(item.x * snap) / snap;
+      const y = Math.round(item.y * snap) / snap;
       if (t) {
         ctx.drawImage(t.canvas, t.sx, t.sy, t.sw, t.sh, x - padding, y - padding, t.w, t.h);
         item.tile = null;

@@ -40,10 +40,65 @@ if [ -n "$SENSITIVE_PUBLIC_SOURCE" ]; then
   exit 3
 fi
 
+search_text_file_q() {
+  local pattern="$1"
+  local file="$2"
+  if command -v rg >/dev/null 2>&1; then
+    rg -I -q -- "$pattern" "$file"
+  else
+    grep -IqE -- "$pattern" "$file"
+  fi
+}
+
+search_tree_binary_q() {
+  local pattern="$1"
+  shift
+  if command -v rg >/dev/null 2>&1; then
+    rg -a -q -- "$pattern" "$@"
+  else
+    grep -raqE -- "$pattern" "$@"
+  fi
+}
+
+search_tree_re_q() {
+  local pattern="$1"
+  shift
+  if command -v rg >/dev/null 2>&1; then
+    rg -q -- "$pattern" "$@"
+  else
+    grep -rqE -- "$pattern" "$@"
+  fi
+}
+
+search_app_text_qi() {
+  local pattern="$1"
+  shift
+  if command -v rg >/dev/null 2>&1; then
+    rg -i -q -- "$pattern" "$@" \
+      --glob '*.html' --glob '*.js' --glob '*.css' --glob '*.json' \
+      --glob '*.md' --glob '*.txt' --glob '*.xml'
+  else
+    grep -rqiE \
+      --include='*.html' --include='*.js' --include='*.css' --include='*.json' \
+      --include='*.md' --include='*.txt' --include='*.xml' \
+      -- "$pattern" "$@"
+  fi
+}
+
+search_metadata_qi() {
+  local pattern="$1"
+  local dir="$2"
+  if command -v rg >/dev/null 2>&1; then
+    rg -q -i -- "$pattern" "$dir" --glob '*.json' --glob '*.md' --glob '*.txt'
+  else
+    grep -rqiE --include='*.json' --include='*.md' --include='*.txt' -- "$pattern" "$dir"
+  fi
+}
+
 SENSITIVE_PUBLIC_CONTENT=0
 while IFS= read -r -d '' source_path; do
   if [ -f "$PROJECT_ROOT/$source_path" ] && \
-     rg -I -q 'BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|DEVELOPMENT_TEAM = [A-Z0-9]{10};?' "$PROJECT_ROOT/$source_path"; then
+     search_text_file_q 'BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|DEVELOPMENT_TEAM = [A-Z0-9]{10};?' "$PROJECT_ROOT/$source_path"; then
     SENSITIVE_PUBLIC_CONTENT=1
     break
   fi
@@ -201,7 +256,7 @@ if [ "$(sqlite3 -readonly "$IOS_DATABASE" 'PRAGMA quick_check;')" != "ok" ] \
   exit 4
 fi
 
-if rg -a -q '/Users/[^/]+/|/home/[^/]+/' "$IOS_APP" "$MAC_APP"; then
+if search_tree_binary_q '/Users/[^/]+/|/home/[^/]+/' "$IOS_APP" "$MAC_APP"; then
   echo "Public application bundle contains a developer home-directory path." >&2
   exit 4
 fi
@@ -268,20 +323,18 @@ if find "$IOS_APP" "$MAC_APP" -type f | grep -Ei '\.(p12|pfx|cer|crt|der|pem|key
   echo "Public application bundle contains a credential or provisioning file." >&2
   exit 5
 fi
-if rg -q 'BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY' "$IOS_APP" "$MAC_APP"; then
+if search_tree_re_q 'BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY' "$IOS_APP" "$MAC_APP"; then
   echo "Public application bundle contains a private-key marker." >&2
   exit 5
 fi
-if rg -i -q \
+if search_app_text_qi \
   '[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}' \
-  "$IOS_APP" "$MAC_APP" \
-  --glob '*.html' --glob '*.js' --glob '*.css' --glob '*.json' \
-  --glob '*.md' --glob '*.txt' --glob '*.xml'; then
+  "$IOS_APP" "$MAC_APP"; then
   echo "Public application text resources contain an account email address." >&2
   exit 5
 fi
 
-if rg -n -i 'Authority=Apple Development|TeamIdentifier=[A-Z0-9]|ProvisionedDevice|ProfileName=|/Users/[^/]+/|/home/[^/]+/|[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}' "$RELEASE_DIR" --glob '*.json' --glob '*.md' --glob '*.txt' >/dev/null; then
+if search_metadata_qi 'Authority=Apple Development|TeamIdentifier=[A-Z0-9]|ProvisionedDevice|ProfileName=|/Users/[^/]+/|/home/[^/]+/|[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}' "$RELEASE_DIR"; then
   echo "Public release metadata contains signing identity or account information." >&2
   exit 5
 fi

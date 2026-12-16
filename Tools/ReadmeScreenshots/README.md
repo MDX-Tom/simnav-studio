@@ -1,6 +1,6 @@
 # README 截图回归
 
-`capture_readme_screenshots.sh` 会重放 README 的 5 个核心工作流，并为 iPhone 17 Pro 竖屏、iPad Pro 13 英寸横屏生成英语 / 简体中文、亮色 / 暗色共 40 张 WebP。
+`capture_readme_screenshots.sh` 会重放 README 的 5 个核心工作流，并为当前探测到的 iPhone（竖屏）与 iPad（横屏）模拟器生成英语 / 简体中文、亮色 / 暗色共 40 张 WebP（历史参考基线为 iPhone 17 Pro 竖屏与 iPad Pro 13 英寸横屏）。
 
 ## 固定动作
 
@@ -16,8 +16,8 @@
 
 ## 运行
 
-1. 在 Xcode 与 Device Hub 中启动 iPhone 17 Pro 和 iPad Pro 13-inch 模拟器。
-2. 保持 iPhone 竖屏；在 Device Hub 选择 iPad 并点击一次 **Rotate Left**，确认 App 是横屏三栏布局。
+1. 脚本默认通过 `xcrun simctl list devices available -j` 动态探测已安装的可用 `iPhone` 与 `iPad` 设备（也可通过 `NAVPLANNER_IPHONE_UDID`、`NAVPLANNER_IPAD_UDID` 显式指定目标机型）；运行前请确认目标 iPhone 与 iPad 模拟器已在 Xcode / Device Hub 中就绪。
+2. 保持 iPhone 竖屏；在 Device Hub 中选择目标 iPad 模拟器并点击一次 **Rotate Left**，确认 App 是横屏三栏布局。
 3. 执行：
 
 ```bash
@@ -33,5 +33,5 @@ NAVPLANNER_CAPTURE_FILTER='en-day-04-fr24-iphone' \
 
 脚本将原始 PNG、每次启动日志、完整 Debug JSON manifest，以及直接由当前 40 张 WebP 重建的 8 张联系表写入已被 `.gitignore` 忽略的 每次独立的 `codex/ux-tests/readme-<日期>-<随机值>/`；匹配的拍摄全部成功后才将公开产物写入 `Media/workflows/`。即使只定向重拍一张图，只要 40 张公开图仍齐全，脚本也会刷新全部联系表，避免本地视觉证据滞后。完整批次最后会分别用各语言亮色 / 暗色 STAR 场景组合 iPhone / iPad 首页 hero，README 通过 `<picture>` 跟随系统主题切换。Hero 合成器会把 iPhone 与 iPad 截图矩形分别垂直居中；1450×900pt 画布上的 iPad 连同外扩 7pt 设备框后，上下纯色留白均为 30.5pt（最终 2× WebP 各 61px），禁止顶部贴边、底部留出不对称大空白。每张 WebP 会自动缩放和逐级调质，超过 150 kB 时任务失败。STAR 截图还会断言程序总览已激活且 `clippedPoints: 0`，因此路线/程序缩放不能过大、过小或越出画面；Calculate 与 FR24 场景会比较 SVG `viewBox` 和实际 client 尺寸的横纵缩放比，非等比轴或文字压缩会直接让任务失败。
 
-工具链依次取 `NAVPLANNER_XCODE_DEVELOPER_PATH`、`DEVELOPER_DIR`、`xcode-select -p`。
-模拟器可用 `NAVPLANNER_IPHONE_UDID`、`NAVPLANNER_IPAD_UDID` 显式指定，否则按设备族从已安装的可用设备中选取。
+工具链依次取 `NAVPLANNER_XCODE_DEVELOPER_PATH`、`DEVELOPER_DIR`、`xcode-select -p`（需要完整 Xcode 及 `jq`）。
+模拟器可用 `NAVPLANNER_IPHONE_UDID`、`NAVPLANNER_IPAD_UDID` 显式指定，否则通过 `xcrun simctl list devices available -j` 按 `iPhone` / `iPad` 设备族从当前可用模拟器中动态选取。

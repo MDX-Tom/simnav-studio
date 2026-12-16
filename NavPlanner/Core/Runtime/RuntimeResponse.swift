@@ -31,25 +31,56 @@ public final class RuntimeFileBody: @unchecked Sendable {
     public let length: Int
     private var remaining: Int
     private let handle: FileHandle
+    private var closed = false
     private let lock = NSLock()
 
     init(url: URL, start: UInt64, length: Int) throws {
         handle = try FileHandle(forReadingFrom: url)
         self.length = length
         remaining = length
-        try handle.seek(toOffset: start)
+        do {
+            try handle.seek(toOffset: start)
+            if length <= 0 {
+                closeLocked()
+            }
+        } catch {
+            closeLocked()
+            throw error
+        }
     }
 
     public func nextChunk() throws -> Data? {
         lock.lock()
         defer { lock.unlock() }
-        guard remaining > 0 else { return nil }
-        guard let bytes = try handle.read(upToCount: min(remaining, 256 * 1024)), !bytes.isEmpty else {
-            throw CocoaError(.fileReadCorruptFile)
+        guard remaining > 0, !closed else {
+            closeLocked()
+            return nil
         }
-        remaining -= bytes.count
-        return bytes
+        do {
+            guard let bytes = try handle.read(upToCount: min(remaining, 256 * 1024)), !bytes.isEmpty else {
+                closeLocked()
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            remaining -= bytes.count
+            if remaining <= 0 {
+                closeLocked()
+            }
+            return bytes
+        } catch {
+            closeLocked()
+            throw error
+        }
     }
 
-    deinit { try? handle.close() }
+    private func closeLocked() {
+        guard !closed else { return }
+        closed = true
+        try? handle.close()
+    }
+
+    deinit {
+        if !closed {
+            try? handle.close()
+        }
+    }
 }

@@ -63,19 +63,20 @@ export class LabelIndex {
 }
 
 // Projected CSS pixels per detail level, not a quota per viewport. An
-// isolated fix survives at the same zoom as a busy terminal. At z12+ only
-// coincident anchors and actual ink collisions need to be resolved.
+// isolated fix survives at the same zoom as a busy terminal. At z12+ retain
+// gentle deduplication so crossing z11 -> z12 stays visually smooth.
 const chartLevels = {
-  6: { labelWidth: 72, labelHeight: 44, pointGap: 18, repeat: 180 },
-  7: { labelWidth: 54, labelHeight: 32, pointGap: 24, repeat: 155 },
+  6: { labelWidth: 72, labelHeight: 44, pointGap: 26, repeat: 180 },
+  7: { labelWidth: 54, labelHeight: 32, pointGap: 22, repeat: 155 },
   8: { labelWidth: 42, labelHeight: 24, pointGap: 18, repeat: 130 },
   9: { labelWidth: 34, labelHeight: 20, pointGap: 16, repeat: 120 },
   10: { labelWidth: 24, labelHeight: 14, pointGap: 10, repeat: 90 },
   11: { labelWidth: 18, labelHeight: 11, pointGap: 7, repeat: 60 },
 };
+const highZoomChartLevel = { labelWidth: 12, labelHeight: 8, pointGap: 3, repeat: 44 };
 
 export function chartDetail(zoom, size) {
-  const level = chartLevels[zoom];
+  const level = chartLevels[zoom] || (zoom >= 12 ? highZoomChartLevel : undefined);
   return {
     level,
     index: new LabelIndex(size.x, size.y, 0.15),
@@ -119,7 +120,7 @@ export function reserveRunway(layout, [start, end]) {
 
 // Stable within a rank, so a pan keeps the previous choices where possible.
 export function chartLabelRank(item) {
-  if (item.type === 'airport' && item.point?.iata) return 0;
+  if (item.type === 'airport') return item.point?.iata ? 0 : 1;
   if (item.type === 'runway') return 1;
   if (item.type === 'ils' || item.type === 'vor' || item.type === 'ndb') return 2;
   if (item.point?.connections?.length > 1) return 3;
@@ -210,7 +211,10 @@ function choosePosition(layout, item, preferred = 0) {
 export function placeNavLabel(layout, item) {
   // Distinct runway and ILS IDs share a threshold. Let their actual boxes
   // choose opposite sides instead of suppressing one by geographic proximity.
-  const primary = item.rank <= 2;
+  // Non-IATA airports keep elevated sort priority (rank 1) over airways and
+  // fixes, but still obey zoom density spacing so dense GA clusters do not
+  // flood low-zoom views.
+  const primary = item.rank <= 2 && !(item.type === 'airport' && !item.point?.iata);
   const { x, y } = item.screen;
   const width = primary ? 12 : layout.level?.labelWidth ?? 8;
   const height = primary ? 8 : layout.level?.labelHeight ?? 6;

@@ -87,9 +87,11 @@ struct MapWebView: UIViewRepresentable {
             webView.inputAssistantItem.leadingBarButtonGroups = []
             webView.inputAssistantItem.trailingBarButtonGroups = []
         }
+#if DEBUG
         if #available(iOS 16.4, *) {
             webView.isInspectable = true
         }
+#endif
         if let htmlURL = Bundle.main.url(forResource: "map", withExtension: "html", subdirectory: "Web") {
             webView.loadFileURL(htmlURL, allowingReadAccessTo: htmlURL.deletingLastPathComponent())
         } else {
@@ -216,7 +218,7 @@ struct MapWebView: UIViewRepresentable {
         weak var webView: WKWebView?
         private weak var environment: AppEnvironment?
         private var documentInteractionController: UIDocumentInteractionController?
-        private var documentPickerPurpose: DocumentPickerPurpose = .database
+        private var activePickerPurposes: [ObjectIdentifier: DocumentPickerPurpose] = [:]
         private weak var fr24VerificationController: FR24VerificationViewController?
         var locksOuterScroll = false
         private var macFormControlIsActive = false
@@ -263,51 +265,93 @@ struct MapWebView: UIViewRepresentable {
             }
         }
 
+        private func presentDocumentPicker(contentTypes: [UTType], purpose: DocumentPickerPurpose) {
+            guard let presenter = topViewController() else {
+                notifyDocumentPickerUnavailable(purpose: purpose)
+                return
+            }
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes: contentTypes, asCopy: true)
+            picker.delegate = self
+            picker.allowsMultipleSelection = false
+            activePickerPurposes[ObjectIdentifier(picker)] = purpose
+            presenter.present(picker, animated: true)
+        }
+
+        private func notifyDocumentPickerUnavailable(purpose: DocumentPickerPurpose) {
+            switch purpose {
+            case .database:
+                notifyDatabaseSelection([
+                    "local_status": "cancelled",
+                    "message": "当前无法打开数据库文件选择器。"
+                ])
+            case .offlineMap:
+                notifyOfflineMapImported([
+                    "local_status": "cancelled",
+                    "message": "当前无法打开离线地图文件选择器。"
+                ])
+            case .fr24GPX:
+                notifyFR24GPXImported([
+                    "error": true,
+                    "message": "当前无法打开 GPX 文件选择器。"
+                ])
+            }
+        }
+
+        private func notifyDocumentPickerCancelled(purpose: DocumentPickerPurpose) {
+            switch purpose {
+            case .database:
+                notifyDatabaseSelection([
+                    "local_status": "cancelled",
+                    "message": "已取消选择数据库文件"
+                ])
+            case .offlineMap:
+                notifyOfflineMapImported([
+                    "local_status": "cancelled",
+                    "message": "已取消选择离线地图文件。"
+                ])
+            case .fr24GPX:
+                notifyFR24GPXImported([
+                    "error": true,
+                    "message": "已取消选择 GPX 文件。"
+                ])
+            }
+        }
+
         private func presentDatabasePicker() {
-            documentPickerPurpose = .database
             let types = [
                 UTType(filenameExtension: "s3db") ?? .data,
                 UTType(filenameExtension: "sqlite") ?? .data,
                 UTType(filenameExtension: "sqlite3") ?? .data,
                 UTType(filenameExtension: "db") ?? .data
             ]
-            let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
-            picker.delegate = self
-            picker.allowsMultipleSelection = false
-            topViewController()?.present(picker, animated: true)
+            presentDocumentPicker(contentTypes: types, purpose: .database)
         }
 
         private func presentFR24GPXPicker() {
-            documentPickerPurpose = .fr24GPX
             let types = [
                 UTType(filenameExtension: "gpx") ?? .xml,
                 .xml,
                 .data
             ]
-            let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
-            picker.delegate = self
-            picker.allowsMultipleSelection = false
-            topViewController()?.present(picker, animated: true)
+            presentDocumentPicker(contentTypes: types, purpose: .fr24GPX)
         }
 
         private func presentOfflineMapPicker() {
-            documentPickerPurpose = .offlineMap
             let types = [
                 UTType(filenameExtension: "pmtiles") ?? .data,
                 UTType(filenameExtension: "mbtiles") ?? .data,
                 UTType(filenameExtension: "sqlite") ?? .data,
                 UTType(filenameExtension: "sqlite3") ?? .data
             ]
-            let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
-            picker.delegate = self
-            picker.allowsMultipleSelection = false
-            topViewController()?.present(picker, animated: true)
+            presentDocumentPicker(contentTypes: types, purpose: .offlineMap)
         }
 
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            guard let url = urls.first else { return }
-            let purpose = documentPickerPurpose
-            documentPickerPurpose = .database
+            let purpose = activePickerPurposes.removeValue(forKey: ObjectIdentifier(controller)) ?? .database
+            guard let url = urls.first else {
+                notifyDocumentPickerCancelled(purpose: purpose)
+                return
+            }
             let canAccess = url.startAccessingSecurityScopedResource()
             if purpose == .offlineMap {
                 importOfflineMap(from: url, canAccessSecurityScopedResource: canAccess)
@@ -328,7 +372,6 @@ struct MapWebView: UIViewRepresentable {
                         payload = failed
                     }
                     DispatchQueue.main.async {
-                        self?.environment?.lastBridgeEvent = navString(payload["message"])
                         self?.notifyDatabaseSelection(payload)
                     }
                 case .offlineMap: break
@@ -340,25 +383,8 @@ struct MapWebView: UIViewRepresentable {
         }
 
         func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-            let purpose = documentPickerPurpose
-            documentPickerPurpose = .database
-            switch purpose {
-            case .database:
-                notifyDatabaseSelection([
-                    "local_status": "cancelled",
-                    "message": "已取消选择数据库文件"
-                ])
-            case .offlineMap:
-                notifyOfflineMapImported([
-                    "local_status": "cancelled",
-                    "message": "已取消选择离线地图文件。"
-                ])
-            case .fr24GPX:
-                notifyFR24GPXImported([
-                    "error": true,
-                    "message": "已取消选择 GPX 文件。"
-                ])
-            }
+            let purpose = activePickerPurposes.removeValue(forKey: ObjectIdentifier(controller)) ?? .database
+            notifyDocumentPickerCancelled(purpose: purpose)
         }
 
         func webView(
@@ -672,10 +698,38 @@ struct MapWebView: UIViewRepresentable {
             webView.endEditing(true)
         }
 
+        private func isAllowedShareFile(_ url: URL) -> Bool {
+            let fm = FileManager.default
+            let resolvedURL = url.resolvingSymlinksInPath().standardizedFileURL
+            guard let values = try? resolvedURL.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey]),
+                  values.isRegularFile == true,
+                  values.isDirectory != true else {
+                return false
+            }
+            let cacheRoot = fm.urls(for: .cachesDirectory, in: .userDomainMask).first
+                ?? fm.temporaryDirectory
+            let allowedDirectories = [
+                cacheRoot
+                    .appendingPathComponent("NavPlanner", isDirectory: true)
+                    .appendingPathComponent("FR24", isDirectory: true)
+                    .resolvingSymlinksInPath()
+                    .standardizedFileURL,
+                fm.temporaryDirectory
+                    .appendingPathComponent("NavPlannerFR24Share", isDirectory: true)
+                    .resolvingSymlinksInPath()
+                    .standardizedFileURL
+            ]
+            let resolvedPath = resolvedURL.path
+            return allowedDirectories.contains { directory in
+                let prefix = directory.path.hasSuffix("/") ? directory.path : directory.path + "/"
+                return resolvedPath.hasPrefix(prefix)
+            }
+        }
+
         private func shareFile(path: String, title: String) {
             guard !path.isEmpty else { return }
-            let url = URL(fileURLWithPath: path)
-            guard FileManager.default.fileExists(atPath: url.path),
+            let url = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
+            guard isAllowedShareFile(url),
                   let top = topViewController(),
                   let sourceView = top.view else {
                 return
@@ -842,10 +896,16 @@ struct MapWebView: UIViewRepresentable {
         }
 
         private func topViewController() -> UIViewController? {
-            let scene = UIApplication.shared.connectedScenes
-                .compactMap { $0 as? UIWindowScene }
-                .first { $0.activationState == .foregroundActive }
-            let root = scene?.windows.first { $0.isKeyWindow }?.rootViewController
+            let root: UIViewController?
+            if let webViewRoot = webView?.window?.rootViewController {
+                root = webViewRoot
+            } else {
+                let scene = UIApplication.shared.connectedScenes
+                    .compactMap { $0 as? UIWindowScene }
+                    .first { $0.activationState == .foregroundActive }
+                root = scene?.windows.first { $0.isKeyWindow }?.rootViewController
+                    ?? scene?.windows.first?.rootViewController
+            }
             var top = root
             while let presented = top?.presentedViewController {
                 top = presented
@@ -983,9 +1043,11 @@ private final class FR24VerificationViewController: UIViewController, WKNavigati
         configuration.websiteDataStore = .default()
         webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = self
+#if DEBUG
         if #available(iOS 16.4, *) {
             webView.isInspectable = true
         }
+#endif
         navigationItem.leftBarButtonItem = UIBarButtonItem(
             title: "关闭",
             style: .plain,

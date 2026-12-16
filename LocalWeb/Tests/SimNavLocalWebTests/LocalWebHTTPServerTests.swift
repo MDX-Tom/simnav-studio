@@ -880,6 +880,31 @@ final class LocalWebHTTPServerTests: XCTestCase {
                 headers: invalidOrigin
             )
             XCTAssertEqual(originResponse.status, .forbidden)
+            XCTAssertNil(originResponse.headers[.accessControlAllowOrigin])
+
+            var duplicateOrigin: HTTPFields = [:]
+            duplicateOrigin.append(HTTPField(name: .origin, value: "http://127.0.0.1:8010"))
+            duplicateOrigin.append(HTTPField(name: HTTPField.Name("origin")!, value: "http://evil.example"))
+            let duplicateOriginResponse = try await client.execute(
+                uri: "/api/header",
+                method: .get,
+                headers: duplicateOrigin
+            )
+            XCTAssertEqual(duplicateOriginResponse.status, .forbidden)
+            XCTAssertNil(duplicateOriginResponse.headers[.accessControlAllowOrigin])
+
+            let normalizedMap = try await client.execute(uri: "//map.html", method: .get)
+            XCTAssertEqual(normalizedMap.status, .ok)
+            XCTAssertEqual(normalizedMap.headers[.cacheControl], "no-store")
+            let normalizedHTML = String(decoding: normalizedMap.body.readableBytesView, as: UTF8.self)
+            XCTAssertTrue(normalizedHTML.contains(token))
+            XCTAssertFalse(normalizedHTML.contains("__SIMNAV_WRITE_TOKEN__"))
+
+            let getFR24Match = try await client.execute(
+                uri: "/api/route/fr24-match?departure=ZBAA&arrival=ZULS",
+                method: .get
+            )
+            XCTAssertEqual(getFR24Match.status, .methodNotAllowed)
 
             let rejectedWrite = try await client.execute(
                 uri: "/api/procedure-preview/sid/BIAR",
@@ -904,6 +929,58 @@ final class LocalWebHTTPServerTests: XCTestCase {
                 body: ByteBuffer(string: "not-a-database")
             )
             XCTAssertEqual(uploadTraversal.status, .badRequest)
+        }
+    }
+
+    func testHummingbirdBoundedWorkerPoolDoesNotStarveHealthOrStaticRequests() async throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.dataRoot) }
+        let entered = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let slowCount = 16
+        let server = LocalWebHTTPServer(settings: fixture.settings) { request, shouldCancel in
+            guard request.normalizedPath == "/api/test-slow" else { return nil }
+            entered.signal()
+            let deadline = Date().addingTimeInterval(5)
+            while Date() < deadline && !shouldCancel() {
+                if release.wait(timeout: .now() + 0.02) == .success {
+                    release.signal()
+                    break
+                }
+            }
+            return RuntimeResponse(
+                status: 200,
+                headers: ["Content-Type": "application/json", "Cache-Control": "no-store"],
+                body: Data("{\"slow\":true}".utf8)
+            )
+        }
+        let app = Application(router: server.buildRouter())
+        try await app.test(.router) { client in
+            let slowTasks = (0..<slowCount).map { _ in
+                Task {
+                    try await client.execute(uri: "/api/test-slow", method: .get)
+                }
+            }
+            defer {
+                for _ in 0..<slowCount { release.signal() }
+            }
+            for _ in 0..<slowCount {
+                XCTAssertEqual(entered.wait(timeout: .now() + 5), .success)
+            }
+            let start = Date()
+            async let health = client.execute(uri: "/healthz", method: .get)
+            async let css = client.execute(uri: "/styles.css", method: .get)
+            let (healthRes, cssRes) = try await (health, css)
+            let elapsed = Date().timeIntervalSince(start)
+            XCTAssertEqual(healthRes.status, .ok)
+            XCTAssertEqual(cssRes.status, .ok)
+            XCTAssertLessThan(elapsed, 2.0)
+
+            release.signal()
+            for task in slowTasks {
+                let res = try await task.value
+                XCTAssertEqual(res.status, .ok)
+            }
         }
     }
 

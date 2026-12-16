@@ -153,9 +153,27 @@ export function createCalculatePage(context) {
   let calculateSliderFrame = null;
   let calculateTerrainActiveCount = 0;
   let calculateTerrainJobSequence = 0;
+  let terrainDecodeCanvas = null;
+  let terrainDecodeCtx = null;
+  let weatherCursorLine = null;
+  let weatherCursorDot = null;
+  let speedCursorLine = null;
+  let speedCursorDot = null;
+  const smoothedCloudCache = new WeakMap();
   const calculateTerrainQueue = [];
   const calculateTerrainJobs = new Map();
   const calculateTerrainRetryTimers = new Map();
+
+  function isCalculateSectionVisible() {
+    return Boolean(elements.calculateSection?.getClientRects?.().length);
+  }
+
+  function effectiveDescentRateFpm() {
+    const raw = state.calculateDescentRateFpm;
+    const hasValue = raw !== null && raw !== undefined && raw !== "" && Number.isFinite(Number(raw));
+    const configured = hasValue ? Number(raw) : 1500;
+    return Math.max(300, configured);
+  }
 
   function localizedCatalogLabel(label) {
     if (!label) {
@@ -269,19 +287,23 @@ export function createCalculatePage(context) {
 
   function formatRelativeWindLabel(components, compact = false) {
     const speed = Math.round(Math.max(0, Number(components.windSpeedKt) || 0));
+    if (speed < 1) {
+      return t("calculate.wind.calm");
+    }
     const signed = Number.isFinite(Number(components.relativeWindFromSignedDeg))
       ? Number(components.relativeWindFromSignedDeg)
       : (((Number(components.relativeWindDeg) || 0) + 540) % 360) - 180;
     const absolute = Math.round(Math.abs(signed));
     let direction;
     if (absolute <= 7) {
-      direction = compact ? "F" : "前";
+      direction = t("calculate.wind.head");
     } else if (absolute >= 173) {
-      direction = compact ? "A" : "后";
+      direction = t("calculate.wind.tail");
     } else {
-      direction = `${signed > 0 ? (compact ? "R" : "右") : (compact ? "L" : "左")}${absolute}°`;
+      const side = signed > 0 ? t("calculate.wind.right") : t("calculate.wind.left");
+      direction = `${side}${absolute}°`;
     }
-    return `${direction} ${speed}kt`;
+    return compact && direction.length > 4 ? `${direction} ${speed}` : `${direction} ${speed}kt`;
   }
 
   function interpolateNumber(left, right, ratio) {
@@ -345,7 +367,14 @@ export function createCalculatePage(context) {
   }
 
   function formatFuelTime(minutes) {
-    const rounded = Math.max(0, Math.round(Number(minutes) || 0));
+    if (minutes === null || minutes === undefined || minutes === "") {
+      return "----";
+    }
+    const parsed = Number(minutes);
+    if (!Number.isFinite(parsed)) {
+      return "----";
+    }
+    const rounded = Math.max(0, Math.round(parsed));
     const hours = Math.floor(rounded / 60);
     const mins = rounded % 60;
     return `${String(hours).padStart(2, "0")}${String(mins).padStart(2, "0")}`;
@@ -525,7 +554,9 @@ export function createCalculatePage(context) {
       ldw: profile ? formatWeight(ldwKg, { compact: true }) : "--",
       range: Math.round(rangeNm).toLocaleString("en-US"),
     });
-    const overLimit = towKg > aircraft.mtowKg || ldwKg > aircraft.mlwKg || state.calculateZfwKg > aircraft.zfwKg;
+    const overLimit = towKg > aircraft.mtowKg
+      || (Boolean(profile) && ldwKg > aircraft.mlwKg)
+      || state.calculateZfwKg > aircraft.zfwKg;
     elements.calcWeightSummary.classList.toggle("is-warning", overLimit);
   }
 
@@ -606,7 +637,7 @@ export function createCalculatePage(context) {
     if (elements.calcZfwInput) {
       elements.calcZfwInput.min = String(Math.round(aircraft.oewKg));
       elements.calcZfwInput.max = String(Math.round(aircraft.zfwKg));
-      elements.calcZfwInput.step = "100";
+      elements.calcZfwInput.step = "1";
       elements.calcZfwInput.value = String(Math.round(state.calculateZfwKg));
     }
     if (elements.calcZfwValue) {
@@ -618,7 +649,7 @@ export function createCalculatePage(context) {
     if (elements.calcFuelInput) {
       elements.calcFuelInput.min = "0";
       elements.calcFuelInput.max = String(Math.round(fuelMax));
-      elements.calcFuelInput.step = "100";
+      elements.calcFuelInput.step = "1";
       elements.calcFuelInput.value = String(Math.round(state.calculateFuelKg));
     }
     if (elements.calcFuelValue) {
@@ -797,13 +828,19 @@ export function createCalculatePage(context) {
         };
         image.src = url;
       });
-    const canvas = document.createElement("canvas");
-    canvas.width = 256;
-    canvas.height = 256;
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    ctx.drawImage(source, 0, 0, 256, 256);
-    source.close?.();
-    return ctx.getImageData(0, 0, 256, 256).data;
+    try {
+      if (!terrainDecodeCanvas) {
+        terrainDecodeCanvas = document.createElement("canvas");
+        terrainDecodeCanvas.width = 256;
+        terrainDecodeCanvas.height = 256;
+        terrainDecodeCtx = terrainDecodeCanvas.getContext("2d", { willReadFrequently: true });
+      }
+      terrainDecodeCtx.clearRect(0, 0, 256, 256);
+      terrainDecodeCtx.drawImage(source, 0, 0, 256, 256);
+      return terrainDecodeCtx.getImageData(0, 0, 256, 256).data;
+    } finally {
+      source.close?.();
+    }
   }
 
   function syncTerrainSchedulerMetrics() {
@@ -894,8 +931,14 @@ export function createCalculatePage(context) {
     try {
       if (job.generation === state.calculateTerrainGeneration) {
         job.controller = new AbortController();
+        let timedOut = false;
+        const timeoutTimer = window.setTimeout(() => {
+          timedOut = true;
+          job.controller?.abort();
+        }, 15000);
         try {
-          const url = apiResourceUrl(`/api/terrain/terrarium/${job.tile.zoom}/${job.tile.x}/${job.tile.y}.png`);
+          const generationId = Math.max(1, Number(state.calculateTerrainGeneration) || 1);
+          const url = apiResourceUrl(`/api/terrain/terrarium/${job.tile.zoom}/${job.tile.x}/${job.tile.y}.png/demand/${generationId}/calc-dem`);
           const response = await fetch(url, { signal: job.controller.signal });
           if (!response.ok) {
             throw new Error(`terrain ${response.status}`);
@@ -922,7 +965,7 @@ export function createCalculatePage(context) {
           scheduleCalculateRender(40);
           return;
         } catch (error) {
-          if (error?.name === "AbortError" || job.generation !== state.calculateTerrainGeneration) {
+          if (job.generation !== state.calculateTerrainGeneration || (error?.name === "AbortError" && !timedOut)) {
             return;
           }
           const attempt = (calculateTerrainRetryCount.get(job.key) || 0) + 1;
@@ -935,11 +978,14 @@ export function createCalculatePage(context) {
           const delay = Math.max(serverDelay, baseDelay)
             + terrainRetryJitterMilliseconds(job.key, attempt);
           if (attempt > CALC_TERRAIN_MAX_RETRIES) {
+            calculateTerrainRetryCount.set(job.key, 0);
             calculateTerrainRetryAfter.set(job.key, Date.now() + 5 * 60 * 1000);
             return;
           }
           job.controller = null;
           retryTerrain(job, delay);
+        } finally {
+          window.clearTimeout(timeoutTimer);
         }
       }
     } finally {
@@ -1101,7 +1147,9 @@ export function createCalculatePage(context) {
     if (totalDistanceNm <= 0) {
       return null;
     }
-    const sampleSpacingNm = Math.max(CALC_PROFILE_SAMPLE_NM, totalDistanceNm / Math.max(1, CALC_MAX_PROFILE_POINTS - 1));
+    const sampleSpacingNm = totalDistanceNm < 48
+      ? Math.max(1, totalDistanceNm / 12)
+      : Math.max(CALC_PROFILE_SAMPLE_NM, totalDistanceNm / Math.max(1, CALC_MAX_PROFILE_POINTS - 1));
     const samples = [];
     segments.forEach((segment) => {
       const steps = Math.max(1, Math.ceil(segment.distanceNm / sampleSpacingNm));
@@ -1146,12 +1194,17 @@ export function createCalculatePage(context) {
       .filter((leg) => ["airway", "direct"].includes(leg.type));
     const usedRanges = [];
     const findIndexAfter = (ident, afterIndex = 0) => routePoints.findIndex((point, index) => index >= afterIndex && point.ident === ident);
+    let searchCursor = 0;
     return legs.map((leg) => {
-      const startIndex = findIndexAfter(leg.entry);
-      const endIndex = startIndex >= 0 ? findIndexAfter(leg.exit, startIndex) : -1;
+      let startIndex = findIndexAfter(leg.entry, searchCursor);
+      if (startIndex < 0 && searchCursor > 0) {
+        startIndex = findIndexAfter(leg.entry, 0);
+      }
+      const endIndex = startIndex >= 0 ? findIndexAfter(leg.exit, startIndex + 1) : -1;
       if (startIndex < 0 || endIndex < 0 || endIndex <= startIndex) {
         return null;
       }
+      searchCursor = endIndex;
       const startNm = Number(pointDistances[startIndex]);
       const endNm = Number(pointDistances[endIndex]);
       if (!Number.isFinite(startNm) || !Number.isFinite(endNm) || endNm <= startNm) {
@@ -1226,10 +1279,8 @@ export function createCalculatePage(context) {
     for (let index = 0; index < slots; index += 1) {
       const ratio = index / Math.max(1, slots - 1);
       const distance = ratio * route.totalDistanceNm;
-      const nearest = route.samples.reduce((best, sample) => (
-        Math.abs(sample.distanceNm - distance) < Math.abs(best.distanceNm - distance) ? sample : best
-      ), route.samples[0]);
-      if (!selected.some((item) => Math.abs(item.distanceNm - nearest.distanceNm) < 0.5)) {
+      const nearest = nearestProfileSample(route.samples, distance);
+      if (nearest && !selected.some((item) => Math.abs(item.distanceNm - nearest.distanceNm) < 0.5)) {
         selected.push(nearest);
       }
     }
@@ -1530,18 +1581,42 @@ export function createCalculatePage(context) {
     const takeoffWeight = calculateTakeoffWeightKg(aircraft);
     const avgClimbRate = calculateClimbRateFpm(aircraft, cruise * 0.52, takeoffWeight);
     const climbSpeed = clampNumber(speedOfSoundKtAtAltitude(cruise * 0.45) * Math.min(state.calculateCruiseMach || aircraft.econMach, aircraft.econMach), 230, 340);
-    const climbDistanceNm = clampNumber((cruise / Math.max(450, avgClimbRate)) * (climbSpeed / 60), 24, Math.max(34, totalDistanceNm * 0.35));
-    const descentRate = Math.max(300, state.calculateDescentRateFpm || 1500);
+    const descentRate = effectiveDescentRateFpm();
     const descentSpeed = clampNumber(speedOfSoundKtAtAltitude(cruise * 0.55) * Math.min(state.calculateCruiseMach || aircraft.econMach, 0.80), 240, 340);
-    const descentDistanceNm = clampNumber((cruise / descentRate) * (descentSpeed / 60), 22, Math.max(28, totalDistanceNm * 0.38));
-    const todNm = Math.max(0, totalDistanceNm - descentDistanceNm);
-    let altitudeFt = cruise;
+    const rawClimbNm = (cruise / Math.max(450, avgClimbRate)) * (climbSpeed / 60);
+    const rawDescentNm = (cruise / descentRate) * (descentSpeed / 60);
+    let climbDistanceNm;
+    let descentDistanceNm;
+    let effectiveCruiseFt = cruise;
+    if (totalDistanceNm > 0 && (rawClimbNm + rawDescentNm > totalDistanceNm * 0.85 || totalDistanceNm < 46)) {
+      const availableVerticalNm = Math.max(0.5, totalDistanceNm * 0.85);
+      const sumRaw = Math.max(0.001, rawClimbNm + rawDescentNm);
+      climbDistanceNm = availableVerticalNm * (rawClimbNm / sumRaw);
+      descentDistanceNm = availableVerticalNm * (rawDescentNm / sumRaw);
+      const maxClimbAlt = (climbDistanceNm / Math.max(0.001, climbSpeed / 60)) * Math.max(450, avgClimbRate);
+      const maxDescentAlt = (descentDistanceNm / Math.max(0.001, descentSpeed / 60)) * descentRate;
+      effectiveCruiseFt = clampNumber(
+        Math.min(cruise, maxClimbAlt, maxDescentAlt),
+        Math.min(cruise, 3000),
+        cruise,
+      );
+    } else {
+      climbDistanceNm = clampNumber(rawClimbNm, 24, Math.max(34, totalDistanceNm * 0.35));
+      descentDistanceNm = clampNumber(rawDescentNm, 22, Math.max(28, totalDistanceNm * 0.38));
+      if (climbDistanceNm + descentDistanceNm > totalDistanceNm * 0.88) {
+        const scale = (totalDistanceNm * 0.88) / Math.max(0.001, climbDistanceNm + descentDistanceNm);
+        climbDistanceNm *= scale;
+        descentDistanceNm *= scale;
+      }
+    }
+    const todNm = Math.max(climbDistanceNm, totalDistanceNm - descentDistanceNm);
+    let altitudeFt = effectiveCruiseFt;
     let phase = "cruise";
     if (distanceNm < climbDistanceNm) {
-      altitudeFt = cruise * (distanceNm / Math.max(1, climbDistanceNm));
+      altitudeFt = effectiveCruiseFt * (distanceNm / Math.max(0.5, climbDistanceNm));
       phase = "climb";
     } else if (distanceNm > todNm) {
-      altitudeFt = cruise * ((totalDistanceNm - distanceNm) / Math.max(1, totalDistanceNm - todNm));
+      altitudeFt = effectiveCruiseFt * ((totalDistanceNm - distanceNm) / Math.max(0.5, totalDistanceNm - todNm));
       phase = "descent";
     }
     altitudeFt = Math.max(terrainFt + 1500, altitudeFt);
@@ -1555,11 +1630,20 @@ export function createCalculatePage(context) {
         return;
       }
       const payload = state.selectedProcedurePayloads[type] || state.procedureCache.get(procedureCacheKey(type, selected.airport, selected.procedure, selected.transition));
+      let inMissedApproach = false;
       (payload?.items || []).forEach((item) => {
+        const ident = String(item.waypoint_identifier || "").trim().toUpperCase();
+        const isRunway = /^RW\d{2}[LRC]?$/.test(ident);
+        if (type === "approach" && (inMissedApproach || item.is_missed || item.phase === "missed")) {
+          return;
+        }
+        if (type === "approach" && isRunway) {
+          inMissedApproach = true;
+        }
         const lat = optionalNumber(item.waypoint_latitude);
         const lon = optionalNumber(item.waypoint_longitude);
-        const altitude1 = item.altitude1 === null || item.altitude1 === "" ? null : Number(item.altitude1);
-        const altitude2 = item.altitude2 === null || item.altitude2 === "" ? null : Number(item.altitude2);
+        const altitude1 = item.altitude1 === null || item.altitude1 === "" || item.altitude1 === undefined ? null : Number(item.altitude1);
+        const altitude2 = item.altitude2 === null || item.altitude2 === "" || item.altitude2 === undefined ? null : Number(item.altitude2);
         if (!Number.isFinite(lat) || !Number.isFinite(lon) || (!Number.isFinite(altitude1) && !Number.isFinite(altitude2))) {
           return;
         }
@@ -1581,10 +1665,10 @@ export function createCalculatePage(context) {
         let maxFt = null;
         if (descriptor === "+") {
           kind = "above";
-          minFt = altitude1;
+          minFt = Number.isFinite(altitude1) ? altitude1 : altitude2;
         } else if (descriptor === "-") {
           kind = "below";
-          maxFt = altitude1;
+          maxFt = Number.isFinite(altitude1) ? altitude1 : altitude2;
         } else if (descriptor === "B" && Number.isFinite(altitude1) && Number.isFinite(altitude2)) {
           kind = "between";
           minFt = Math.min(altitude1, altitude2);
@@ -1593,6 +1677,9 @@ export function createCalculatePage(context) {
           const exactFt = Number.isFinite(altitude1) ? altitude1 : altitude2;
           minFt = exactFt;
           maxFt = exactFt;
+        }
+        if (!Number.isFinite(minFt) && !Number.isFinite(maxFt)) {
+          return;
         }
         constraints.push({
           type,
@@ -1677,7 +1764,7 @@ export function createCalculatePage(context) {
         groundSpeedKt,
         verticalSpeedFpm: base.phase === "climb"
           ? calculateClimbRateFpm(aircraft, altitudeFt, takeoffWeightKg)
-          : (base.phase === "descent" ? -Math.max(300, state.calculateDescentRateFpm || 1500) : 0),
+          : (base.phase === "descent" ? -effectiveDescentRateFpm() : 0),
         timeMinutes: 0,
         fuelKg: 0,
         ...atmosphere,
@@ -1843,12 +1930,15 @@ export function createCalculatePage(context) {
   }
 
   function calculateProfileAltitudeMax(profile) {
-    const sampleMax = Math.max(
-      0,
-      ...(profile?.samples || []).map((sample) => Number(sample.altitudeFt) || 0),
-      ...(profile?.constraints || []).map((constraint) => Math.max(Number(constraint.maxFt) || 0, Number(constraint.minFt) || 0)),
-      Number(state.calculateCruiseAltitudeFt) || 0,
-    );
+    let sampleMax = Number(state.calculateCruiseAltitudeFt) || 0;
+    for (const sample of profile?.samples || []) {
+      const alt = Number(sample.altitudeFt) || 0;
+      if (alt > sampleMax) sampleMax = alt;
+    }
+    for (const constraint of profile?.constraints || []) {
+      const bound = Math.max(Number(constraint.maxFt) || 0, Number(constraint.minFt) || 0);
+      if (bound > sampleMax) sampleMax = bound;
+    }
     const desired = Math.ceil((sampleMax + 3000) / 5000) * 5000;
     return clampNumber(Math.max(45000, desired), 45000, 60000);
   }
@@ -1857,7 +1947,7 @@ export function createCalculatePage(context) {
     const source = CALC_WEATHER_SOURCE_LABELS[state.calculateWeatherSource] || "ECMWF";
     const time = profile?.weatherMeta?.weatherTime;
     if (!time) {
-      return profile?.weatherOnline ? source : `${source} / 本地估算`;
+      return profile?.weatherOnline ? source : `${source} / ${t("calculate.source.localEstimate")}`;
     }
     const formatted = formatWeatherTime(time);
     const hour = formatted.match(/(\d{2}):00Z$/)?.[1];
@@ -1871,9 +1961,29 @@ export function createCalculatePage(context) {
   }
 
   function nearestProfileSample(samples, distanceNm) {
-    return samples.reduce((best, sample) => (
-      Math.abs(sample.distanceNm - distanceNm) < Math.abs(best.distanceNm - distanceNm) ? sample : best
-    ), samples[0]);
+    if (!samples?.length) {
+      return null;
+    }
+    if (samples.length === 1 || distanceNm <= samples[0].distanceNm) {
+      return samples[0];
+    }
+    const lastIndex = samples.length - 1;
+    if (distanceNm >= samples[lastIndex].distanceNm) {
+      return samples[lastIndex];
+    }
+    let lo = 0;
+    let hi = lastIndex;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (samples[mid].distanceNm < distanceNm) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    const right = samples[lo];
+    const left = samples[Math.max(0, lo - 1)];
+    return Math.abs(left.distanceNm - distanceNm) <= Math.abs(right.distanceNm - distanceNm) ? left : right;
   }
 
   function cloudValueForBand(sample, key) {
@@ -1949,7 +2059,25 @@ export function createCalculatePage(context) {
     return totalWeight ? weighted / totalWeight : 0;
   }
 
-  function renderCloudBands(samples, xForDistance, yForAltitude, colors) {
+  function getSmoothedCloudCoverageSeries(allSamples, level) {
+    let byLevel = smoothedCloudCache.get(allSamples);
+    if (!byLevel) {
+      byLevel = new Map();
+      smoothedCloudCache.set(allSamples, byLevel);
+    }
+    const cacheKey = `${level.pressure}:${level.altitudeFt}`;
+    let series = byLevel.get(cacheKey);
+    if (!series) {
+      series = new Float32Array(allSamples.length);
+      for (let index = 0; index < allSamples.length; index += 1) {
+        series[index] = smoothCloudCoverage(allSamples, index, level);
+      }
+      byLevel.set(cacheKey, series);
+    }
+    return series;
+  }
+
+  function renderCloudBands(allSamples, samples, xForDistance, yForAltitude, colors) {
     const onlinePressureClouds = samples.some(hasPressureCloudData);
     const cloudLevels = onlinePressureClouds
       ? CALC_WEATHER_LEVELS
@@ -2003,25 +2131,33 @@ export function createCalculatePage(context) {
       }
       pieces.push(`<path d="${path}" fill="${tier.fill}" stroke="${colors.cloudStroke}" stroke-width="0.22" opacity="${tier.opacity.toFixed(2)}" />`);
     };
+    const sourceSamples = allSamples?.length ? allSamples : samples;
     cloudLevels.forEach((level) => {
+      const smoothedSeries = getSmoothedCloudCoverageSeries(sourceSamples, level);
       tiers.forEach((tier) => {
         let segment = [];
-        samples.forEach((sample, index) => {
-          const coverage = smoothCloudCoverage(samples, index, level);
+        for (let index = 0; index < samples.length; index += 1) {
+          const sample = samples[index];
+          const seriesIndex = Number.isInteger(sample.index) && sample.index < smoothedSeries.length
+            ? sample.index
+            : index;
+          const coverage = smoothedSeries[seriesIndex] ?? smoothCloudCoverage(samples, index, level);
           const usable = coverage >= tier.threshold && level.altitudeFt >= Number(sample.terrainFt || 0) + 350;
           if (usable) {
             segment.push({ sample, coverage });
-            return;
+            continue;
           }
           flushSegment(segment, level, tier);
           segment = [];
-        });
+        }
         flushSegment(segment, level, tier);
       });
     });
-    return pieces.length
-      ? `<g filter="url(#calculateCloudSoftBlur)" opacity="0.88">${pieces.join("")}</g>`
-      : "";
+    if (!pieces.length) {
+      return "";
+    }
+    const useBlur = pieces.length <= 64;
+    return `<g${useBlur ? ' filter="url(#calculateCloudSoftBlur)"' : ""} opacity="0.88">${pieces.join("")}</g>`;
   }
 
   function renderPrecipitationBars(samples, xForDistance, colors, precipPlot) {
@@ -2081,6 +2217,8 @@ export function createCalculatePage(context) {
     }
     if (!profile?.samples?.length) {
       state.calculateWeatherLayout = null;
+      weatherCursorLine = null;
+      weatherCursorDot = null;
       svg.innerHTML = `<text x="50%" y="50%" fill="rgba(190,205,220,.78)" font-size="${Math.max(1, 13 - deviceFontSizeReductionPx())}" font-weight="780" text-anchor="middle">${escapeHtml(t("calculate.statusNoRoute"))}</text>`;
       return;
     }
@@ -2122,13 +2260,17 @@ export function createCalculatePage(context) {
     const altitudeMaxFt = calculateProfileAltitudeMax(profile);
     const xForDistance = (distanceNm) => plot.left + ((distanceNm - viewport.start) / Math.max(1, viewport.end - viewport.start)) * plotWidth;
     const yForAltitude = (altitudeFt) => plot.top + (1 - clampNumber(altitudeFt, 0, altitudeMaxFt) / altitudeMaxFt) * plotHeight;
-    state.calculateWeatherLayout = { width, height, plot, viewport, xForDistance, yForAltitude, altitudeMaxFt };
+    state.calculateWeatherLayout = { width, height, plot, mainBottom, viewport, xForDistance, yForAltitude, altitudeMaxFt };
     const tickLabelY = height - 43;
     const distanceLabelY = height - 26;
     const footerY = height - 8;
 
-    const terrainValues = samples.map((sample) => Math.max(0, Number(sample.terrainFt) || 0));
-    const terrainMaxFt = clampNumber(Math.ceil((Math.max(1500, ...terrainValues) + 800) / 1000) * 1000, 3000, 18000);
+    let maxTerrainSampleFt = 1500;
+    for (const sample of samples) {
+      const value = Math.max(0, Number(sample.terrainFt) || 0);
+      if (value > maxTerrainSampleFt) maxTerrainSampleFt = value;
+    }
+    const terrainMaxFt = clampNumber(Math.ceil((maxTerrainSampleFt + 800) / 1000) * 1000, 3000, 18000);
     const yForTerrain = (altitudeFt) => terrainPlot.bottom - (clampNumber(altitudeFt, 0, terrainMaxFt) / terrainMaxFt) * Math.max(1, terrainPlot.bottom - terrainPlot.top);
     const terrainMidFt = Math.round((terrainMaxFt / 2) / 500) * 500;
     const formatTerrainTick = (altitudeFt) => {
@@ -2147,20 +2289,21 @@ export function createCalculatePage(context) {
     legend.push(svgText(width - plot.right, 14, "hPa", { fill: colors.label, size: 10, anchor: "end", weight: 860 }));
     const legendY = 27;
     const legendSize = width < 430 ? 7.1 : 8.4;
-    const legendItems = width < 430
+    const isNarrowLegend = width < 430;
+    const legendItems = isNarrowLegend
       ? [
-        { key: "route", label: "航路", width: 39 },
-        { key: "constraint", label: "约束", width: 43 },
-        { key: "cloud", label: "云层", width: 42 },
-        { key: "wind", label: "相对风", width: 48 },
-        { key: "rain", label: "降水", width: 43 },
+        { key: "route", label: t("calculate.legend.profileShort"), width: 42 },
+        { key: "constraint", label: t("calculate.legend.constraintShort"), width: 46 },
+        { key: "cloud", label: t("calculate.legend.cloud"), width: 46 },
+        { key: "wind", label: t("calculate.legend.windShort"), width: 50 },
+        { key: "rain", label: t("calculate.legend.precip"), width: 48 },
       ]
       : [
-        { key: "route", label: "航路高度", width: 78 },
-        { key: "constraint", label: "约束高度", width: 84 },
-        { key: "cloud", label: "云层", width: 56 },
-        { key: "wind", label: "相对来风 kt", width: 92 },
-        { key: "rain", label: "降水", width: 58 },
+        { key: "route", label: t("calculate.legend.profile"), width: 78 },
+        { key: "constraint", label: t("calculate.legend.constraint"), width: 84 },
+        { key: "cloud", label: t("calculate.legend.cloud"), width: 58 },
+        { key: "wind", label: t("calculate.legend.wind"), width: 92 },
+        { key: "rain", label: t("calculate.legend.precip"), width: 62 },
       ];
     const legendGap = width < 430 ? 4 : 10;
     const legendTotalWidth = legendItems.reduce((sum, item) => sum + item.width, 0) + legendGap * (legendItems.length - 1);
@@ -2216,7 +2359,7 @@ export function createCalculatePage(context) {
       grid.push(`<line x1="${x.toFixed(1)}" y1="${plot.top}" x2="${x.toFixed(1)}" y2="${precipPlot.bottom.toFixed(1)}" stroke="${colors.grid}" stroke-width="0.58" stroke-dasharray="2 3.5" />`);
       grid.push(svgText(x, tickLabelY, String(Math.round(distance)), { fill: colors.label, size: width < 420 ? 7.4 : 8.4, weight: 720 }));
     }
-    grid.push(svgText(width / 2, distanceLabelY, "飞行距离 (NM)", { fill: colors.muted, size: width < 420 ? 7.4 : 8.4, weight: 780 }));
+    grid.push(svgText(width / 2, distanceLabelY, t("calculate.axis.distance"), { fill: colors.muted, size: width < 420 ? 7.4 : 8.4, weight: 780 }));
 
     const terrainPath = samples.map((sample, index) => {
       const x = xForDistance(sample.distanceNm);
@@ -2232,10 +2375,13 @@ export function createCalculatePage(context) {
     })), "y");
     const waitingForOnlineWeather = state.calculateOnlineWeatherPending;
     const cruiseSamples = profile.samples.filter((sample) => sample.phase === "cruise");
-    const avgCruiseFl = Math.round((cruiseSamples.reduce((sum, sample) => sum + sample.altitudeFt, 0) / Math.max(1, cruiseSamples.length)) / 100);
+    const cruiseAltitudeFt = cruiseSamples.length
+      ? cruiseSamples.reduce((sum, sample) => sum + sample.altitudeFt, 0) / cruiseSamples.length
+      : profile.samples.reduce((max, sample) => Math.max(max, Number(sample.altitudeFt) || 0), 0);
+    const avgCruiseFl = Math.round(cruiseAltitudeFt / 100);
 
     const cloudLayer = state.calculateLayerVisibility.cloud
-      ? renderCloudBands(samples, xForDistance, yForAltitude, colors)
+      ? renderCloudBands(profile.samples, samples, xForDistance, yForAltitude, colors)
       : "";
     const rainLayer = state.calculateLayerVisibility.rain
       ? renderPrecipitationBars(samples, xForDistance, colors, precipPlot)
@@ -2420,8 +2566,17 @@ export function createCalculatePage(context) {
 
     svg.innerHTML = `
       <defs>
+        <clipPath id="calculateWeatherMainClip">
+          <rect x="${plot.left}" y="${plot.top}" width="${Math.max(1, plotWidth)}" height="${Math.max(1, plotHeight)}" />
+        </clipPath>
+        <clipPath id="calculateTerrainClip">
+          <rect x="${terrainPlot.left}" y="${terrainPlot.top}" width="${Math.max(1, terrainPlot.right - terrainPlot.left)}" height="${Math.max(1, terrainPlot.bottom - terrainPlot.top)}" />
+        </clipPath>
+        <clipPath id="calculatePrecipClip">
+          <rect x="${precipPlot.left}" y="${precipPlot.top}" width="${Math.max(1, precipPlot.right - precipPlot.left)}" height="${Math.max(1, precipPlot.bottom - precipPlot.top)}" />
+        </clipPath>
         <filter id="calculateCloudSoftBlur" x="-8%" y="-12%" width="116%" height="124%">
-          <feGaussianBlur stdDeviation="3.2" />
+          <feGaussianBlur stdDeviation="2.2" />
         </filter>
         <filter id="calculateRainSoftGlow" x="-12%" y="-18%" width="124%" height="136%">
           <feGaussianBlur in="SourceGraphic" stdDeviation="0.22" result="blur" />
@@ -2438,23 +2593,27 @@ export function createCalculatePage(context) {
       </defs>
       ${legend.join("")}
       ${grid.join("")}
-      ${cloudLayer}
-      ${windLayer}
-      ${waitingForOnlineWeather ? svgText(plot.left + 12, plot.top + 18, t("calculate.weatherLoading"), { fill: colors.muted, size: width < 420 ? 7.2 : 8.2, anchor: "start", weight: 780 }) : ""}
-      ${plannedPath ? `<path d="${plannedPath}" fill="none" stroke="${colors.route}" stroke-width="1.24" stroke-linecap="round" stroke-linejoin="round" />` : ""}
-      ${tocMarker}
-      ${todMarker}
-      ${constraintMarkers}
-      ${legMarkers}
-      ${adjustablePointMarkers}
+      <g clip-path="url(#calculateWeatherMainClip)">
+        ${cloudLayer}
+        ${windLayer}
+        ${waitingForOnlineWeather ? svgText(plot.left + 12, plot.top + 18, t("calculate.weatherLoading"), { fill: colors.muted, size: width < 420 ? 7.2 : 8.2, anchor: "start", weight: 780 }) : ""}
+        ${plannedPath ? `<path d="${plannedPath}" fill="none" stroke="${colors.route}" stroke-width="1.24" stroke-linecap="round" stroke-linejoin="round" />` : ""}
+        ${tocMarker}
+        ${todMarker}
+        ${constraintMarkers}
+        ${legMarkers}
+        ${adjustablePointMarkers}
+      </g>
       <line x1="${plot.left}" y1="${plot.top}" x2="${plot.left}" y2="${mainBottom}" stroke="${colors.axis}" stroke-width="1.05" />
       <line x1="${plot.left}" y1="${mainBottom}" x2="${width - plot.right}" y2="${mainBottom}" stroke="${colors.axis}" stroke-width="0.95" />
       <line x1="${width - plot.right}" y1="${plot.top}" x2="${width - plot.right}" y2="${mainBottom}" stroke="${colors.axis}" stroke-width="0.85" />
       <line x1="${terrainPlot.left}" y1="${terrainPlot.top}" x2="${terrainPlot.left}" y2="${terrainPlot.bottom}" stroke="${colors.axis}" stroke-width="0.78" />
       <line x1="${terrainPlot.left}" y1="${terrainPlot.bottom}" x2="${terrainPlot.right}" y2="${terrainPlot.bottom}" stroke="${colors.axis}" stroke-width="0.85" />
-      ${terrainArea ? `<path d="${terrainArea}" fill="url(#calculateTerrainGradient)" opacity="0.92" />` : ""}
-      ${terrainPath ? `<path d="${terrainPath}" fill="none" stroke="${colors.terrainStroke}" stroke-width="1.05" stroke-linejoin="round" />` : ""}
-      ${svgText(terrainPlot.left - 7, terrainPlot.top - 5, "地形高度 (ft)", { fill: colors.muted, size: width < 420 ? 5.9 : 6.8, anchor: "end", weight: 760 })}
+      <g clip-path="url(#calculateTerrainClip)">
+        ${terrainArea ? `<path d="${terrainArea}" fill="url(#calculateTerrainGradient)" opacity="0.92" />` : ""}
+        ${terrainPath ? `<path d="${terrainPath}" fill="none" stroke="${colors.terrainStroke}" stroke-width="1.05" stroke-linejoin="round" />` : ""}
+      </g>
+      ${svgText(terrainPlot.left - 7, terrainPlot.top - 5, t("calculate.axis.altitude"), { fill: colors.muted, size: width < 420 ? 5.9 : 6.8, anchor: "end", weight: 760 })}
       <line x1="${terrainPlot.left - 3}" y1="${terrainPlot.top}" x2="${terrainPlot.left}" y2="${terrainPlot.top}" stroke="${colors.axis}" stroke-width="0.72" />
       <line x1="${terrainPlot.left - 3}" y1="${yForTerrain(terrainMidFt).toFixed(1)}" x2="${terrainPlot.left}" y2="${yForTerrain(terrainMidFt).toFixed(1)}" stroke="${colors.axis}" stroke-width="0.72" />
       <line x1="${terrainPlot.left - 3}" y1="${terrainPlot.bottom}" x2="${terrainPlot.left}" y2="${terrainPlot.bottom}" stroke="${colors.axis}" stroke-width="0.72" />
@@ -2462,12 +2621,20 @@ export function createCalculatePage(context) {
       ${svgText(terrainPlot.left - 5, yForTerrain(terrainMidFt) + 2.5, formatTerrainTick(terrainMidFt), { fill: colors.muted, size: width < 420 ? 6.0 : 6.8, anchor: "end", weight: 700 })}
       ${svgText(terrainPlot.left - 5, terrainPlot.bottom + 2.5, "0", { fill: colors.muted, size: width < 420 ? 6.0 : 6.8, anchor: "end", weight: 700 })}
       <line x1="${precipPlot.left}" y1="${precipPlot.bottom}" x2="${precipPlot.right}" y2="${precipPlot.bottom}" stroke="${colors.axis}" stroke-width="0.75" />
-      ${rainLayer}
-      ${svgText(plot.left - 8, precipPlot.bottom - 1, "降水 (mm)", { fill: colors.muted, size: width < 420 ? 6.4 : 7.4, anchor: "end", weight: 760 })}
-      ${svgText(plot.left, footerY, `总里程：${Math.round(profile.totalDistanceNm).toLocaleString("en-US")} NM`, { fill: colors.label, size: width < 420 ? 7.4 : 8.4, anchor: "start", weight: 780 })}
-      ${svgText(width / 2, footerY, `总飞行时间：${formatReadableDuration(profile.totalTimeMinutes)}`, { fill: colors.label, size: width < 420 ? 7.4 : 8.4, weight: 780 })}
-      ${svgText(width - plot.right, footerY, `平均巡航：FL${avgCruiseFl}`, { fill: colors.label, size: width < 420 ? 7.4 : 8.4, anchor: "end", weight: 780 })}
+      <g clip-path="url(#calculatePrecipClip)">
+        ${rainLayer}
+      </g>
+      ${svgText(plot.left - 8, precipPlot.bottom - 1, t("calculate.axis.precip"), { fill: colors.muted, size: width < 420 ? 6.4 : 7.4, anchor: "end", weight: 760 })}
+      ${svgText(plot.left, footerY, t("calculate.stats.totalDistance", { value: Math.round(profile.totalDistanceNm).toLocaleString("en-US") }), { fill: colors.label, size: width < 420 ? 7.4 : 8.4, anchor: "start", weight: 780 })}
+      ${svgText(width / 2, footerY, t("calculate.stats.totalTime", { value: formatReadableDuration(profile.totalTimeMinutes) }), { fill: colors.label, size: width < 420 ? 7.4 : 8.4, weight: 780 })}
+      ${svgText(width - plot.right, footerY, t("calculate.stats.avgCruise", { value: avgCruiseFl }), { fill: colors.label, size: width < 420 ? 7.4 : 8.4, anchor: "end", weight: 780 })}
+      <g class="calculate-cursor-layer" pointer-events="none">
+        <line class="calculate-cursor-line" x1="0" y1="${plot.top}" x2="0" y2="${precipPlot.bottom}" stroke="${colors.axis}" stroke-width="1" stroke-dasharray="3 3" style="display:none" />
+        <circle class="calculate-cursor-dot" cx="0" cy="0" r="3.2" fill="${colors.route}" stroke="${colors.point}" stroke-width="1.2" style="display:none" />
+      </g>
     `;
+    weatherCursorLine = svg.querySelector(".calculate-cursor-line");
+    weatherCursorDot = svg.querySelector(".calculate-cursor-dot");
   }
 
   function renderCalculateSpeedProfile(profile) {
@@ -2477,6 +2644,8 @@ export function createCalculatePage(context) {
     }
     if (!profile?.samples?.length) {
       state.calculateSpeedLayout = null;
+      speedCursorLine = null;
+      speedCursorDot = null;
       svg.innerHTML = `<text x="50%" y="50%" fill="rgba(190,205,220,.78)" font-size="${Math.max(1, 13 - deviceFontSizeReductionPx())}" font-weight="780" text-anchor="middle">${escapeHtml(t("calculate.statusNoRoute"))}</text>`;
       return;
     }
@@ -2496,12 +2665,23 @@ export function createCalculatePage(context) {
     const plotHeight = height - plot.top - plot.bottom;
     const { viewport, samples } = visibleCalculateSamples(profile);
     const xForDistance = (distanceNm) => plot.left + ((distanceNm - viewport.start) / Math.max(1, viewport.end - viewport.start)) * plotWidth;
-    const speedMax = Math.max(500, Math.ceil(Math.max(...samples.map((sample) => sample.groundSpeedKt)) / 50) * 50);
+    let maxGroundSpeed = 0;
+    let maxAbsVerticalSpeed = 0;
+    let sumGroundSpeed = 0;
+    let maxDescentRate = 0;
+    for (const sample of samples) {
+      const gs = Number(sample.groundSpeedKt) || 0;
+      const vs = Number(sample.verticalSpeedFpm) || 0;
+      sumGroundSpeed += gs;
+      if (gs > maxGroundSpeed) maxGroundSpeed = gs;
+      if (Math.abs(vs) > maxAbsVerticalSpeed) maxAbsVerticalSpeed = Math.abs(vs);
+      if (vs < maxDescentRate) maxDescentRate = vs;
+    }
+    const speedMax = Math.max(500, Math.ceil(maxGroundSpeed / 50) * 50);
     const yForSpeed = (speed) => plot.top + (1 - speed / speedMax) * plotHeight;
-    const maxAbsVerticalSpeed = Math.max(...samples.map((sample) => Math.abs(Number(sample.verticalSpeedFpm) || 0)));
     const vsMax = clampNumber(Math.ceil(Math.max(3000, maxAbsVerticalSpeed) / 500) * 500, 3000, 4000);
     const yForVS = (vs) => plot.top + (1 - ((clampNumber(vs, -vsMax, vsMax) + vsMax) / (vsMax * 2))) * plotHeight;
-    state.calculateSpeedLayout = { width, height, plot, viewport, xForDistance };
+    state.calculateSpeedLayout = { width, height, plot, viewport, xForDistance, yForSpeed };
     const grid = [];
     for (let speed = 0; speed <= speedMax; speed += 100) {
       const y = yForSpeed(speed);
@@ -2530,13 +2710,14 @@ export function createCalculatePage(context) {
       ? `${speedPath} L${xForDistance(samples.at(-1).distanceNm).toFixed(1)} ${(height - plot.bottom).toFixed(1)} L${xForDistance(samples[0].distanceNm).toFixed(1)} ${(height - plot.bottom).toFixed(1)} Z`
       : "";
     const vsPath = svgPathForProfile(samples.map((sample) => ({ x: xForDistance(sample.distanceNm), y: yForVS(sample.verticalSpeedFpm) })), "y");
-    const avgGroundSpeed = samples.reduce((sum, sample) => sum + sample.groundSpeedKt, 0) / Math.max(1, samples.length);
-    const maxGroundSpeed = Math.max(...samples.map((sample) => sample.groundSpeedKt));
-    const maxDescentRate = Math.min(...samples.map((sample) => sample.verticalSpeedFpm));
+    const avgGroundSpeed = sumGroundSpeed / Math.max(1, samples.length);
     const legendY = 17;
     const legendCenter = width / 2;
     svg.innerHTML = `
       <defs>
+        <clipPath id="calculateSpeedMainClip">
+          <rect x="${plot.left}" y="${plot.top}" width="${Math.max(1, plotWidth)}" height="${Math.max(1, plotHeight)}" />
+        </clipPath>
         <linearGradient id="calculateSpeedFillGradient" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stop-color="${colors.speed}" stop-opacity="0.24" />
           <stop offset="70%" stop-color="${colors.speed}" stop-opacity="0.12" />
@@ -2545,22 +2726,30 @@ export function createCalculatePage(context) {
       </defs>
       <rect x="0" y="0" width="${width}" height="${height}" fill="transparent" />
       <line x1="${(legendCenter - 88).toFixed(1)}" y1="${legendY}" x2="${(legendCenter - 64).toFixed(1)}" y2="${legendY}" stroke="${colors.speed}" stroke-width="1.8" />
-      ${svgText(legendCenter - 42, legendY + 3, "地速 (kt)", { fill: colors.muted, size: width < 420 ? 7.4 : 8.5, weight: 780 })}
+      ${svgText(legendCenter - 42, legendY + 3, t("calculate.legend.gs"), { fill: colors.muted, size: width < 420 ? 7.4 : 8.5, weight: 780 })}
       <line x1="${(legendCenter + 28).toFixed(1)}" y1="${legendY}" x2="${(legendCenter + 52).toFixed(1)}" y2="${legendY}" stroke="${colors.vs}" stroke-width="1.45" />
-      ${svgText(legendCenter + 88, legendY + 3, "垂直速度 (fpm)", { fill: colors.muted, size: width < 420 ? 7.4 : 8.5, weight: 780 })}
+      ${svgText(legendCenter + 88, legendY + 3, t("calculate.legend.vs"), { fill: colors.muted, size: width < 420 ? 7.4 : 8.5, weight: 780 })}
       ${grid.join("")}
-      ${speedArea ? `<path d="${speedArea}" fill="url(#calculateSpeedFillGradient)" />` : ""}
-      ${speedPath ? `<path d="${speedPath}" fill="none" stroke="${colors.speed}" stroke-width="1.45" stroke-linejoin="round" stroke-linecap="round" />` : ""}
-      ${vsPath ? `<path d="${vsPath}" fill="none" stroke="${colors.vs}" stroke-width="1.25" stroke-linejoin="round" stroke-linecap="round" />` : ""}
+      <g clip-path="url(#calculateSpeedMainClip)">
+        ${speedArea ? `<path d="${speedArea}" fill="url(#calculateSpeedFillGradient)" />` : ""}
+        ${speedPath ? `<path d="${speedPath}" fill="none" stroke="${colors.speed}" stroke-width="1.45" stroke-linejoin="round" stroke-linecap="round" />` : ""}
+        ${vsPath ? `<path d="${vsPath}" fill="none" stroke="${colors.vs}" stroke-width="1.25" stroke-linejoin="round" stroke-linecap="round" />` : ""}
+      </g>
       <line x1="${plot.left}" y1="${plot.top}" x2="${plot.left}" y2="${height - plot.bottom}" stroke="${colors.axis}" stroke-width="1.05" />
       <line x1="${plot.left}" y1="${height - plot.bottom}" x2="${width - plot.right}" y2="${height - plot.bottom}" stroke="${colors.axis}" stroke-width="1.05" />
-      ${svgText(plot.left, plot.top - 8, "地速 (kt)", { fill: colors.label, size: width < 420 ? 8.2 : 9.4, anchor: "start", weight: 820 })}
-      ${svgText(width - plot.right, plot.top - 8, "垂直速度 (fpm)", { fill: colors.vs, size: width < 420 ? 8.2 : 9.4, anchor: "end", weight: 820 })}
-      ${svgText(width / 2, height - 23, "飞行距离 (NM)", { fill: colors.label, size: width < 420 ? 8 : 9.5, weight: 820 })}
-      ${svgText(plot.left, height - 6, `平均地速：${Math.round(avgGroundSpeed)} kt`, { fill: colors.label, size: width < 420 ? 7.4 : 8.4, anchor: "start", weight: 780 })}
-      ${svgText(width / 2, height - 6, `最大地速：${Math.round(maxGroundSpeed)} kt`, { fill: colors.label, size: width < 420 ? 7.4 : 8.4, weight: 780 })}
-      ${svgText(width - plot.right, height - 6, `最大下降率：${Math.round(maxDescentRate)} fpm`, { fill: colors.label, size: width < 420 ? 7.4 : 8.4, anchor: "end", weight: 780 })}
+      ${svgText(plot.left, plot.top - 8, t("calculate.axis.gs"), { fill: colors.label, size: width < 420 ? 8.2 : 9.4, anchor: "start", weight: 820 })}
+      ${svgText(width - plot.right, plot.top - 8, t("calculate.axis.vs"), { fill: colors.vs, size: width < 420 ? 8.2 : 9.4, anchor: "end", weight: 820 })}
+      ${svgText(width / 2, height - 23, t("calculate.axis.distance"), { fill: colors.label, size: width < 420 ? 8 : 9.5, weight: 820 })}
+      ${svgText(plot.left, height - 6, t("calculate.stats.avgGs", { value: Math.round(avgGroundSpeed) }), { fill: colors.label, size: width < 420 ? 7.4 : 8.4, anchor: "start", weight: 780 })}
+      ${svgText(width / 2, height - 6, t("calculate.stats.maxGs", { value: Math.round(maxGroundSpeed) }), { fill: colors.label, size: width < 420 ? 7.4 : 8.4, weight: 780 })}
+      ${svgText(width - plot.right, height - 6, t("calculate.stats.minVs", { value: Math.round(maxDescentRate) }), { fill: colors.label, size: width < 420 ? 7.4 : 8.4, anchor: "end", weight: 780 })}
+      <g class="calculate-cursor-layer" pointer-events="none">
+        <line class="calculate-cursor-line" x1="0" y1="${plot.top}" x2="0" y2="${height - plot.bottom}" stroke="${colors.axis}" stroke-width="1" stroke-dasharray="3 3" style="display:none" />
+        <circle class="calculate-cursor-dot" cx="0" cy="0" r="3.2" fill="${colors.speed}" stroke="${colors.point}" stroke-width="1.2" style="display:none" />
+      </g>
     `;
+    speedCursorLine = svg.querySelector(".calculate-cursor-line");
+    speedCursorDot = svg.querySelector(".calculate-cursor-dot");
   }
 
   function routeAirportCode(side) {
@@ -2598,6 +2787,15 @@ export function createCalculatePage(context) {
     const contTime = 15;
     const alternateTime = 17;
     const finalReserveTime = 30;
+    const minTakeoffTime = tripTime + contTime + alternateTime + finalReserveTime;
+    const cruiseBurnRateKgH = Math.max(
+      1,
+      tripTime > 10 && tripFuel > 0 ? (tripFuel / (tripTime / 60)) : aircraft.baseFuelKgH,
+    );
+    const extraTime = extraFuel > 0 ? (extraFuel / cruiseBurnRateKgH) * 60 : 0;
+    const takeoffFuelTime = offFuel >= requiredOffFuel
+      ? minTakeoffTime + extraTime
+      : (offFuel / Math.max(1, requiredOffFuel)) * minTakeoffTime;
     const windCode = `${profile.avgWindComponentKt >= 0 ? "P" : "M"}${String(Math.round(Math.abs(profile.avgWindComponentKt))).padStart(3, "0")}`;
     const isaCode = `${profile.avgIsaDeviationC >= 0 ? "P" : "M"}${String(Math.round(Math.abs(profile.avgIsaDeviationC))).padStart(3, "0")}`;
     const line = (label, arpt, fuel, time) => `${label.padEnd(15, " ")}${String(arpt || "").padEnd(7, " ")}${formatBriefWeight(fuel)}  ${formatFuelTime(time)}`;
@@ -2619,15 +2817,15 @@ export function createCalculatePage(context) {
       line("ALTN", "ALTN", alternateFuel, alternateTime),
       line("FINRES", "", finalReserveFuel, finalReserveTime),
       "------------------------------",
-      line("MINIMUM T/OFF", "", requiredOffFuel, tripTime + contTime + alternateTime + finalReserveTime),
+      line("MINIMUM T/OFF", "", requiredOffFuel, minTakeoffTime),
       "------------------------------",
-      line("EXTRA", "", extraFuel, 0),
+      line("EXTRA", "", extraFuel, extraTime),
       "------------------------------",
-      line("T/OFF FUEL", "", offFuel, tripTime + contTime + alternateTime + finalReserveTime),
+      line("T/OFF FUEL", "", offFuel, takeoffFuelTime),
       line("TAXI", dep, taxiFuel, 20),
       "------------------------------",
       line("BLOCK FUEL", dep, blockFuel, ""),
-      fuelShortfall > 0 ? `FUEL SHORT      ${formatBriefWeight(fuelShortfall)}  ${t("calculate.weightOverLimit")}` : null,
+      fuelShortfall > 0 ? `FUEL SHORT      ${formatBriefWeight(fuelShortfall)}  ${t("calculate.fuel.shortfall")}` : null,
       "PIC EXTRA       .....",
       "TOTAL FUEL      .....",
       "REASON FOR PIC EXTRA ..........",
@@ -2659,15 +2857,15 @@ export function createCalculatePage(context) {
       compactLine("ALTN", "ALTN", alternateFuel, alternateTime),
       compactLine("FINRES", "", finalReserveFuel, finalReserveTime),
       "----------------------------",
-      compactLine("MIN T/OFF", "", requiredOffFuel, tripTime + contTime + alternateTime + finalReserveTime),
+      compactLine("MIN T/OFF", "", requiredOffFuel, minTakeoffTime),
       "----------------------------",
-      compactLine("EXTRA", "", extraFuel, 0),
+      compactLine("EXTRA", "", extraFuel, extraTime),
       "----------------------------",
-      compactLine("T/OFF FUEL", "", offFuel, tripTime + contTime + alternateTime + finalReserveTime),
+      compactLine("T/OFF FUEL", "", offFuel, takeoffFuelTime),
       compactLine("TAXI", dep, taxiFuel, 20),
       "----------------------------",
       compactLine("BLOCK", dep, blockFuel, ""),
-      fuelShortfall > 0 ? `SHORT        ${compactWeight(fuelShortfall)} ${t("calculate.weightOverLimit")}` : null,
+      fuelShortfall > 0 ? `SHORT        ${compactWeight(fuelShortfall)} ${t("calculate.fuel.shortfall")}` : null,
       "PIC EXTRA    .....",
       "TOTAL FUEL   .....",
       "PIC REASON   ..........",
@@ -2689,7 +2887,7 @@ export function createCalculatePage(context) {
       `MODEL ${aircraft.code}`,
       `${formatMach(state.calculateCruiseMach || aircraft.econMach)} ${formatFlightLevelFromFeet(state.calculateCruiseAltitudeFt)}`,
     ];
-    const briefWidth = elements.calcFuelBrief.getBoundingClientRect?.().width || 0;
+    const briefWidth = elements.calcFuelBrief.clientWidth || elements.calcFuelBrief.getBoundingClientRect?.().width || 0;
     const stackedBrief = briefWidth > 0 && briefWidth < 286;
     const compactBrief = !stackedBrief && briefWidth > 0 && briefWidth < 520;
     let brief = "";
@@ -2732,9 +2930,38 @@ export function createCalculatePage(context) {
       ? ((event.clientX - rect.left) / rect.width) * layout.width
       : layout.plot.left;
     const distanceNm = layout.viewport.start + ((x - layout.plot.left) / Math.max(1, layout.width - layout.plot.left - layout.plot.right)) * (layout.viewport.end - layout.viewport.start);
-    return profile.samples.reduce((best, sample) => (
-      Math.abs(sample.distanceNm - distanceNm) < Math.abs(best.distanceNm - distanceNm) ? sample : best
-    ), profile.samples[0]);
+    return nearestProfileSample(profile.samples, distanceNm);
+  }
+
+  function updateCalculateCursorOverlay(sample) {
+    const weatherLayout = state.calculateWeatherLayout;
+    if (weatherCursorLine && weatherCursorDot && weatherLayout && sample) {
+      const wx = weatherLayout.xForDistance(sample.distanceNm);
+      const wy = weatherLayout.yForAltitude(sample.altitudeFt);
+      const inWeatherBounds = wx >= weatherLayout.plot.left && wx <= weatherLayout.width - weatherLayout.plot.right;
+      weatherCursorLine.style.display = inWeatherBounds ? "" : "none";
+      weatherCursorDot.style.display = inWeatherBounds ? "" : "none";
+      if (inWeatherBounds) {
+        weatherCursorLine.setAttribute("x1", wx.toFixed(1));
+        weatherCursorLine.setAttribute("x2", wx.toFixed(1));
+        weatherCursorDot.setAttribute("cx", wx.toFixed(1));
+        weatherCursorDot.setAttribute("cy", wy.toFixed(1));
+      }
+    }
+    const speedLayout = state.calculateSpeedLayout;
+    if (speedCursorLine && speedCursorDot && speedLayout && sample) {
+      const sx = speedLayout.xForDistance(sample.distanceNm);
+      const sy = speedLayout.yForSpeed(sample.groundSpeedKt);
+      const inSpeedBounds = sx >= speedLayout.plot.left && sx <= speedLayout.width - speedLayout.plot.right;
+      speedCursorLine.style.display = inSpeedBounds ? "" : "none";
+      speedCursorDot.style.display = inSpeedBounds ? "" : "none";
+      if (inSpeedBounds) {
+        speedCursorLine.setAttribute("x1", sx.toFixed(1));
+        speedCursorLine.setAttribute("x2", sx.toFixed(1));
+        speedCursorDot.setAttribute("cx", sx.toFixed(1));
+        speedCursorDot.setAttribute("cy", sy.toFixed(1));
+      }
+    }
   }
 
   function updateCalculateReadouts(sample) {
@@ -2798,9 +3025,11 @@ export function createCalculatePage(context) {
 
   function renderCalculatePanel() {
     syncCalculateControls();
+    if (!isCalculateSectionVisible()) {
+      return;
+    }
     const profile = buildCalculateProfile();
     state.calculateProfileData = profile;
-    if (profile && !elements.calculateSection?.getClientRects().length) return;
     if (!profile) {
       if (elements.calcStatusText) {
         elements.calcStatusText.textContent = t("calculate.statusNoRoute");
@@ -2864,7 +3093,12 @@ export function createCalculatePage(context) {
       elements.calcWeatherProfileSvg?.parentElement,
       elements.calcSpeedProfileSvg?.parentElement,
     ]);
-    state.calculateResizeObserver = new ResizeObserver(() => scheduleCalculateRender());
+    state.calculateResizeObserver = new ResizeObserver(() => {
+      if (!isCalculateSectionVisible()) {
+        return;
+      }
+      scheduleCalculateRender();
+    });
     targets.forEach((target) => {
       if (target) {
         state.calculateResizeObserver.observe(target);
@@ -2873,24 +3107,25 @@ export function createCalculatePage(context) {
   }
 
   function handleCalculateWeatherPointer(event, { commit = false } = {}) {
-    if (event.pointerType === "touch") {
-      return;
-    }
     const profile = state.calculateProfileData;
     const sample = nearestCalculateSampleFromEvent(event, state.calculateWeatherLayout, profile);
     if (!sample) {
       return;
     }
-    event.preventDefault();
+    if (event.pointerType !== "touch") {
+      event.preventDefault();
+    }
     updateCalculateReadouts(sample);
+    updateCalculateCursorOverlay(sample);
     if (commit) {
       const layout = state.calculateWeatherLayout;
+      const altitudeMaxFt = layout?.altitudeMaxFt || 60000;
       const rect = event.currentTarget.getBoundingClientRect();
       const y = rect.height > 0
         ? ((event.clientY - rect.top) / rect.height) * layout.height
         : layout.plot.top;
-      const rawAltitude = 60000 * (1 - ((y - layout.plot.top) / Math.max(1, layout.height - layout.plot.top - layout.plot.bottom)));
-      const roundedAltitude = Math.round(clampNumber(rawAltitude, sample.terrainFt + 1200, 60000) / 1000) * 1000;
+      const rawAltitude = altitudeMaxFt * (1 - ((y - layout.plot.top) / Math.max(1, layout.height - layout.plot.top - layout.plot.bottom)));
+      const roundedAltitude = Math.round(clampNumber(rawAltitude, sample.terrainFt + 1200, altitudeMaxFt) / 1000) * 1000;
       state.calculateAltitudeOverrides.set(sample.profileLegKey || `leg:${sample.legIndex}`, roundedAltitude);
       scheduleCalculateRender();
     }
@@ -2991,18 +3226,21 @@ export function createCalculatePage(context) {
         scheduleCalculateRender();
       });
     });
-    elements.calcWeatherProfileSvg?.addEventListener("pointermove", (event) => {
-      handleCalculateWeatherPointer(event);
-    });
-    elements.calcSpeedProfileSvg?.addEventListener("pointermove", (event) => {
-      if (event.pointerType === "touch") {
-        return;
-      }
+    const handleSpeedPointer = (event) => {
       const sample = nearestCalculateSampleFromEvent(event, state.calculateSpeedLayout, state.calculateProfileData);
       if (sample) {
         updateCalculateReadouts(sample);
+        updateCalculateCursorOverlay(sample);
       }
+    };
+    elements.calcWeatherProfileSvg?.addEventListener("pointerdown", (event) => {
+      handleCalculateWeatherPointer(event);
     });
+    elements.calcWeatherProfileSvg?.addEventListener("pointermove", (event) => {
+      handleCalculateWeatherPointer(event);
+    });
+    elements.calcSpeedProfileSvg?.addEventListener("pointerdown", handleSpeedPointer);
+    elements.calcSpeedProfileSvg?.addEventListener("pointermove", handleSpeedPointer);
   }
 
   return {

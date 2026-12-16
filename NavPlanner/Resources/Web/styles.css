@@ -12,6 +12,7 @@
   --text: #edf4ff;
   --muted: #9badc2;
   --accent: #54bdff;
+  --accent-strong: #38bdf8;
   --accent-2: #ffd166;
   --success: #48d597;
   --route-blue: #a76cff;
@@ -78,6 +79,7 @@ html[data-theme-mode="day"] {
   --text: #183041;
   --muted: #647684;
   --accent: #247da2;
+  --accent-strong: #0c62a9;
   --accent-2: #a36e18;
   --success: #2f836f;
   --route-blue: #5d5fb0;
@@ -144,6 +146,7 @@ html[data-theme="night"][data-dark-map-enabled="false"] {
     --text: #183041;
     --muted: #647684;
     --accent: #247da2;
+    --accent-strong: #0c62a9;
     --accent-2: #a36e18;
     --success: #2f836f;
     --route-blue: #5d5fb0;
@@ -280,7 +283,6 @@ svg {
   column-gap: 0;
   row-gap: 12px;
   padding: 12px;
-  transition: grid-template-columns 0.22s ease;
 }
 
 /* Local Web alone gets a 10% wider desktop detail sidebar. The canonical CSS
@@ -303,7 +305,6 @@ html[data-runtime="web"] .shell {
     var(--panel);
   border: 1px solid var(--border-soft);
   box-shadow: var(--shadow);
-  backdrop-filter: blur(14px);
 }
 
 .panel {
@@ -536,4 +537,102 @@ body.map-expanded .detail-panel {
 html[data-dark-map-active="true"] #map {
   --map-loading-background: #101d2d;
   filter: none;
+}
+
+/* Lightweight global toast host for cross-tab & mobile feedback */
+#globalToastHost,
+.global-toast-host {
+  position: fixed;
+  top: max(14px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2200;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: min(440px, calc(100vw - 24px));
+  pointer-events: none;
+}
+
+.global-toast {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 9px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(84, 189, 255, 0.36);
+  background:
+    linear-gradient(180deg, rgba(24, 40, 64, 0.96), rgba(11, 19, 34, 0.96));
+  color: #edf4ff;
+  font-size: calc(12px - var(--device-font-size-reduction));
+  font-weight: 680;
+  line-height: 1.35;
+  box-shadow:
+    0 14px 32px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  opacity: 1;
+  transform: translateY(0);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.global-toast[data-tone="success"],
+.global-toast.is-success {
+  border-color: rgba(72, 213, 151, 0.48);
+  color: #dffcf0;
+}
+
+.global-toast[data-tone="warning"],
+.global-toast.is-warning {
+  border-color: rgba(255, 209, 102, 0.52);
+  color: #fff3d1;
+}
+
+.global-toast[data-tone="error"],
+.global-toast.is-error {
+  border-color: rgba(255, 113, 133, 0.56);
+  background:
+    linear-gradient(180deg, rgba(64, 20, 30, 0.96), rgba(36, 12, 19, 0.96));
+  color: #ffe2e7;
+}
+
+.global-toast.is-leaving {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+
+html[data-theme="day"] .global-toast {
+  border-color: rgba(36, 125, 162, 0.28);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(242, 248, 251, 0.97));
+  color: #163042;
+  box-shadow:
+    0 12px 26px rgba(34, 58, 78, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+html[data-theme="day"] .global-toast[data-tone="success"],
+html[data-theme="day"] .global-toast.is-success {
+  border-color: rgba(47, 131, 111, 0.42);
+  background:
+    linear-gradient(180deg, rgba(246, 254, 250, 0.98), rgba(232, 248, 241, 0.97));
+  color: #155342;
+}
+
+html[data-theme="day"] .global-toast[data-tone="warning"],
+html[data-theme="day"] .global-toast.is-warning {
+  border-color: rgba(163, 110, 24, 0.44);
+  background:
+    linear-gradient(180deg, rgba(255, 252, 243, 0.98), rgba(252, 242, 220, 0.97));
+  color: #6c4608;
+}
+
+html[data-theme="day"] .global-toast[data-tone="error"],
+html[data-theme="day"] .global-toast.is-error {
+  border-color: rgba(189, 52, 72, 0.46);
+  background:
+    linear-gradient(180deg, rgba(255, 247, 249, 0.98), rgba(252, 232, 236, 0.97));
+  color: #8f1d30;
 }

@@ -34,7 +34,7 @@ try {
         })));
       }
       if (path.endsWith('/manual-history')) {
-        return Response.json({ flights: ['未起飞', 'not departed', 'Scheduled', 'Cancelled'].map((status, i) => ({
+        return Response.json({ flights: ['未起飞', 'not departed', 'Scheduled', 'Cancelled', 'Landed'].map((status, i) => ({
           flight: 'CA1519', callsign: 'CCA1519', fr24_id: `history-${i}`, status,
         })) });
       }
@@ -111,7 +111,7 @@ try {
     elements.arrivalInput.value = '';
     elements.fr24ManualHistoryInput.value = 'CA1519';
     elements.fr24ManualHistoryButton.click();
-    await wait(() => state.fr24Flights.size === 4 && !elements.fr24ManualHistoryButton.disabled);
+    await wait(() => state.fr24Flights.size === 5 && !elements.fr24ManualHistoryButton.disabled);
     const matchDisabled = Array.from(elements.fr24FlightList.querySelectorAll('[data-fr24-action="match"]'), el => el.disabled);
     elements.departureInput.value = 'ELKUR';
     elements.arrivalInput.value = 'ZSSS';
@@ -149,7 +149,7 @@ try {
     return { pointCount, ident, matchDisabled, stars, hiddenPaths, missingPressure,
       wind: first.levels[300].speedKt, staleWeather, routePoints, terrainBefore, restored };
   });
-  assert.deepEqual(results.matchDisabled, [true, true, true, false]);
+  assert.deepEqual(results.matchDisabled, [true, true, true, true, false]);
   assert.equal(results.pointCount, 3);
   assert.equal(results.ident, 'ELKUR');
   assert.equal(results.stars, 10);

@@ -179,10 +179,11 @@ IOS_EXECUTABLE="$IOS_APP/$(
 xcrun strip -S -x "$IOS_EXECUTABLE"
 
 /usr/bin/ditto "$IOS_APP" "$WORK_DIR/ios-stage/Payload/$APP_DISPLAY_NAME.app"
+find "$WORK_DIR/ios-stage" -name '.DS_Store' -delete
 xattr -cr "$WORK_DIR/ios-stage/Payload/$APP_DISPLAY_NAME.app"
 (
   cd "$WORK_DIR/ios-stage"
-  COPYFILE_DISABLE=1 /usr/bin/zip -qry -X "$OUTPUT_DIR/ios/$IPA_FILENAME" Payload
+  COPYFILE_DISABLE=1 /usr/bin/zip -qry -X "$OUTPUT_DIR/ios/$IPA_FILENAME" Payload -x '*.DS_Store' '*/.DS_Store'
 )
 
 xcodebuild -project "$PROJECT_FILE" NAVPLANNER_DATABASE_DIR="$STAGED_DATABASE_DIR" -scheme "$SCHEME" -configuration "$CONFIGURATION" -destination 'generic/platform=macOS,variant=Mac Catalyst' -derivedDataPath "$MAC_DERIVED" ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM= clean build >"$WORK_DIR/logs/macos-unsigned-release-build.txt" 2>&1
@@ -201,6 +202,7 @@ MAC_BUILD_EXECUTABLE="$MAC_BUILD_APP/Contents/MacOS/$(
 xcrun strip -S -x "$MAC_BUILD_EXECUTABLE"
 
 /usr/bin/ditto "$MAC_BUILD_APP" "$MAC_PUBLIC_APP"
+find "$MAC_PUBLIC_APP" -name '.DS_Store' -delete
 xattr -cr "$MAC_PUBLIC_APP"
 codesign --force --deep --sign - --timestamp=none "$MAC_PUBLIC_APP"
 codesign --verify --deep --strict "$MAC_PUBLIC_APP"
@@ -215,8 +217,8 @@ assert_resource_parity() {
       echo "Expected bundled resource is missing: $source_path" >&2
       exit 3
     fi
-    diff -qr "$source_path" "$ios_path" >/dev/null
-    diff -qr "$source_path" "$mac_path" >/dev/null
+    diff -qr -x '.DS_Store' "$source_path" "$ios_path" >/dev/null
+    diff -qr -x '.DS_Store' "$source_path" "$mac_path" >/dev/null
   elif [ -e "$ios_path" ] || [ -e "$mac_path" ]; then
     echo "Built bundle contains a resource absent from the source tree: $source_path" >&2
     exit 3
@@ -250,6 +252,7 @@ for bundled_database in \
 done
 
 /usr/bin/ditto "$MAC_PUBLIC_APP" "$WORK_DIR/dmg-stage/$(basename "$MAC_PUBLIC_APP")"
+find "$WORK_DIR/dmg-stage" -name '.DS_Store' -delete
 ln -s /Applications "$WORK_DIR/dmg-stage/Applications"
 
 DMG_PATH="$OUTPUT_DIR/macos/$DMG_FILENAME"
@@ -274,9 +277,10 @@ fi
 WEB_ZIP_PATH="$OUTPUT_DIR/web-bundle/$WEB_ZIP_FILENAME"
 mkdir -p "$WORK_DIR/web-zip-stage/$WEB_ROOT_DIRNAME"
 /usr/bin/ditto "$WEB_PACKAGE_DIR" "$WORK_DIR/web-zip-stage/$WEB_ROOT_DIRNAME"
+find "$WORK_DIR/web-zip-stage" -name '.DS_Store' -delete
 (
   cd "$WORK_DIR/web-zip-stage"
-  COPYFILE_DISABLE=1 /usr/bin/zip -qry -X "$WEB_ZIP_PATH" "$WEB_ROOT_DIRNAME"
+  COPYFILE_DISABLE=1 /usr/bin/zip -qry -X "$WEB_ZIP_PATH" "$WEB_ROOT_DIRNAME" -x '*.DS_Store' '*/.DS_Store'
 )
 if unzip -Z1 "$WEB_ZIP_PATH" | grep -E '(^|/)(\.DS_Store|__MACOSX)(/|$)' >/dev/null; then
   echo "Web release ZIP contains Finder metadata: $WEB_ZIP_PATH" >&2
@@ -324,53 +328,112 @@ GENERATED_AT="$(date '+%Y-%m-%dT%H:%M:%S%z')"
 python3 - \
   "$OUTPUT_DIR/metadata/build-manifest.json" \
   "$OUTPUT_DIR/PUBLIC_RELEASE_NOTES.md" \
-  "$DATABASE_AIRAC" "$DATABASE_REVISION" "$DATABASE_SIZE" "$DATABASE_SHA" <<PY
+  "$DATABASE_AIRAC" "$DATABASE_REVISION" "$DATABASE_SIZE" "$DATABASE_SHA" \
+  "$SOURCE_DIRTY" "$PRODUCT_NAME" "$APP_DISPLAY_NAME" "$PRODUCT_SUBTITLE" \
+  "$VERSION" "$BUILD_NUMBER" "$BUNDLE_IDENTIFIER" "$GENERATED_AT" \
+  "$SOURCE_BRANCH" "$SOURCE_HEAD" \
+  "$XCODE_VERSION" "$XCODE_BUILD" \
+  "$IOS_SDK_VERSION" "$IOS_SDK_BUILD" "$MACOS_SDK_VERSION" "$MACOS_SDK_BUILD" \
+  "$SWIFT_VERSION" "$HOST_MACOS_VERSION" \
+  "$SCHEME" "$CONFIGURATION" \
+  "$IOS_WARNING_COUNT" "$IOS_ERROR_COUNT" "$MAC_WARNING_COUNT" "$MAC_ERROR_COUNT" \
+  "$IPA_FILENAME" "$IPA_SIZE" "$IPA_SHA" \
+  "$MAC_APP_FILENAME" "$APP_SIZE" "$APP_TREE_SHA" \
+  "$DMG_FILENAME" "$DMG_SIZE" "$DMG_SHA" \
+  "$WEB_ZIP_FILENAME" "$WEB_ROOT_DIRNAME" "$WEB_ZIP_SIZE" "$WEB_ZIP_SHA" \
+  "$WEB_SIZE" "$WEB_TREE_SHA" "$WEB_WINDOWS_NATIVE" <<'PY'
 import json
 import sys
 
-database_airac = sys.argv[3]
-database_revision = sys.argv[4]
-database_size = int(sys.argv[5])
-database_sha = sys.argv[6]
-source_dirty = $SOURCE_DIRTY
+(
+    manifest_path,
+    notes_path,
+    database_airac,
+    database_revision,
+    database_size_raw,
+    database_sha,
+    source_dirty_raw,
+    product_name,
+    app_display_name,
+    product_subtitle,
+    version,
+    build_number,
+    bundle_identifier,
+    generated_at,
+    source_branch,
+    source_head,
+    xcode_version,
+    xcode_build,
+    ios_sdk_version,
+    ios_sdk_build,
+    macos_sdk_version,
+    macos_sdk_build,
+    swift_version,
+    host_macos_version,
+    scheme,
+    configuration,
+    ios_warning_count,
+    ios_error_count,
+    mac_warning_count,
+    mac_error_count,
+    ipa_filename,
+    ipa_size,
+    ipa_sha,
+    mac_app_filename,
+    app_size,
+    app_tree_sha,
+    dmg_filename,
+    dmg_size,
+    dmg_sha,
+    web_zip_filename,
+    web_root_dirname,
+    web_zip_size,
+    web_zip_sha,
+    web_size,
+    web_tree_sha,
+    web_windows_native,
+) = sys.argv[1:]
+
+database_size = int(database_size_raw)
+source_dirty = source_dirty_raw == "True"
 
 manifest = {
     "schema_version": 6,
     "release": {
-        "name": "$PRODUCT_NAME",
-        "display_name": "$APP_DISPLAY_NAME",
-        "subtitle": "$PRODUCT_SUBTITLE",
-        "marketing_version": "$VERSION",
-        "build_number": "$BUILD_NUMBER",
-        "bundle_identifier": "$BUNDLE_IDENTIFIER",
-        "generated_at": "$GENERATED_AT",
+        "name": product_name,
+        "display_name": app_display_name,
+        "subtitle": product_subtitle,
+        "marketing_version": version,
+        "build_number": build_number,
+        "bundle_identifier": bundle_identifier,
+        "generated_at": generated_at,
         "classification": "public-safe local release candidate",
     },
     "source": {
-        "branch": "$SOURCE_BRANCH",
-        "head": "$SOURCE_HEAD",
+        "branch": source_branch,
+        "head": source_head,
         "working_tree_dirty": source_dirty,
     },
     "toolchain": {
-        "xcode_version": "$XCODE_VERSION",
-        "xcode_build": "$XCODE_BUILD",
-        "iphoneos_sdk_version": "$IOS_SDK_VERSION",
-        "iphoneos_sdk_build": "$IOS_SDK_BUILD",
-        "macosx_sdk_version": "$MACOS_SDK_VERSION",
-        "macosx_sdk_build": "$MACOS_SDK_BUILD",
-        "swift": "$SWIFT_VERSION",
-        "host_macos_version": "$HOST_MACOS_VERSION",
+        "xcode_version": xcode_version,
+        "xcode_build": xcode_build,
+        "iphoneos_sdk_version": ios_sdk_version,
+        "iphoneos_sdk_build": ios_sdk_build,
+        "macosx_sdk_version": macos_sdk_version,
+        "macosx_sdk_build": macos_sdk_build,
+        "swift": swift_version,
+        "host_macos_version": host_macos_version,
     },
     "build": {
-        "scheme": "$SCHEME",
-        "configuration": "$CONFIGURATION",
+        "scheme": scheme,
+        "configuration": configuration,
         "ios_destination": "generic/platform=iOS",
         "mac_destination": "generic/platform=macOS,variant=Mac Catalyst",
         "code_signing_allowed_during_build": False,
-        "ios_warning_count": int("$IOS_WARNING_COUNT"),
-        "ios_error_count": int("$IOS_ERROR_COUNT"),
-        "mac_warning_count": int("$MAC_WARNING_COUNT"),
-        "mac_error_count": int("$MAC_ERROR_COUNT"),
+        "ios_warning_count": int(ios_warning_count),
+        "ios_error_count": int(ios_error_count),
+        "mac_warning_count": int(mac_warning_count),
+        "mac_error_count": int(mac_error_count),
     },
     "bundled_database": {
         "source": "database/e_dfd_PMDG_release.s3db",
@@ -388,25 +451,25 @@ manifest = {
     },
     "artifacts": [
         {
-            "path": "ios/$IPA_FILENAME",
+            "path": f"ios/{ipa_filename}",
             "type": "unsigned iOS/iPadOS sideload IPA",
             "platform": "iphoneos",
             "architectures": ["arm64"],
             "targeted_device_family": [1, 2],
-            "size_bytes": int("$IPA_SIZE"),
-            "sha256": "$IPA_SHA",
+            "size_bytes": int(ipa_size),
+            "sha256": ipa_sha,
             "signing_identity_type": "none",
             "signing": "unsigned; no developer certificate and no provisioning profile",
             "export_method": "manual unsigned Payload packaging from a Release iphoneos device build; not xcodebuild -exportArchive",
             "installation": "Must be re-signed by AltStore, SideStore, Sideloadly or another trusted signing workflow using the installer's own account.",
         },
         {
-            "path": "macos/$MAC_APP_FILENAME",
+            "path": f"macos/{mac_app_filename}",
             "type": "Mac Catalyst application",
             "platform": "Mac Catalyst",
             "architectures": ["arm64", "x86_64"],
-            "size_bytes": int("$APP_SIZE"),
-            "sha256": "$APP_TREE_SHA",
+            "size_bytes": int(app_size),
+            "sha256": app_tree_sha,
             "sha256_scope": "sha256-of-sorted-relative-file-sha256-list",
             "signing_identity_type": "ad-hoc",
             "signing": "ad-hoc; no certificate authority and no TeamIdentifier",
@@ -414,37 +477,37 @@ manifest = {
             "installation": "Local testing only; not Developer ID signed and not notarized.",
         },
         {
-            "path": "macos/$DMG_FILENAME",
+            "path": f"macos/{dmg_filename}",
             "type": "Mac disk image",
             "platform": "macOS",
             "architectures": ["arm64", "x86_64"],
-            "size_bytes": int("$DMG_SIZE"),
-            "sha256": "$DMG_SHA",
+            "size_bytes": int(dmg_size),
+            "sha256": dmg_sha,
             "signing_identity_type": "none; contained app is ad-hoc",
             "signing": "contains only the ad-hoc Catalyst app",
             "export_method": "diskutil image create from --format UDZO",
             "installation": "Gatekeeper public-distribution trust is not provided; Developer ID signing and notarization would require a separate private CI workflow.",
         },
         {
-            "path": "web-bundle/$WEB_ZIP_FILENAME",
+            "path": f"web-bundle/{web_zip_filename}",
             "type": "Local Web deployment ZIP",
             "platform": "Web",
             "host_operating_systems": ["macOS", "Windows", "Linux"],
             "architectures": ["arm64", "x86_64"],
             "package_format": "zip",
-            "archive_root": "$WEB_ROOT_DIRNAME/",
-            "size_bytes": int("$WEB_ZIP_SIZE"),
-            "sha256": "$WEB_ZIP_SHA",
+            "archive_root": f"{web_root_dirname}/",
+            "size_bytes": int(web_zip_size),
+            "sha256": web_zip_sha,
             "sha256_scope": "sha256-of-zip-file",
-            "unpacked_size_bytes": int("$WEB_SIZE"),
-            "unpacked_tree_sha256": "$WEB_TREE_SHA",
+            "unpacked_size_bytes": int(web_size),
+            "unpacked_tree_sha256": web_tree_sha,
             "ui_source": "NavPlanner/Resources/Web",
             "swift_core_source": "NavPlanner/Core",
             "database_included": True,
             "database_sha256": database_sha,
             "database_path": "app/NavPlanner/Resources/Database/navdata.sqlite",
             "macos_native_server": True,
-            "windows_native_server": "$WEB_WINDOWS_NATIVE" == "True",
+            "windows_native_server": web_windows_native == "True",
             "linux_server": "native Swift executable built inside the pinned Docker image",
             "http_transports": {
                 "macos": "hummingbird-2.22.0",
@@ -477,9 +540,9 @@ manifest = {
         "standalone_launch_and_runtime_workflow": "manual validation required; recorded outside this reproducible packaging script",
     },
     "publishable_github_assets": [
-        "ios/$IPA_FILENAME",
-        "macos/$DMG_FILENAME",
-        "web-bundle/$WEB_ZIP_FILENAME",
+        f"ios/{ipa_filename}",
+        f"macos/{dmg_filename}",
+        f"web-bundle/{web_zip_filename}",
         "SHA256SUMS.txt",
         "PUBLIC_RELEASE_NOTES.md",
     ],
@@ -494,45 +557,45 @@ manifest = {
     ],
 }
 
-with open(sys.argv[1], "w", encoding="utf-8") as handle:
+with open(manifest_path, "w", encoding="utf-8") as handle:
     json.dump(manifest, handle, ensure_ascii=False, indent=2)
     handle.write("\n")
 
-notes = """## 🚀 $PRODUCT_NAME v$VERSION
+notes = f"""## 🚀 {product_name} v{version}
 
 ### 中文
 
-✨ v$VERSION 延续 SimNav Studio 的单一 Web UI 与 Swift 业务核心，并集中修复 Local Web 的 FR24、发布封包、缩放和计算页交互。
+✨ v{version} 延续 SimNav Studio 的单一 Web UI 与 Swift 业务核心，并集中修复 Local Web 的 FR24、发布封包、缩放和计算页交互。
 
 ### 本版本更新内容
 
-- 📡 **FR24 单击即下载并绘制**：轨迹通过共享 \x60FR24Service\x60 下载后立即校验和绘制；起降机场先即时回填、再分别解析，即使一侧详情失败也不会丢失另一侧，当前轨迹可直接拟合。
+- 📡 **FR24 单击即下载并绘制**：轨迹通过共享 `FR24Service` 下载后立即校验和绘制；起降机场先即时回填、再分别解析，即使一侧详情失败也不会丢失另一侧，当前轨迹可直接拟合。
 - 🧵 **内置验证页与数据请求分离**：查询、下载和历史直接复用 App 的共享 FR24 后端，不创建浏览器数据页；只有用户点击「打开 FR24 验证页」时才显示窗口。macOS 使用 App 自有 WebKit，不启动 Edge/Chrome；Windows/Linux 从实际环境选择私有 Chrome/Chromium/Edge fallback。完成验证后自动同步并关闭。
-- 📦 **版本化 Web 解压目录**：\x60web-bundle/SimNav-Studio-$VERSION-web.zip\x60 解压后的唯一根目录为 \x60SimNav-Studio-$VERSION-web/\x60，内含 macOS、Windows、Linux 启动器。
+- 📦 **版本化 Web 解压目录**：`web-bundle/SimNav-Studio-{version}-web.zip` 解压后的唯一根目录为 `SimNav-Studio-{version}-web/`，内含 macOS、Windows、Linux 启动器。
 - 🔍 **Local Web 新缩放基线**：旧 level 0（90%）的 92%，即 82.8%，成为新的 level 0 / 100% 基线；Apple 平台缩放基线保持不变。
 - ↔️ **桌面右侧栏加宽**：Local Web 非 compact 三栏布局的右侧详情栏由 350px 增至 385px（110%）。
-- 🎚️ **计算页滑块精确对齐**：thumb、进度轨道与刻度全部改用同一布局像素坐标系，在所有平台及 \x60-1 / 0 / +1 / +2\x60 UI 缩放等级下保持一致。
+- 🎚️ **计算页滑块精确对齐**：thumb、进度轨道与刻度全部改用同一布局像素坐标系，在所有平台及 `-1 / 0 / +1 / +2` UI 缩放等级下保持一致。
 
 主要能力：
 
   * 🌐 **Local Web 第三正式平台**：macOS、Windows、Linux 使用同一套网页资源、Swift 业务核心和 runtime router；平台脚本只在本机回环地址启动服务，并自动启用与 Apple 工件完全相同的 release 导航数据库。
-  * 🧭 **本地航路规划**：支持手动航路、整条航路自动规划，以及使用 \x60***\x60 自动规划航点之间的单段航路。
-  * 🛬 **机场与程序查看**：查看跑道、通信频率、 \x60SID\x60、 \x60STAR\x60、 \x60APPROACH\x60，并绘制 RF / AF 弧线、复飞段和等待航线几何。
+  * 🧭 **本地航路规划**：支持手动航路、整条航路自动规划，以及使用 `***` 自动规划航点之间的单段航路。
+  * 🛬 **机场与程序查看**：查看跑道、通信频率、 `SID`、 `STAR`、 `APPROACH`，并绘制 RF / AF 弧线、复飞段和等待航线几何。
   * 🗺️ **多图层地图工作区**：统一查看底图、航路、程序、FR24 轨迹、航点、导航台、跑道、ILS 和 airway 标签，支持绘制撤销与重做。
   * 📐 **飞行剖面与燃油计算**：配置机型、重量、燃油、巡航、下降、天气和 QNH，查看风、地形、地速 / 垂直速度剖面及 SimBrief 风格燃油估算。
   * 📡 **FR24 轨迹对照**：先在后台查询航班或 flightId，仅在 FR24 实际要求时手动打开并同步验证会话；支持下载和导入 GPX、缓存轨迹，并将实际轨迹拟合回本地航路。
   * 💾 **离线地图与导航数据库**：管理 PMTiles、MBTiles、SQLite 瓦片资源，导入 PMDG 风格 SQLite 导航数据库，并在核心功能上保持离线可用。
   * 🎨 **可选 App 图标样式**：提供多组日间 / 夜间图标样式，并在 iPhone、iPad 与 Mac Catalyst 间保持选择状态。
 
-🪪 产品正式名称为 **SimNav Studio**，桌面图标短名称为 **SimNav**；内部 Xcode 工程和 \x60NavPlanner\x60 scheme 继续保留原名称，以兼容现有源码与工具链。
+🪪 产品正式名称为 **SimNav Studio**，桌面图标短名称为 **SimNav**；内部 Xcode 工程和 `NavPlanner` scheme 继续保留原名称，以兼容现有源码与工具链。
 
 🛠️ 本版本同时完成了本地优先 Swift 服务层、WKWebView 地图工作区、程序优先的轨迹拟合、按住手势下的地图覆盖层对齐，以及 public-safe 发布封包流程。公开源码与个人签名配置分离，发布候选包含独立审计、SHA-256 校验和与双语说明。
 
-📊 v$VERSION 发布候选的自动门禁结果：
+📊 v{version} 发布候选的自动门禁结果：
 
 | 门禁 | 结果 |
 | --- | --- |
-| Release 数据库 | \x60PRAGMA quick_check\x60 通过 · AIRAC \x60$DATABASE_AIRAC\x60 · revision \x60$DATABASE_REVISION\x60 |
+| Release 数据库 | `PRAGMA quick_check` 通过 · AIRAC `{database_airac}` · revision `{database_revision}` |
 | iOS / iPadOS IPA | arm64 · 未签名 · 无证书、TeamIdentifier 或 provisioning profile |
 | Mac Catalyst App | arm64 + x86_64 universal · ad-hoc 签名 · 无 Developer ID / notarization |
 | Local Web | macOS / Windows / Linux · 单一 UI 与 Swift 核心 · localhost 容器 smoke 通过 |
@@ -543,46 +606,46 @@ notes = """## 🚀 $PRODUCT_NAME v$VERSION
 
 📦 公开工件：
 
-  * \x60SimNav-Studio-$VERSION-unsigned.ipa\x60：iPhone / iPad 侧载包。必须由 AltStore、SideStore、Sideloadly 或其他可信工具使用安装者自己的 Apple Account 重新签名。
-  * \x60SimNav-Studio-$VERSION-catalyst-adhoc.dmg\x60：Mac Catalyst 通用包，仅 ad-hoc 签名，未 notarize；不提供 Developer ID / Gatekeeper 公开分发信任。
-  * \x60web-bundle/$WEB_ZIP_FILENAME\x60：Local Web 正式平台 ZIP，解压根目录为 \x60$WEB_ROOT_DIRNAME/\x60，内含与 IPA/DMG 相同 SHA-256 的 \x60app/NavPlanner/Resources/Database/navdata.sqlite\x60。macOS/Linux 使用 Hummingbird 与同一 Swift 核心；Windows 包含经宿主 smoke 的原生 SwiftNIO \x60.exe\x60 时直接运行且不启动 Linux/WSL/Docker，未包含时使用 Docker Desktop fallback。三者都只发布到 \x60127.0.0.1\x60。
-  * \x60SHA256SUMS.txt\x60：仅列出 iOS IPA、macOS DMG 和 Web ZIP 三个公开下载工件的校验和；ZIP 内的包级清单仍用于解压后自检。
+  * `SimNav-Studio-{version}-unsigned.ipa`：iPhone / iPad 侧载包。必须由 AltStore、SideStore、Sideloadly 或其他可信工具使用安装者自己的 Apple Account 重新签名。
+  * `SimNav-Studio-{version}-catalyst-adhoc.dmg`：Mac Catalyst 通用包，仅 ad-hoc 签名，未 notarize；不提供 Developer ID / Gatekeeper 公开分发信任。
+  * `web-bundle/{web_zip_filename}`：Local Web 正式平台 ZIP，解压根目录为 `{web_root_dirname}/`，内含与 IPA/DMG 相同 SHA-256 的 `app/NavPlanner/Resources/Database/navdata.sqlite`。macOS/Linux 使用 Hummingbird 与同一 Swift 核心；Windows 包含经宿主 smoke 的原生 SwiftNIO `.exe` 时直接运行且不启动 Linux/WSL/Docker，未包含时使用 Docker Desktop fallback。三者都只发布到 `127.0.0.1`。
+  * `SHA256SUMS.txt`：仅列出 iOS IPA、macOS DMG 和 Web ZIP 三个公开下载工件的校验和；ZIP 内的包级清单仍用于解压后自检。
 
 
 * * *
 ### English
 
-✨ v$VERSION keeps SimNav Studio on its single Web UI and Swift business core while focusing on Local Web FR24, packaging, scaling, and calculation-page interaction fixes.
+✨ v{version} keeps SimNav Studio on its single Web UI and Swift business core while focusing on Local Web FR24, packaging, scaling, and calculation-page interaction fixes.
 
-### What's New in v$VERSION
+### What's New in v{version}
 
-- 📡 **One-click FR24 download and draw**: after the shared \x60FR24Service\x60 returns a track, the UI validates and draws it immediately. Departure and arrival are filled first and then resolved independently, so the current track remains ready to match even if one detail lookup fails.
+- 📡 **One-click FR24 download and draw**: after the shared `FR24Service` returns a track, the UI validates and draws it immediately. Departure and arrival are filled first and then resolved independently, so the current track remains ready to match even if one detail lookup fails.
 - 🧵 **Built-in verification separated from data requests**: query, download, and history reuse the App's shared FR24 backend without browser data pages. A window appears only after an explicit **Open FR24 verification page** click. macOS uses App-owned WebKit without launching Edge/Chrome; Windows/Linux select a private Chrome/Chromium/Edge fallback from the actual environment. It then syncs and closes automatically.
-- 📦 **Versioned Web extraction root**: \x60web-bundle/SimNav-Studio-$VERSION-web.zip\x60 extracts to the single \x60SimNav-Studio-$VERSION-web/\x60 root containing the macOS, Windows, and Linux launchers.
+- 📦 **Versioned Web extraction root**: `web-bundle/SimNav-Studio-{version}-web.zip` extracts to the single `SimNav-Studio-{version}-web/` root containing the macOS, Windows, and Linux launchers.
 - 🔍 **New Local Web scaling baseline**: 92% of the former level-0 90% scale—82.8% effective—becomes the new level 0 / 100%; Apple platform baselines stay unchanged.
 - ↔️ **Wider desktop detail sidebar**: the Local Web non-compact three-column detail panel grows from 350px to 385px (110%).
-- 🎚️ **Calculation sliders stay aligned**: thumb, progress track, and ticks now share one layout-pixel coordinate system across every platform and \x60-1 / 0 / +1 / +2\x60 UI zoom level.
+- 🎚️ **Calculation sliders stay aligned**: thumb, progress track, and ticks now share one layout-pixel coordinate system across every platform and `-1 / 0 / +1 / +2` UI zoom level.
 
 Key capabilities:
 
   * 🌐 **Local Web as the third formal platform**: macOS, Windows, and Linux use the same Web resources, Swift business core, and runtime router; platform launchers bind only to loopback and automatically activate the exact release database used by the Apple artifacts.
-  * 🧭 **Local route planning**: support manual routes, full-route auto-planning, and \x60***\x60 segment auto-planning between fixes.
-  * 🛬 **Airport and procedure inspection**: inspect runways, frequencies, \x60SID\x60, \x60STAR\x60, and \x60APPROACH\x60 paths, including RF / AF arcs, missed approaches, and holding geometry.
+  * 🧭 **Local route planning**: support manual routes, full-route auto-planning, and `***` segment auto-planning between fixes.
+  * 🛬 **Airport and procedure inspection**: inspect runways, frequencies, `SID`, `STAR`, and `APPROACH` paths, including RF / AF arcs, missed approaches, and holding geometry.
   * 🗺️ **Layered map workspace**: view basemaps, routes, procedures, FR24 tracks, waypoints, navaids, runways, ILS, and airway labels with undo / redo for drawn tracks.
   * 📐 **Flight profiles and fuel**: configure aircraft, weight, fuel, cruise, descent, weather, and QNH, then review wind, terrain, ground-speed / vertical-speed profiles, and a SimBrief-style fuel estimate.
   * 📡 **FR24 track comparison**: query flights or a flightId in the background first, opening and syncing verification only when FR24 requests it; download or import GPX, cache tracks, and match actual tracks back to local route data.
   * 💾 **Offline maps and navigation databases**: manage PMTiles, MBTiles, and SQLite tile resources, import PMDG-style SQLite navigation databases, and keep core workflows available offline.
   * 🎨 **Selectable app-icon styles**: provide multiple day / night icon styles and preserve the selected style across iPhone, iPad, and Mac Catalyst.
 
-🪪 The product is branded **SimNav Studio** and uses **SimNav** as its short display name. The internal Xcode project and \x60NavPlanner\x60 scheme retain their original names for source and tooling compatibility.
+🪪 The product is branded **SimNav Studio** and uses **SimNav** as its short display name. The internal Xcode project and `NavPlanner` scheme retain their original names for source and tooling compatibility.
 
 🛠️ This release also completes the local-first Swift service layer, WKWebView map workspace, procedure-first track matching, held-gesture map-overlay alignment, and public-safe packaging workflow. Public source and personal signing configuration are separated, while release candidates include an independent audit, SHA-256 checksums, and bilingual notes.
 
-📊 Automated gates for the v$VERSION release candidate:
+📊 Automated gates for the v{version} release candidate:
 
 | Gate | Result |
 | --- | --- |
-| Release database | \x60PRAGMA quick_check\x60 passed · AIRAC \x60$DATABASE_AIRAC\x60 · revision \x60$DATABASE_REVISION\x60 |
+| Release database | `PRAGMA quick_check` passed · AIRAC `{database_airac}` · revision `{database_revision}` |
 | iOS / iPadOS IPA | arm64 · unsigned · no certificate, TeamIdentifier, or provisioning profile |
 | Mac Catalyst app | universal arm64 + x86_64 · ad-hoc signed · no Developer ID / notarization |
 | Local Web | macOS / Windows / Linux · single UI and Swift core · localhost container smoke passed |
@@ -593,13 +656,13 @@ Key capabilities:
 
 📦 Public artifacts:
 
-  * \x60SimNav-Studio-$VERSION-unsigned.ipa\x60: iPhone / iPad sideload package. It must be re-signed with the installer's own Apple Account through AltStore, SideStore, Sideloadly, or another trusted tool.
-  * \x60SimNav-Studio-$VERSION-catalyst-adhoc.dmg\x60: universal Mac Catalyst package, ad-hoc signed and not notarized; it does not provide Developer ID / Gatekeeper public-distribution trust.
-  * \x60web-bundle/$WEB_ZIP_FILENAME\x60: the formal Local Web deployment ZIP. It extracts to \x60$WEB_ROOT_DIRNAME/\x60 and includes \x60app/NavPlanner/Resources/Database/navdata.sqlite\x60 with the same SHA-256 as the IPA/DMG copy. macOS/Linux use Hummingbird with the shared Swift core; Windows runs the host-smoked native SwiftNIO \x60.exe\x60 directly without Linux/WSL/Docker when that bundle is included, and otherwise uses the Docker Desktop fallback. Every launcher publishes only to \x60127.0.0.1\x60.
-  * \x60SHA256SUMS.txt\x60: checksums for exactly the iOS IPA, macOS DMG, and Web ZIP download artifacts; the ZIP retains its package-level checksum list for post-extraction verification.
+  * `SimNav-Studio-{version}-unsigned.ipa`: iPhone / iPad sideload package. It must be re-signed with the installer's own Apple Account through AltStore, SideStore, Sideloadly, or another trusted tool.
+  * `SimNav-Studio-{version}-catalyst-adhoc.dmg`: universal Mac Catalyst package, ad-hoc signed and not notarized; it does not provide Developer ID / Gatekeeper public-distribution trust.
+  * `web-bundle/{web_zip_filename}`: the formal Local Web deployment ZIP. It extracts to `{web_root_dirname}/` and includes `app/NavPlanner/Resources/Database/navdata.sqlite` with the same SHA-256 as the IPA/DMG copy. macOS/Linux use Hummingbird with the shared Swift core; Windows runs the host-smoked native SwiftNIO `.exe` directly without Linux/WSL/Docker when that bundle is included, and otherwise uses the Docker Desktop fallback. Every launcher publishes only to `127.0.0.1`.
+  * `SHA256SUMS.txt`: checksums for exactly the iOS IPA, macOS DMG, and Web ZIP download artifacts; the ZIP retains its package-level checksum list for post-extraction verification.
 
 """
-with open(sys.argv[2], "w", encoding="utf-8") as handle:
+with open(notes_path, "w", encoding="utf-8") as handle:
     handle.write(notes)
 PY
 

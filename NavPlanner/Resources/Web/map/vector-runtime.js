@@ -52,7 +52,17 @@ export async function loadVectorRuntime(resource, url) {
   const renderer = loadScript('vendor/maplibre-gl/maplibre-gl.js');
   if (!url) {
     // SQLite vector tiles need neither the PMTiles reader nor online contours.
-    const contours = resource ? null : loadScript('vendor/maplibre-contour/index.min.js').catch(() => {});
+    // Allow maplibre-contour to retry on future switches if a prior attempt failed.
+    let contours = null;
+    if (!resource && !window.mlcontour) {
+      contours = loadScript('vendor/maplibre-contour/index.min.js')
+        .then(() => {
+          if (!window.mlcontour) scripts.delete('vendor/maplibre-contour/index.min.js');
+        })
+        .catch(() => {
+          scripts.delete('vendor/maplibre-contour/index.min.js');
+        });
+    }
     await Promise.all([renderer, contours]);
     return null;
   }
@@ -88,28 +98,35 @@ export function vectorView(map) {
 export function connectVectorCamera(map, vector, container) {
   let drawn;
   let requested;
+  let destroyed = false;
 
   // Leaflet normally uses a CSS-only transition for +/- and double-click:
   // it emits no intermediate move events, so the GL pixels would lag the
   // overlays for 250ms. Use its continuous camera for these local zooms.
-  const tryAnimatedZoom = map._tryAnimatedZoom;
-  if (tryAnimatedZoom && map._zoomAnimated) {
-    map._tryAnimatedZoom = function (center, zoom, options) {
+  const baseTryAnimatedZoom = map._plannerBaseTryAnimatedZoom || map._tryAnimatedZoom;
+  let wrappedTryAnimatedZoom = null;
+  if (baseTryAnimatedZoom && map._zoomAnimated) {
+    map._plannerBaseTryAnimatedZoom = baseTryAnimatedZoom;
+    wrappedTryAnimatedZoom = function (center, zoom, options) {
       if (!container.classList.contains('is-visible') || options?.animate === false
           || this._animatingZoom || !this.getBounds().contains(center)
           || Math.abs(zoom - this.getZoom()) > this.options.zoomAnimationThreshold) {
-        return tryAnimatedZoom.call(this, center, zoom, options);
+        return baseTryAnimatedZoom.call(this, center, zoom, options);
       }
       this.flyTo(center, zoom, { duration: 0.25, noMoveStart: options?.noMoveStart });
       return true;
     };
+    map._tryAnimatedZoom = wrappedTryAnimatedZoom;
   }
 
   // A jump changes the GL camera immediately, but its pixels arrive on the
   // next render. Carry just the residual between that last *drawn* view and
-  // Leaflet. No fixed snapshot, drag threshold or second animation frame.
+  // Leaflet. Never apply stale offsets to a hidden container.
   function align(view) {
-    if (!drawn) return;
+    if (!container.classList.contains('is-visible') || !drawn) {
+      if (container.style.transform) container.style.transform = '';
+      return;
+    }
     const scale = view.width / drawn.width;
     let dx = drawn.x * view.width - view.pixel.x;
     dx -= Math.round(dx / view.width) * view.width;
@@ -118,19 +135,49 @@ export function connectVectorCamera(map, vector, container) {
       ? '' : `translate3d(${dx}px, ${dy}px, 0) scale(${scale})`;
   }
 
-  vector.on('render', () => {
+  const onRender = () => {
+    if (destroyed) return;
     const center = window.maplibregl.MercatorCoordinate.fromLngLat(vector.getCenter());
     drawn = { x: center.x, y: center.y, width: 512 * 2 ** vector.getZoom() };
-    if (container.classList.contains('is-visible')) align(vectorView(map));
-  });
+    align(vectorView(map));
+  };
+  vector.on('render', onRender);
 
-  return function sync() {
+  function sync() {
+    if (destroyed) return;
     const view = vectorView(map);
-    align(view);
+    if (!container.classList.contains('is-visible')) {
+      if (container.style.transform) container.style.transform = '';
+    } else {
+      align(view);
+    }
     if (requested && requested.zoom === view.zoom && requested.pixel.equals(view.pixel)) return;
     requested = view;
     vector.jumpTo({ center: view.center, zoom: view.zoom });
-  };
+  }
+
+  function destroy() {
+    if (destroyed) return;
+    destroyed = true;
+    try {
+      vector.off('render', onRender);
+    } catch (_) {
+      // Vector instance may already be removed.
+    }
+    if (wrappedTryAnimatedZoom && map._tryAnimatedZoom === wrappedTryAnimatedZoom) {
+      map._tryAnimatedZoom = baseTryAnimatedZoom;
+    }
+    drawn = null;
+    requested = null;
+    if (container?.style?.transform) {
+      container.style.transform = '';
+    }
+  }
+
+  // Callable directly (`sync()`) and as `{ sync, destroy }` for full compatibility.
+  sync.sync = sync;
+  sync.destroy = destroy;
+  return sync;
 }
 
 // Runs only in the bundled contour worker. Its stock fetch treats every 200,
@@ -138,36 +185,57 @@ export function connectVectorCamera(map, vector, container) {
 // Hillshade and contours share this same request and decoded-tile cache.
 function installTerrainFetch() {
   const fetchTile = self.fetch.bind(self);
+  const waitWithAbort = (ms, signal) => new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Cancelled', 'AbortError'));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException('Cancelled', 'AbortError'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
   self.fetch = async (url, options) => {
     for (let attempt = 0; ; attempt++) {
+      if (options?.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
       const response = await fetchTile(url, options);
       const state = response.headers.get('X-Map-Cache');
       if (response.ok && state === 'HIT') return response;
-      if (!['QUEUED', 'PENDING'].includes(state) || attempt >= 12) {
+      if (!['QUEUED', 'PENDING', 'MISS'].includes(state) || attempt >= 12) {
         throw new Error(`Elevation tile unavailable: ${state || response.status}`);
       }
-      await response.arrayBuffer();
-      const wait = Math.max(120, Number(response.headers.get('X-Map-Retry-After-Ms')) || 350);
-      await new Promise(resolve => setTimeout(resolve, wait));
-      if (options?.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
+      if (state === 'MISS' && attempt >= 3) {
+        throw new Error(`Elevation tile unavailable: ${state}`);
+      }
+      await response.arrayBuffer().catch(() => {});
+      const baseWait = state === 'MISS' ? 600 : 350;
+      const wait = Math.max(120, Number(response.headers.get('X-Map-Retry-After-Ms')) || baseWait);
+      await waitWithAbort(wait, options?.signal);
     }
   };
 }
 
 export function createTerrainSource(url, timeoutMs) {
   const contour = window.mlcontour;
+  if (!contour || !window.maplibregl) return null;
   const worker = contour.workerUrl;
   const bootstrap = `(${installTerrainFetch.toString()})();\nimportScripts(${JSON.stringify(worker)});`;
   const wrapped = URL.createObjectURL(new Blob([bootstrap], { type: 'text/javascript' }));
+  const effectiveTimeoutMs = Math.max(15000, Number(timeoutMs) || 0);
   contour.workerUrl = wrapped;
   try {
     const source = new contour.DemSource({
-      url, encoding: 'terrarium', maxzoom: 13, worker: true, cacheSize: 96, timeoutMs,
+      url, encoding: 'terrarium', maxzoom: 13, worker: true, cacheSize: 96, timeoutMs: effectiveTimeoutMs,
     });
     source.setupMaplibre(window.maplibregl);
     return source;
   } finally {
+    // Keep the singleton worker Blob URL alive because WebKit loads Worker scripts asynchronously.
     contour.workerUrl = worker;
-    URL.revokeObjectURL(wrapped);
   }
 }

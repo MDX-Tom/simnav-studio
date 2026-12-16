@@ -103,28 +103,36 @@ export function installZoomInput(map, options, eventPoint, suppressPopup) {
     container.classList.remove("is-smooth-zooming");
   }
 
-  function change(point, zoom, anchor) {
+  function change(point, zoom, anchorWorld) {
     const from = target || { origin: map.getPixelOrigin(), zoom: map.getZoom() };
     zoom = Math.max(map.getMinZoom(), Math.min(map.getMaxZoom(), zoom));
-    if (zoom === from.zoom && !anchor) return;
+    if (zoom === from.zoom && !anchorWorld) return;
     const layerPoint = point.subtract(L.DomUtil.getPosition(pane));
-    const projected = anchor
-      ? map.project(anchor, zoom)
+    const projected = anchorWorld
+      ? anchorWorld.multiplyBy(map.getZoomScale(zoom, 0))
       : from.origin.add(layerPoint).multiplyBy(map.getZoomScale(zoom, from.zoom));
     target = { origin: projected.subtract(layerPoint), zoom };
     container.classList.add("is-smooth-zooming");
     if (!frame) frame = requestAnimationFrame(paint);
     clearTimeout(timer);
-    if (!pinch) timer = setTimeout(finish, options.wheelIdleDelay);
+    timer = 0;
+    if (!pinch && !gesture) timer = setTimeout(finish, options.wheelIdleDelay);
   }
 
   container.addEventListener("wheel", (event) => {
     if (pinch || event.defaultPrevented || !Number.isFinite(event.deltaY)) return;
     event.preventDefault();
     const unit = event.deltaMode === 1 ? 18 : event.deltaMode === 2 ? 320 : 1;
-    change(eventPoint(event), (target?.zoom ?? map.getZoom()) - event.deltaY * unit * options.wheelSpeed);
+    const rawDelta = event.deltaY * unit;
+    const maxDelta = event.ctrlKey ? 60 : 180;
+    const clampedDelta = Math.max(-maxDelta, Math.min(maxDelta, rawDelta));
+    const speed = event.ctrlKey
+      ? (options.pinchWheelSpeed ?? options.wheelSpeed * 2.4)
+      : options.wheelSpeed;
+    change(eventPoint(event), (target?.zoom ?? map.getZoom()) - clampedDelta * speed);
   }, { passive: false });
   container.addEventListener("gesturestart", (event) => {
+    if (event.target?.closest?.(".leaflet-control, .leaflet-popup")) return;
     event.preventDefault();
     if (pinch) return;
     suppressPopup();
@@ -144,6 +152,13 @@ export function installZoomInput(map, options, eventPoint, suppressPopup) {
       finish();
     }, { capture: true, passive: true });
   }
+  const onWindowBlur = () => {
+    if (!gesture && !pinch) return;
+    gesture = null;
+    pinch = null;
+    finish();
+  };
+  window.addEventListener("blur", onWindowBlur);
 
   // Leaflet's built-in pinch ends with a CSS zoom animation. It also drops
   // the remaining finger until a new touchstart. Reuse its one-finger drag
@@ -161,18 +176,24 @@ export function installZoomInput(map, options, eventPoint, suppressPopup) {
       suppressPopup();
       if (L.Draggable._dragging === drag) drag.finishDrag(true);
       map._stop();
+      const from = target || { origin: map.getPixelOrigin(), zoom: map.getZoom() };
       const { point, distance } = sample(event.touches);
-      pinch = { anchor: map.containerPointToLatLng(point), distance, zoom: map.getZoom() };
+      // Store the pinch anchor as floating-point zoom-0 world pixels instead of
+      // LatLng so polar pinches at world zoom never clamp to ±85.0511°.
+      const layerPoint = point.subtract(L.DomUtil.getPosition(pane));
+      const anchorWorld = from.origin.add(layerPoint).multiplyBy(map.getZoomScale(0, from.zoom));
+      pinch = { anchorWorld, distance, zoom: from.zoom };
     };
     const move = event => {
       if (!pinch || event.touches.length !== 2) return;
       event.preventDefault();
       const { point, distance } = sample(event.touches);
-      change(point, pinch.zoom + Math.log2(distance / pinch.distance), pinch.anchor);
+      change(point, pinch.zoom + Math.log2(distance / pinch.distance), pinch.anchorWorld);
     };
     const end = event => {
       if (!pinch) return;
       if (event.touches.length === 2) {
+        pinch = null;
         finish();
         start(event);
         return;
@@ -197,8 +218,10 @@ export function installZoomInput(map, options, eventPoint, suppressPopup) {
     });
   }
   // A programmatic fit or a different input has taken ownership of the view.
-  map.on("viewprereset unload", () => {
+  map.on("viewprereset unload", (event) => {
+    const wasPreview = preview;
     clearTimeout(timer);
+    timer = 0;
     cancelAnimationFrame(frame);
     frame = 0;
     target = null;
@@ -206,6 +229,11 @@ export function installZoomInput(map, options, eventPoint, suppressPopup) {
     pinch = null;
     gesture = null;
     container.classList.remove("is-smooth-zooming");
+    if (event?.type === "unload") {
+      window.removeEventListener("blur", onWindowBlur);
+    } else if (wasPreview) {
+      map.fire("zoomend");
+    }
   });
 }
 
@@ -224,12 +252,19 @@ export function installPathBuffer(map) {
     const zoom = map.getZoom();
     const size = map.getSize();
     const center = map.project(map.getCenter(), zoom);
+    const hitPane = map.getPane("routeHitPane");
     for (const renderer of renderers) {
       if (!renderer._center || renderer._postponeUpdatePaths) continue;
+      // Skip reallocating the invisible routeHitPane canvas while the map is moving;
+      // Leaflet refreshes it once the gesture finishes on moveend/zoomend.
+      if (hitPane && (renderer.options?.pane === "routeHitPane" || renderer._pane === hitPane)) continue;
+      const scale = map.getZoomScale(zoom, renderer._zoom);
       const delta = map.project(renderer._center, zoom).subtract(center);
-      const radius = (0.5 + renderer.options.padding) * map.getZoomScale(zoom, renderer._zoom);
-      if (Math.abs(delta.x) <= size.x * (radius - 0.5) - 4 &&
-          Math.abs(delta.y) <= size.y * (radius - 0.5) - 4) continue;
+      const padding = renderer.options?.padding ?? 0.1;
+      const radius = (0.5 + padding) * scale;
+      if (scale <= 1.5 && scale >= 0.67
+          && Math.abs(delta.x) <= size.x * (radius - 0.5) - 4
+          && Math.abs(delta.y) <= size.y * (radius - 0.5) - 4) continue;
       if (zoom !== renderer._zoom) renderer._onZoomEnd();
       renderer._update();
     }

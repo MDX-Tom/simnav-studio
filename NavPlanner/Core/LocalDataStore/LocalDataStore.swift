@@ -55,23 +55,38 @@ final class LocalDataStore: @unchecked Sendable {
         }
     }
 
-    func read<T>(fallback: T, _ work: (SQLiteDatabase) throws -> T) -> T {
-        queue.sync {
+    private enum ReadOutcome<T> {
+        case value(T)
+        case fallback
+    }
+
+    func runOnOverlayLaneAsync(_ work: @escaping () -> Void) {
+        overlayQueue.async(execute: work)
+    }
+
+    func read<T>(fallback: @autoclosure () -> T, _ work: (SQLiteDatabase) throws -> T) -> T {
+        let outcome: ReadOutcome<T> = queue.sync {
             guard let database else {
-                return fallback
+                return .fallback
             }
             do {
-                return try work(database)
+                return .value(try work(database))
             } catch {
-                return fallback
+                return .fallback
             }
+        }
+        switch outcome {
+        case let .value(value):
+            return value
+        case .fallback:
+            return fallback()
         }
     }
 
-    func read<T>(on lane: Lane, fallback: T, shouldCancel: @escaping () -> Bool = { false },
+    func read<T>(on lane: Lane, fallback: @autoclosure () -> T, shouldCancel: @escaping () -> Bool = { false },
                  _ work: (SQLiteDatabase) throws -> T) -> T {
         let executor = lane == .overlay ? overlayQueue : planningQueue
-        return executor.sync {
+        let outcome: ReadOutcome<T> = executor.sync {
             let snapshot = queue.sync { () -> SQLiteDatabase? in
                 guard let database else { return nil }
                 if let reader = readers[lane] { return reader }
@@ -79,15 +94,21 @@ final class LocalDataStore: @unchecked Sendable {
                 readers[lane] = reader
                 return reader
             }
-            guard let snapshot, !shouldCancel() else { return fallback }
+            guard let snapshot, !shouldCancel() else { return .fallback }
             snapshot.shouldCancel = shouldCancel
             defer { snapshot.shouldCancel = { false } }
             do {
                 let value = try work(snapshot)
-                return !shouldCancel() && queue.sync { database?.identity == snapshot.identity } ? value : fallback
+                return !shouldCancel() && queue.sync { database?.identity == snapshot.identity } ? .value(value) : .fallback
             } catch {
-                return fallback
+                return .fallback
             }
+        }
+        switch outcome {
+        case let .value(value):
+            return value
+        case .fallback:
+            return fallback()
         }
     }
 
@@ -103,25 +124,27 @@ final class LocalDataStore: @unchecked Sendable {
     }
 
     func importDatabase(from source: URL) throws -> [String: Any] {
-        try queue.sync {
-            let databaseDirectory = try databaseDirectoryLocked()
-            try validateDatabaseFileLocked(source)
-            let cleanName = source.deletingPathExtension().lastPathComponent
-                .components(separatedBy: CharacterSet.alphanumerics.inverted)
-                .filter { !$0.isEmpty }
-                .joined(separator: "_")
-            let baseName = cleanName.isEmpty || cleanName == "navdata" ? "navdata_custom" : cleanName
-            let destination = uniqueDatabaseURLLocked(baseName: baseName, directory: databaseDirectory)
-            let staging = databaseDirectory.appendingPathComponent(
-                ".simnav-database-import-\(UUID().uuidString).sqlite"
-            )
-            defer {
-                if fileManager.fileExists(atPath: staging.path) {
-                    try? fileManager.removeItem(at: staging)
-                }
+        let databaseDirectory = try queue.sync { try databaseDirectoryLocked() }
+        try validateDatabaseSourceMetadata(source)
+        let staging = databaseDirectory.appendingPathComponent(
+            ".simnav-database-import-\(UUID().uuidString).sqlite"
+        )
+        defer {
+            if fileManager.fileExists(atPath: staging.path) {
+                try? fileManager.removeItem(at: staging)
             }
-            try fileManager.copyItem(at: source, to: staging)
-            try validateDatabaseFileLocked(staging)
+        }
+        try fileManager.copyItem(at: source, to: staging)
+        try validateDatabaseFile(staging)
+
+        let cleanName = source.deletingPathExtension().lastPathComponent
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+            .joined(separator: "_")
+        let baseName = cleanName.isEmpty || cleanName == "navdata" ? "navdata_custom" : cleanName
+
+        return try queue.sync {
+            let destination = uniqueDatabaseURLLocked(baseName: baseName, directory: databaseDirectory)
             try fileManager.moveItem(at: staging, to: destination)
 
             let nextDatabase: SQLiteDatabase
@@ -132,6 +155,7 @@ final class LocalDataStore: @unchecked Sendable {
                 try? fileManager.removeItem(at: destination)
                 throw error
             }
+            fileHeaders.removeValue(forKey: destination.standardizedFileURL)
             database = nextDatabase
             selectedURL = destination
             startupError = nil
@@ -166,7 +190,7 @@ final class LocalDataStore: @unchecked Sendable {
                     NSLocalizedDescriptionKey: "数据库文件不存在：\(target.lastPathComponent)"
                 ])
             }
-            try validateDatabaseFileLocked(target)
+            try validateDatabaseFile(target)
             let nextDatabase = try SQLiteDatabase(path: target)
             try persistActiveDatabaseLocked(target, directory: databaseDirectory)
             database = nextDatabase
@@ -199,7 +223,7 @@ final class LocalDataStore: @unchecked Sendable {
                 ])
             }
             try fileManager.removeItem(at: target)
-            fileHeaders.removeValue(forKey: target)
+            fileHeaders.removeValue(forKey: target.standardizedFileURL)
             return [
                 "message": "已删除本地数据库：\(target.lastPathComponent)",
                 "database": statusPayloadLocked(),
@@ -209,48 +233,79 @@ final class LocalDataStore: @unchecked Sendable {
     }
 
     func restoreBundledDatabase() throws -> [String: Any] {
-        try queue.sync {
-            let databaseDirectory = try databaseDirectoryLocked()
-            let destination = databaseDirectory.appendingPathComponent(bundledDatabaseName)
-            guard let source = bundledDatabaseURLLocked() else {
+        let (databaseDirectory, source) = try queue.sync { () -> (URL, URL) in
+            let directory = try databaseDirectoryLocked()
+            guard let bundled = bundledDatabaseURLLocked() else {
                 throw CocoaError(.fileNoSuchFile, userInfo: [
                     NSLocalizedDescriptionKey: "App Bundle 中缺少 Database/navdata.sqlite"
                 ])
             }
-            let stage = databaseDirectory.appendingPathComponent(".restore-\(UUID().uuidString).sqlite")
-            let backup = databaseDirectory.appendingPathComponent(".previous-\(UUID().uuidString).sqlite")
-            defer { try? fileManager.removeItem(at: stage) }
-            try fileManager.copyItem(at: source, to: stage)
-            try validateDatabaseFileLocked(stage)
-            let hadCopy = fileManager.fileExists(atPath: destination.path)
-            if hadCopy { try fileManager.moveItem(at: destination, to: backup) }
-            let nextDatabase: SQLiteDatabase
-            do {
-                try fileManager.moveItem(at: stage, to: destination)
-                nextDatabase = try SQLiteDatabase(path: destination)
-                try persistActiveDatabaseLocked(destination, directory: databaseDirectory)
-            } catch {
-                if fileManager.fileExists(atPath: destination.path) {
-                    try fileManager.removeItem(at: destination)
-                }
-                if hadCopy {
-                    try fileManager.moveItem(at: backup, to: destination)
-                    // Some SQLite VFS implementations invalidate an open
-                    // handle after a rename, even when the inode is restored.
-                    if selectedURL?.standardizedFileURL == destination.standardizedFileURL {
-                        database = try SQLiteDatabase(path: destination)
+            return (directory, bundled)
+        }
+        let destination = databaseDirectory.appendingPathComponent(bundledDatabaseName).standardizedFileURL
+        let stage = databaseDirectory.appendingPathComponent(".restore-\(UUID().uuidString).sqlite")
+        let backup = databaseDirectory.appendingPathComponent(".previous-\(UUID().uuidString).sqlite")
+        defer {
+            if fileManager.fileExists(atPath: stage.path) {
+                try? fileManager.removeItem(at: stage)
+            }
+            if fileManager.fileExists(atPath: backup.path) {
+                try? fileManager.removeItem(at: backup)
+            }
+        }
+        try fileManager.copyItem(at: source, to: stage)
+        try validateDatabaseFile(stage)
+
+        // Drain both read lanes before releasing open handles so replacement works
+        // cleanly even on platforms with mandatory file locks (e.g. Windows).
+        return try planningQueue.sync {
+            try overlayQueue.sync {
+                try queue.sync {
+                    let previousDatabase = database
+                    let previousSelectedURL = selectedURL
+                    let wasUsingBundled = selectedURL?.standardizedFileURL == destination
+                    readers.removeAll()
+                    if wasUsingBundled {
+                        database = nil
+                    }
+
+                    let hadCopy = fileManager.fileExists(atPath: destination.path)
+                    var movedToBackup = false
+                    do {
+                        if hadCopy {
+                            try fileManager.moveItem(at: destination, to: backup)
+                            movedToBackup = true
+                        }
+                        try fileManager.moveItem(at: stage, to: destination)
+                        let nextDatabase = try SQLiteDatabase(path: destination)
+                        try persistActiveDatabaseLocked(destination, directory: databaseDirectory)
+                        if movedToBackup {
+                            try? fileManager.removeItem(at: backup)
+                        }
+                        fileHeaders.removeValue(forKey: destination)
+                        database = nextDatabase
+                        selectedURL = destination
+                        startupError = nil
+                        var payload = statusPayloadLocked(message: "已恢复并启用内置导航数据库：\(bundledDatabaseName)")
+                        payload["databases"] = refreshedListLocked()
+                        return payload
+                    } catch {
+                        if fileManager.fileExists(atPath: destination.path) {
+                            try? fileManager.removeItem(at: destination)
+                        }
+                        if movedToBackup, fileManager.fileExists(atPath: backup.path) {
+                            try? fileManager.moveItem(at: backup, to: destination)
+                        }
+                        if wasUsingBundled {
+                            database = try? SQLiteDatabase(path: destination)
+                        } else {
+                            database = previousDatabase
+                        }
+                        selectedURL = previousSelectedURL
+                        throw error
                     }
                 }
-                throw error
             }
-            if hadCopy { try? fileManager.removeItem(at: backup) }
-            fileHeaders.removeValue(forKey: destination)
-            database = nextDatabase
-            selectedURL = destination
-            startupError = nil
-            var payload = statusPayloadLocked(message: "已恢复并启用内置导航数据库：\(bundledDatabaseName)")
-            payload["databases"] = refreshedListLocked()
-            return payload
         }
     }
 
@@ -258,8 +313,10 @@ final class LocalDataStore: @unchecked Sendable {
         let databaseDirectory = try databaseDirectoryLocked()
         if let activeURL = activeDatabaseURLLocked(directory: databaseDirectory) {
             do {
+                let candidate = try SQLiteDatabase(path: activeURL)
+                try validateBasicSchema(candidate)
                 selectedURL = activeURL
-                database = try SQLiteDatabase(path: activeURL)
+                database = candidate
                 return
             } catch {
                 selectedURL = nil
@@ -278,8 +335,10 @@ final class LocalDataStore: @unchecked Sendable {
             try fileManager.copyItem(at: source, to: destination)
         }
 
+        let candidate = try SQLiteDatabase(path: destination)
+        try validateBasicSchema(candidate)
         selectedURL = destination
-        database = try SQLiteDatabase(path: destination)
+        database = candidate
         try? persistActiveDatabaseLocked(destination, directory: databaseDirectory)
     }
 
@@ -297,8 +356,9 @@ final class LocalDataStore: @unchecked Sendable {
         if let rootDirectory {
             supportRoot = rootDirectory
         } else {
-            supportRoot = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("NavPlanner", isDirectory: true)
+            let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? fileManager.temporaryDirectory
+            supportRoot = base.appendingPathComponent("NavPlanner", isDirectory: true)
         }
         let databaseDirectory = supportRoot.appendingPathComponent("Database", isDirectory: true)
         try fileManager.createDirectory(at: databaseDirectory, withIntermediateDirectories: true)
@@ -389,7 +449,7 @@ final class LocalDataStore: @unchecked Sendable {
         }
     }
 
-    private func validateDatabaseFileLocked(_ source: URL) throws {
+    private func validateDatabaseSourceMetadata(_ source: URL) throws {
         let fileName = source.lastPathComponent
         let ext = source.pathExtension.lowercased()
         guard Self.supportedDatabaseExtensions.contains(ext) else {
@@ -409,12 +469,9 @@ final class LocalDataStore: @unchecked Sendable {
                 NSLocalizedDescriptionKey: "数据库文件大小无效或超过 8 GiB 限制。"
             ])
         }
+    }
 
-        let candidate = try SQLiteDatabase(path: source)
-        let integrity = try candidate.first(sql: "pragma quick_check(1)")
-        guard String(describing: integrity?.values.first ?? "").lowercased() == "ok" else {
-            throw SQLiteDatabaseError.openFailed("SQLite quick_check 未通过")
-        }
+    private func validateBasicSchema(_ candidate: SQLiteDatabase) throws {
         let columns = [
             "tbl_header": ["current_airac"],
             "tbl_airports": ["airport_identifier", "airport_ref_latitude", "airport_ref_longitude"],
@@ -435,12 +492,23 @@ final class LocalDataStore: @unchecked Sendable {
         }
     }
 
+    private func validateDatabaseFile(_ source: URL) throws {
+        try validateDatabaseSourceMetadata(source)
+        let candidate = try SQLiteDatabase(path: source)
+        let integrity = try candidate.first(sql: "pragma quick_check(1)")
+        guard String(describing: integrity?.values.first ?? "").lowercased() == "ok" else {
+            throw SQLiteDatabaseError.openFailed("SQLite quick_check 未通过")
+        }
+        try validateBasicSchema(candidate)
+    }
+
     private func refreshedListLocked() -> [String: Any] {
         do { return try databaseListPayloadLocked(query: "", limit: 200) }
         catch { return ["error": error.localizedDescription, "refresh_required": true] }
     }
 
     private func databaseListPayloadLocked(query: String, limit: Int) throws -> [String: Any] {
+        let clampedLimit = max(1, min(limit, 500))
         let databaseDirectory = try databaseDirectoryLocked()
         let rawItems = try fileManager.contentsOfDirectory(
             at: databaseDirectory,
@@ -475,8 +543,8 @@ final class LocalDataStore: @unchecked Sendable {
         let totalSize = items.reduce(0) { partial, item in
             partial + (item["size_bytes"] as? Int ?? 0)
         }
-        if items.count > limit {
-            items = Array(items.prefix(limit))
+        if items.count > clampedLimit {
+            items = Array(items.prefix(clampedLimit))
         }
         return [
             "root": databaseDirectory.path,
@@ -505,17 +573,18 @@ final class LocalDataStore: @unchecked Sendable {
             "deletable": !active && !builtIn,
             "valid": true
         ]
-        if let cached = fileHeaders[url], cached.0 == values?.contentModificationDate, cached.1 == values?.fileSize {
+        let normalizedURL = url.standardizedFileURL
+        if let cached = fileHeaders[normalizedURL], cached.0 == values?.contentModificationDate, cached.1 == values?.fileSize {
             item.merge(cached.2) { _, next in next }
             return item
         }
         do {
-            let checkDatabase = try SQLiteDatabase(path: url)
+            let checkDatabase = try SQLiteDatabase(path: normalizedURL)
             if let header = try checkDatabase.first(sql: "select * from tbl_header limit 1") {
                 item["current_airac"] = header["current_airac"] ?? NSNull()
                 item["revision"] = header["revision"] ?? NSNull()
-                fileHeaders[url] = (values?.contentModificationDate, values?.fileSize,
-                                    item.filter { ["current_airac", "revision"].contains($0.key) })
+                fileHeaders[normalizedURL] = (values?.contentModificationDate, values?.fileSize,
+                                              item.filter { ["current_airac", "revision"].contains($0.key) })
             }
         } catch {
             item["valid"] = false

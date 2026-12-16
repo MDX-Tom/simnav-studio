@@ -62,22 +62,25 @@ func navString(_ value: Any?) -> String {
 }
 
 func navDouble(_ value: Any?) -> Double? {
+    let result: Double?
     switch value {
     case let value as Double:
-        return value
+        result = value
     case let value as Float:
-        return Double(value)
+        result = Double(value)
     case let value as Int:
-        return Double(value)
+        result = Double(value)
     case let value as Int64:
-        return Double(value)
+        result = Double(value)
     case let value as NSNumber:
-        return value.doubleValue
+        result = value.doubleValue
     case let value as String:
-        return Double(value)
+        result = Double(value)
     default:
-        return nil
+        result = nil
     }
+    guard let result, result.isFinite else { return nil }
+    return result
 }
 
 func navInt(_ value: Any?) -> Int? {
@@ -85,11 +88,19 @@ func navInt(_ value: Any?) -> Int? {
     case let value as Int:
         return value
     case let value as Int64:
+        return Int(exactly: value)
+    case let value as Double:
+        guard value.isFinite, value >= Double(Int.min), value <= Double(Int.max) else { return nil }
+        return Int(value)
+    case let value as Float:
+        guard value.isFinite, value >= Float(Int.min), value <= Float(Int.max) else { return nil }
         return Int(value)
     case let value as NSNumber:
+        let d = value.doubleValue
+        guard d.isFinite, d >= Double(Int.min), d <= Double(Int.max) else { return nil }
         return value.intValue
     case let value as String:
-        return Int(value)
+        return Int(value.trimmingCharacters(in: .whitespacesAndNewlines))
     default:
         return nil
     }

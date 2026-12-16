@@ -60,15 +60,15 @@ private final class FR24RequestResultBox: @unchecked Sendable {
 
 private final class FR24ScheduleBranchResultBox: @unchecked Sendable {
     private let lock = NSLock()
-    private var values: [Int: Result<[String: Any], Error>] = [:]
+    private var values: [Int: Result<(payload: [String: Any], airportCode: String), Error>] = [:]
 
-    func store(_ value: Result<[String: Any], Error>, at index: Int) {
+    func store(_ value: Result<(payload: [String: Any], airportCode: String), Error>, at index: Int) {
         lock.lock()
         values[index] = value
         lock.unlock()
     }
 
-    func value(at index: Int) -> Result<[String: Any], Error>? {
+    func value(at index: Int) -> Result<(payload: [String: Any], airportCode: String), Error>? {
         lock.lock()
         defer { lock.unlock() }
         return values[index]
@@ -86,10 +86,25 @@ private final class FR24RouteFlight: @unchecked Sendable {
         condition.unlock()
     }
 
-    func wait(timeout: TimeInterval) throws -> [[String: Any]] {
-        condition.lock()
+    func wait(timeout: TimeInterval, shouldCancel: () -> Bool = { false }) throws -> [[String: Any]] {
         let deadline = Date().addingTimeInterval(timeout)
-        while result == nil, condition.wait(until: deadline) {}
+        condition.lock()
+        while result == nil {
+            if shouldCancel() {
+                condition.unlock()
+                throw NSError(
+                    domain: "NavPlanner.FR24Service",
+                    code: NSURLErrorCancelled,
+                    userInfo: [NSLocalizedDescriptionKey: "FR24 route query cancelled."]
+                )
+            }
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining <= 0 {
+                break
+            }
+            let sliceDeadline = Date().addingTimeInterval(min(0.1, remaining))
+            _ = condition.wait(until: sliceDeadline)
+        }
         let resolved = result
         condition.unlock()
         guard let resolved else {
@@ -100,6 +115,41 @@ private final class FR24RouteFlight: @unchecked Sendable {
             )
         }
         return try resolved.get()
+    }
+}
+
+private final class FR24DownloadFlight: @unchecked Sendable {
+    private let condition = NSCondition()
+    private var result: [String: Any]?
+
+    func finish(_ payload: [String: Any]) {
+        condition.lock()
+        result = payload
+        condition.broadcast()
+        condition.unlock()
+    }
+
+    func wait(timeout: TimeInterval, shouldCancel: () -> Bool = { false }) -> [String: Any]? {
+        let deadline = Date().addingTimeInterval(timeout)
+        condition.lock()
+        while result == nil {
+            if shouldCancel() {
+                condition.unlock()
+                return [
+                    "cancelled": true,
+                    "error": "FR24 download request cancelled."
+                ]
+            }
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining <= 0 {
+                break
+            }
+            let sliceDeadline = Date().addingTimeInterval(min(0.1, remaining))
+            _ = condition.wait(until: sliceDeadline)
+        }
+        let resolved = result
+        condition.unlock()
+        return resolved
     }
 }
 
@@ -172,6 +222,53 @@ final class FR24SessionPreferences: @unchecked Sendable {
         }
     }
 
+    func readBatch(keys: [String]) -> [String: Any] {
+        switch backend {
+        case let .userDefaults(defaults):
+            var result: [String: Any] = [:]
+            for key in keys {
+                if let value = defaults.object(forKey: key) {
+                    result[key] = value
+                }
+            }
+            return result
+        case .file:
+            return withLock {
+                let values = loadFileValues()
+                var result: [String: Any] = [:]
+                for key in keys {
+                    if let value = values[key] {
+                        result[key] = value
+                    }
+                }
+                return result
+            }
+        }
+    }
+
+    func applyBatch(set valuesToSet: [String: Any] = [:], remove keysToRemove: [String] = []) {
+        switch backend {
+        case let .userDefaults(defaults):
+            for key in keysToRemove {
+                defaults.removeObject(forKey: key)
+            }
+            for (key, value) in valuesToSet {
+                defaults.set(value, forKey: key)
+            }
+        case .file:
+            withLock {
+                var values = loadFileValues()
+                for key in keysToRemove {
+                    values.removeValue(forKey: key)
+                }
+                for (key, value) in valuesToSet {
+                    values[key] = value
+                }
+                persistFileValues(values)
+            }
+        }
+    }
+
     private func loadFileValues() -> [String: Any] {
         if let fileValues { return fileValues }
         guard case let .file(fileURL, _) = backend,
@@ -228,13 +325,21 @@ enum FR24SessionStore {
         userDefaults: FR24SessionPreferences = .standard,
         now: Date = Date()
     ) -> [String: Any] {
-        let cookieConfigured = !storedWebCookie(userDefaults: userDefaults).isEmpty
-        let frPlConfigured = !storedFRPl(userDefaults: userDefaults).isEmpty
+        let snapshot = userDefaults.readBatch(keys: [
+            webCookieKey,
+            frPlKey,
+            lastSuccessKey,
+            lastChallengeKey,
+            browserSyncKey,
+            lastProbeKey
+        ])
+        let cookieConfigured = !sanitizedHeaderSecret(snapshot[webCookieKey] as? String).isEmpty
+        let frPlConfigured = !sanitizedHeaderSecret(snapshot[frPlKey] as? String).isEmpty
         let nowTimestamp = now.timeIntervalSince1970
-        let lastSuccess = userDefaults.double(forKey: lastSuccessKey)
-        let lastChallenge = userDefaults.double(forKey: lastChallengeKey)
-        let browserSync = userDefaults.double(forKey: browserSyncKey)
-        let lastProbe = userDefaults.double(forKey: lastProbeKey)
+        let lastSuccess = doubleValue(snapshot[lastSuccessKey])
+        let lastChallenge = doubleValue(snapshot[lastChallengeKey])
+        let browserSync = doubleValue(snapshot[browserSyncKey])
+        let lastProbe = doubleValue(snapshot[lastProbeKey])
         let successAge = lastSuccess > 0 ? max(0, nowTimestamp - lastSuccess) : .infinity
         let challengeIsCurrent = lastChallenge > max(lastSuccess, browserSync)
             && nowTimestamp - lastChallenge <= challengeWindow
@@ -283,8 +388,10 @@ enum FR24SessionStore {
     }
 
     static func recordSuccessfulAccess(userDefaults: FR24SessionPreferences = .standard, now: Date = Date()) {
-        userDefaults.set(now.timeIntervalSince1970, forKey: lastSuccessKey)
-        userDefaults.removeObject(forKey: lastChallengeKey)
+        userDefaults.applyBatch(
+            set: [lastSuccessKey: now.timeIntervalSince1970],
+            remove: [lastChallengeKey]
+        )
     }
 
     static func recordChallenge(userDefaults: FR24SessionPreferences = .standard, now: Date = Date()) {
@@ -307,27 +414,35 @@ enum FR24SessionStore {
         let cookie = sanitizedHeaderSecret(webCookie)
         let token = sanitizedHeaderSecret(frPl)
         // 新保存的会话尚未经过 FR24 接受性验证，不能沿用旧会话的成功/挑战结论。
-        userDefaults.removeObject(forKey: lastSuccessKey)
-        userDefaults.removeObject(forKey: lastChallengeKey)
-        userDefaults.removeObject(forKey: lastProbeKey)
-        setSecret(cookie, forKey: webCookieKey, userDefaults: userDefaults)
-        if !token.isEmpty {
-            setSecret(token, forKey: frPlKey, userDefaults: userDefaults)
-        } else if let embedded = cookieValue(named: "_frPl", in: cookie), !embedded.isEmpty {
-            setSecret(embedded, forKey: frPlKey, userDefaults: userDefaults)
+        var toSet: [String: Any] = [:]
+        var toRemove: [String] = [lastSuccessKey, lastChallengeKey, lastProbeKey]
+        if cookie.isEmpty {
+            toRemove.append(webCookieKey)
+        } else {
+            toSet[webCookieKey] = cookie
         }
+        if !token.isEmpty {
+            toSet[frPlKey] = token
+        } else if let embedded = cookieValue(named: "_frPl", in: cookie), !embedded.isEmpty {
+            toSet[frPlKey] = embedded
+        } else {
+            toRemove.append(frPlKey)
+        }
+        userDefaults.applyBatch(set: toSet, remove: toRemove)
         var payload = accessStatusPayload(userDefaults: userDefaults)
         payload["message"] = "已保存 FR24 Web 会话配置。"
         return payload
     }
 
     static func clearAccessPayload(userDefaults: FR24SessionPreferences = .standard) -> [String: Any] {
-        userDefaults.removeObject(forKey: webCookieKey)
-        userDefaults.removeObject(forKey: frPlKey)
-        userDefaults.removeObject(forKey: lastSuccessKey)
-        userDefaults.removeObject(forKey: lastChallengeKey)
-        userDefaults.removeObject(forKey: browserSyncKey)
-        userDefaults.removeObject(forKey: lastProbeKey)
+        userDefaults.applyBatch(remove: [
+            webCookieKey,
+            frPlKey,
+            lastSuccessKey,
+            lastChallengeKey,
+            browserSyncKey,
+            lastProbeKey
+        ])
         var payload = accessStatusPayload(userDefaults: userDefaults)
         payload["message"] = "已清除 FR24 Web 会话配置。"
         return payload
@@ -342,8 +457,9 @@ enum FR24SessionStore {
     }
 
     static func requestCookieHeader(userDefaults: FR24SessionPreferences = .standard) -> String? {
-        let cookie = storedWebCookie(userDefaults: userDefaults)
-        let frPl = storedFRPl(userDefaults: userDefaults)
+        let snapshot = userDefaults.readBatch(keys: [webCookieKey, frPlKey])
+        let cookie = sanitizedHeaderSecret(snapshot[webCookieKey] as? String)
+        let frPl = sanitizedHeaderSecret(snapshot[frPlKey] as? String)
         if cookie.isEmpty {
             return frPl.isEmpty ? nil : "_frPl=\(frPl)"
         }
@@ -351,6 +467,15 @@ enum FR24SessionStore {
             return "\(cookie); _frPl=\(frPl)"
         }
         return cookie
+    }
+
+    private static func doubleValue(_ value: Any?) -> Double {
+        if let number = value as? Double { return number.isFinite ? number : 0 }
+        if let number = value as? NSNumber {
+            let double = number.doubleValue
+            return double.isFinite ? double : 0
+        }
+        return 0
     }
 
     static func cookieValue(named name: String, in cookie: String) -> String? {
@@ -379,15 +504,6 @@ enum FR24SessionStore {
         }
         return text
     }
-
-    private static func setSecret(_ value: String?, forKey key: String, userDefaults: FR24SessionPreferences) {
-        let secret = sanitizedHeaderSecret(value)
-        if secret.isEmpty {
-            userDefaults.removeObject(forKey: key)
-        } else {
-            userDefaults.set(secret, forKey: key)
-        }
-    }
 }
 
 final class FR24Service: @unchecked Sendable {
@@ -395,6 +511,9 @@ final class FR24Service: @unchecked Sendable {
         let message: String
         var errorDescription: String? { message }
     }
+
+    private static let maxResponseBytes = 16 * 1024 * 1024
+    private static let routePaginationBudgetSeconds: TimeInterval = 25
 
     private let fileManager: FileManager
     private let userDefaults: FR24SessionPreferences
@@ -414,6 +533,13 @@ final class FR24Service: @unchecked Sendable {
     private var routeCacheGeneration = 0
     private var routeCache: [FR24RouteCacheKey: FR24RouteCacheEntry] = [:]
     private var routeFlightsInProgress: [FR24RouteCacheKey: FR24RouteFlight] = [:]
+    private let downloadFlightLock = NSLock()
+    private var downloadFlightsInProgress: [String: FR24DownloadFlight] = [:]
+
+    private enum FR24DownloadFlightLookup {
+        case owner(FR24DownloadFlight)
+        case waiter(FR24DownloadFlight)
+    }
 
     private struct FR24RouteCacheKey: Hashable {
         let departureCodes: [String]
@@ -473,6 +599,37 @@ final class FR24Service: @unchecked Sendable {
         self.session = URLSession(configuration: configuration)
 
         try? fileManager.createDirectory(at: self.rootDirectory, withIntermediateDirectories: true)
+        DispatchQueue.global(qos: .utility).async {
+            Self.pruneStaleShareFiles()
+        }
+    }
+
+    deinit {
+        session.invalidateAndCancel()
+    }
+
+    private static func pruneStaleShareFiles(maxAge: TimeInterval = 24 * 3600) {
+        let fm = FileManager.default
+        let shareDirectory = fm.temporaryDirectory
+            .appendingPathComponent("NavPlannerFR24Share", isDirectory: true)
+        guard let urls = try? fm.contentsOfDirectory(
+            at: shareDirectory,
+            includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return
+        }
+        let cutoff = Date().addingTimeInterval(-maxAge)
+        for url in urls {
+            guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]),
+                  values.isRegularFile == true else {
+                continue
+            }
+            let modified = values.contentModificationDate ?? .distantPast
+            if modified < cutoff {
+                try? fm.removeItem(at: url)
+            }
+        }
     }
 
     static func extractFlightID(from text: String) -> String? {
@@ -837,6 +994,7 @@ final class FR24Service: @unchecked Sendable {
             targetURL = gpxURL
         } else if let sourceURL = cacheGPXURL(cacheKey: normalizedKey, meta: meta),
                   fileManager.fileExists(atPath: sourceURL.path) {
+            Self.pruneStaleShareFiles()
             let shareDirectory = FileManager.default.temporaryDirectory
                 .appendingPathComponent("NavPlannerFR24Share", isDirectory: true)
             try? fileManager.createDirectory(at: shareDirectory, withIntermediateDirectories: true)
@@ -868,6 +1026,17 @@ final class FR24Service: @unchecked Sendable {
     func cacheExport(cacheKey: String) -> FR24CacheExport? {
         cacheLock.lock()
         defer { cacheLock.unlock() }
+        let normalizedKey = sanitizeCacheKey(cacheKey)
+        guard !normalizedKey.isEmpty else { return nil }
+        if let meta = readCacheMeta(cacheKey: normalizedKey),
+           let existingURL = cacheGPXURL(cacheKey: normalizedKey, meta: meta),
+           fileManager.fileExists(atPath: existingURL.path),
+           let data = try? Data(contentsOf: existingURL) {
+            let filename = existingURL.lastPathComponent
+            if !filename.isEmpty {
+                return FR24CacheExport(filename: filename, data: data)
+            }
+        }
         let payload = shareCacheItemPayload(cacheKey: cacheKey)
         guard payload["error"] == nil,
               let path = payload["share_path"] as? String,
@@ -880,7 +1049,20 @@ final class FR24Service: @unchecked Sendable {
         return FR24CacheExport(filename: filename, data: data)
     }
 
-    func searchPayload(routeAirports: [String: Any], limit: Int) -> [String: Any] {
+    func searchPayload(
+        routeAirports: [String: Any],
+        limit: Int,
+        shouldCancel: () -> Bool = { false }
+    ) -> [String: Any] {
+        if shouldCancel() {
+            return [
+                "cancelled": true,
+                "error": "FR24 route search cancelled.",
+                "flights": [],
+                "cache": cacheStatusPayload(),
+                "access": accessStatusPayload()
+            ]
+        }
         let clampedLimit = max(1, min(limit, 10))
         do {
             let flights = try routeFlights(
@@ -888,8 +1070,18 @@ final class FR24Service: @unchecked Sendable {
                 limit: clampedLimit,
                 flightNumber: "",
                 callsign: "",
-                lookbackHours: 720
+                lookbackHours: 720,
+                shouldCancel: shouldCancel
             )
+            if shouldCancel() {
+                return [
+                    "cancelled": true,
+                    "error": "FR24 route search cancelled.",
+                    "flights": [],
+                    "cache": cacheStatusPayload(),
+                    "access": accessStatusPayload()
+                ]
+            }
             if flights.isEmpty {
                 return [
                     "error": "FR24 web did not find recent flights for this route.",
@@ -906,6 +1098,15 @@ final class FR24Service: @unchecked Sendable {
                 "message": "已读取 FR24 航线查询结果。"
             ]
         } catch {
+            if shouldCancel() || Self.isCancelledRequestError(error.localizedDescription) {
+                return [
+                    "cancelled": true,
+                    "error": "FR24 route search cancelled.",
+                    "flights": [],
+                    "cache": cacheStatusPayload(),
+                    "access": accessStatusPayload()
+                ]
+            }
             return [
                 "error": error.localizedDescription,
                 "flights": [],
@@ -919,8 +1120,18 @@ final class FR24Service: @unchecked Sendable {
         routeAirports: [String: Any],
         flightNumber: String,
         callsign: String,
-        limit: Int
+        limit: Int,
+        shouldCancel: () -> Bool = { false }
     ) -> [String: Any] {
+        if shouldCancel() {
+            return [
+                "cancelled": true,
+                "error": "FR24 history query cancelled.",
+                "flights": [],
+                "cache": cacheStatusPayload(),
+                "access": accessStatusPayload()
+            ]
+        }
         let token = normalizedFlightToken(flightNumber).isEmpty
             ? normalizedFlightToken(callsign)
             : normalizedFlightToken(flightNumber)
@@ -939,9 +1150,13 @@ final class FR24Service: @unchecked Sendable {
                 flights = try flightNumberHistory(
                     routeAirports: routeAirports,
                     flightToken: token,
-                    limit: clampedLimit
+                    limit: clampedLimit,
+                    shouldCancel: shouldCancel
                 )
             } catch {
+                if shouldCancel() || Self.isCancelledRequestError(error.localizedDescription) {
+                    throw error
+                }
                 if let browserFetcher, shouldUseBrowserDataRequests {
                     let page = try browserFetcher.performFlightHistoryPageRequest(flightToken: token)
                     FR24SessionStore.recordSuccessfulAccess(userDefaults: userDefaults)
@@ -957,11 +1172,21 @@ final class FR24Service: @unchecked Sendable {
                         limit: clampedLimit == 0 ? 100 : clampedLimit,
                         flightNumber: token,
                         callsign: "",
-                        lookbackHours: 720
+                        lookbackHours: 720,
+                        shouldCancel: shouldCancel
                     )
                 } else {
                     throw error
                 }
+            }
+            if shouldCancel() {
+                return [
+                    "cancelled": true,
+                    "error": "FR24 history query cancelled.",
+                    "flights": [],
+                    "cache": cacheStatusPayload(),
+                    "access": accessStatusPayload()
+                ]
             }
             return [
                 "route": routeAirports,
@@ -972,6 +1197,15 @@ final class FR24Service: @unchecked Sendable {
                 "message": flights.isEmpty ? "未找到该航班号的 FR24 历史记录。" : "已读取 FR24 航班历史。"
             ]
         } catch {
+            if shouldCancel() || Self.isCancelledRequestError(error.localizedDescription) {
+                return [
+                    "cancelled": true,
+                    "error": "FR24 history query cancelled.",
+                    "flights": [],
+                    "cache": cacheStatusPayload(),
+                    "access": accessStatusPayload()
+                ]
+            }
             if Self.isChallengeLikeRequestError(error.localizedDescription) {
                 recordChallengeAndInvalidateRouteCache()
             }
@@ -987,15 +1221,20 @@ final class FR24Service: @unchecked Sendable {
     private func flightNumberHistory(
         routeAirports: [String: Any],
         flightToken: String,
-        limit: Int
+        limit: Int,
+        shouldCancel: () -> Bool = { false }
     ) throws -> [[String: Any]] {
         let requestedLimit = limit == 0 ? 100 : max(1, min(limit, 100))
-        let payload = try webGet(path: "/common/v1/flight/list.json", params: [
-            ("query", flightToken),
-            ("fetchBy", "flight"),
-            ("page", "1"),
-            ("limit", String(requestedLimit))
-        ])
+        let payload = try webGet(
+            path: "/common/v1/flight/list.json",
+            params: [
+                ("query", flightToken),
+                ("fetchBy", "flight"),
+                ("page", "1"),
+                ("limit", String(requestedLimit))
+            ],
+            shouldCancel: shouldCancel
+        )
         let departure = routeAirports["departure"] as? [String: Any] ?? [:]
         let arrival = routeAirports["arrival"] as? [String: Any] ?? [:]
         var seen = Set<String>()
@@ -1041,8 +1280,18 @@ final class FR24Service: @unchecked Sendable {
     func manualHistoryPayload(
         routeAirports: [String: Any],
         query: String,
-        limit: Int
+        limit: Int,
+        shouldCancel: () -> Bool = { false }
     ) -> [String: Any] {
+        if shouldCancel() {
+            return [
+                "cancelled": true,
+                "error": "FR24 manual history query cancelled.",
+                "flights": [],
+                "cache": cacheStatusPayload(),
+                "access": accessStatusPayload()
+            ]
+        }
         let rawQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !rawQuery.isEmpty else {
             return [
@@ -1053,17 +1302,27 @@ final class FR24Service: @unchecked Sendable {
             ]
         }
         if let tokenFromURL = Self.extractFlightNumber(from: rawQuery) {
-            return historyPayload(routeAirports: routeAirports, flightNumber: tokenFromURL, callsign: "", limit: limit)
+            return historyPayload(
+                routeAirports: routeAirports,
+                flightNumber: tokenFromURL,
+                callsign: "",
+                limit: limit,
+                shouldCancel: shouldCancel
+            )
         }
         if let flightID = Self.extractFlightID(from: rawQuery),
            normalizedFlightToken(rawQuery).lowercased() == flightID.lowercased() {
             var flight = manualFlightIDPayload(flightID: flightID)
             var message = "已按 FR24 flightId 生成单条历史记录。"
             do {
-                let playback = try webGet(path: "/common/v1/flight-playback.json", params: [
-                    ("flightId", flightID),
-                    ("timestamp", String(Int(Date().timeIntervalSince1970)))
-                ])
+                let playback = try webGet(
+                    path: "/common/v1/flight-playback.json",
+                    params: [
+                        ("flightId", flightID),
+                        ("timestamp", String(Int(Date().timeIntervalSince1970)))
+                    ],
+                    shouldCancel: shouldCancel
+                )
                 let trackPoints = extractPlaybackTrackPoints(playback)
                 flight = enrichedFlightPayload(
                     flightID: flightID,
@@ -1074,6 +1333,15 @@ final class FR24Service: @unchecked Sendable {
                 )
                 message = "已按 FR24 flightId 读取航班基本信息。"
             } catch {
+                if shouldCancel() || Self.isCancelledRequestError(error.localizedDescription) {
+                    return [
+                        "cancelled": true,
+                        "error": "FR24 manual history query cancelled.",
+                        "flights": [],
+                        "cache": cacheStatusPayload(),
+                        "access": accessStatusPayload()
+                    ]
+                }
                 flight["metadata_error"] = error.localizedDescription
             }
             return [
@@ -1084,7 +1352,13 @@ final class FR24Service: @unchecked Sendable {
                 "message": message
             ]
         }
-        return historyPayload(routeAirports: routeAirports, flightNumber: rawQuery, callsign: "", limit: limit)
+        return historyPayload(
+            routeAirports: routeAirports,
+            flightNumber: rawQuery,
+            callsign: "",
+            limit: limit,
+            shouldCancel: shouldCancel
+        )
     }
 
     private func manualFlightIDPayload(flightID: String) -> [String: Any] {
@@ -1655,7 +1929,19 @@ final class FR24Service: @unchecked Sendable {
         return ""
     }
 
-    func downloadPayload(flightID: String, flight: [String: Any]) -> [String: Any] {
+    func downloadPayload(
+        flightID: String,
+        flight: [String: Any],
+        shouldCancel: () -> Bool = { false }
+    ) -> [String: Any] {
+        if shouldCancel() {
+            return [
+                "cancelled": true,
+                "error": "FR24 download request cancelled.",
+                "cache": cacheStatusPayload(),
+                "access": accessStatusPayload()
+            ]
+        }
         let normalizedID = sanitizeCacheKey(flightID)
         guard !normalizedID.isEmpty else {
             return ["error": "FR24 flightId missing.", "cache": cacheStatusPayload()]
@@ -1663,39 +1949,91 @@ final class FR24Service: @unchecked Sendable {
         if let cached = cachedDownloadPayload(cacheKey: normalizedID, flight: flight) {
             return cached
         }
-        do {
-            let playback = try webGet(path: "/common/v1/flight-playback.json", params: [
-                ("flightId", flightID),
-                ("timestamp", String(Int(Date().timeIntervalSince1970)))
-            ])
-            let trackPoints = extractPlaybackTrackPoints(playback)
-            guard trackPoints.count >= 2 else {
-                return [
-                    "error": "FR24 web playback did not return enough trajectory points.",
-                    "cache": cacheStatusPayload(),
-                    "access": accessStatusPayload()
-                ]
+
+        downloadFlightLock.lock()
+        let lookup: FR24DownloadFlightLookup
+        if let existing = downloadFlightsInProgress[normalizedID] {
+            lookup = .waiter(existing)
+        } else {
+            let inFlight = FR24DownloadFlight()
+            downloadFlightsInProgress[normalizedID] = inFlight
+            lookup = .owner(inFlight)
+        }
+        downloadFlightLock.unlock()
+
+        switch lookup {
+        case let .waiter(inFlight):
+            if let shared = inFlight.wait(timeout: 30, shouldCancel: shouldCancel) {
+                return shared
             }
-            let enrichedFlight = enrichedFlightPayload(
-                flightID: flightID,
-                flight: flight,
-                playback: playback,
-                trackPoints: trackPoints
-            )
-            return try cacheDownloadResponse(
-                flightID: flightID,
-                cacheKey: normalizedID,
-                flight: enrichedFlight,
-                playback: playback,
-                trackPoints: trackPoints,
-                cacheHit: false
-            )
-        } catch {
             return [
-                "error": error.localizedDescription,
+                "error": "FR24 download timed out while awaiting shared request.",
                 "cache": cacheStatusPayload(),
                 "access": accessStatusPayload()
             ]
+        case let .owner(inFlight):
+            let payload: [String: Any]
+            if let cached = cachedDownloadPayload(cacheKey: normalizedID, flight: flight) {
+                payload = cached
+            } else {
+                do {
+                    let playback = try webGet(
+                        path: "/common/v1/flight-playback.json",
+                        params: [
+                            ("flightId", flightID),
+                            ("timestamp", String(Int(Date().timeIntervalSince1970)))
+                        ],
+                        shouldCancel: shouldCancel
+                    )
+                    let trackPoints = extractPlaybackTrackPoints(playback)
+                    guard trackPoints.count >= 2 else {
+                        payload = [
+                            "error": "FR24 web playback did not return enough trajectory points.",
+                            "cache": cacheStatusPayload(),
+                            "access": accessStatusPayload()
+                        ]
+                        downloadFlightLock.lock()
+                        downloadFlightsInProgress.removeValue(forKey: normalizedID)
+                        downloadFlightLock.unlock()
+                        inFlight.finish(payload)
+                        return payload
+                    }
+                    let enrichedFlight = enrichedFlightPayload(
+                        flightID: flightID,
+                        flight: flight,
+                        playback: playback,
+                        trackPoints: trackPoints
+                    )
+                    payload = try cacheDownloadResponse(
+                        flightID: flightID,
+                        cacheKey: normalizedID,
+                        flight: enrichedFlight,
+                        playback: playback,
+                        trackPoints: trackPoints,
+                        cacheHit: false
+                    )
+                } catch {
+                    if shouldCancel() || Self.isCancelledRequestError(error.localizedDescription) {
+                        payload = [
+                            "cancelled": true,
+                            "error": "FR24 download request cancelled.",
+                            "cache": cacheStatusPayload(),
+                            "access": accessStatusPayload()
+                        ]
+                    } else {
+                        payload = [
+                            "error": error.localizedDescription,
+                            "cache": cacheStatusPayload(),
+                            "access": accessStatusPayload()
+                        ]
+                    }
+                }
+            }
+            downloadFlightLock.lock()
+            downloadFlightsInProgress.removeValue(forKey: normalizedID)
+            downloadFlightLock.unlock()
+            inFlight.finish(payload)
+            return payload
         }
     }
 
@@ -1757,11 +2095,15 @@ final class FR24Service: @unchecked Sendable {
         limit: Int,
         flightNumber: String,
         callsign: String,
-        lookbackHours: Int
+        lookbackHours: Int,
+        shouldCancel: () -> Bool = { false }
     ) throws -> [[String: Any]] {
         guard let departure = routeAirports["departure"] as? [String: Any],
               let arrival = routeAirports["arrival"] as? [String: Any] else {
             throw serviceError("Departure or arrival could not be resolved.")
+        }
+        if shouldCancel() {
+            throw serviceError("FR24 route query cancelled.")
         }
         let lookupTime = now()
         routeCacheLock.lock()
@@ -1794,7 +2136,7 @@ final class FR24Service: @unchecked Sendable {
         case let .hit(flights):
             return flights
         case let .waiter(flight):
-            return try flight.wait(timeout: 50)
+            return try flight.wait(timeout: 50, shouldCancel: shouldCancel)
         case let .owner(flight):
             do {
                 let flights = try routeFlightsUncached(
@@ -1802,7 +2144,8 @@ final class FR24Service: @unchecked Sendable {
                     limit: limit,
                     flightNumber: flightNumber,
                     callsign: callsign,
-                    lookbackHours: lookbackHours
+                    lookbackHours: lookbackHours,
+                    shouldCancel: shouldCancel
                 )
                 routeCacheLock.lock()
                 if cacheKey.sessionGeneration == routeCacheGeneration {
@@ -1831,7 +2174,8 @@ final class FR24Service: @unchecked Sendable {
         limit: Int,
         flightNumber: String,
         callsign: String,
-        lookbackHours: Int
+        lookbackHours: Int,
+        shouldCancel: () -> Bool = { false }
     ) throws -> [[String: Any]] {
         guard let departure = routeAirports["departure"] as? [String: Any],
               let arrival = routeAirports["arrival"] as? [String: Any] else {
@@ -1847,27 +2191,60 @@ final class FR24Service: @unchecked Sendable {
             throw serviceError("Departure or arrival schedule code could not be resolved.")
         }
         let queryTime = now()
+        let queryDeadline = Date().addingTimeInterval(Self.routePaginationBudgetSeconds)
         let stepHours = 24
         var flights: [[String: Any]] = []
         var seen = Set<String>()
+        var resolvedScheduleCodes: [Int: String] = [:]
 
         for offsetHours in stride(from: 0, through: max(1, lookbackHours), by: stepHours) {
+            if shouldCancel() {
+                throw serviceError("FR24 route query cancelled.")
+            }
+            if offsetHours > 0 && Date() >= queryDeadline {
+                NSLog(
+                    "NavPlanner FR24 schedule budget_exhausted offset=%d total=%d",
+                    offsetHours,
+                    flights.count
+                )
+                break
+            }
             let timestamp = Int(queryTime.addingTimeInterval(TimeInterval(-offsetHours * 3600)).timeIntervalSince1970)
             var offsetHadSuccess = false
             var offsetHTTP400Count = 0
+            var offsetHadNon400Error = false
             var offsetFirstError: Error?
             let modeInfos = [
                 (mode: "departures", airportCodes: departureScheduleCodes),
                 (mode: "arrivals", airportCodes: arrivalScheduleCodes)
             ]
+            let resolvedSnapshot = resolvedScheduleCodes
             let branchResults = FR24ScheduleBranchResultBox()
             DispatchQueue.concurrentPerform(iterations: modeInfos.count) { index in
+                if shouldCancel() {
+                    branchResults.store(.failure(serviceError("FR24 route query cancelled.")), at: index)
+                    return
+                }
                 let modeInfo = modeInfos[index]
-                let candidates = offsetHours == 0
-                    ? modeInfo.airportCodes
-                    : Array(modeInfo.airportCodes.prefix(1))
+                let candidates: [String]
+                if offsetHours == 0 {
+                    candidates = modeInfo.airportCodes
+                } else if let matchedCode = resolvedSnapshot[index] {
+                    candidates = [matchedCode]
+                } else {
+                    candidates = Array(modeInfo.airportCodes.prefix(1))
+                }
                 var branchError: Error?
                 for (candidateIndex, airportCode) in candidates.enumerated() {
+                    if shouldCancel() {
+                        branchError = serviceError("FR24 route query cancelled.")
+                        break
+                    }
+                    let remainingBudget = max(1.5, queryDeadline.timeIntervalSinceNow)
+                    if offsetHours > 0 && queryDeadline.timeIntervalSinceNow <= 0 {
+                        branchError = serviceError("FR24 schedule query time budget exhausted.")
+                        break
+                    }
                     var params = [
                         ("code", airportCode),
                         ("plugin[]", "schedule"),
@@ -1880,11 +2257,14 @@ final class FR24Service: @unchecked Sendable {
                         params.append(("plugin-setting[schedule][timestamp]", String(timestamp)))
                     }
                     do {
-                        branchResults.store(.success(try webGet(
+                        let payload = try webGet(
                             path: "/common/v1/airport.json",
                             params: params,
-                            expectedPaginationHTTP400: offsetHours > 0
-                        )), at: index)
+                            expectedPaginationHTTP400: offsetHours > 0,
+                            requestTimeout: min(22, remainingBudget),
+                            shouldCancel: shouldCancel
+                        )
+                        branchResults.store(.success((payload: payload, airportCode: airportCode)), at: index)
                         branchError = nil
                         break
                     } catch {
@@ -1912,17 +2292,23 @@ final class FR24Service: @unchecked Sendable {
                 let payload: [String: Any]
                 switch branchResults.value(at: index) {
                 case let .success(value):
-                    payload = value
+                    payload = value.payload
                     offsetHadSuccess = true
+                    if offsetHours == 0 {
+                        resolvedScheduleCodes[index] = value.airportCode
+                    }
                 case let .failure(error):
                     if offsetFirstError == nil {
                         offsetFirstError = error
                     }
                     if error.localizedDescription.contains("HTTP 400") {
                         offsetHTTP400Count += 1
+                    } else {
+                        offsetHadNon400Error = true
                     }
                     continue
                 case .none:
+                    offsetHadNon400Error = true
                     if offsetFirstError == nil {
                         offsetFirstError = serviceError("FR24 schedule branch did not return a result.")
                     }
@@ -1993,8 +2379,20 @@ final class FR24Service: @unchecked Sendable {
                     flights.count
                 )
             }
+            if shouldCancel() {
+                throw serviceError("FR24 route query cancelled.")
+            }
             if offsetHours == 0, !offsetHadSuccess, flights.isEmpty {
                 throw offsetFirstError ?? serviceError("FR24 schedule branches did not return a result.")
+            }
+            if offsetHours > 0, offsetHadNon400Error {
+                NSLog(
+                    "NavPlanner FR24 schedule pagination_early_stop offset=%d error=%@ total=%d",
+                    offsetHours,
+                    offsetFirstError?.localizedDescription ?? "non-400 error",
+                    flights.count
+                )
+                break
             }
             if offsetHours > 0, !offsetHadSuccess, offsetHTTP400Count == 2 {
                 NSLog(
@@ -2270,11 +2668,19 @@ final class FR24Service: @unchecked Sendable {
         params: [(String, String)],
         expectedPaginationHTTP400: Bool = false,
         useBrowser: Bool = true,
-        retryChallenge: Bool = true
+        retryChallenge: Bool = true,
+        requestTimeout: TimeInterval = 22,
+        shouldCancel: () -> Bool = { false }
     ) throws -> [String: Any] {
+        if shouldCancel() {
+            throw serviceError("FR24 web request cancelled.")
+        }
         let retryDelays: [TimeInterval] = [0.7, 1.5]
         if useBrowser, shouldUseBrowserDataRequests, let browserFetcher {
             for attempt in 0...retryDelays.count {
+                if shouldCancel() {
+                    throw serviceError("FR24 web request cancelled.")
+                }
                 do {
                     let payload = try browserFetcher.performJSONRequest(path: path, params: params)
                     FR24SessionStore.recordSuccessfulAccess(userDefaults: userDefaults)
@@ -2296,8 +2702,13 @@ final class FR24Service: @unchecked Sendable {
                     if retryable {
                         recordChallengeAndInvalidateRouteCache()
                         if retryChallenge, attempt < retryDelays.count {
-                            let jitter = Double.random(in: 0.05...0.25)
-                            Thread.sleep(forTimeInterval: retryDelays[attempt] + jitter)
+                            let sleepDeadline = Date().addingTimeInterval(retryDelays[attempt] + Double.random(in: 0.05...0.25))
+                            while Date() < sleepDeadline {
+                                if shouldCancel() {
+                                    throw serviceError("FR24 web request cancelled.")
+                                }
+                                Thread.sleep(forTimeInterval: min(0.1, max(0.01, sleepDeadline.timeIntervalSinceNow)))
+                            }
                             continue
                         }
                     }
@@ -2315,6 +2726,9 @@ final class FR24Service: @unchecked Sendable {
             }
         }
 
+        if shouldCancel() {
+            throw serviceError("FR24 web request cancelled.")
+        }
         guard var components = URLComponents(
             url: apiBaseURL.appendingPathComponent(
                 path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -2328,6 +2742,7 @@ final class FR24Service: @unchecked Sendable {
             throw serviceError("FR24 web request failed.")
         }
         var request = URLRequest(url: url)
+        request.timeoutInterval = max(2, requestTimeout)
         request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
         request.setValue("https://www.flightradar24.com", forHTTPHeaderField: "Origin")
         request.setValue("https://www.flightradar24.com/", forHTTPHeaderField: "Referer")
@@ -2339,7 +2754,7 @@ final class FR24Service: @unchecked Sendable {
             request.setValue(cookie, forHTTPHeaderField: "Cookie")
         }
         do {
-            let payload = try performJSONRequest(request)
+            let payload = try performJSONRequest(request, timeout: requestTimeout, shouldCancel: shouldCancel)
             FR24SessionStore.recordSuccessfulAccess(userDefaults: userDefaults)
             return payload
         } catch {
@@ -2380,7 +2795,14 @@ final class FR24Service: @unchecked Sendable {
             || lowercased.contains("not valid json")
     }
 
-    private func performJSONRequest(_ request: URLRequest) throws -> [String: Any] {
+    private func performJSONRequest(
+        _ request: URLRequest,
+        timeout: TimeInterval = 22,
+        shouldCancel: () -> Bool = { false }
+    ) throws -> [String: Any] {
+        if shouldCancel() {
+            throw serviceError("FR24 web request cancelled.")
+        }
         let semaphore = DispatchSemaphore(value: 0)
         let resultBox = FR24RequestResultBox()
         let task = session.dataTask(with: request) { data, response, error in
@@ -2388,9 +2810,27 @@ final class FR24Service: @unchecked Sendable {
             semaphore.signal()
         }
         task.resume()
-        if semaphore.wait(timeout: .now() + 22) == .timedOut {
-            task.cancel()
-            throw serviceError("FR24 web request timed out.")
+        let deadline = Date().addingTimeInterval(max(1, timeout))
+        var completed = false
+        while !completed {
+            if shouldCancel() {
+                task.cancel()
+                throw serviceError("FR24 web request cancelled.")
+            }
+            if task.countOfBytesExpectedToReceive > Int64(Self.maxResponseBytes)
+                || task.countOfBytesReceived > Int64(Self.maxResponseBytes) {
+                task.cancel()
+                throw serviceError("FR24 web response exceeded maximum allowed size (16 MB).")
+            }
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining <= 0 {
+                task.cancel()
+                throw serviceError("FR24 web request timed out.")
+            }
+            let slice = min(0.1, remaining)
+            if semaphore.wait(timeout: .now() + slice) == .success {
+                completed = true
+            }
         }
         let result = resultBox.snapshot()
         if let outputError = result.error {
@@ -2399,6 +2839,9 @@ final class FR24Service: @unchecked Sendable {
         let httpResponse = result.response as? HTTPURLResponse
         let statusCode = httpResponse?.statusCode ?? 0
         let data = result.data ?? Data()
+        if data.count > Self.maxResponseBytes {
+            throw serviceError("FR24 web response exceeded maximum allowed size (16 MB).")
+        }
         if Self.isCloudflareChallenge(data: data, response: httpResponse) {
             throw serviceError("FR24 web access was blocked by Cloudflare verification.")
         }
@@ -2466,13 +2909,14 @@ final class FR24Service: @unchecked Sendable {
             }
 
             func assignAltitude(_ altitudeFeet: Double?, _ altitudeMeters: Double?, to point: inout [String: Any]) {
-                if let altitudeFeet, altitudeFeet.isFinite {
+                if let altitudeFeet, altitudeFeet.isFinite, abs(altitudeFeet) <= 1_000_000 {
                     point["altitude"] = Int(altitudeFeet.rounded())
                     point["altitude_ft"] = altitudeFeet
-                } else if let altitudeMeters, altitudeMeters.isFinite {
+                } else if let altitudeMeters, altitudeMeters.isFinite, abs(altitudeMeters) <= 300_000 {
+                    let feet = altitudeMeters * 3.280839895
                     point["altitude_m"] = altitudeMeters
-                    point["altitude_ft"] = altitudeMeters * 3.280839895
-                    point["altitude"] = Int((altitudeMeters * 3.280839895).rounded())
+                    point["altitude_ft"] = feet
+                    point["altitude"] = Int(feet.rounded())
                 }
             }
 
@@ -2528,7 +2972,8 @@ final class FR24Service: @unchecked Sendable {
                         ?? Self.doubleValue(dictionary["longitude"])
                         ?? Self.doubleValue(Self.deepValue(dictionary, path: ["position", "lng"]))
                         ?? Self.doubleValue(Self.deepValue(dictionary, path: ["position", "lon"]))
-                    guard let lat, let lon, lat.isFinite, lon.isFinite else {
+                    guard let lat, let lon, lat.isFinite, lon.isFinite,
+                          abs(lat) <= 90, abs(lon) <= 360 else {
                         return nil
                     }
                     var point: [String: Any] = [
@@ -2774,8 +3219,19 @@ final class FR24Service: @unchecked Sendable {
               trackPoints.count >= 2 else {
             return nil
         }
-        var refreshedMeta = meta
         var cachedFlight = (meta["flight"] as? [String: Any]) ?? flight
+        cachedFlight["favorite"] = (meta["favorite"] as? Bool) ?? (meta["favorite"] as? NSNumber)?.boolValue ?? false
+        cachedFlight["cache_key"] = cacheKey
+        let hasGPX = cacheGPXURL(cacheKey: cacheKey, meta: meta).map { fileManager.fileExists(atPath: $0.path) } ?? false
+        if hasGPX {
+            return downloadResponse(
+                cacheKey: cacheKey,
+                flight: cachedFlight,
+                trackPoints: trackPoints,
+                cacheHit: true
+            )
+        }
+        var refreshedMeta = meta
         let jsonURL = rootDirectory.appendingPathComponent("\(cacheKey).json")
         if let data = try? Data(contentsOf: jsonURL),
            let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -2792,13 +3248,10 @@ final class FR24Service: @unchecked Sendable {
                 playback: playback,
                 trackPoints: trackPoints
             )
+            cachedFlight["favorite"] = (meta["favorite"] as? Bool) ?? (meta["favorite"] as? NSNumber)?.boolValue ?? false
+            cachedFlight["cache_key"] = cacheKey
         }
-        cachedFlight["favorite"] = (meta["favorite"] as? Bool) ?? (meta["favorite"] as? NSNumber)?.boolValue ?? false
-        cachedFlight["cache_key"] = cacheKey
-        let hasGPX = cacheGPXURL(cacheKey: cacheKey, meta: meta).map { fileManager.fileExists(atPath: $0.path) } ?? false
-        let oldPoints = meta["track_points"] as? [[String: Any]] ?? []
-        if (!hasGPX || !(oldPoints as NSArray).isEqual(to: trackPoints)),
-           let gpxURL = try? writeGPXCacheFile(
+        if let gpxURL = try? writeGPXCacheFile(
             cacheKey: cacheKey,
             flight: cachedFlight,
             trackPoints: trackPoints,

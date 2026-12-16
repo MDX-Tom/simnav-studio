@@ -26,14 +26,38 @@ final class LocalWebRequestProcessorTests: XCTestCase {
 
         var invalidOrigin = request(path: "/api/header")
         invalidOrigin.headers["Origin"] = "http://attacker.invalid"
-        XCTAssertEqual(processor.response(to: invalidOrigin).status, 403)
+        let invalidOriginResponse = processor.response(to: invalidOrigin)
+        XCTAssertEqual(invalidOriginResponse.status, 403)
+        XCTAssertNil(invalidOriginResponse.headers["Access-Control-Allow-Origin"])
 
         let index = processor.response(to: request(path: "/"))
         XCTAssertEqual(index.status, 200)
+        XCTAssertEqual(index.headers["Cache-Control"], "no-store")
         let html = String(decoding: index.body, as: UTF8.self)
         XCTAssertTrue(html.contains("SimNav Studio"))
         XCTAssertTrue(html.contains(token))
         XCTAssertFalse(html.contains("__SIMNAV_WRITE_TOKEN__"))
+
+        for entryPath in ["//map.html", "/./map.html"] {
+            let entry = processor.response(to: request(path: entryPath))
+            XCTAssertEqual(entry.status, 200, entryPath)
+            XCTAssertEqual(entry.headers["Cache-Control"], "no-store", entryPath)
+            let entryHTML = String(decoding: entry.body, as: UTF8.self)
+            XCTAssertTrue(entryHTML.contains(token), entryPath)
+            XCTAssertFalse(entryHTML.contains("__SIMNAV_WRITE_TOKEN__"), entryPath)
+        }
+
+        let getFR24Match = processor.response(to: request(method: "GET", path: "/api/route/fr24-match"))
+        XCTAssertEqual(getFR24Match.status, 405)
+        XCTAssertTrue(getFR24Match.headers["Allow"]?.contains("POST") == true)
+
+        let postFR24MatchNoToken = processor.response(to: request(method: "POST", path: "/api/route/fr24-match"))
+        XCTAssertEqual(postFR24MatchNoToken.status, 403)
+
+        var postFR24MatchWithToken = request(method: "POST", path: "/api/route/fr24-match")
+        postFR24MatchWithToken.headers["Origin"] = "http://127.0.0.1:8010"
+        postFR24MatchWithToken.headers["X-SimNav-Token"] = token
+        XCTAssertNil(processor.headRejection(for: postFR24MatchWithToken))
 
         var preflight = request(method: "OPTIONS", path: "/api/databases/import")
         preflight.headers["Origin"] = "http://127.0.0.1:8010"

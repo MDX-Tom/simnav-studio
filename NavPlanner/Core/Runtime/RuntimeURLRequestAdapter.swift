@@ -5,17 +5,26 @@ import FoundationNetworking
 
 public extension RuntimeRequest {
     init(urlRequest: URLRequest, pathOverride: String? = nil) {
-        let queryItems = urlRequest.url.flatMap {
-            URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems
-        } ?? []
+        let components = urlRequest.url.flatMap {
+            URLComponents(url: $0, resolvingAgainstBaseURL: false)
+        }
+        let queryItems = components?.queryItems ?? []
         var query: [String: [String]] = [:]
         for item in queryItems {
             query[item.name, default: []].append(item.value ?? "")
         }
+        let rawPath: String
+        if let pathOverride {
+            rawPath = pathOverride
+        } else if let encodedPath = components?.percentEncodedPath, !encodedPath.isEmpty {
+            rawPath = encodedPath
+        } else {
+            rawPath = urlRequest.url?.path ?? "/"
+        }
 
         self.init(
             method: urlRequest.httpMethod ?? "GET",
-            path: pathOverride ?? urlRequest.url?.path ?? "/",
+            path: rawPath,
             query: query,
             headers: urlRequest.allHTTPHeaderFields ?? [:],
             body: Self.runtimeBody(from: urlRequest)

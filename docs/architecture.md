@@ -8,7 +8,7 @@ iOS / iPadOS & Mac Catalyst: AppRootView → MapContainerView → MapWebView →
 Local Web: browser → Hummingbird (macOS/Linux) or SwiftNIO → LocalWebRequestProcessor ───────────────┘
 ```
 
-- `NavPlanner/Resources/Web` 是唯一 UI。Apple 从 bundle 加载 `map.html`，资源通过 `navplanner://app/`，浏览器通过本机 HTTP。`runtime.js` 适配文件选择、下载和平台能力。其余 SwiftUI 业务面板保留编译，但不承担当前主入口。
+- `NavPlanner/Resources/Web` 是唯一 UI。Apple 从 bundle 加载 `map.html`，资源通过 `navplanner://app/`，浏览器通过本机 HTTP。`runtime.js` 适配文件选择、下载和平台能力；`NavPlanner/Features/Map/` 承载唯一的活跃 `WKWebView` 原生外壳。
 - `NavPlanner/Core` 是唯一业务核心。`Runtime/SimNavRuntimeRouter.swift` 描述路由；静态路径来自 `coreRoutes`，带版本、坐标或需求标记的资源由对应处理器解释。`RuntimeFileBody` 固定打开的文件句柄，WebKit、Hummingbird 和 SwiftNIO 逐块传送大 Range，HEAD 不读取正文。App 和 Web 数据目录相互独立。
 - `LocalDataStore` 持有活动标记、导入暂存和只读连接。短查询、规划/拟合和导航索引分队列。读任务绑定连接身份，切库后旧结果不能写回；新库身份使图层和规划分别重建。`PlannerCore/OverlayIndex.swift` 按需装入图层、粗筛候选并恢复数据库原顺序；精确筛选、标签预算、同分规则和程序几何仍在 `PlannerService`。不向导航库添加表。
 - `Web/app.js` 负责工作台装配和状态提交；`pages/` 负责页面，`shared/translations.js` 提供双语文案，诊断模块在调用探针或注入模拟器参数时加载。样式次序固定为 `styles.css` → `styles/pages.css` → `styles/map.css` → `styles/responsive.css`。设备断点改变不应改变徽标锚点。
@@ -17,9 +17,11 @@ Local Web: browser → Hummingbird (macOS/Linux) or SwiftNIO → LocalWebRequest
 
 `map/camera.js` 让滚轮、触控板和双指绕同一浮点投影原点连续变焦。单指和鼠标沿用 Leaflet 拖动、惯性与世界回绕，每次变焦提交根据最新 pane 位移求中心；滚轮停下不等于鼠标松开。双指变回单指时交还原拖动处理器。Leaflet 路径的裁剪缓冲在将露边时重新定位。依赖 Leaflet 1.9 的内部接口集中在这个适配器，升级 vendor 后重跑混合手势。
 
-`map/raster.js` 以同源概览、前一网格和可用父图填补新请求，当前层就绪后替换。旧区域不做固定屏幕贴图。短手势复用网格，长捏合在同一级停留时也补高清图。UI 缩放改变界面大小，Offset 改变取图级别，两者不应互相抵消。没有任何本地或网络像素的区域不能凭空生成底图。
+`map/raster.js` 采用 `cover → detail → refine` 渐进栅格管线，并以同源概览、前一网格和可用父图填补新请求，同时通过 `/api/map-cache/ready` 批量探测缓存就绪状态，待当前层像素就绪后再平滑替换。旧区域不做固定屏幕贴图。短手势复用网格，长捏合在同一级停留时也补高清图。UI 缩放改变界面大小，Offset 改变取图级别，两者不应互相抵消。没有任何本地或网络像素的区域不能凭空生成底图。
 
 同源概览比显示缩放低约五级，最低 z1，每侧最多多取一格，按低优先级调度。预览层只在视角稳定后换级，不随手势逐帧请求；离线模式不会为了补边另开在线图源。
+
+`map/vector-runtime.js`（v118 矢量底图运行时）按需懒加载本地 `maplibre-gl`、`pmtiles` 与 `maplibre-contour`。`connectVectorCamera` 将 MapLibre GL 相机与 Leaflet 连续相机精确同步：因 Leaflet 在 z0 采用 256 px 世界尺寸而 MapLibre 采用 512 px 世界尺寸，两者恒定保持 `GL z = Leaflet z - 1`；帧间残差通过 `translate3d` / `scale` 瞬时补偿并在 GL `render` 回调及隐藏态归零，同时把局部缩放动画桥接到连续 `flyTo` 以避免 250 ms 叠加层滞后。在线矢量样式基于 OpenFreeMap（`Topo Vector` 与 `Aero`），地形山影与等高线复用共享 Terrarium 瓦片源 `dem-shared`（`createTerrainSource` 注入 `installTerrainFetch` Worker 补丁，对后端返回的 `QUEUED`/`PENDING` 占位响应按 `X-Map-Retry-After-Ms` 退避重试，避免把透明占位图误判为真实高程）。离线 PMTiles 矢量包通过 `pmtiles://` 协议共享头与目录缓存，SQLite 矢量瓦片直接读取本地压缩/解压后的 PBF。
 
 `map/navigation.js` 让几何、符号和文字共享一个世界像素原点。底层 Canvas 绘制航路、跑道和 ILS；符号由 `map/sprites.js` 按类复用 SVG 标记。手机及不超过 50 万 CSS 像素的视口按类批量定位 SVG 文字。更大视口的 iPad 直接在 Canvas 绘字，Mac 和 Local Web 复用有总量上限的字图页。平移优先让父容器位移，缩放时按地理坐标重定位固定尺寸符号和文字。不同路径共用测量结果、配色和命中框。
 
@@ -31,7 +33,9 @@ Local Web: browser → Hummingbird (macOS/Linux) or SwiftNIO → LocalWebRequest
 
 ## Vendor inventory / 本地依赖
 
-Leaflet 1.9.4、MapLibre GL JS 5.10.0；contour 与 PMTiles 的打包脚本未可靠标明发行版本，以下用实际字节定位，不猜测版本。此轮未替换、补丁或改用 CDN。升级前复核项目适配与上游差异，尤其是 Leaflet 的相机、网格和投影钩子，重跑 [交互回归](validation.md)，再查 Apple 自定义协议和离线首次切换。
+Leaflet 1.9.4、MapLibre GL JS 5.10.0；contour 与 PMTiles 的打包脚本未可靠标明发行版本，以下用实际字节定位，不猜测版本。
+
+> **历史本地补丁记录（`vendor/maplibre-gl/maplibre-gl.js`）：** 当前随库携带的 MapLibre GL JS 5.10.0 包含一处历史本地补丁——在 `getImage` 初始化前直接将内部 WebP 探测完成标记置位（`"undefined"!=typeof document&&(_=!0)`），从而禁用运行时的内联 `data:image/webp` 探测并保持 `webpSupported = false`，避免在 Apple `WKWebView` 自定义 `navplanner://` 协议或严格 CSP 环境下触发异常探测请求。升级 MapLibre GL JS 前须复核该补丁及自定义协议下的资源/图片请求行为，同时复核 Leaflet 的相机、网格和投影钩子，重跑 [交互回归](validation.md) 与离线首次切换验证，并更新下表 SHA-256。
 
 | `NavPlanner/Resources/Web/vendor/` 相对路径 | SHA-256 |
 |---|---|

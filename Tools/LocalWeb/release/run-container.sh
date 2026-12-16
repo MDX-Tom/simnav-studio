@@ -42,7 +42,7 @@ fi
 ready=0
 for _ in {1..180}; do
   if docker compose exec --no-TTY simnav-web \
-      curl --fail --silent "http://127.0.0.1:${port}/healthz" >/dev/null 2>&1; then
+      curl --noproxy '*' --fail --silent "http://127.0.0.1:${port}/healthz" >/dev/null 2>&1; then
     ready=1
     break
   fi

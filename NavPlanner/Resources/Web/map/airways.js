@@ -1,6 +1,9 @@
 // SNM1 is used only below z6. Keep the strings and doubles in the response
 // buffer until a click needs the original metadata. No per-segment JSON parse.
 export function decodeAirways(buffer) {
+  if (!buffer || buffer.byteLength < 16) {
+    throw new Error('Invalid navigation geometry');
+  }
   const data = new DataView(buffer);
   const count = data.getUint32(4, true);
   const strings = data.getUint32(12, true);
@@ -144,22 +147,32 @@ export class AirwayLines {
     return picked < 0 ? null : this.detail(picked);
   }
 
+  releaseWorld() {
+    if (this.world?.canvas) {
+      this.world.canvas.width = 1;
+      this.world.canvas.height = 1;
+    }
+    this.world = null;
+  }
+
   paint(ctx, frame, name) {
     if (name !== this.selectedName) {
       this.selectedName = name;
       this.selected = name ? this.indices.filter(i => this.name(i) === name) : [];
-      this.world = null;
+      this.releaseWorld();
     }
     const size = 256 * frame.scale;
     if (size > frame.width || size > 1024 || this.bounds.east - this.bounds.west < 360) {
-      this.world = null;
+      this.releaseWorld();
       this.strokeLines(ctx, frame);
       return;
     }
     // A zoomed-out display may contain ten copies of the same 90k lines.
     // Rasterize a single exact world, including both sides of the seam.
     // Keep the original double-precision segment grid for hit testing.
-    if (this.world?.size !== size || this.world.ratio !== frame.ratio) {
+    const dark = Boolean(frame.dark);
+    if (this.world?.size !== size || this.world.ratio !== frame.ratio || this.world.dark !== dark) {
+      this.releaseWorld();
       const canvas = document.createElement('canvas');
       canvas.width = canvas.height = Math.ceil(size * frame.ratio);
       const world = canvas.getContext('2d');
@@ -170,7 +183,7 @@ export class AirwayLines {
       world.strokeStyle = ctx.strokeStyle;
       world.globalAlpha = ctx.globalAlpha;
       this.strokeLines(world, { ...frame, left: 0, top: 0, width: size, height: size });
-      this.world = { size, ratio: frame.ratio, canvas };
+      this.world = { size, ratio: frame.ratio, dark, canvas };
     }
     ctx.globalAlpha = 1;
     for (let x = Math.floor(frame.left / size) * size - frame.left; x < frame.width; x += size) {
@@ -204,8 +217,10 @@ export class AirwayLines {
     };
     stroke(this.indices);
     if (this.selected.length) {
-      ctx.strokeStyle = frame.colors.airwayActive;
-      ctx.globalAlpha = 0.92;
+      ctx.strokeStyle = frame.dark
+        ? (frame.colors?.airwayActiveDark || '#38bdf8')
+        : (frame.colors?.airwayActive || '#1f6f8d');
+      ctx.globalAlpha = frame.dark ? 0.98 : 0.92;
       ctx.lineWidth = 3.3;
       stroke(this.selected);
     }

@@ -319,7 +319,7 @@ try {
         $Ready = $false
         foreach ($Attempt in 1..180) {
             docker compose exec --no-TTY simnav-web `
-                curl --fail --silent "http://127.0.0.1:$Port/healthz" 2>$null | Out-Null
+                curl --noproxy '*' --fail --silent "http://127.0.0.1:$Port/healthz" 2>$null | Out-Null
             if ($LASTEXITCODE -eq 0) {
                 $Ready = $true
                 break

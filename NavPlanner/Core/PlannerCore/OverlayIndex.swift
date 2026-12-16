@@ -13,6 +13,10 @@ struct OverlayAirway {
     let direction: String
     let area: String
 
+    var isValid: Bool {
+        lat1.isFinite && lon1.isFinite && lat2.isFinite && lon2.isFinite
+    }
+
     var center: (lat: Double, lon: Double) { ((lat1 + lat2) / 2, (lon1 + lon2) / 2) }
     var path: [[Double]] { [[lat1, lon1], [lat2, lon2]] }
     var detail: [String: Any] {
@@ -67,10 +71,164 @@ struct OverlayAirway {
     }
 }
 
+struct OverlayAirport {
+    let ident: String
+    let areaCode: String?
+    let iata: String
+    let name: String
+    let lat: Double
+    let lon: Double
+
+    var dictionary: [String: Any] {
+        [
+            "ident": ident,
+            "area_code": areaCode ?? NSNull(),
+            "iata": iata,
+            "name": name,
+            "lat": lat,
+            "lon": lon,
+            "kind": "airport"
+        ]
+    }
+}
+
+struct OverlayNavaid {
+    let ident: String
+    let areaCode: String?
+    let name: String
+    let pointType: String
+    let hasDME: Int?
+    let frequency: Double?
+    let lat: Double
+    let lon: Double
+    let kind: String
+
+    var dictionary: [String: Any] {
+        var output: [String: Any] = [
+            "ident": ident,
+            "area_code": areaCode ?? NSNull(),
+            "name": name,
+            "point_type": pointType,
+            "frequency": frequency ?? NSNull(),
+            "lat": lat,
+            "lon": lon,
+            "kind": kind
+        ]
+        if let hasDME {
+            output["has_dme"] = hasDME
+        }
+        return output
+    }
+}
+
+struct OverlayWaypoint {
+    let ident: String
+    let areaCode: String?
+    let regionCode: String?
+    let name: String
+    let pointType: String
+    let usage: String
+    let lat: Double
+    let lon: Double
+    let kind: String
+
+    var dictionary: [String: Any] {
+        var output: [String: Any] = [
+            "ident": ident,
+            "area_code": areaCode ?? NSNull(),
+            "name": name,
+            "point_type": pointType,
+            "usage": usage,
+            "lat": lat,
+            "lon": lon,
+            "kind": kind
+        ]
+        if let regionCode {
+            output["region_code"] = regionCode
+        }
+        return output
+    }
+}
+
+struct OverlayRunway {
+    let airport: String
+    let ident: String
+    let lat: Double
+    let lon: Double
+    let bearing: Double
+    let lengthFt: Double
+    let lat1: Double
+    let lon1: Double
+    let lat2: Double
+    let lon2: Double
+
+    var minLat: Double { min(lat1, lat2) }
+    var maxLat: Double { max(lat1, lat2) }
+    var minLon: Double { min(lon1, lon2) }
+    var maxLon: Double { max(lon1, lon2) }
+
+    var dictionary: [String: Any] {
+        [
+            "airport": airport,
+            "ident": ident,
+            "lat": lat,
+            "lon": lon,
+            "bearing": bearing,
+            "length_ft": lengthFt,
+            "path": [[lat1, lon1], [lat2, lon2]],
+            "min_lat": minLat,
+            "max_lat": maxLat,
+            "min_lon": minLon,
+            "max_lon": maxLon
+        ]
+    }
+}
+
+struct OverlayILS {
+    let airport: String
+    let runway: String
+    let ident: String
+    let llzLat: Double
+    let llzLon: Double
+    let bearing: Double
+    let frequency: Double?
+    let lat: Double
+    let lon: Double
+    let runwayBearing: Double?
+    let lat1: Double
+    let lon1: Double
+    let lat2: Double
+    let lon2: Double
+
+    var minLat: Double { min(lat1, lat2) }
+    var maxLat: Double { max(lat1, lat2) }
+    var minLon: Double { min(lon1, lon2) }
+    var maxLon: Double { max(lon1, lon2) }
+
+    var dictionary: [String: Any] {
+        [
+            "airport": airport,
+            "runway": runway,
+            "ident": ident,
+            "llz_lat": llzLat,
+            "llz_lon": llzLon,
+            "bearing": bearing,
+            "frequency": frequency ?? NSNull(),
+            "lat": lat,
+            "lon": lon,
+            "runway_bearing": runwayBearing ?? NSNull(),
+            "path": [[lat1, lon1], [lat2, lon2]],
+            "min_lat": minLat,
+            "max_lat": maxLat,
+            "min_lon": minLon,
+            "max_lon": maxLon
+        ]
+    }
+}
+
 /// A disposable read-side index. Row order (including ties) is part of the
 /// overlay contract: budgets and repeated labels are applied after selection.
 final class OverlayIndex {
-    typealias Row = [String: Any]
     private struct Cell: Hashable {
         let lat: Int
         let lon: Int
@@ -81,10 +239,17 @@ final class OverlayIndex {
         var cells: [Cell: [Int]] = [:]
         var unindexed: [Int] = []
 
-        private func bucket(_ degrees: Double) -> Int { Int(floor(degrees / 4)) }
+        private func bucket(_ degrees: Double) -> Int {
+            guard degrees.isFinite else { return 0 }
+            let scaled = floor(degrees / 4)
+            if scaled >= Double(Int.max) { return Int.max }
+            if scaled <= Double(Int.min) { return Int.min }
+            return Int(scaled)
+        }
 
         mutating func register(_ index: Int, south: Double, west: Double, north: Double, east: Double) {
-            guard south >= -90, north <= 90, west >= -540, east <= 540, north >= south, east >= west else {
+            guard south.isFinite, west.isFinite, north.isFinite, east.isFinite,
+                  south >= -90, north <= 90, west >= -540, east <= 540, north >= south, east >= west else {
                 unindexed.append(index)
                 return
             }
@@ -96,14 +261,33 @@ final class OverlayIndex {
         }
 
         func candidates(south: Double, west: Double, north: Double, east: Double, offsets: [Double]) -> [Element] {
+            guard south.isFinite, west.isFinite, north.isFinite, east.isFinite,
+                  west <= east, south <= north else {
+                return []
+            }
             // For a wide view avoid gathering, deduplicating and sorting a near-full table.
-            guard east - west < 90, south >= -91, north <= 91, west >= -1080, east <= 1080,
-                  west <= east, south <= north else { return rows }
+            guard east - west < 90 else { return rows }
+            let clampedSouth = max(-90.0, min(90.0, south))
+            let clampedNorth = max(-90.0, min(90.0, north))
+            guard clampedSouth <= clampedNorth else { return [] }
+            let minLatBucket = bucket(clampedSouth)
+            let maxLatBucket = bucket(clampedNorth)
+
             var indices = Set(unindexed)
-            for offset in offsets {
-                for lat in bucket(south)...bucket(north) {
-                    for lon in bucket(west - offset)...bucket(east - offset) {
-                        if let hits = cells[Cell(lat: lat, lon: lon)] { indices.formUnion(hits) }
+            for offset in offsets where offset.isFinite {
+                let shiftedWest = west - offset
+                let shiftedEast = east - offset
+                guard shiftedEast >= -540, shiftedWest <= 540 else { continue }
+                let clampedWest = max(-540.0, shiftedWest)
+                let clampedEast = min(540.0, shiftedEast)
+                guard clampedWest <= clampedEast else { continue }
+                let minLonBucket = bucket(clampedWest)
+                let maxLonBucket = bucket(clampedEast)
+                for lat in minLatBucket...maxLatBucket {
+                    for lon in minLonBucket...maxLonBucket {
+                        if let hits = cells[Cell(lat: lat, lon: lon)] {
+                            indices.formUnion(hits)
+                        }
                     }
                 }
             }
@@ -112,33 +296,79 @@ final class OverlayIndex {
     }
 
     let identity: String
-    private var tables: [String: Table<Row>] = [:]
+    private var airportsTable: Table<OverlayAirport>?
+    private var navaidsTable: Table<OverlayNavaid>?
+    private var terminalNavaidsTable: Table<OverlayNavaid>?
+    private var waypointsTable: Table<OverlayWaypoint>?
+    private var terminalWaypointsTable: Table<OverlayWaypoint>?
+    private var runwaysTable: Table<OverlayRunway>?
+    private var ilsTable: Table<OverlayILS>?
     private var airways: Table<OverlayAirway>?
     private var endpoints: [String: [Int]]?
+
     var hasAirways: Bool { airways != nil }
+    var hasAirports: Bool { airportsTable != nil }
+    var hasNavaids: Bool { navaidsTable != nil }
+    var hasTerminalNavaids: Bool { terminalNavaidsTable != nil }
+    var hasWaypoints: Bool { waypointsTable != nil }
+    var hasTerminalWaypoints: Bool { terminalWaypointsTable != nil }
+    var hasRunways: Bool { runwaysTable != nil }
+    var hasILS: Bool { ilsTable != nil }
 
     init(identity: String) { self.identity = identity }
 
-    func contains(_ name: String) -> Bool { tables[name] != nil }
-
-    func insert(_ name: String, rows: [Row]) {
+    func insertAirports(_ rows: [OverlayAirport]) {
         var table = Table(rows: rows)
-        for (index, row) in rows.enumerated() {
-            guard let south = navDouble(row["min_lat"] ?? row["lat"]),
-                  let west = navDouble(row["min_lon"] ?? row["lon"]),
-                  let north = navDouble(row["max_lat"] ?? row["lat"]),
-                  let east = navDouble(row["max_lon"] ?? row["lon"]) else {
-                table.unindexed.append(index)
-                continue
-            }
-            table.register(index, south: south, west: west, north: north, east: east)
+        for (index, item) in rows.enumerated() {
+            table.register(index, south: item.lat, west: item.lon, north: item.lat, east: item.lon)
         }
-        tables[name] = table
+        airportsTable = table
+    }
+
+    func insertNavaids(_ rows: [OverlayNavaid], terminal: Bool) {
+        var table = Table(rows: rows)
+        for (index, item) in rows.enumerated() {
+            table.register(index, south: item.lat, west: item.lon, north: item.lat, east: item.lon)
+        }
+        if terminal {
+            terminalNavaidsTable = table
+        } else {
+            navaidsTable = table
+        }
+    }
+
+    func insertWaypoints(_ rows: [OverlayWaypoint], terminal: Bool) {
+        var table = Table(rows: rows)
+        for (index, item) in rows.enumerated() {
+            table.register(index, south: item.lat, west: item.lon, north: item.lat, east: item.lon)
+        }
+        if terminal {
+            terminalWaypointsTable = table
+        } else {
+            waypointsTable = table
+        }
+    }
+
+    func insertRunways(_ rows: [OverlayRunway]) {
+        var table = Table(rows: rows)
+        for (index, item) in rows.enumerated() {
+            table.register(index, south: item.minLat, west: item.minLon, north: item.maxLat, east: item.maxLon)
+        }
+        runwaysTable = table
+    }
+
+    func insertILS(_ rows: [OverlayILS]) {
+        var table = Table(rows: rows)
+        for (index, item) in rows.enumerated() {
+            table.register(index, south: item.minLat, west: item.minLon, north: item.maxLat, east: item.maxLon)
+        }
+        ilsTable = table
     }
 
     func insertAirways(_ rows: [OverlayAirway], shouldCancel: () -> Bool) throws {
-        var table = Table(rows: rows)
-        for (i, segment) in rows.enumerated() {
+        let validRows = rows.filter(\.isValid)
+        var table = Table(rows: validRows)
+        for (i, segment) in validRows.enumerated() {
             if i.isMultiple(of: 1024), shouldCancel() { throw CancellationError() }
             table.register(i, south: min(segment.lat1, segment.lat2), west: min(segment.lon1, segment.lon2),
                            north: max(segment.lat1, segment.lat2), east: max(segment.lon1, segment.lon2))
@@ -147,9 +377,26 @@ final class OverlayIndex {
         endpoints = nil
     }
 
-    func candidates(_ name: String, south: Double, west: Double, north: Double,
-                    east: Double, offsets: [Double]) -> [Row] {
-        tables[name]?.candidates(south: south, west: west, north: north, east: east, offsets: offsets) ?? []
+    func airports(south: Double, west: Double, north: Double, east: Double, offsets: [Double]) -> [OverlayAirport] {
+        airportsTable?.candidates(south: south, west: west, north: north, east: east, offsets: offsets) ?? []
+    }
+
+    func navaids(terminal: Bool, south: Double, west: Double, north: Double, east: Double, offsets: [Double]) -> [OverlayNavaid] {
+        let table = terminal ? terminalNavaidsTable : navaidsTable
+        return table?.candidates(south: south, west: west, north: north, east: east, offsets: offsets) ?? []
+    }
+
+    func waypoints(terminal: Bool, south: Double, west: Double, north: Double, east: Double, offsets: [Double]) -> [OverlayWaypoint] {
+        let table = terminal ? terminalWaypointsTable : waypointsTable
+        return table?.candidates(south: south, west: west, north: north, east: east, offsets: offsets) ?? []
+    }
+
+    func runways(south: Double, west: Double, north: Double, east: Double, offsets: [Double]) -> [OverlayRunway] {
+        runwaysTable?.candidates(south: south, west: west, north: north, east: east, offsets: offsets) ?? []
+    }
+
+    func ils(south: Double, west: Double, north: Double, east: Double, offsets: [Double]) -> [OverlayILS] {
+        ilsTable?.candidates(south: south, west: west, north: north, east: east, offsets: offsets) ?? []
     }
 
     func segments(south: Double, west: Double, north: Double, east: Double, offsets: [Double]) -> [OverlayAirway] {

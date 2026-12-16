@@ -6,11 +6,20 @@ final class NavPlannerSchemeHandler: NSObject, WKURLSchemeHandler {
 
     private let runtimeRouter: SimNavRuntimeRouter
     private let webResourceStore: SimNavWebResourceStore?
-    private let workQueue = DispatchQueue(
-        label: "com.navplanner.web-bridge",
-        qos: .userInitiated,
-        attributes: .concurrent
-    )
+    private let lightOperationQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "com.navplanner.web-bridge.light"
+        queue.qualityOfService = .userInitiated
+        queue.maxConcurrentOperationCount = 12
+        return queue
+    }()
+    private let heavyOperationQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "com.navplanner.web-bridge.heavy"
+        queue.qualityOfService = .userInitiated
+        queue.maxConcurrentOperationCount = 4
+        return queue
+    }()
     private let lock = NSLock()
     private var stoppedTasks = Set<ObjectIdentifier>()
     init(plannerService: PlannerService, mapStore: MapStore) {
@@ -38,12 +47,27 @@ final class NavPlannerSchemeHandler: NSObject, WKURLSchemeHandler {
             return
         }
 
-        workQueue.async { [weak self] in
+        let targetQueue = isHeavyRequest(url) ? heavyOperationQueue : lightOperationQueue
+        targetQueue.addOperation { [weak self] in
             guard let self else { return }
             guard !self.consumeStoppedTask(taskID) else { return }
             let response = self.response(for: url, request: urlSchemeTask.request, taskID: taskID)
             self.deliver(response: response, to: urlSchemeTask)
         }
+    }
+
+    private func isHeavyRequest(_ url: URL) -> Bool {
+        let encodedPath = percentEncodedPath(for: url)
+        let normalized = normalizedAPIPath(encodedPath)
+        return normalized.hasPrefix("/route/")
+            || normalized.hasPrefix("/fr24/")
+            || normalized.hasPrefix("/databases/")
+            || normalized.hasPrefix("/offline-maps/download")
+            || normalized.hasPrefix("/offline-maps/import")
+    }
+
+    private func percentEncodedPath(for url: URL) -> String {
+        URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? url.path
     }
 
     func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {
@@ -58,20 +82,28 @@ final class NavPlannerSchemeHandler: NSObject, WKURLSchemeHandler {
         request: URLRequest,
         taskID: ObjectIdentifier? = nil
     ) -> SchemeResponse {
+        let encodedPath = percentEncodedPath(for: url)
         switch url.host {
         case "app":
-            if url.path == "/api" || url.path.hasPrefix("/api/") {
+            if encodedPath == "/api" || encodedPath.hasPrefix("/api/") {
                 return apiResponse(for: url, request: request, taskID: taskID)
             }
             return appResourceResponse(for: url)
         case "api":
             return apiResponse(for: url, request: request, taskID: taskID)
         case "tiles":
-            let runtimeRequest = RuntimeRequest(urlRequest: request, pathOverride: url.path)
+            let runtimeRequest = RuntimeRequest(urlRequest: request, pathOverride: encodedPath)
             guard runtimeRouter.canHandle(runtimeRequest) else {
                 return jsonResponse(["error": "Tile API not found"], statusCode: 404)
             }
-            return schemeResponse(from: runtimeRouter.handle(runtimeRequest))
+            let cancelled = { [weak self] in
+                guard let self, let taskID else { return false }
+                return self.isStoppedTask(taskID)
+            }
+            return schemeResponse(from: runtimeRouter.handle(
+                runtimeRequest,
+                shouldCancel: cancelled
+            ))
         default:
             return jsonResponse(["error": "Unknown navplanner host"], statusCode: 404)
         }
@@ -81,7 +113,7 @@ final class NavPlannerSchemeHandler: NSObject, WKURLSchemeHandler {
         guard let webResourceStore else {
             return jsonResponse(["error": "Web resource not found"], statusCode: 404)
         }
-        return schemeResponse(from: webResourceStore.response(for: url.path))
+        return schemeResponse(from: webResourceStore.response(for: percentEncodedPath(for: url)))
     }
 
     private func apiResponse(
@@ -89,7 +121,7 @@ final class NavPlannerSchemeHandler: NSObject, WKURLSchemeHandler {
         request: URLRequest,
         taskID: ObjectIdentifier? = nil
     ) -> SchemeResponse {
-        let path = normalizedAPIPath(url.path)
+        let path = normalizedAPIPath(percentEncodedPath(for: url))
         let runtimeRequest = RuntimeRequest(urlRequest: request, pathOverride: path)
         guard runtimeRouter.canHandle(runtimeRequest) else {
             return jsonResponse(["error": "API not found"], statusCode: 404)
@@ -127,10 +159,18 @@ final class NavPlannerSchemeHandler: NSObject, WKURLSchemeHandler {
             return dictionary.mapValues(sanitizeJSON)
         case let array as [Any]:
             return array.map(sanitizeJSON)
-        case is NSNull, is String, is Int, is Double, is Bool:
+        case let double as Double:
+            return double.isFinite ? double : NSNull()
+        case let float as Float:
+            return float.isFinite ? float : NSNull()
+        case is NSNull, is String, is Int, is Bool:
             return value
         case let number as NSNumber:
-            return number
+            if CFGetTypeID(number) == CFBooleanGetTypeID() {
+                return number
+            }
+            let doubleValue = number.doubleValue
+            return doubleValue.isFinite ? number : NSNull()
         default:
             return NSNull()
         }
@@ -147,8 +187,8 @@ final class NavPlannerSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     private func deliverChunk(_ stream: RuntimeFileBody, to task: WKURLSchemeTask, id: ObjectIdentifier) {
-        workQueue.async {
-            guard !self.consumeStoppedTask(id) else { return }
+        lightOperationQueue.addOperation { [weak self] in
+            guard let self, !self.consumeStoppedTask(id) else { return }
             let chunk = Result { try stream.nextChunk() }
             DispatchQueue.main.async {
                 guard !self.consumeStoppedTask(id) else { return }
@@ -167,13 +207,18 @@ final class NavPlannerSchemeHandler: NSObject, WKURLSchemeHandler {
         let taskID = ObjectIdentifier(task as AnyObject)
         DispatchQueue.main.async {
             guard !self.consumeStoppedTask(taskID) else { return }
+            var headers = response.headers
+            if !response.mimeType.isEmpty && response.statusCode != 204 {
+                headers["Content-Type"] = response.mimeType
+            }
             guard let url = task.request.url,
                   let httpResponse = HTTPURLResponse(
                     url: url,
                     statusCode: response.statusCode,
                     httpVersion: "HTTP/1.1",
-                    headerFields: response.headers.merging(["Content-Type": response.mimeType]) { _, new in new }
+                    headerFields: headers
                   ) else {
+                task.didFailWithError(URLError(.badURL))
                 return
             }
             task.didReceive(httpResponse)
@@ -243,6 +288,23 @@ private final class FR24BrowserFetch: NSObject, WKNavigationDelegate, FR24Browse
         var errorDescription: String? { message }
     }
 
+    private final class ResultBox<Value>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: Value?
+
+        func set(_ newValue: Value) {
+            lock.lock()
+            value = newValue
+            lock.unlock()
+        }
+
+        func get() -> Value? {
+            lock.lock()
+            defer { lock.unlock() }
+            return value
+        }
+    }
+
     static let shared = FR24BrowserFetch()
     private let requestLock = NSLock()
     private var webView: WKWebView?
@@ -253,6 +315,7 @@ private final class FR24BrowserFetch: NSObject, WKNavigationDelegate, FR24Browse
         let text: String
     }
     private var pendingPageCompletion: ((Result<PageResponse, Error>) -> Void)?
+    private var pendingPageToken: UUID?
     private var pendingPageURL: URL?
     private var pendingPageNavigation: WKNavigation?
     private var pendingPageRequestID: UInt64 = 0
@@ -280,24 +343,28 @@ private final class FR24BrowserFetch: NSObject, WKNavigationDelegate, FR24Browse
         }
 
         let semaphore = DispatchSemaphore(value: 0)
-        var output: Result<[String: Any], Error>?
+        let resultBox = ResultBox<Result<[String: Any], Error>>()
+        let requestToken = UUID()
         DispatchQueue.main.async { [weak self] in
             guard let self else {
-                output = .failure(BrowserError(message: "FR24 web request failed."))
+                resultBox.set(.failure(BrowserError(message: "FR24 web request failed.")))
                 semaphore.signal()
                 return
             }
-            self.loadJSONPage(url: url) { result in
-                output = result.flatMap { page in
+            self.loadJSONPage(url: url, token: requestToken) { result in
+                resultBox.set(result.flatMap { page in
                     Self.decodePageResponse(page, requestURL: url)
-                }
+                })
                 semaphore.signal()
             }
         }
-        if semaphore.wait(timeout: .now() + 28) == .timedOut {
+        if semaphore.wait(timeout: .now() + 32) == .timedOut {
+            DispatchQueue.main.async { [weak self] in
+                self?.cancelPendingPage(token: requestToken)
+            }
             throw BrowserError(message: "FR24 web request timed out.")
         }
-        switch output {
+        switch resultBox.get() {
         case let .success(payload):
             return payload
         case let .failure(error):
@@ -317,30 +384,35 @@ private final class FR24BrowserFetch: NSObject, WKNavigationDelegate, FR24Browse
         }
 
         let semaphore = DispatchSemaphore(value: 0)
-        var output: Result<[String: Any], Error>?
+        let resultBox = ResultBox<Result<[String: Any], Error>>()
+        let requestToken = UUID()
         DispatchQueue.main.async { [weak self] in
             guard let self else {
-                output = .failure(BrowserError(message: "FR24 web request failed."))
+                resultBox.set(.failure(BrowserError(message: "FR24 web request failed.")))
                 semaphore.signal()
                 return
             }
             self.loadPage(
                 url: url,
+                token: requestToken,
                 acceptHeader: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                 readScript: FR24BrowserScripts.flightHistoryExtraction,
                 readDelay: 0.45,
                 waitForStableResult: true
             ) { result in
-                output = result.flatMap { page in
+                resultBox.set(result.flatMap { page in
                     Self.decodeFlightHistoryPageResponse(page, requestURL: url)
-                }
+                })
                 semaphore.signal()
             }
         }
-        if semaphore.wait(timeout: .now() + 30) == .timedOut {
+        if semaphore.wait(timeout: .now() + 38) == .timedOut {
+            DispatchQueue.main.async { [weak self] in
+                self?.cancelPendingPage(token: requestToken)
+            }
             throw BrowserError(message: "FR24 web request timed out.")
         }
-        switch output {
+        switch resultBox.get() {
         case let .success(payload):
             return payload
         case let .failure(error):
@@ -350,9 +422,10 @@ private final class FR24BrowserFetch: NSObject, WKNavigationDelegate, FR24Browse
         }
     }
 
-    private func loadJSONPage(url: URL, completion: @escaping (Result<PageResponse, Error>) -> Void) {
+    private func loadJSONPage(url: URL, token: UUID, completion: @escaping (Result<PageResponse, Error>) -> Void) {
         loadPage(
             url: url,
+            token: token,
             acceptHeader: "application/json, text/plain, */*",
             readScript: FR24BrowserScripts.pageText,
             readDelay: 0,
@@ -362,6 +435,7 @@ private final class FR24BrowserFetch: NSObject, WKNavigationDelegate, FR24Browse
 
     private func loadPage(
         url: URL,
+        token: UUID,
         acceptHeader: String,
         readScript: String,
         readDelay: TimeInterval,
@@ -379,6 +453,7 @@ private final class FR24BrowserFetch: NSObject, WKNavigationDelegate, FR24Browse
         }
         let requestID = nextPageRequestID
         pendingPageCompletion = completion
+        pendingPageToken = token
         pendingPageURL = url
         pendingPageRequestID = requestID
         pendingPageStatus = 0
@@ -409,11 +484,22 @@ private final class FR24BrowserFetch: NSObject, WKNavigationDelegate, FR24Browse
                   self.pendingPageRequestID == requestID else {
                 return
             }
+            self.webView?.stopLoading()
             self.finishPendingPage(
                 .failure(BrowserError(message: "FR24 web request timed out.")),
                 requestID: requestID
             )
         }
+    }
+
+    private func cancelPendingPage(token: UUID) {
+        guard pendingPageToken == token, pendingPageCompletion != nil else { return }
+        let requestID = pendingPageRequestID
+        webView?.stopLoading()
+        finishPendingPage(
+            .failure(BrowserError(message: "FR24 web request timed out.")),
+            requestID: requestID
+        )
     }
 
     private func ensureWebView() -> WKWebView {
@@ -426,9 +512,11 @@ private final class FR24BrowserFetch: NSObject, WKNavigationDelegate, FR24Browse
         configuration.websiteDataStore = .default()
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = self
+#if DEBUG
         if #available(iOS 16.4, *) {
             webView.isInspectable = true
         }
+#endif
         self.webView = webView
         return webView
     }
@@ -671,6 +759,7 @@ private final class FR24BrowserFetch: NSObject, WKNavigationDelegate, FR24Browse
         }
         let completion = pendingPageCompletion
         pendingPageCompletion = nil
+        pendingPageToken = nil
         pendingPageURL = nil
         pendingPageNavigation = nil
         pendingPageRequestID = 0

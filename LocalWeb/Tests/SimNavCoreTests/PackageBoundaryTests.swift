@@ -142,7 +142,7 @@ final class PackageBoundaryTests: XCTestCase {
         XCTAssertEqual(provider.key, "arcgis-dark")
         XCTAssertEqual(provider.format, "jpg")
         XCTAssertEqual(provider.contentType, "image/jpeg")
-        XCTAssertEqual(provider.maxZoom, 20)
+        XCTAssertEqual(provider.maxZoom, 16)
         XCTAssertEqual(provider.templates.count, 2)
         XCTAssertTrue(provider.templates.allSatisfy {
             $0.contains("arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/")
@@ -258,6 +258,7 @@ final class PackageBoundaryTests: XCTestCase {
             .init(method: "GET", path: "/route/resolve"),
             .init(method: "POST", path: "/route/track-match"),
             .init(method: "GET", path: "/route/fr24-match"),
+            .init(method: "POST", path: "/route/fr24-match"),
             .init(method: "GET", path: "/databases/list"),
             .init(method: "POST", path: "/databases/import"),
             .init(method: "POST", path: "/databases/select"),
@@ -459,7 +460,9 @@ final class PackageBoundaryTests: XCTestCase {
         XCTAssertGreaterThan(matchedDistance, 1_500)
         XCTAssertLessThan(matchedDistance, 1_750)
         if databaseURL.lastPathComponent == "e_dfd_PMDG_release.s3db" {
-            XCTAssertEqual(matchedDistance, 1674.938876470219, accuracy: 0.01)
+            // Respecting airway direction_restriction avoids northbound one-way B339
+            // and selects southwest PEGS9Z -> PEGSO B215 OVKOM matching IDGIS.
+            XCTAssertEqual(matchedDistance, 1566.3348997795163, accuracy: 0.01)
         }
 
         let cache = try jsonObject(router.handle(RuntimeRequest(

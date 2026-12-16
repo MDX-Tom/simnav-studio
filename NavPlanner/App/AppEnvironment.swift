@@ -29,12 +29,9 @@ final class AppEnvironment: ObservableObject {
     let plannerService: PlannerService
     let mapStore: MapStore
 
-    @Published var selectedAirportIdent: String?
-    @Published var selectedMapItemSummary = "尚未选择地图对象"
-    @Published var lastBridgeEvent = "地图内核尚未发送事件"
     @Published var webThemeMode = "system"
     @Published var webEffectiveTheme = "night"
-    @Published var appIconChoice = normalizedAppIconChoice(
+    var appIconChoice = normalizedAppIconChoice(
         UserDefaults.standard.string(forKey: "NavPlannerAppIconChoice")
     )
 
@@ -49,45 +46,25 @@ final class AppEnvironment: ObservableObject {
         }
     }
 
-    func selectSearchResult(_ result: SearchResult) {
-        selectedMapItemSummary = "\(result.localizedKind) \(result.ident) · \(result.name)"
-        if result.kind == "airport" {
-            selectedAirportIdent = result.ident
-        }
-    }
-
     func handleMapEvent(_ event: [String: Any]) {
         let type = navString(event["type"])
+        guard type == "themeChanged" else { return }
         let payload = event["payload"] as? [String: Any] ?? [:]
-
-        switch type {
-        case "airportSelected":
-            let ident = navString(payload["ident"]).uppercased()
-            selectedAirportIdent = ident.isEmpty ? selectedAirportIdent : ident
-            selectedMapItemSummary = "机场 \(ident)"
-            lastBridgeEvent = "地图选择了机场 \(ident)"
-        case "pointSelected":
-            let ident = navString(payload["ident"])
-            let kind = navString(payload["kind"])
-            selectedMapItemSummary = "\(kind.isEmpty ? "导航点" : kind) \(ident)"
-            lastBridgeEvent = "地图选择了 \(ident)"
-        case "mapReady":
-            lastBridgeEvent = "地图内核已就绪"
-        case "themeChanged":
-            updateWebTheme(
-                mode: navString(payload["mode"]),
-                effectiveTheme: navString(payload["effectiveTheme"])
-            )
-        default:
-            lastBridgeEvent = type.isEmpty ? "收到未知地图事件" : "收到地图事件：\(type)"
-        }
+        updateWebTheme(
+            mode: navString(payload["mode"]),
+            effectiveTheme: navString(payload["effectiveTheme"])
+        )
     }
 
     func updateWebTheme(mode: String, effectiveTheme: String) {
         let normalizedMode = ["system", "day", "night"].contains(mode) ? mode : "system"
         let normalizedEffective = ["day", "night"].contains(effectiveTheme) ? effectiveTheme : "night"
-        webThemeMode = normalizedMode
-        webEffectiveTheme = normalizedEffective
+        if webThemeMode != normalizedMode {
+            webThemeMode = normalizedMode
+        }
+        if webEffectiveTheme != normalizedEffective {
+            webEffectiveTheme = normalizedEffective
+        }
     }
 
     func setAppIconChoice(_ choice: String, completion: @escaping ([String: Any]) -> Void) {
