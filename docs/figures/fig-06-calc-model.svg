@@ -1,0 +1,323 @@
+<svg id="fig-06-calc-model" class="pb-svg" viewBox="0 0 1280 780" width="1280" height="780" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Flight Calculator — Profile, Fuel, DEM &amp; Weather Fusion Model">
+<defs>
+  <filter id="f6-sh" x="-6%" y="-8%" width="112%" height="122%">
+    <feDropShadow dx="0" dy="2" stdDeviation="3.0" flood-color="#0f172a" flood-opacity="0.07"/>
+  </filter>
+  <marker id="f6-arr" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+    <path d="M 1.2 1.8 L 8.4 5 L 1.2 8.2 z" fill="var(--pb-edge)"/>
+  </marker>
+  <marker id="f6-arr-s" viewBox="0 0 10 10" refX="1.8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+    <path d="M 8.8 1.8 L 1.6 5 L 8.8 8.2 z" fill="var(--pb-edge)"/>
+  </marker>
+  <marker id="f6-arr-teal" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+    <path d="M 1.2 1.8 L 8.4 5 L 1.2 8.2 z" fill="var(--pb-edge-accent)"/>
+  </marker>
+  <marker id="f6-arr-teal-s" viewBox="0 0 10 10" refX="1.8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+    <path d="M 8.8 1.8 L 1.6 5 L 8.8 8.2 z" fill="var(--pb-edge-accent)"/>
+  </marker>
+  <marker id="f6-arr-violet" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+    <path d="M 1.2 1.8 L 8.4 5 L 1.2 8.2 z" fill="var(--pb-violet-stroke)"/>
+  </marker>
+  <marker id="f6-arr-rose" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+    <path d="M 1.2 1.8 L 8.4 5 L 1.2 8.2 z" fill="var(--pb-rose-stroke)"/>
+  </marker>
+  <marker id="f6-arr-amber" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+    <path d="M 1.2 1.8 L 8.4 5 L 1.2 8.2 z" fill="var(--pb-amber-stroke)"/>
+  </marker>
+</defs>
+<style>
+  :where(svg.pb-svg) {
+    --pb-bg: #ffffff;
+    --pb-canvas-subtle: #f8fafc;
+    --pb-card: #ffffff;
+    --pb-card-border: #cbd5e1;
+    --pb-ink: #0f172a;
+    --pb-muted: #475569;
+    --pb-edge: #64748b;
+    --pb-edge-accent: #0f766e;
+    --pb-pill-bg: #ffffff;
+    --pb-pill-border: #cbd5e1;
+    --pb-blue-fill: #eff6ff;
+    --pb-blue-stroke: #93c5fd;
+    --pb-blue-ink: #1e3a8a;
+    --pb-blue-badge: #dbeafe;
+    --pb-teal-fill: #f0fdfa;
+    --pb-teal-stroke: #5eead4;
+    --pb-teal-ink: #115e59;
+    --pb-teal-badge: #ccfbf1;
+    --pb-violet-fill: #f5f3ff;
+    --pb-violet-stroke: #a78bfa;
+    --pb-violet-ink: #4c1d95;
+    --pb-violet-badge: #ede9fe;
+    --pb-amber-fill: #fffbeb;
+    --pb-amber-stroke: #f59e0b;
+    --pb-amber-ink: #78350f;
+    --pb-amber-badge: #fef3c7;
+    --pb-rose-fill: #fff1f2;
+    --pb-rose-stroke: #fb7185;
+    --pb-rose-ink: #881337;
+    --pb-rose-badge: #ffe4e6;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  }
+  svg.pb-svg[data-theme="dark"],
+  html[data-theme="dark"] svg.pb-svg {
+    --pb-bg: #0f172a;
+    --pb-canvas-subtle: #111c33;
+    --pb-card: #1e293b;
+    --pb-card-border: #334155;
+    --pb-ink: #e2e8f0;
+    --pb-muted: #94a3b8;
+    --pb-edge: #94a3b8;
+    --pb-edge-accent: #2dd4bf;
+    --pb-pill-bg: #1e293b;
+    --pb-pill-border: #475569;
+    --pb-blue-fill: #172554;
+    --pb-blue-stroke: #3b82f6;
+    --pb-blue-ink: #dbeafe;
+    --pb-blue-badge: #1e3a8a;
+    --pb-teal-fill: #042f2e;
+    --pb-teal-stroke: #14b8a6;
+    --pb-teal-ink: #ccfbf1;
+    --pb-teal-badge: #115e59;
+    --pb-violet-fill: #2e1065;
+    --pb-violet-stroke: #a78bfa;
+    --pb-violet-ink: #ede9fe;
+    --pb-violet-badge: #4c1d95;
+    --pb-amber-fill: #451a03;
+    --pb-amber-stroke: #f59e0b;
+    --pb-amber-ink: #fef3c7;
+    --pb-amber-badge: #78350f;
+    --pb-rose-fill: #4c0519;
+    --pb-rose-stroke: #fb7185;
+    --pb-rose-ink: #ffe4e6;
+    --pb-rose-badge: #881337;
+  }
+  html[data-lang="en"] svg.pb-svg .zh,
+  svg.pb-svg[data-lang="en"] .zh { display: none !important; }
+  html[data-lang="zh"] svg.pb-svg .en,
+  svg.pb-svg[data-lang="zh"] .en { display: none !important; }
+  :root:not([data-lang]) svg.pb-svg:not([data-lang]) .en,
+  svg.pb-svg:root:not([data-lang]) .en { display: none; }
+
+  svg.pb-svg .t-tag { font-size: 10.6px; font-weight: 700; letter-spacing: 0.05em; font-family: ui-monospace, "SF Mono", Menlo, monospace; fill: var(--pb-teal-ink); }
+  svg.pb-svg .t-title { font-size: 19.5px; font-weight: 750; fill: var(--pb-ink); letter-spacing: -0.01em; }
+  svg.pb-svg .t-sub { font-size: 12.2px; font-weight: 450; fill: var(--pb-muted); }
+  svg.pb-svg .t-badge { font-size: 11px; font-weight: 650; font-family: ui-monospace, "SF Mono", Menlo, monospace; fill: var(--pb-muted); }
+  svg.pb-svg .t-num { font-size: 11px; font-weight: 750; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  svg.pb-svg .t-zone { font-size: 13.5px; font-weight: 700; }
+  svg.pb-svg .t-card-title { font-size: 13px; font-weight: 700; fill: var(--pb-ink); }
+  svg.pb-svg .t-detail { font-size: 11px; font-weight: 450; fill: var(--pb-muted); }
+  svg.pb-svg .t-mono { font-size: 10.6px; font-weight: 600; font-family: ui-monospace, "SF Mono", Menlo, monospace; fill: var(--pb-teal-ink); }
+  svg.pb-svg .t-pill { font-size: 10.5px; font-weight: 650; font-family: ui-monospace, "SF Mono", Menlo, monospace; fill: var(--pb-ink); }
+  svg.pb-svg .t-mini-badge { font-size: 10px; font-weight: 700; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  svg.pb-svg .t-bus { font-size: 12px; font-weight: 700; font-family: ui-monospace, "SF Mono", Menlo, monospace; fill: var(--pb-teal-ink); }
+  svg.pb-svg .t-legend { font-size: 11.2px; font-weight: 550; fill: var(--pb-muted); }
+</style>
+
+<!-- Canvas Background -->
+<rect x="0" y="0" width="1280" height="780" rx="16" fill="var(--pb-bg)"/>
+<rect x="0" y="0" width="1280" height="80" rx="16" fill="var(--pb-canvas-subtle)"/>
+<rect x="0" y="64" width="1280" height="16" fill="var(--pb-canvas-subtle)"/>
+<line x1="28" y1="80" x2="1252" y2="80" stroke="var(--pb-card-border)" stroke-width="1"/>
+
+<!-- Header Block -->
+<rect x="28" y="16" width="176" height="22" rx="11" fill="var(--pb-teal-badge)" stroke="var(--pb-teal-stroke)" stroke-width="0.9"/>
+<text class="t-tag zh" x="116.0" y="30.8" text-anchor="middle">FIG 06 · 飞行计算</text><text class="t-tag en" x="116.0" y="30.8" text-anchor="middle">FIG 06 · FLIGHT CALC</text>
+<text class="t-title zh" x="220" y="34">飞行计算页垂直剖面、燃油、DEM 与气象融合模型</text><text class="t-title en" x="220" y="34">Flight Calculator — Profile, Fuel, DEM &amp; Weather Fusion Model</text>
+<text class="t-sub zh" x="28" y="62">本地估算内核确保离线全功能可用 · 虚线可选融合 Open-Meteo 高空风温、AviationWeather METAR 与 Terrarium DEM z10</text><text class="t-sub en" x="28" y="62">Local estimation kernel works 100% offline · Optional dashed fusion with Open-Meteo upper winds, METAR &amp; Terrarium DEM z10</text>
+<rect x="1068" y="17" width="184" height="24" rx="12" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1"/>
+<text class="t-badge" x="1160.0" y="32.8" text-anchor="middle">Offline-First Calc</text>
+
+<!-- Diagram Body -->
+<g class="pb-zone">
+  <rect x="28" y="96" width="360" height="608" rx="14" fill="var(--pb-blue-fill)" stroke="var(--pb-blue-stroke)" stroke-width="1.35"/>
+  <rect x="42" y="107" width="28" height="20" rx="6" fill="var(--pb-blue-badge)" stroke="var(--pb-blue-stroke)" stroke-width="0.9"/>
+  <text class="t-num" x="56" y="121" text-anchor="middle" fill="var(--pb-blue-ink)">01</text>
+  <text class="t-zone zh" x="78" y="121.5" fill="var(--pb-blue-ink)">本地输入、约束与性能参数</text><text class="t-zone en" x="78" y="121.5" fill="var(--pb-blue-ink)">Local Inputs, Constraints &amp; Perf</text>
+</g>
+<g class="pb-card" data-node="in-route" data-label-zh="航路与程序高度约束" data-label-en="Route &amp; Procedure Constraints" data-source="NavPlanner/Resources/Web/pages/calculate.js" data-desc-zh="接收 Plan 页解析后的完整航路序列与终端程序高度约束作为计算输入。" data-desc-en="Consumes resolved route legs and SID/STAR altitude restrictions from Plan.">
+  <rect x="46" y="138" width="324" height="120" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f6-sh)"/>
+  <rect x="46" y="148" width="4" height="100" rx="2" fill="var(--pb-blue-stroke)"/>
+  <rect x="60" y="150" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
+  <g transform="translate(64,154)" fill="none" stroke="var(--pb-blue-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="3.5" cy="12.5" r="1.8"/><circle cx="12.5" cy="3.5" r="1.8"/><path d="M5 11.2C7.2 9.5 6.5 6 10.8 4.4"/></g>
+  <text class="t-card-title zh" x="92" y="166">航路与程序高度约束</text><text class="t-card-title en" x="92" y="166">Route &amp; Procedure Constraints</text>
+  <line x1="60" y1="180" x2="356" y2="180" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="61" y="196">与 Plan 页同步航段距离、航向与爬升点</text><text class="t-detail en" x="61" y="196">Synced legs, distances &amp; waypoints from Plan</text>
+  <text class="t-detail zh" x="61" y="213.5">继承 SID/STAR 高度限制 (AT / ABOVE / BELOW)</text><text class="t-detail en" x="61" y="213.5">Honors SID/STAR AT, ABOVE &amp; BELOW limits</text>
+  <text class="t-detail zh" x="61" y="231.0">实时响应航路编辑与备降机场变更</text><text class="t-detail en" x="61" y="231.0">Live updates on route or ALTN edits</text>
+</g>
+<g class="pb-card" data-node="in-perf" data-label-zh="机型性能包与自定义 JSON" data-label-en="Aircraft Perf &amp; Custom JSON" data-source="NavPlanner/Resources/Web/pages/calculate.js" data-desc-zh="提供内置机型与用户可扩展 JSON 性能曲线，支撑速度、爬升率与耗油率求解。" data-desc-en="Provides built-in and custom user JSON aircraft performance envelopes for burn &amp; climb.">
+  <rect x="46" y="276" width="324" height="122" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f6-sh)"/>
+  <rect x="46" y="286" width="4" height="102" rx="2" fill="var(--pb-blue-stroke)"/>
+  <rect x="60" y="288" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
+  <g transform="translate(64,292)" fill="none" stroke="var(--pb-blue-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2.5L2.2 7.2l4.4 1.6 1.6 4.4L14 2.5z"/><path d="M6.6 8.8l3.2-3.2"/></g>
+  <text class="t-card-title zh" x="92" y="304">机型性能包与自定义 JSON</text><text class="t-card-title en" x="92" y="304">Aircraft Perf &amp; Custom JSON</text>
+  <line x1="60" y1="318" x2="356" y2="318" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="61" y="334">内置常见窄体/宽体爬升巡航下降性能表</text><text class="t-detail en" x="61" y="334">Built-in narrow/widebody climb/cruise/desc tables</text>
+  <text class="t-detail zh" x="61" y="351.5">支持导入/编辑自定义 JSON 机型性能包</text><text class="t-detail en" x="61" y="351.5">Import/edit custom JSON aircraft perf packs</text>
+  <text class="t-detail zh" x="61" y="369.0">支持 SimBrief OFP 载重参数一键导入</text><text class="t-detail en" x="61" y="369.0">One-click weight import from SimBrief OFP</text>
+</g>
+<g class="pb-card" data-node="in-weight" data-label-zh="载重、CI、ALTN 与阶梯覆写" data-label-en="Weights, CI, ALTN &amp; Step Override" data-source="NavPlanner/Resources/Web/pages/calculate.js" data-desc-zh="支持重量配置、经济指数、备降油与逐航段阶梯巡航高度交互覆写。" data-desc-en="Configures weights, Cost Index, ALTN fuel reserve, and editable step-climb altitudes.">
+  <rect x="46" y="416" width="324" height="130" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f6-sh)"/>
+  <rect x="46" y="426" width="4" height="110" rx="2" fill="var(--pb-blue-stroke)"/>
+  <rect x="60" y="428" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
+  <g transform="translate(64,432)" fill="none" stroke="var(--pb-blue-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 13.5h11"/><path d="M3 11l3-4 3 2 4-5.5"/></g>
+  <text class="t-card-title zh" x="92" y="444">载重、CI、ALTN 与阶梯覆写</text><text class="t-card-title en" x="92" y="444">Weights, CI, ALTN &amp; Step Override</text>
+  <line x1="60" y1="458" x2="356" y2="458" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="61" y="474">ZFW / 机载油量 / Cost Index (CI) 调节</text><text class="t-detail en" x="61" y="474">ZFW, block fuel &amp; Cost Index (CI) tuning</text>
+  <text class="t-detail zh" x="61" y="491.5">ALTN 备降机场自动核算大圆备降油量</text><text class="t-detail en" x="61" y="491.5">ALTN airport great-circle alternate fuel</text>
+  <text class="t-detail zh" x="61" y="509.0">阶梯爬升自动规划 + 点击剖面手动覆写</text><text class="t-detail en" x="61" y="509.0">Auto step climbs + interactive level override</text>
+</g>
+<g class="pb-card" data-node="in-snap" data-label-zh="离线气象快照（无网精准兜底）" data-label-en="Offline Weather Snapshot" data-source="NavPlanner/Resources/Web/pages/calculate.js" data-desc-zh="离线打包阶段保存的高空气象快照，在断网环境下继续提供真实风温修正。" data-desc-en="Persisted enroute weather snapshot enabling accurate wind/temp fuel burn fully offline.">
+  <rect x="46" y="564" width="324" height="120" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f6-sh)"/>
+  <rect x="46" y="574" width="4" height="100" rx="2" fill="var(--pb-amber-stroke)"/>
+  <rect x="60" y="576" width="24" height="24" rx="6" fill="var(--pb-amber-badge)"/>
+  <g transform="translate(64,580)" fill="none" stroke="var(--pb-amber-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="8" cy="3.8" rx="5.2" ry="2"/><path d="M2.8 3.8v8.4c0 1.1 2.3 2 5.2 2s5.2-.9 5.2-2V3.8"/><path d="M2.8 8c0 1.1 2.3 2 5.2 2s5.2-.9 5.2-2"/></g>
+  <text class="t-card-title zh" x="92" y="592">离线气象快照（无网精准兜底）</text><text class="t-card-title en" x="92" y="592">Offline Weather Snapshot</text>
+  <line x1="60" y1="606" x2="356" y2="606" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="61" y="622">走廊打包时保存的沿线高空风温 JSON</text><text class="t-detail en" x="61" y="622">Saved enroute upper-air wind/temp JSON</text>
+  <text class="t-detail zh" x="61" y="639.5">断网飞行自动载入快照维持燃油精度</text><text class="t-detail en" x="61" y="639.5">Auto-loaded offline to preserve fuel accuracy</text>
+  <text class="t-detail zh" x="61" y="657.0">无快照时无缝退回标准大气 ISA 0 风</text><text class="t-detail en" x="61" y="657.0">Falls back cleanly to ISA zero-wind if absent</text>
+</g>
+<g class="pb-zone">
+  <rect x="428" y="96" width="424" height="264" rx="14" fill="var(--pb-violet-fill)" stroke="var(--pb-violet-stroke)" stroke-width="1.35" stroke-dasharray="6 4"/>
+  <rect x="442" y="107" width="28" height="20" rx="6" fill="var(--pb-violet-badge)" stroke="var(--pb-violet-stroke)" stroke-width="0.9"/>
+  <text class="t-num" x="456" y="121" text-anchor="middle" fill="var(--pb-violet-ink)">02</text>
+  <text class="t-zone zh" x="478" y="121.5" fill="var(--pb-violet-ink)">可选在线融合（虚线 · 静默降级）</text><text class="t-zone en" x="478" y="121.5" fill="var(--pb-violet-ink)">Optional Online Fusion (Dashed)</text>
+</g>
+<g class="pb-card" data-node="wx-om" data-label-zh="Open-Meteo 高空风温 (OAT / ISA)" data-label-en="Open-Meteo Upper Air (OAT / ISA)" data-source="NavPlanner/Core/Runtime/WeatherProxy.swift" data-desc-zh="按航路采样各气压层高空风与实测温度，计算顺逆风分量与 ISA 偏差。" data-desc-en="Samples multi-level winds and OAT along the route for headwind/tailwind &amp; ISA math.">
+  <rect x="446" y="136" width="388" height="65" rx="10" fill="var(--pb-card)" stroke="var(--pb-violet-stroke)" stroke-width="1.15" stroke-dasharray="5 3" filter="url(#f6-sh)"/>
+  <rect x="446" y="146" width="4" height="45" rx="2" fill="var(--pb-violet-stroke)"/>
+  <rect x="460" y="148" width="24" height="24" rx="6" fill="var(--pb-violet-badge)"/>
+  <g transform="translate(464,152)" fill="none" stroke="var(--pb-violet-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.8 12.2h6.8a2.7 2.7 0 0 0 .3-5.4A3.8 3.8 0 0 0 4.6 5.6a2.8 2.8 0 0 0 .2 6.6z"/></g>
+  <text class="t-card-title zh" x="492" y="164">Open-Meteo 高空风温 (OAT / ISA)</text><text class="t-card-title en" x="492" y="164">Open-Meteo Upper Air (OAT / ISA)</text>
+  <text class="t-detail zh" x="461" y="184">各气压层风速/风向/实测气温 OAT 与 ISA 偏差</text><text class="t-detail en" x="461" y="184">Multi-level winds, actual OAT &amp; ISA deviation</text>
+</g>
+<g class="pb-card" data-node="wx-metar" data-label-zh="AviationWeather METAR / TAF" data-label-en="AviationWeather METAR / TAF" data-source="NavPlanner/Core/Runtime/WeatherProxy.swift" data-desc-zh="只读代理起降场实况 METAR，断网静默返回 available:false 绝不阻断计算。" data-desc-en="Read-only METAR proxy computing runway winds; fails silently when offline.">
+  <rect x="446" y="211" width="388" height="65" rx="10" fill="var(--pb-card)" stroke="var(--pb-violet-stroke)" stroke-width="1.15" stroke-dasharray="5 3" filter="url(#f6-sh)"/>
+  <rect x="446" y="221" width="4" height="45" rx="2" fill="var(--pb-violet-stroke)"/>
+  <rect x="460" y="223" width="24" height="24" rx="6" fill="var(--pb-violet-badge)"/>
+  <g transform="translate(464,227)" fill="none" stroke="var(--pb-violet-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><polygon points="10.5,5.5 6.8,7 5.5,10.5 9.2,9" fill="none"/></g>
+  <text class="t-card-title zh" x="492" y="239">AviationWeather METAR / TAF</text><text class="t-card-title en" x="492" y="239">AviationWeather METAR / TAF</text>
+  <text class="t-detail zh" x="461" y="259">5 分钟缓存 · 8s 超时 · 跑道顶/侧风与修正海压</text><text class="t-detail en" x="461" y="259">5m cache · 8s timeout · runway wind &amp; QNH</text>
+</g>
+<g class="pb-card" data-node="wx-dem" data-label-zh="Terrarium DEM z10 地形采样" data-label-en="Terrarium DEM z10 Sampling" data-source="NavPlanner/Core/MapStore/OnlineTileCache.swift" data-desc-zh="从共享 Terrarium DEM z10 瓦片采样航路下垫面真实地形高程，避开占位图误读。" data-desc-en="Samples route terrain elevation from shared Terrarium DEM z10 tiles safely.">
+  <rect x="446" y="286" width="388" height="62" rx="10" fill="var(--pb-card)" stroke="var(--pb-violet-stroke)" stroke-width="1.15" stroke-dasharray="5 3" filter="url(#f6-sh)"/>
+  <rect x="446" y="296" width="4" height="42" rx="2" fill="var(--pb-violet-stroke)"/>
+  <rect x="460" y="298" width="24" height="24" rx="6" fill="var(--pb-violet-badge)"/>
+  <g transform="translate(464,302)" fill="none" stroke="var(--pb-violet-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.2L2.2 5.3 8 8.4l5.8-3.1L8 2.2z"/><path d="M2.2 8.2L8 11.3l5.8-3.1"/><path d="M2.2 11.1L8 14.2l5.8-3.1"/></g>
+  <text class="t-card-title zh" x="492" y="314">Terrarium DEM z10 地形采样</text><text class="t-card-title en" x="492" y="314">Terrarium DEM z10 Sampling</text>
+  <text class="t-detail zh" x="461" y="334">沿航路球面插值高程 · QUEUED 占位退避重试</text><text class="t-detail en" x="461" y="334">Spherical elevation sampling · stub backoff</text>
+</g>
+<g class="pb-zone">
+  <rect x="428" y="392" width="424" height="312" rx="14" fill="var(--pb-teal-fill)" stroke="var(--pb-teal-stroke)" stroke-width="1.35"/>
+  <rect x="442" y="403" width="28" height="20" rx="6" fill="var(--pb-teal-badge)" stroke="var(--pb-teal-stroke)" stroke-width="0.9"/>
+  <text class="t-num" x="456" y="417" text-anchor="middle" fill="var(--pb-teal-ink)">03</text>
+  <text class="t-zone zh" x="478" y="417.5" fill="var(--pb-teal-ink)">本地垂直剖面与燃油估算内核</text><text class="t-zone en" x="478" y="417.5" fill="var(--pb-teal-ink)">Local Vertical Profile &amp; Fuel Kernel</text>
+</g>
+<g class="pb-card" data-node="calc-core" data-label-zh="剖面运动学与 TOC / TOD 求解器" data-label-en="Profile Kinematics &amp; TOC / TOD Solver" data-source="NavPlanner/Resources/Web/pages/calculate.js" data-desc-zh="纯前端本地计算内核，融合风温与程序约束迭代求解完整垂直轨迹与速度。" data-desc-en="Pure local kinematics solver calculating TOC/TOD, TAS/GS/VS, and altitude constraints.">
+  <rect x="446" y="434" width="388" height="126" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f6-sh)"/>
+  <rect x="446" y="444" width="4" height="106" rx="2" fill="var(--pb-teal-stroke)"/>
+  <rect x="460" y="446" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
+  <g transform="translate(464,450)" fill="none" stroke="var(--pb-teal-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="4.2" y="4.2" width="7.6" height="7.6" rx="1.4"/><path d="M6.5 2v2.2M9.5 2v2.2M6.5 11.8V14M9.5 11.8V14M2 6.5h2.2M2 9.5h2.2M11.8 6.5H14M11.8 9.5H14"/></g>
+  <text class="t-card-title zh" x="492" y="462">剖面运动学与 TOC / TOD 求解器</text><text class="t-card-title en" x="492" y="462">Profile Kinematics &amp; TOC / TOD Solver</text>
+  <line x1="460" y1="476" x2="820" y2="476" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="461" y="492">分段迭代求解爬升顶 (TOC)、阶梯爬升与下降顶 (TOD)</text><text class="t-detail en" x="461" y="492">Solves TOC, step-climb points &amp; TOD iteratively</text>
+  <text class="t-detail zh" x="461" y="509.5">结合高空风分量与 OAT/ISA 实时换算 TAS / GS / VS</text><text class="t-detail en" x="461" y="509.5">Fuses wind &amp; OAT/ISA into TAS, GS &amp; vertical speed</text>
+  <text class="t-detail zh" x="461" y="527.0">在线增强失效时静默退避至快照或标准大气，零异常</text><text class="t-detail en" x="461" y="527.0">Silent fallback to snapshot or ISA on outage</text>
+</g>
+<g class="pb-card" data-node="calc-fuel" data-label-zh="分段耗油与备降油量核算" data-label-en="Segment Burn &amp; ALTN Fuel Accounting" data-source="NavPlanner/Resources/Web/pages/calculate.js" data-desc-zh="依据机型耗油率与风修正航段耗时输出精确分项油量与逐点剩余燃油。" data-desc-en="Computes itemized trip/alternate/reserve fuel and per-waypoint EFOB from wind-corrected times.">
+  <rect x="446" y="576" width="388" height="112" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f6-sh)"/>
+  <rect x="446" y="586" width="4" height="92" rx="2" fill="var(--pb-teal-stroke)"/>
+  <rect x="460" y="588" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
+  <g transform="translate(464,592)" fill="none" stroke="var(--pb-teal-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2L3.8 8.8h4L7 14l5.2-6.8h-4L9 2z"/></g>
+  <text class="t-card-title zh" x="492" y="604">分段耗油与备降油量核算</text><text class="t-card-title en" x="492" y="604">Segment Burn &amp; ALTN Fuel Accounting</text>
+  <line x1="460" y1="618" x2="820" y2="618" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="461" y="634">分项核算滑行 / 爬升 / 巡航 / 下降 / ALTN 大圆备降油</text><text class="t-detail en" x="461" y="634">Computes Taxi, Climb, Cruise, Descent &amp; ALTN burn</text>
+  <text class="t-detail zh" x="461" y="650">逐航点累算 ETE / ETA / 预计剩油 (EFOB) 与超重告警</text><text class="t-detail en" x="461" y="650">Accumulates ETE, ETA, EFOB &amp; weight checks per fix</text>
+</g>
+<g class="pb-zone">
+  <rect x="892" y="96" width="360" height="608" rx="14" fill="var(--pb-amber-fill)" stroke="var(--pb-amber-stroke)" stroke-width="1.35"/>
+  <rect x="906" y="107" width="28" height="20" rx="6" fill="var(--pb-amber-badge)" stroke="var(--pb-amber-stroke)" stroke-width="0.9"/>
+  <text class="t-num" x="920" y="121" text-anchor="middle" fill="var(--pb-amber-ink)">04</text>
+  <text class="t-zone zh" x="942" y="121.5" fill="var(--pb-amber-ink)">可视化输出与 Moving Map 联动</text><text class="t-zone en" x="942" y="121.5" fill="var(--pb-amber-ink)">Visual Outputs &amp; Moving Map Sync</text>
+</g>
+<g class="pb-card" data-node="out-prof" data-label-zh="SimBrief 风格交互式垂直剖面" data-label-en="SimBrief-Style Vertical Profile" data-source="NavPlanner/Resources/Web/pages/calculate.js" data-desc-zh="直观呈现垂直飞行剖面、下垫面地形剪影、高度限制与交互式阶梯高度覆写。" data-desc-en="Interactive vertical profile canvas with DEM silhouette, constraints, and editable steps.">
+  <rect x="910" y="138" width="324" height="166" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f6-sh)"/>
+  <rect x="910" y="148" width="4" height="146" rx="2" fill="var(--pb-amber-stroke)"/>
+  <rect x="924" y="150" width="24" height="24" rx="6" fill="var(--pb-amber-badge)"/>
+  <g transform="translate(928,154)" fill="none" stroke="var(--pb-amber-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 13.5h11"/><path d="M3 11l3-4 3 2 4-5.5"/></g>
+  <text class="t-card-title zh" x="956" y="166">SimBrief 风格交互式垂直剖面</text><text class="t-card-title en" x="956" y="166">SimBrief-Style Vertical Profile</text>
+  <line x1="924" y1="180" x2="1220" y2="180" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="925" y="196">清晰绘制巡航/阶梯折线与 DEM 地形剪影</text><text class="t-detail en" x="925" y="196">Renders cruise/step curve over DEM terrain</text>
+  <text class="t-detail zh" x="925" y="213.5">标注 SID/STAR 高度限制窗与 TOC / TOD</text><text class="t-detail en" x="925" y="213.5">Annotates procedure windows, TOC &amp; TOD</text>
+  <text class="t-detail zh" x="925" y="231.0">点击任意航段直接覆写阶梯巡航高度</text><text class="t-detail en" x="925" y="231.0">Click any leg to override step-climb FL</text>
+  <text class="t-detail zh" x="925" y="248.5">悬浮读数显示风速、OAT 与 ISA 偏差</text><text class="t-detail en" x="925" y="248.5">Hover readout for wind, OAT &amp; ISA delta</text>
+</g>
+<g class="pb-card" data-node="out-log" data-label-zh="逐点 NavLog 与油量明细表" data-label-en="Waypoint NavLog &amp; Fuel Summary" data-source="NavPlanner/Resources/Web/pages/calculate.js" data-desc-zh="输出结构化逐点航行日志与备降油量明细，支持同屏对照 SimBrief OFP。" data-desc-en="Structured waypoint navlog and fuel breakdown with optional SimBrief OFP comparison.">
+  <rect x="910" y="326" width="324" height="166" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f6-sh)"/>
+  <rect x="910" y="336" width="4" height="146" rx="2" fill="var(--pb-amber-stroke)"/>
+  <rect x="924" y="338" width="24" height="24" rx="6" fill="var(--pb-amber-badge)"/>
+  <g transform="translate(928,342)" fill="none" stroke="var(--pb-amber-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2h5.5L13 5.5V14H4V2z"/><path d="M9.5 2v3.5H13"/></g>
+  <text class="t-card-title zh" x="956" y="354">逐点 NavLog 与油量明细表</text><text class="t-card-title en" x="956" y="354">Waypoint NavLog &amp; Fuel Summary</text>
+  <line x1="924" y1="368" x2="1220" y2="368" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="925" y="384">列出每航点高度层、GS、VS、航段耗时与剩油</text><text class="t-detail en" x="925" y="384">Per-fix FL, GS, VS, leg time &amp; EFOB</text>
+  <text class="t-detail zh" x="925" y="401.5">清晰分列 Trip / ALTN / Reserve / Extra</text><text class="t-detail en" x="925" y="401.5">Itemizes Trip, ALTN, Reserve &amp; Extra fuel</text>
+  <text class="t-detail zh" x="925" y="419.0">与导入的 SimBrief OFP 油量/航时同屏对照</text><text class="t-detail en" x="925" y="419.0">Side-by-side comparison w/ SimBrief OFP</text>
+  <text class="t-detail zh" x="925" y="436.5">一键导出完整文本简报或 .simnav 方案包</text><text class="t-detail en" x="925" y="436.5">Export briefing or .simnav workspace pack</text>
+</g>
+<g class="pb-card" data-node="out-tod" data-label-zh="Moving Map 实时飞机与 TOD 同步" data-label-en="Moving Map &amp; Live TOD Sync" data-source="NavPlanner/Core/Runtime/TelemetryService.swift" data-desc-zh="将实时跟飞或离线演示遥测流同步至垂直剖面，直观追踪距 TOD 距离与高度偏差。" data-desc-en="Overlays live or demo telemetry onto the vertical profile to track TOD and descent rate.">
+  <rect x="910" y="514" width="324" height="170" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f6-sh)"/>
+  <rect x="910" y="524" width="4" height="150" rx="2" fill="var(--pb-teal-stroke)"/>
+  <rect x="924" y="526" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
+  <g transform="translate(928,530)" fill="none" stroke="var(--pb-teal-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="3"/><path d="M8 8l4-3.5"/></g>
+  <text class="t-card-title zh" x="956" y="542">Moving Map 实时飞机与 TOD 同步</text><text class="t-card-title en" x="956" y="542">Moving Map &amp; Live TOD Sync</text>
+  <line x1="924" y1="556" x2="1220" y2="556" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="925" y="572">订阅 TelemetryService 实时坐标与气压高度</text><text class="t-detail en" x="925" y="572">Subscribes to live TelemetryService state</text>
+  <text class="t-detail zh" x="925" y="589.5">在垂直剖面上实时绘制当前飞机图标位置</text><text class="t-detail en" x="925" y="589.5">Plots live aircraft marker on vertical profile</text>
+  <text class="t-detail zh" x="925" y="607.0">动态提示距 TOD 剩余海里与建议下降率 VS</text><text class="t-detail en" x="925" y="607.0">Live NM-to-TOD &amp; required descent rate VS</text>
+  <text class="t-detail zh" x="925" y="624.5">支持离线演示飞行全链路验证下降节点</text><text class="t-detail en" x="925" y="624.5">Testable offline via built-in demo flight</text>
+</g>
+<g class="pb-edge" data-from="in-route" data-to="calc-core">
+  <path d="M 370 198 L 402 198 Q 410 198 410 206 L 410 462 Q 410 470 418 470 L 446 470" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f6-arr-teal)"/>
+</g>
+<g class="pb-edge" data-from="in-perf" data-to="calc-core">
+  <path d="M 370 336 L 396 336 Q 402 336 402 344 L 402 486 Q 402 494 410 494 L 446 494" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f6-arr-teal)"/>
+</g>
+<g class="pb-edge" data-from="in-weight" data-to="calc-core">
+  <path d="M 370 494 L 446 494" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f6-arr-teal)"/>
+</g>
+<g class="pb-edge" data-from="in-snap" data-to="calc-fuel">
+  <path d="M 370 624 L 446 624" fill="none" stroke="var(--pb-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f6-arr-amber)"/>
+</g>
+<g class="pb-edge" data-from="wx-dem" data-to="calc-core">
+  <path d="M 640 348 L 640 376 L 800 376 L 800 434" fill="none" stroke="var(--pb-violet-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 3.5" marker-end="url(#f6-arr-violet)"/>
+  <rect x="569.2" y="366.0" width="141.5" height="20" rx="10" fill="var(--pb-pill-bg)" stroke="var(--pb-pill-border)" stroke-width="0.95"/>
+  <text class="t-pill zh" x="640" y="379.2" text-anchor="middle">可选融合 · 静默降级</text><text class="t-pill en" x="640" y="379.2" text-anchor="middle">Optional · Fallback</text>
+</g>
+<g class="pb-edge" data-from="calc-core" data-to="calc-fuel">
+  <path d="M 640 560 L 640 576" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f6-arr-teal)"/>
+</g>
+<g class="pb-edge" data-from="calc-core" data-to="out-prof">
+  <path d="M 834 470 L 866 470 Q 874 470 874 462 L 874 228 Q 874 220 882 220 L 910 220" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f6-arr-teal)"/>
+</g>
+<g class="pb-edge" data-from="calc-core" data-to="out-log">
+  <path d="M 834 504 L 874 504 Q 882 504 882 496 L 882 418 Q 882 410 890 410 L 910 410" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f6-arr-teal)"/>
+</g>
+<g class="pb-edge" data-from="calc-fuel" data-to="out-tod">
+  <path d="M 834 624 L 910 624" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f6-arr-teal)"/>
+</g>
+<g class="pb-legend">
+  <rect x="28" y="726" width="1224" height="34" rx="10" fill="var(--pb-canvas-subtle)" stroke="var(--pb-card-border)" stroke-width="0.9"/>
+  <rect x="50.0" y="737.0" width="16" height="12" rx="3.5" fill="var(--pb-blue-fill)" stroke="var(--pb-blue-stroke)" stroke-width="1.2"/>
+  <text class="t-legend zh" x="72.0" y="746.8">本地输入与性能约束</text><text class="t-legend en" x="72.0" y="746.8">Local Inputs &amp; Perf</text>
+  <rect x="287.6" y="737.0" width="16" height="12" rx="3.5" fill="var(--pb-violet-fill)" stroke="var(--pb-violet-stroke)" stroke-width="1.2" stroke-dasharray="3 2"/>
+  <text class="t-legend zh" x="309.6" y="746.8">虚线可选在线增强</text><text class="t-legend en" x="309.6" y="746.8">Optional Online (Dashed)</text>
+  <rect x="525.2" y="737.0" width="16" height="12" rx="3.5" fill="var(--pb-teal-fill)" stroke="var(--pb-teal-stroke)" stroke-width="1.2"/>
+  <text class="t-legend zh" x="547.2" y="746.8">本地剖面与燃油内核</text><text class="t-legend en" x="547.2" y="746.8">Local Calc Kernel</text>
+  <rect x="762.8" y="737.0" width="16" height="12" rx="3.5" fill="var(--pb-amber-fill)" stroke="var(--pb-amber-stroke)" stroke-width="1.2"/>
+  <text class="t-legend zh" x="784.8" y="746.8">快照、剖面与日志输出</text><text class="t-legend en" x="784.8" y="746.8">Snapshot &amp; Outputs</text>
+  <line x1="1000.4" y1="743.0" x2="1022.4" y2="743.0" stroke="var(--pb-violet-stroke)" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#f6-arr-violet)"/>
+  <text class="t-legend zh" x="1028.4" y="746.8">断网自动退回 ISA/快照</text><text class="t-legend en" x="1028.4" y="746.8">Silent ISA/Snap Fallback</text>
+</g>
+</svg>

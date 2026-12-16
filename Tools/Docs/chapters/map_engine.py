@@ -1,0 +1,365 @@
+"""Volume 3 · Map Kernel, Vector Rendering & Offline Maps (docs/map-engine.html)."""
+
+from __future__ import annotations
+
+from . import (
+    abstract,
+    code_block,
+    diagram,
+    h3_bi,
+    inbrief,
+    interpret,
+    method_pair,
+    p_bi,
+    role,
+    table,
+)
+
+CHAPTER = {
+    "id": "map-engine",
+    "slug": "map-engine",
+    "filename": "map-engine.html",
+    "num": "03",
+    "short_zh": "地图内核",
+    "short_en": "Map Engine",
+    "title_zh": "第 3 册 · 地图内核、矢量渲染与离线地图",
+    "title_en": "Vol. 3 · Map Kernel, Vector Rendering & Offline Maps",
+    "summary_zh": "多源在线底图与 OnlineTileCache 384 队列 LRU、连续浮点相机与 cover→detail→refine 渐进栅格、MapLibre 矢量同步与原生暗色样式、Canvas/SVG/CanvasInk 混合叠加层、SNM1 52B 二进制航路与离线包/±50 NM 航路走廊。",
+    "summary_en": "Online basemaps & 384-slot OnlineTileCache LRU, continuous camera & cover→detail→refine raster pipeline, MapLibre vector sync & native dark aviation styles, hybrid Canvas/SVG/CanvasInk overlays, SNM1 52B airways, and offline formats & ±50 NM corridors.",
+    "sections": [
+        {
+            "id": "sec-01",
+            "num": "01",
+            "kicker_zh": "01 · 多源底图与在线瓦片缓存调度",
+            "kicker_en": "01 · Online Basemaps & Tile Cache Scheduling",
+            "title_zh": "六类在线瓦片源、384 队列 LRU 与 /demand 代际淘汰",
+            "title_en": "Six Online Tile Providers, 384-Slot Queue LRU & /demand Eviction",
+            "body": "\n".join([
+                abstract(
+                    "地图底图的核心矛盾在于<strong>快速连续手势下的网络突发</strong>与<strong>弱网/高分屏下的视觉连续性</strong>。<code>MapStore/OnlineTileCache.swift</code> 将所有在线栅格与 Terrarium DEM 瓦片收口到单一 512 MiB 磁盘 LRU 缓存池，配合 8 个真实下载 worker、<code>maxPendingDownloads = 384</code> 溢出淘汰与 <code>/demand/&lt;gen&gt;/&lt;consumer&gt;</code> 代际取消，确保跨区域连续拖拽后新视口迅速收敛且绝不堆积过期请求。",
+                    "Basemap loading must reconcile <strong>bursty network traffic during rapid pan/zoom</strong> with <strong>visual continuity on Retina screens and flaky links</strong>. <code>MapStore/OnlineTileCache.swift</code> funnels all online raster and Terrarium DEM tiles through one 512 MiB disk LRU pool backed by 8 workers, a <code>maxPendingDownloads = 384</code> overflow cap, and <code>/demand/&lt;gen&gt;/&lt;consumer&gt;</code> generation cancellation so stale bursts never starve the current viewport.",
+                ),
+                diagram(
+                    "fig-03",
+                    "地图多源加载、缓存域与离线格式管线：上方为在线栅格/OpenFreeMap 矢量/Terrarium DEM 与 OnlineTileCache 优先级队列；下方为 PMTiles v3、MBTiles、SQLite 魔数探测、Legacy tiles/ 及 ±50 NM 航路走廊打包链路。",
+                    "Multi-source map loading, cache domains, and offline format pipeline: online raster / OpenFreeMap vector / Terrarium DEM via OnlineTileCache priority queues on top; PMTiles v3, MBTiles, SQLite magic detection, legacy tiles/, and ±50 NM corridor packaging below.",
+                    [
+                        ("blue", "在线图源与清晰度", "Online Sources &amp; Clarity"),
+                        ("teal", "OnlineTileCache 调度", "OnlineTileCache Scheduler"),
+                        ("amber", "离线地图与走廊存储", "Offline Packs &amp; Corridors"),
+                        ("violet", "矢量样式与 DEM 共享", "Vector Styles &amp; Shared DEM"),
+                    ],
+                ),
+                table(
+                    [
+                        ("图源 Key / 样式", "Provider Key / Style"),
+                        ("类型与格式", "Kind &amp; Format"),
+                        ("最高源级别", "Source Max Zoom"),
+                        ("暗色模式地图行为", "Dark Mode Map Behavior"),
+                    ],
+                    [
+                        [
+                            ("<code>arcgis</code>（默认）", "<code>arcgis</code> (Default)"),
+                            ("在线栅格 JPEG（双官方域名轮换）", "Online raster JPEG (dual official hosts)"),
+                            ("z20", "z20"),
+                            ("开启 Dark Mode Map 时切至原生 <code>arcgis-dark</code>（LOD 16，无 CSS 滤镜）", "Switches to native <code>arcgis-dark</code> (LOD 16, zero CSS filter)"),
+                        ],
+                        [
+                            ("<code>arcgis-dark</code>", "<code>arcgis-dark</code>"),
+                            ("ArcGIS World Dark Gray JPEG", "ArcGIS World Dark Gray JPEG"),
+                            ("z16", "z16"),
+                            ("原生暗色栅格基准；不支持暗色的其他栅格源亦回退至此", "Native dark raster baseline; unsupported raster sources fall back here"),
+                        ],
+                        [
+                            ("<code>openstreetmap</code> / <code>opentopomap</code> / <code>google</code>", "<code>openstreetmap</code> / <code>opentopomap</code> / <code>google</code>"),
+                            ("在线栅格 PNG / JPEG", "Online raster PNG / JPEG"),
+                            ("z19 / z17 / z20", "z19 / z17 / z20"),
+                            ("开启 Dark Mode Map 时自动切至 <code>arcgis-dark</code>，绝不对图面施加反色滤镜", "Switches to <code>arcgis-dark</code> when Dark Mode Map is enabled; no CSS invert"),
+                        ],
+                        [
+                            (f"<code>Topo Vector</code> / <code>Aero</code> {role('v122', '原生暗色矢量', 'Native Dark Vector')}", f"<code>Topo Vector</code> / <code>Aero</code> {role('v122', 'Native Dark Vector', 'Native Dark Vector')}"),
+                            ("OpenFreeMap MVT 矢量（需 WebGL）", "OpenFreeMap MVT vector (WebGL)"),
+                            ("矢量连续超采", "Continuous vector"),
+                            ("由 <code>buildOnlineVectorStyle</code> 原地切换为低眩光暗色航空矢量样式，保留 <code>dem-shared</code> 山影/等高线", "Switches in place via <code>buildOnlineVectorStyle</code> to low-glare dark aviation vector styling with <code>dem-shared</code> relief"),
+                        ],
+                        [
+                            ("<code>terrain_terrarium</code>", "<code>terrain_terrarium</code>"),
+                            ("AWS Terrarium RGB 高程 PNG", "AWS Terrarium RGB elevation PNG"),
+                            ("z13（剖面采 z10）", "z13 (profile samples z10)"),
+                            ("专供 MapLibre 山影/等高线与 Calc 地形剖面共享，独立 <code>demHot</code> 内存热缓存", "Shared by MapLibre hillshade/contours &amp; Calc terrain profile via dedicated <code>demHot</code> RAM cache"),
+                        ],
+                    ],
+                ),
+                interpret(
+                    [
+                        (
+                            "三级优先级",
+                            "3-Tier Priority",
+                            "<code>RequestPriority</code> 按 <code>.visible (3) &gt; .detail (2) &gt; .preview (1)</code> 排序调度；每个消费者经 <code>/api/map-cache/{provider}/{z}/{x}/{y}/demand/{generation}/{consumer}[/preview]</code> 携带代际号，旧代际未完成任务立即被取消并从 384 队列淘汰。",
+                            "<code>RequestPriority</code> orders jobs as <code>.visible (3) &gt; .detail (2) &gt; .preview (1)</code>. Each consumer passes <code>/demand/{generation}/{consumer}[/preview]</code> so superseded generations cancel immediately and never saturate the 384-slot queue.",
+                        ),
+                        (
+                            "会话轮换防护",
+                            "Session Rotation",
+                            "每完成 <strong>48</strong> 个上游瓦片任务自动轮换底层 <code>URLSession</code>（<code>maxDownloadTasksPerSession = 48</code>），规避 Apple Network.framework 突发连接触发 256 child endpoint 上限；单请求超时 8 s、资源超时 14 s、失败冷却 8 s，单次响应同步等待窗口 2.4 s，超时返回带 <code>X-Map-Cache: QUEUED|PENDING</code> 的 1×1 透明占位瓦片。",
+                            "Rotates the underlying <code>URLSession</code> every <strong>48</strong> download tasks (<code>maxDownloadTasksPerSession = 48</code>) to avoid Apple Network.framework's 256 child-endpoint cap during bursts. Timeouts are 8 s request / 14 s resource / 8 s failure cooldown, with a 2.4 s sync wait before returning a 1×1 transparent placeholder tagged <code>X-Map-Cache: QUEUED|PENDING</code>.",
+                        ),
+                        (
+                            "清晰度 Offset",
+                            "Clarity Offset",
+                            "<code>Offset 0</code> 在 DPR ≥ 1.5 且非省流量模式下自适应 +1；<code>−1</code> 节省流量，<code>+1/+2</code> 锁定更高源级别（受图源上限约束），Canvas backing store 同步放大至 <code>min(2^offset, DPR)</code> 杜绝 Retina 二次降采样。Offset 只影响底图细腻度，绝不改变地理缩放或航路标签尺寸。",
+                            "<code>Offset 0</code> adapts +1 when DPR ≥ 1.5 and Data Saver is off; <code>−1</code> saves bandwidth while <code>+1/+2</code> lock higher source levels (clamped to provider maxZoom) with Canvas backing store scaled by <code>min(2^offset, DPR)</code> to eliminate Retina double-downsampling without altering map scale or label size.",
+                        ),
+                    ],
+                    "为什么这样调度？",
+                    "Why This Scheduling Pipeline?",
+                ),
+            ]),
+        },
+        {
+            "id": "sec-02",
+            "num": "02",
+            "kicker_zh": "02 · 连续浮点相机与渐进栅格管线",
+            "kicker_en": "02 · Continuous Camera & Progressive Raster Pipeline",
+            "title_zh": "camera.js 浮点投影原点与 raster.js cover→detail→refine",
+            "title_en": "Floating-Point Origin in camera.js & cover→detail→refine in raster.js",
+            "body": "\n".join([
+                abstract(
+                    "标准 Leaflet 默认以离散步进缩放并在 <code>viewprereset</code> 时清空画布，导致高频触控板/双指缩放闪烁露白。SimNav 通过 <code>map/camera.js</code> 接管连续浮点投影原点，并由 <code>map/raster.js</code> 在同一瓦片槽位内依次完成 <strong>cover（同源概览/父图兜底）→ detail（标准清晰度）→ refine（高分细化）</strong> 的无缝像素替换。",
+                    "Stock Leaflet snaps zoom levels and wipes canvases on <code>viewprereset</code>, causing flicker during smooth trackpad or pinch gestures. <code>map/camera.js</code> unifies continuous floating-point zooming around one world-pixel origin while <code>map/raster.js</code> upgrades each slot smoothly across <strong>cover → detail → refine</strong> without blanking decoded pixels.",
+                ),
+                diagram(
+                    "fig-04",
+                    "连续浮点相机与混合叠加层渲染管线：camera.js 统一世界原点驱动 MapLibre（GL z = Leaflet z − 1）与渐进栅格底图，上方承载 Canvas 航路/跑道 + sprites.js SVG 符号 + 设备自适应文字（SVG / Direct Canvas / CanvasInk LRU）+ label-layout.js z6–z12 避让及 SNM1 解码。",
+                    "Continuous floating-point camera and hybrid overlay pipeline: camera.js synchronizes MapLibre (GL z = Leaflet z − 1) and progressive raster tiles beneath a three-layer navigation surface (Canvas geometry + sprites.js SVG symbols + adaptive text) plus label-layout.js z6–z12 staging and SNM1 decoding.",
+                    [
+                        ("blue", "相机与手势输入", "Camera &amp; Gesture Input"),
+                        ("teal", "栅格/矢量同步引擎", "Raster &amp; Vector Sync"),
+                        ("violet", "三层混合导航叠加", "3-Layer Hybrid Overlay"),
+                        ("amber", "SNM1 压缩与图集缓存", "SNM1 &amp; Atlas Cache"),
+                    ],
+                ),
+                method_pair([
+                    (
+                        "连续相机内核",
+                        "camera.js",
+                        "滚轮、触控板与双指捏合绕同一未取整的浮点锚点连续变焦，每帧仅调用一次 Leaflet 触摸预览并在空闲或手势交接时提交；滚轮停下不提前打断鼠标按住拖动，双指松开一指后剩余单指无缝交还原拖动处理器；保留非 pinch 最终提交防止离线图停留在旧级别。所有对 Leaflet 1.9 内部钩子的依赖均集中在本文件内。",
+                        "Wheel, trackpad, and pinch gestures zoom continuously around one unrounded anchor, invoking Leaflet's touch preview once per frame and committing on idle or handoff. Wheel stop never aborts a held mouse drag, releasing one finger of a pinch hands off cleanly to single-finger pan, and non-pinch final commits always fire so offline maps never stick at an old level. All Leaflet 1.9 internal hooks stay isolated in this single adapter.",
+                    ),
+                    (
+                        "渐进栅格替换",
+                        "raster.js",
+                        "拦截会清空画布的 <code>viewprereset</code> 路径，保留前一网格与同源低优先级概览（比显示缩放低约 5 级、最低 z1、每边最多多取 1 格，仅在视角稳定后换级）。在拉取新瓦片前先批量调用 <code>GET /api/map-cache/ready</code>（最多 96 项，按序返回目标就绪 <code>0</code>、父图可用 <code>1</code>、未缓存 <code>−1</code>），严格校验 PNG/JPEG 字节头拒绝把 1×1 占位图或 <code>QUEUED/PENDING</code> 误判为已覆盖，用 <code>createImageBitmap</code> 解码后立即 <code>close()</code> 释放显存。",
+                        "Intercepts canvas-clearing <code>viewprereset</code> paths and preserves previous grids plus a same-origin overview (≈5 levels below view zoom, min z1, max 1-tile margin, updated only when settled). Probes <code>GET /api/map-cache/ready</code> in batches of up to 96 tiles (returning <code>0</code> target hit, <code>1</code> parent hit, <code>−1</code> miss), validates PNG/JPEG headers so 1×1 placeholders never count as decoded coverage, and calls <code>ImageBitmap.close()</code> immediately after drawing.",
+                    ),
+                ]),
+            ]),
+        },
+        {
+            "id": "sec-03",
+            "num": "03",
+            "kicker_zh": "03 · MapLibre 矢量运行时与原生暗色航空样式",
+            "kicker_en": "03 · MapLibre Vector Runtime & Native Dark Aviation Styles",
+            "title_zh": "GL z = Leaflet z − 1 精确对齐与 dem-shared 地形山影",
+            "title_en": "Exact GL z = Leaflet z − 1 Sync & Shared dem-shared Terrain",
+            "body": "\n".join([
+                inbrief(
+                    "<code>map/vector-runtime.js</code> 按需懒加载本地打包的 <code>maplibre-gl</code>（5.10.0）、<code>pmtiles</code> 与 <code>maplibre-contour</code>（零 CDN）。在保持 Leaflet 为唯一主相机与手势真值的前提下，实现了 WebGL 矢量底图与航路叠加层的亚像素锁步同步。",
+                    "<code>map/vector-runtime.js</code> lazily loads vendored <code>maplibre-gl</code> (5.10.0), <code>pmtiles</code>, and <code>maplibre-contour</code> with zero CDN calls, keeping Leaflet as the single camera source of truth while locking WebGL vector tiles to navigation overlays with sub-pixel precision.",
+                ),
+                interpret(
+                    [
+                        (
+                            "缩放级差公式",
+                            "Zoom Formula",
+                            "Leaflet 在 z0 定义世界尺寸为 <strong>256 px</strong>，而 MapLibre GL 定义为 <strong>512 px</strong>，因此 <code>connectVectorCamera</code> 恒定维持 <code>GL z = Leaflet z − 1</code>。帧间残差以瞬时 CSS <code>translate3d / scale</code> 补偿，并在 GL <code>render</code> 事件与隐藏态归零；局部缩放动画桥接至连续 <code>flyTo</code>，消除传统 250 ms 叠加层滞后。",
+                            "Because Leaflet uses a <strong>256 px</strong> world at z0 while MapLibre GL uses <strong>512 px</strong>, <code>connectVectorCamera</code> enforces <code>GL z = Leaflet z − 1</code>. Sub-frame residuals are compensated via instantaneous CSS <code>translate3d / scale</code> and zeroed on GL <code>render</code> or hide, bridging animated zooms cleanly without 250 ms overlay lag.",
+                        ),
+                        (
+                            "原地暗色矢量",
+                            "In-Place Dark Vector",
+                            f"{role('v122', 'v122 升级', 'v122 Upgrade')} 在线 OpenFreeMap（<code>Topo Vector</code> / <code>Aero</code>）由 <code>buildOnlineVectorStyle</code> 在开启暗色地图时就地应用低眩光深石板航空配色；离线 <strong>Protomaps v4</strong> 与 <strong>OpenMapTiles</strong> 矢量包由 <code>buildOfflineVectorStyle</code> 读取后端 <code>vector_schema</code> 与 <code>vector_layers</code> 自动适配样式并同样支持原地暗色切换，<strong>不再将离线矢量包强踢回在线栅格底图</strong>。",
+                            f"{role('v122', 'v122 Upgrade', 'v122 Upgrade')} Online OpenFreeMap styles (<code>Topo Vector</code> / <code>Aero</code>) switch in place via <code>buildOnlineVectorStyle</code> to low-glare slate aviation palettes. Offline <strong>Protomaps v4</strong> and <strong>OpenMapTiles</strong> vector packs build schema-aware light/dark styles via <code>buildOfflineVectorStyle</code> using backend <code>vector_schema</code> &amp; <code>vector_layers</code>—never forcing offline vector packs back onto online rasters.",
+                        ),
+                        (
+                            "共享地形源",
+                            "Shared DEM",
+                            "山影与等高线复用单一 Terrarium 源 <code>dem-shared</code>。<code>createTerrainSource</code> 通过 Worker 引导补丁 <code>installTerrainFetch</code> 拦截后端返回的 <code>X-Map-Cache: QUEUED/PENDING</code> 占位响应并按 <code>X-Map-Retry-After-Ms</code> 退避重试，避免 MapLibre 将透明 1×1 占位图解码为假海平面高程撕裂等高线。",
+                            "Hillshade and contour lines share one Terrarium source (<code>dem-shared</code>). <code>createTerrainSource</code> injects an <code>installTerrainFetch</code> Worker bootstrap that detects <code>QUEUED/PENDING</code> placeholders and backs off per <code>X-Map-Retry-After-Ms</code> so transparent tiles never decode as bogus sea-level elevation spikes.",
+                        ),
+                    ],
+                    "矢量内核三大关键不变量",
+                    "Three Critical Vector-Runtime Invariants",
+                ),
+            ]),
+        },
+        {
+            "id": "sec-04",
+            "num": "04",
+            "kicker_zh": "04 · 混合导航叠加层与分级标签避让",
+            "kicker_en": "04 · Hybrid Navigation Overlays & Staged Label Layout",
+            "title_zh": "三层绘制路径自适应与 z6–z12 单调密度分级",
+            "title_en": "Device-Adaptive Three-Layer Rendering & z6–z12 Monotonic Staging",
+            "body": "\n".join([
+                p_bi(
+                    "高密度空域（如法兰克福 EDDF 或北京 ZBAA）单视口可同时包含数千航段与上千导航点。<code>map/navigation.js</code>、<code>map/sprites.js</code> 与 <code>map/label-layout.js</code> 通过共享世界像素原点与分层渲染策略，在不牺牲任何点击精度或航点形状保真度的前提下，将空闲 WebContent CPU 降至 0% 并在移动/桌面全端保持跟手。",
+                    "Dense terminal areas such as Frankfurt (EDDF) or Beijing (ZBAA) contain thousands of airway segments and fixes in one frame. <code>map/navigation.js</code>, <code>map/sprites.js</code>, and <code>map/label-layout.js</code> share one world-pixel origin with device-adaptive text rendering to sustain crisp hit-testing and 0% idle WebContent CPU across phones, tablets, and desktops.",
+                ),
+                table(
+                    [
+                        ("渲染层 / 设备档位", "Layer / Device Tier"),
+                        ("实现模块与渲染载体", "Module &amp; Surface"),
+                        ("内存预算与核心约束", "Budget &amp; Invariants"),
+                    ],
+                    [
+                        [
+                            ("底层线网几何", "Base Line Geometry"),
+                            ("<code>map/navigation.js</code>（单底层 Canvas）", "<code>map/navigation.js</code> (single base Canvas)"),
+                            ("绘制航路、跑道与 ILS 线；画布总像素预算 iOS <strong>7.5M px</strong>、桌面/Web <strong>12M px</strong>；平移优先位移父容器", "Draws airways, runways, and ILS; pixel cap <strong>7.5M px</strong> on iOS and <strong>12M px</strong> on desktop/Web; panning shifts parent container first"),
+                        ],
+                        [
+                            ("导航符号图层", "Navigation Symbols"),
+                            ("<code>map/sprites.js</code>（每类单无笔触 SVG 路径 + <code>marker-mid</code>）", "<code>map/sprites.js</code> (per-kind strokeless SVG path + <code>marker-mid</code>)"),
+                            ("严格保留首尾哨兵点以触发 <code>marker-mid</code> 落定固定朝向符号；航点不随几何放大，形状与命中框 100% 一致", "Preserves sentinel endpoints for <code>marker-mid</code> orientation; fixed-size symbols never distort under zoom and stay pixel-aligned with hit boxes"),
+                        ],
+                        [
+                            ("手机 / ≤50 万 CSS px 文字", "Phone / ≤500k CSS px Text"),
+                            ("<code>VectorInk</code>（按字体/语义分批 SVG 文字）", "<code>VectorInk</code> (batched SVG text by font/semantic)"),
+                            ("条件 <code>device === 'phone' || screenArea &lt;= 500000</code>；规避 iOS 移动端位图图集开销并支持 <code>getStartPositionOfChar</code> 精确字符回归", "Triggered when <code>device === 'phone' || screenArea &lt;= 500000</code>; avoids mobile atlas churn and enables exact <code>getStartPositionOfChar</code> audits"),
+                        ],
+                        [
+                            ("大屏 iPad 文字", "Large iPad Text"),
+                            ("<code>CanvasInk</code> 直接 Canvas 绘字（无页缓存）", "<code>CanvasInk</code> direct Canvas draw (uncached)"),
+                            ("<code>platform === 'ios'</code> 且面积 &gt; 50 万 CSS px 直接重放同源文字指令，平衡内存与 Retina 清晰度", "For <code>platform === 'ios'</code> above 500k CSS px, replays unified drawing commands directly for crisp Retina clarity within iOS memory limits"),
+                        ],
+                        [
+                            ("Mac / Local Web 大屏文字", "Mac / Local Web Text"),
+                            ("<code>CanvasInk</code> 分页图集 LRU", "<code>CanvasInk</code> paged glyph atlas LRU"),
+                            ("按 <code>32 MiB / (pageW × pageH × 4 × ratio²)</code> 严格限定图集页数上限，跨主题/DPR 自动重建", "Strictly caps glyph atlas pages to <code>32 MiB</code> total RGBA bytes; rebuilds cleanly on theme or DPR change"),
+                        ],
+                    ],
+                ),
+                h3_bi("z6–z12 单调要素分层与标签避让规则（label-layout.js）", "z6–z12 Monotonic Staging & Label Avoidance (label-layout.js)"),
+                table(
+                    [
+                        ("缩放档位", "Zoom Level"),
+                        ("增量解锁要素与密度规则", "Staged Features &amp; Spacing Rules"),
+                    ],
+                    [
+                        [
+                            ("<strong>&lt; z6</strong>", "<strong>&lt; z6</strong>"),
+                            ("仅加载航路骨干，使用 <code>airways=packed-v1</code> 52B 二进制协议；低倍多世界单次光栅化后平铺复用", "Airway backbone only via <code>airways=packed-v1</code> 52B binary protocol; single-world rasterization tiled across multi-world views"),
+                        ],
+                        [
+                            ("<strong>z6 – z8</strong>", "<strong>z6 – z8</strong>"),
+                            ("切换 JSON 完整叠加层；按屏幕像素间距过滤同类点、文字与重复航路徽标；优先排布机场/台站，再排航路与交叉点", "Switches to JSON overlays; enforces screen-pixel spacing for same-type fixes and repeated airway badges; prioritizes airports/navaids over intersections"),
+                        ],
+                        [
+                            ("<strong>z9</strong>", "<strong>z9</strong>"),
+                            ("开始显示 <strong>终端航点（Terminal Waypoints）</strong> 与可辨跑道几何", "Unlocks <strong>Terminal Waypoints</strong> and discernible runway footprints"),
+                        ],
+                        [
+                            ("<strong>z10</strong>", "<strong>z10</strong>"),
+                            ("开始绘制 <strong>ILS 进近航向台延长线</strong>", "Unlocks <strong>ILS localizer course lines</strong>"),
+                        ],
+                        [
+                            ("<strong>z11</strong>", "<strong>z11</strong>"),
+                            ("叠加 <strong>跑道编号标签</strong>（保持机场/跑道/台站高优先级）", "Adds <strong>runway designator labels</strong> while preserving high-priority hierarchy"),
+                        ],
+                        [
+                            ("<strong>≥ z12</strong>", "<strong>≥ z12</strong>"),
+                            ("展开 <strong>ILS 频率/标识详情</strong> 并解除区域航点间距限制，展示完整近场精细航图", "Expands <strong>ILS identifiers</strong> and lifts regional fix spacing caps for full terminal chart detail"),
+                        ],
+                    ],
+                    note=(
+                        "避让与命中不变量：导航点本体永不移动，仅标签可试排相邻方位；航路徽标仅沿所属航段投影滑动并避开字框与符号中心；主要导航文字最多允许 15% 重叠（普通背景标签按 60% 重叠阈拒绝），程序卡片始终保留并取最小代价方位；点击与键盘焦点永远绑定当前可见要素。",
+                        "Avoidance &amp; hit invariants: waypoint symbols never move—only labels probe neighbor slots; airway badges slide strictly along their projected segment; primary nav text caps overlap at 15% (background labels reject above 60%); procedure cards are always kept at minimum-cost placement; pointer/keyboard hits always match visible elements.",
+                    ),
+                ),
+            ]),
+        },
+        {
+            "id": "sec-05",
+            "num": "05",
+            "kicker_zh": "05 · SNM1 二进制压缩航路协议",
+            "kicker_en": "05 · SNM1 Binary Packed Airways Protocol",
+            "title_zh": "每条航段 52 字节：零逐条 JSON 解析的低缩放加速",
+            "title_en": "52 Bytes per Segment: Zero Per-Row JSON Parsing Below z6",
+            "body": "\n".join([
+                p_bi(
+                    "全球低缩放视图（<code>z &lt; 6</code>）可覆盖数万条航路航段。若以传统 JSON 对象数组序列化并由 JS 逐条解析，不仅传输体积庞大，还会引发显著 GC 停顿。<code>OverlayIndex.swift</code> 在 <code>/api/nav-overlay?airways=packed-v1</code> 下直接吐出小端二进制流 <code>SNM1</code>（<code>application/octet-stream</code>），前端 <code>map/airways.js</code> 通过 <code>DataView</code> 零拷贝读取坐标并仅在用户点击具体航段时才按索引查表组装详情对象。",
+                    "Global views below <code>z6</code> span tens of thousands of airway segments. Serializing and parsing per-segment JSON objects adds transfer overhead and GC churn. Under <code>airways=packed-v1</code>, <code>OverlayIndex.swift</code> emits a compact little-endian binary stream (<code>SNM1</code>) decoded zero-copy via <code>DataView</code> in <code>map/airways.js</code>; string metadata is hydrated lazily only when a user clicks a segment.",
+                ),
+                table(
+                    [
+                        ("区段", "Region"),
+                        ("字节偏移", "Byte Offset"),
+                        ("类型（小端）", "Type (Little-Endian)"),
+                        ("字段含义与校验", "Field &amp; Validation"),
+                    ],
+                    [
+                        [("文件头", "Header"), ("<code>0..3</code>", "<code>0..3</code>"), ("<code>UInt32</code>", "<code>UInt32</code>"), ("魔数 <code>0x314D4E53</code>（ASCII <code>\"SNM1\"</code>）", "Magic <code>0x314D4E53</code> (ASCII <code>\"SNM1\"</code>)")],
+                        [("文件头", "Header"), ("<code>4..7</code>", "<code>4..7</code>"), ("<code>UInt32</code>", "<code>UInt32</code>"), ("航段总数 <code>count</code>", "Segment count <code>count</code>")],
+                        [("文件头", "Header"), ("<code>8..11</code>", "<code>8..11</code>"), ("<code>UInt32</code>", "<code>UInt32</code>"), ("请求代际号 <code>generation</code>（用于丢弃迟到响应）", "Request <code>generation</code> (drops stale responses)")],
+                        [("文件头", "Header"), ("<code>12..15</code>", "<code>12..15</code>"), ("<code>UInt32</code>", "<code>UInt32</code>"), ("字符串表偏移 <code>stringsOffset</code>（强断言等于 <code>16 + count × 52</code>）", "String table offset (asserted <code>== 16 + count × 52</code>)")],
+                        [("记录体 × count", "Record × count"), ("<code>+0..+31</code>（32 B）", "<code>+0..+31</code> (32 B)"), ("<code>4 × Float64</code>", "<code>4 × Float64</code>"), ("已解缠绕端点双精度坐标 <code>lat1, lon1, lat2, lon2</code>", "Unwrapped double-precision endpoints <code>lat1, lon1, lat2, lon2</code>")],
+                        [("记录体 × count", "Record × count"), ("<code>+32..+47</code> + <code>+48..+51</code>（20 B）", "<code>+32..+51</code> (20 B)"), ("<code>5 × UInt32</code>", "<code>5 × UInt32</code>"), ("字符串池下标：<code>name</code>、<code>from</code>、<code>to</code>、<code>direction</code>、<code>area_code</code>", "String-pool indices: <code>name</code>, <code>from</code>, <code>to</code>, <code>direction</code>, <code>area_code</code>")],
+                        [("尾部字符串表", "Trailing Strings"), ("<code>stringsOffset..EOF</code>", "<code>stringsOffset..EOF</code>"), ("UTF-8 JSON Array", "UTF-8 JSON Array"), ("去重字符串数组；整包仅执行一次 <code>JSON.parse</code>", "Deduplicated string array; single <code>JSON.parse</code> per response")],
+                    ],
+                    cls="numbers",
+                    note=(
+                        "多世界绘制优化：当低缩放视口包含多个地球副本且单世界尺寸 ≤ 1024 px 时，AirwayLines.paint 仅把物理航段光栅化到一张离屏世界 Canvas 再水平重复 drawImage，同时保留双精度空间网格（64 px 格网 + long 桶）供任意世界副本精确命中检测。",
+                        "Multi-world optimization: when zoomed out with world width ≤ 1024 px, AirwayLines.paint rasterizes physical segments once to an offscreen world Canvas and tiles it via drawImage while keeping double-precision 64 px spatial cells + long-segment buckets for exact hit-testing across world copies.",
+                    ),
+                ),
+            ]),
+        },
+        {
+            "id": "sec-06",
+            "num": "06",
+            "kicker_zh": "06 · 离线地图格式识别与 ±50 NM 航路走廊包",
+            "kicker_en": "06 · Offline Formats & ±50 NM Route Corridor Packs",
+            "title_zh": "PMTiles v3、MBTiles、SQLite 魔数探测与航路走廊离线打包",
+            "title_en": "PMTiles v3, MBTiles, SQLite Magic Detection & Route Corridors",
+            "body": "\n".join([
+                p_bi(
+                    "<code>MapStore/MapStore.swift</code> 统一管理 <code>MapOffline/</code> 下的四大离线存储布局，通过文件头魔数与元数据严格区分栅格与矢量格式，绝不将栅格包误判为 MVT 矢量瓦片。每项离线资源均以文件名的十六进制唯一 ID（<code>local-&lt;hex&gt;</code>）寻址，避免同名冲突。",
+                    "<code>MapStore/MapStore.swift</code> unifies four offline storage layouts under <code>MapOffline/</code>, inspecting binary headers and metadata to separate raster from MVT vector packs cleanly. Every resource is addressed by a unique hex-encoded filename ID (<code>local-&lt;hex&gt;</code>) to eliminate duplicate-name collisions.",
+                ),
+                table(
+                    [
+                        ("离线格式", "Offline Format"),
+                        ("探测与读取方式", "Detection &amp; Reading"),
+                        ("关键能力与细节", "Key Capabilities"),
+                    ],
+                    [
+                        [
+                            ("<strong>PMTiles v3</strong><br><code>.pmtiles</code>", "<strong>PMTiles v3</strong><br><code>.pmtiles</code>"),
+                            ("校验 127 字节小端固定头（魔数 <code>\"PMTiles\"</code> + 版本 <code>3</code>）与 JSON 元数据", "Validates 127-byte little-endian header (<code>\"PMTiles\"</code> + v3) &amp; JSON metadata"),
+                            ("由 <code>/api/offline-maps/pmtiles/{name}.pmtiles</code> 经 <code>RuntimeFileBody</code> 流式响应 HTTP Range；自动解析 <code>vector_layers</code> 并归类 <code>vector_schema</code>（<code>protomaps</code> / <code>openmaptiles</code> / <code>unknown</code>）", "Served via streaming Range through <code>RuntimeFileBody</code>; extracts <code>vector_layers</code> and classifies <code>vector_schema</code> (<code>protomaps</code> / <code>openmaptiles</code> / <code>unknown</code>)"),
+                        ],
+                        [
+                            ("<strong>MBTiles</strong><br><code>.mbtiles</code>", "<strong>MBTiles</strong><br><code>.mbtiles</code>"),
+                            ("只读 SQLite <code>tiles</code> / <code>metadata</code> 表查询 + TMS Y 轴翻转", "Read-only SQLite <code>tiles</code>/<code>metadata</code> lookup + TMS Y-flip"),
+                            ("自动识别 gzip 压缩的 MVT PBF 并在读取时按需 gunzip 解压；同步探测 <code>vector_schema</code> 支持原生暗色矢量渲染", "Detects gzip-compressed MVT PBF and gunzips transparently; extracts <code>vector_schema</code> for native dark vector styling"),
+                        ],
+                        [
+                            ("<strong>SQLite 瓦片库</strong><br><code>tiles.sqlite</code> / <code>.sqlite</code>", "<strong>SQLite Tile Store</strong><br><code>tiles.sqlite</code> / <code>.sqlite</code>"),
+                            ("SQLite 魔数探测与内置下载器本地生成（<code>sqlite_v1</code>）", "SQLite magic detection &amp; built-in downloader output (<code>sqlite_v1</code>)"),
+                            ("支持单文件或目录包导入；与内置在线下载器直接生成的区域包同构", "Supports single-file or directory bundles; identical schema to regional packs created by the built-in downloader"),
+                        ],
+                        [
+                            ("<strong>Legacy 目录</strong><br><code>tiles/{z}/{x}/{y}</code>", "<strong>Legacy Directory</strong><br><code>tiles/{z}/{x}/{y}</code>"),
+                            ("向下兼容旧版 <code>files_legacy</code> 文件树结构", "Backward-compatible with legacy <code>files_legacy</code> trees"),
+                            ("缺失瓦片返回透明 PNG 占位，绝不阻断导航叠加层刷新，亦不暗中回退请求在线底图", "Missing tiles return transparent PNG without blocking overlays or silently leaking requests online"),
+                        ],
+                    ],
+                ),
+                inbrief(
+                    f"{role('v122', 'v122 航路走廊包', 'v122 Route Corridors')} 当工作台存在活动航路时，离线下载弹窗可直接调用 <code>shared/route-exchange.js</code> 的 <code>computeRouteCorridorBounds(points, 50)</code>，按整条航线自动框选 <strong>±50 NM 航路走廊</strong>（含跨日界线安全处理），并允许一键勾选<strong>同步预热沿线 Terrarium DEM z10 瓦片</strong>与<strong>保存离线气象快照</strong>，让长途断网飞行也能拥有完整底图、地形剖面与高空风温参考。",
+                    f"{role('v122', 'v122 Corridors', 'v122 Corridors')} With an active route, the offline download modal calls <code>computeRouteCorridorBounds(points, 50)</code> from <code>shared/route-exchange.js</code> to frame a <strong>±50 NM route corridor</strong> (antimeridian-safe) and optionally pre-cache along-route Terrarium DEM z10 tiles plus an offline weather snapshot for completely disconnected flights.",
+                ),
+            ]),
+        },
+    ],
+}

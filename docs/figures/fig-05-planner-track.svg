@@ -1,0 +1,266 @@
+<svg id="fig-05-planner-track" class="pb-svg" viewBox="0 0 1280 780" width="1280" height="780" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Local A* Route Planning &amp; Procedure-First Track Fitting">
+<defs>
+  <filter id="f5-sh" x="-6%" y="-8%" width="112%" height="122%">
+    <feDropShadow dx="0" dy="2" stdDeviation="3.0" flood-color="#0f172a" flood-opacity="0.07"/>
+  </filter>
+  <marker id="f5-arr" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+    <path d="M 1.2 1.8 L 8.4 5 L 1.2 8.2 z" fill="var(--pb-edge)"/>
+  </marker>
+  <marker id="f5-arr-s" viewBox="0 0 10 10" refX="1.8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+    <path d="M 8.8 1.8 L 1.6 5 L 8.8 8.2 z" fill="var(--pb-edge)"/>
+  </marker>
+  <marker id="f5-arr-teal" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+    <path d="M 1.2 1.8 L 8.4 5 L 1.2 8.2 z" fill="var(--pb-edge-accent)"/>
+  </marker>
+  <marker id="f5-arr-teal-s" viewBox="0 0 10 10" refX="1.8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+    <path d="M 8.8 1.8 L 1.6 5 L 8.8 8.2 z" fill="var(--pb-edge-accent)"/>
+  </marker>
+  <marker id="f5-arr-violet" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+    <path d="M 1.2 1.8 L 8.4 5 L 1.2 8.2 z" fill="var(--pb-violet-stroke)"/>
+  </marker>
+  <marker id="f5-arr-rose" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+    <path d="M 1.2 1.8 L 8.4 5 L 1.2 8.2 z" fill="var(--pb-rose-stroke)"/>
+  </marker>
+  <marker id="f5-arr-amber" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+    <path d="M 1.2 1.8 L 8.4 5 L 1.2 8.2 z" fill="var(--pb-amber-stroke)"/>
+  </marker>
+</defs>
+<style>
+  :where(svg.pb-svg) {
+    --pb-bg: #ffffff;
+    --pb-canvas-subtle: #f8fafc;
+    --pb-card: #ffffff;
+    --pb-card-border: #cbd5e1;
+    --pb-ink: #0f172a;
+    --pb-muted: #475569;
+    --pb-edge: #64748b;
+    --pb-edge-accent: #0f766e;
+    --pb-pill-bg: #ffffff;
+    --pb-pill-border: #cbd5e1;
+    --pb-blue-fill: #eff6ff;
+    --pb-blue-stroke: #93c5fd;
+    --pb-blue-ink: #1e3a8a;
+    --pb-blue-badge: #dbeafe;
+    --pb-teal-fill: #f0fdfa;
+    --pb-teal-stroke: #5eead4;
+    --pb-teal-ink: #115e59;
+    --pb-teal-badge: #ccfbf1;
+    --pb-violet-fill: #f5f3ff;
+    --pb-violet-stroke: #a78bfa;
+    --pb-violet-ink: #4c1d95;
+    --pb-violet-badge: #ede9fe;
+    --pb-amber-fill: #fffbeb;
+    --pb-amber-stroke: #f59e0b;
+    --pb-amber-ink: #78350f;
+    --pb-amber-badge: #fef3c7;
+    --pb-rose-fill: #fff1f2;
+    --pb-rose-stroke: #fb7185;
+    --pb-rose-ink: #881337;
+    --pb-rose-badge: #ffe4e6;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  }
+  svg.pb-svg[data-theme="dark"],
+  html[data-theme="dark"] svg.pb-svg {
+    --pb-bg: #0f172a;
+    --pb-canvas-subtle: #111c33;
+    --pb-card: #1e293b;
+    --pb-card-border: #334155;
+    --pb-ink: #e2e8f0;
+    --pb-muted: #94a3b8;
+    --pb-edge: #94a3b8;
+    --pb-edge-accent: #2dd4bf;
+    --pb-pill-bg: #1e293b;
+    --pb-pill-border: #475569;
+    --pb-blue-fill: #172554;
+    --pb-blue-stroke: #3b82f6;
+    --pb-blue-ink: #dbeafe;
+    --pb-blue-badge: #1e3a8a;
+    --pb-teal-fill: #042f2e;
+    --pb-teal-stroke: #14b8a6;
+    --pb-teal-ink: #ccfbf1;
+    --pb-teal-badge: #115e59;
+    --pb-violet-fill: #2e1065;
+    --pb-violet-stroke: #a78bfa;
+    --pb-violet-ink: #ede9fe;
+    --pb-violet-badge: #4c1d95;
+    --pb-amber-fill: #451a03;
+    --pb-amber-stroke: #f59e0b;
+    --pb-amber-ink: #fef3c7;
+    --pb-amber-badge: #78350f;
+    --pb-rose-fill: #4c0519;
+    --pb-rose-stroke: #fb7185;
+    --pb-rose-ink: #ffe4e6;
+    --pb-rose-badge: #881337;
+  }
+  html[data-lang="en"] svg.pb-svg .zh,
+  svg.pb-svg[data-lang="en"] .zh { display: none !important; }
+  html[data-lang="zh"] svg.pb-svg .en,
+  svg.pb-svg[data-lang="zh"] .en { display: none !important; }
+  :root:not([data-lang]) svg.pb-svg:not([data-lang]) .en,
+  svg.pb-svg:root:not([data-lang]) .en { display: none; }
+
+  svg.pb-svg .t-tag { font-size: 10.6px; font-weight: 700; letter-spacing: 0.05em; font-family: ui-monospace, "SF Mono", Menlo, monospace; fill: var(--pb-teal-ink); }
+  svg.pb-svg .t-title { font-size: 19.5px; font-weight: 750; fill: var(--pb-ink); letter-spacing: -0.01em; }
+  svg.pb-svg .t-sub { font-size: 12.2px; font-weight: 450; fill: var(--pb-muted); }
+  svg.pb-svg .t-badge { font-size: 11px; font-weight: 650; font-family: ui-monospace, "SF Mono", Menlo, monospace; fill: var(--pb-muted); }
+  svg.pb-svg .t-num { font-size: 11px; font-weight: 750; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  svg.pb-svg .t-zone { font-size: 13.5px; font-weight: 700; }
+  svg.pb-svg .t-card-title { font-size: 13px; font-weight: 700; fill: var(--pb-ink); }
+  svg.pb-svg .t-detail { font-size: 11px; font-weight: 450; fill: var(--pb-muted); }
+  svg.pb-svg .t-mono { font-size: 10.6px; font-weight: 600; font-family: ui-monospace, "SF Mono", Menlo, monospace; fill: var(--pb-teal-ink); }
+  svg.pb-svg .t-pill { font-size: 10.5px; font-weight: 650; font-family: ui-monospace, "SF Mono", Menlo, monospace; fill: var(--pb-ink); }
+  svg.pb-svg .t-mini-badge { font-size: 10px; font-weight: 700; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  svg.pb-svg .t-bus { font-size: 12px; font-weight: 700; font-family: ui-monospace, "SF Mono", Menlo, monospace; fill: var(--pb-teal-ink); }
+  svg.pb-svg .t-legend { font-size: 11.2px; font-weight: 550; fill: var(--pb-muted); }
+</style>
+
+<!-- Canvas Background -->
+<rect x="0" y="0" width="1280" height="780" rx="16" fill="var(--pb-bg)"/>
+<rect x="0" y="0" width="1280" height="80" rx="16" fill="var(--pb-canvas-subtle)"/>
+<rect x="0" y="64" width="1280" height="16" fill="var(--pb-canvas-subtle)"/>
+<line x1="28" y1="80" x2="1252" y2="80" stroke="var(--pb-card-border)" stroke-width="1"/>
+
+<!-- Header Block -->
+<rect x="28" y="16" width="191" height="22" rx="11" fill="var(--pb-teal-badge)" stroke="var(--pb-teal-stroke)" stroke-width="0.9"/>
+<text class="t-tag zh" x="123.5" y="30.8" text-anchor="middle">FIG 05 · 航路与拟合</text><text class="t-tag en" x="123.5" y="30.8" text-anchor="middle">FIG 05 · PLANNER &amp; FIT</text>
+<text class="t-title zh" x="235" y="34">本地航路规划 A* 与 Procedure-First 轨迹拟合原理</text><text class="t-title en" x="235" y="34">Local A* Route Planning &amp; Procedure-First Track Fitting</text>
+<text class="t-sub zh" x="28" y="62">左：Route Resolve 别名/自定义坐标/绕飞 + 定向 A* 与跨 ±180° 解缠绕 ｜ 右：FR24 轨迹 → 平行跑道推断 → RF/AF 程序优先拟合</text><text class="t-sub en" x="28" y="62">Left: Route Resolve, avoid_fixes &amp; directed A* w/ antimeridian unwrap | Right: FR24 track → parallel runway inference → RF/AF procedure-first fit</text>
+<rect x="1068" y="17" width="184" height="24" rx="12" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1"/>
+<text class="t-badge" x="1160.0" y="32.8" text-anchor="middle">PlannerService Core</text>
+
+<!-- Diagram Body -->
+<g class="pb-zone">
+  <rect x="28" y="96" width="592" height="458" rx="14" fill="var(--pb-teal-fill)" stroke="var(--pb-teal-stroke)" stroke-width="1.35"/>
+  <rect x="42" y="107" width="28" height="20" rx="6" fill="var(--pb-teal-badge)" stroke="var(--pb-teal-stroke)" stroke-width="0.9"/>
+  <text class="t-num" x="56" y="121" text-anchor="middle" fill="var(--pb-teal-ink)">01</text>
+  <text class="t-zone zh" x="78" y="121.5" fill="var(--pb-teal-ink)">本地航路解析与定向 A* 图搜索</text><text class="t-zone en" x="78" y="121.5" fill="var(--pb-teal-ink)">Local Route Resolve &amp; Directed A* Search</text>
+</g>
+<g class="pb-card" data-node="rt-resolve" data-label-zh="Route Resolve 多形态输入解析" data-label-en="Route Resolve Multi-Form Input" data-source="NavPlanner/Core/PlannerCore/PlannerService.swift" data-desc-zh="解析手输航路串、通配 *** 分段、绕飞航点列表与五种航空经纬度自定义航点格式。" data-desc-en="Parses route strings, *** auto-segments, avoid_fixes exclusions, and 5 aviation lat/lon coordinate formats.">
+  <rect x="48" y="138" width="552" height="108" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f5-sh)"/>
+  <rect x="48" y="148" width="4" height="88" rx="2" fill="var(--pb-teal-stroke)"/>
+  <rect x="62" y="150" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
+  <g transform="translate(66,154)" fill="none" stroke="var(--pb-teal-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.2" cy="7.2" r="4.5"/><path d="M10.7 10.7L14 14"/></g>
+  <text class="t-card-title zh" x="94" y="166">Route Resolve 多形态输入解析</text><text class="t-card-title en" x="94" y="166">Route Resolve Multi-Form Input</text>
+  <line x1="62" y1="180" x2="586" y2="180" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="63" y="196">机场内存映射 (ICAO / 别名) · 手输航路与 *** 自动分段桥接</text><text class="t-detail en" x="63" y="196">In-memory airport map (ICAO/alias) · *** segment auto-bridging</text>
+  <text class="t-detail zh" x="63" y="212">avoid / avoid_fixes 避让排除列表（无解时显式降级提示）</text><text class="t-detail en" x="63" y="212">avoid / avoid_fixes exclusion list (explicit fallback notice)</text>
+  <text class="t-mono zh" x="63" y="228">自定义经纬度点: 5030N/02000W · N5030W02000 · 50.5,-20.0</text><text class="t-mono en" x="63" y="228">Custom coords: 5030N/02000W · N5030W02000 · 50.5,-20.0</text>
+</g>
+<g class="pb-card" data-node="rt-astar" data-label-zh="定向 A* 航路图搜索与剪枝引擎" data-label-en="Directed A* Airway Graph Search" data-source="NavPlanner/Core/PlannerCore/PlannerService.swift" data-desc-zh="在只读导航图上运行定向 A* 搜索，严守单向航路限制并支持避让过滤与早停加速。" data-desc-en="Runs directed A* over the read-only airway graph obeying direction restrictions and early stopping.">
+  <rect x="48" y="276" width="552" height="120" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f5-sh)"/>
+  <rect x="48" y="286" width="4" height="100" rx="2" fill="var(--pb-teal-stroke)"/>
+  <rect x="62" y="288" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
+  <g transform="translate(66,292)" fill="none" stroke="var(--pb-teal-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="3.5" cy="12.5" r="1.8"/><circle cx="12.5" cy="3.5" r="1.8"/><path d="M5 11.2C7.2 9.5 6.5 6 10.8 4.4"/></g>
+  <text class="t-card-title zh" x="94" y="304">定向 A* 航路图搜索与剪枝引擎</text><text class="t-card-title en" x="94" y="304">Directed A* Airway Graph Search</text>
+  <line x1="62" y1="318" x2="586" y2="318" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="63" y="334">严格遵守单向航路 direction_restriction 与高度层上下限</text><text class="t-detail en" x="63" y="334">Enforces one-way direction_restriction &amp; altitude floors/ceilings</text>
+  <text class="t-detail zh" x="63" y="351.5">目标域早停剪枝 + 启发式大圆距离估价，毫秒级收敛</text><text class="t-detail en" x="63" y="351.5">Target-zone early-stop pruning + great-circle heuristic</text>
+  <text class="t-detail zh" x="63" y="369.0">实时关联 ALTN 备降机场大圆航线与 ETOPS 60/120/180 覆盖圈</text><text class="t-detail en" x="63" y="369.0">Links ALTN great-circle legs &amp; ETOPS 60/120/180 coverage rings</text>
+</g>
+<g class="pb-card" data-node="rt-unwrap" data-label-zh="跨 ±180° 日期变更线解缠绕与结构化输出" data-label-en="Antimeridian (±180°) Unwrap &amp; Output" data-source="NavPlanner/Core/PlannerCore/PlannerService.swift" data-desc-zh="对跨日期变更线航路执行连续经度展开，向地图与计算页交付统一航段模型。" data-desc-en="Unwraps trans-Pacific longitudes seamlessly and emits unified leg geometry for Map &amp; Calc.">
+  <rect x="48" y="426" width="552" height="110" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f5-sh)"/>
+  <rect x="48" y="436" width="4" height="90" rx="2" fill="var(--pb-teal-stroke)"/>
+  <rect x="62" y="438" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
+  <g transform="translate(66,442)" fill="none" stroke="var(--pb-teal-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><polygon points="10.5,5.5 6.8,7 5.5,10.5 9.2,9" fill="none"/></g>
+  <text class="t-card-title zh" x="94" y="454">跨 ±180° 日期变更线解缠绕与结构化输出</text><text class="t-card-title en" x="94" y="454">Antimeridian (±180°) Unwrap &amp; Output</text>
+  <line x1="62" y1="468" x2="586" y2="468" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="63" y="484">连续经度解缠绕防止跨太平洋/跨日界线产生撕裂横贯折线</text><text class="t-detail en" x="63" y="484">Continuous longitude unwrap prevents Pacific wrap-around tears</text>
+  <text class="t-detail zh" x="63" y="500">输出完整航段、磁航向、程序约束并同步至地图 / Calc / 6 格式导出</text><text class="t-detail en" x="63" y="500">Outputs legs, courses &amp; constraints to Map, Calc &amp; 6 export formats</text>
+</g>
+<g class="pb-zone">
+  <rect x="660" y="96" width="592" height="458" rx="14" fill="var(--pb-blue-fill)" stroke="var(--pb-blue-stroke)" stroke-width="1.35"/>
+  <rect x="674" y="107" width="28" height="20" rx="6" fill="var(--pb-blue-badge)" stroke="var(--pb-blue-stroke)" stroke-width="0.9"/>
+  <text class="t-num" x="688" y="121" text-anchor="middle" fill="var(--pb-blue-ink)">02</text>
+  <text class="t-zone zh" x="710" y="121.5" fill="var(--pb-blue-ink)">Procedure-First 历史轨迹拟合管线</text><text class="t-zone en" x="710" y="121.5" fill="var(--pb-blue-ink)">Procedure-First Track Fitting Pipeline</text>
+</g>
+<g class="pb-card" data-node="tr-ingest" data-label-zh="轨迹摄入与实际起降机场回填" data-label-en="Track Ingest &amp; Actual Airport Backfill" data-source="NavPlanner/Core/FR24/FR24Service.swift" data-desc-zh="清洗多源实飞轨迹、自动回填缺失起降机场，并隔离计划未飞航线。" data-desc-en="Cleans multi-source flight tracks, backfills actual DEP/ARR airports, and isolates scheduled stubs.">
+  <rect x="680" y="138" width="552" height="108" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f5-sh)"/>
+  <rect x="680" y="148" width="4" height="88" rx="2" fill="var(--pb-blue-stroke)"/>
+  <rect x="694" y="150" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
+  <g transform="translate(698,154)" fill="none" stroke="var(--pb-blue-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2.5L2.2 7.2l4.4 1.6 1.6 4.4L14 2.5z"/><path d="M6.6 8.8l3.2-3.2"/></g>
+  <text class="t-card-title zh" x="726" y="166">轨迹摄入与实际起降机场回填</text><text class="t-card-title en" x="726" y="166">Track Ingest &amp; Actual Airport Backfill</text>
+  <line x1="694" y1="180" x2="1218" y2="180" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="695" y="196">接入 FR24 实时/历史轨迹或本地 CSV / GPX / KML 轨迹文件</text><text class="t-detail en" x="695" y="196">Ingests FR24 live/history tracks or local CSV / GPX / KML files</text>
+  <text class="t-detail zh" x="695" y="212">起降场缺省或改航时，依首尾近地航迹点自动回填真实机场</text><text class="t-detail en" x="695" y="212">Backfills actual DEP/ARR from terminal track endpoints on diverts</text>
+  <text class="t-detail zh" x="695" y="228">Scheduled / 未起飞班次严格虚线隔离，绝不混入实飞拟合</text><text class="t-detail en" x="695" y="228">Scheduled / unflown legs stay dashed and isolated from real fits</text>
+</g>
+<g class="pb-card" data-node="tr-runway" data-label-zh="平行跑道中心线与起降端推断" data-label-en="Parallel Runway Centerline Inference" data-source="NavPlanner/Core/PlannerCore/PlannerService.swift" data-desc-zh="利用进离场几何与滑跑段中心线距离精准推断实际使用的平行跑道方向。" data-desc-en="Infers exact departure and arrival runways across closely spaced parallel runway layouts.">
+  <rect x="680" y="276" width="552" height="106" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f5-sh)"/>
+  <rect x="680" y="286" width="4" height="86" rx="2" fill="var(--pb-blue-stroke)"/>
+  <rect x="694" y="288" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
+  <g transform="translate(698,292)" fill="none" stroke="var(--pb-blue-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14L6.2 2h3.6L12 14"/><line x1="8" y1="4" x2="8" y2="6.2"/><line x1="8" y1="8.2" x2="8" y2="10.4"/><line x1="8" y1="12.2" x2="8" y2="13.6"/></g>
+  <text class="t-card-title zh" x="726" y="304">平行跑道中心线与起降端推断</text><text class="t-card-title en" x="726" y="304">Parallel Runway Centerline Inference</text>
+  <line x1="694" y1="318" x2="1218" y2="318" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="695" y="334">联合低空进离场航向、接地/滑跑段投影与跑道中心线横偏打分</text><text class="t-detail en" x="695" y="334">Scores low-alt heading, rollout projection &amp; centerline cross-track</text>
+  <text class="t-detail zh" x="695" y="350">精准分辨紧密平行跑道 (如 ZBAA / EDDF / ZSPD)，锁定跑道端</text><text class="t-detail en" x="695" y="350">Disambiguates closely spaced parallel runways (ZBAA / EDDF / ZSPD)</text>
+</g>
+<g class="pb-card" data-node="tr-proc" data-label-zh="ARINC route_type + RF/AF 自适应弧线优先拟合" data-label-en="ARINC route_type &amp; RF/AF Arc Procedure-First Fit" data-source="NavPlanner/Core/PlannerCore/PlannerService.swift" data-desc-zh="先以完整 ARINC 424 程序几何拟合离场与进场（含 RF/AF 弧线），再由 A* 桥接中间巡航段。" data-desc-en="Fits full ARINC 424 terminal procedures (including RF/AF arcs) first, then bridges enroute with A*.">
+  <rect x="680" y="412" width="552" height="124" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f5-sh)"/>
+  <rect x="680" y="422" width="4" height="104" rx="2" fill="var(--pb-blue-stroke)"/>
+  <rect x="694" y="424" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
+  <g transform="translate(698,428)" fill="none" stroke="var(--pb-blue-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.2L2.2 5.3 8 8.4l5.8-3.1L8 2.2z"/><path d="M2.2 8.2L8 11.3l5.8-3.1"/><path d="M2.2 11.1L8 14.2l5.8-3.1"/></g>
+  <text class="t-card-title zh" x="726" y="440">ARINC route_type + RF/AF 自适应弧线优先拟合</text><text class="t-card-title en" x="726" y="440">ARINC route_type &amp; RF/AF Arc Procedure-First Fit</text>
+  <line x1="694" y1="454" x2="1218" y2="454" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="695" y="470">优先整段匹配完整 SID / STAR / APPROACH 程序，取代逐点吸附</text><text class="t-detail en" x="695" y="470">Matches complete SID/STAR/APPROACH procedures before enroute fixes</text>
+  <text class="t-detail zh" x="695" y="487.5">精确解析 ARINC path terminator: RF 恒定半径弧 · AF DME 弧 · 等待</text><text class="t-detail en" x="695" y="487.5">Models ARINC terminators: RF constant-radius · AF DME arc · holds</text>
+  <text class="t-detail zh" x="695" y="505.0">起离/进场程序之间的巡航空隙自动交回 Enroute A* 桥接闭环</text><text class="t-detail en" x="695" y="505.0">Bridges terminal procedure gaps cleanly via Enroute A* handoff</text>
+</g>
+<g class="pb-zone">
+  <rect x="28" y="582" width="1224" height="122" rx="14" fill="var(--pb-amber-fill)" stroke="var(--pb-amber-stroke)" stroke-width="1.35"/>
+  <rect x="42" y="593" width="28" height="20" rx="6" fill="var(--pb-amber-badge)" stroke="var(--pb-amber-stroke)" stroke-width="0.9"/>
+  <text class="t-num" x="56" y="607" text-anchor="middle" fill="var(--pb-amber-ink)">03</text>
+  <text class="t-zone zh" x="78" y="607.5" fill="var(--pb-amber-ink)">共享只读导航库与双周期回归锚点</text><text class="t-zone en" x="78" y="607.5" fill="var(--pb-amber-ink)">Shared Read-Only NavDB &amp; Dual-Cycle Parity Anchor</text>
+</g>
+<g class="pb-card" data-node="pf-navdb" data-label-zh="LocalDataStore 只读 PMDG SQLite 引擎" data-label-en="LocalDataStore Read-Only PMDG SQLite" data-source="NavPlanner/Core/LocalDataStore/LocalDataStore.swift" data-desc-zh="向规划器与轨迹拟合器提供无锁竞争的分队列只读 SQLite 访问。" data-desc-en="Provides split-queue read-only PMDG SQLite access to both planner and track fitter.">
+  <rect x="48" y="622" width="578" height="68" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f5-sh)"/>
+  <rect x="48" y="632" width="4" height="48" rx="2" fill="var(--pb-amber-stroke)"/>
+  <rect x="62" y="634" width="24" height="24" rx="6" fill="var(--pb-amber-badge)"/>
+  <g transform="translate(66,638)" fill="none" stroke="var(--pb-amber-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="8" cy="3.8" rx="5.2" ry="2"/><path d="M2.8 3.8v8.4c0 1.1 2.3 2 5.2 2s5.2-.9 5.2-2V3.8"/><path d="M2.8 8c0 1.1 2.3 2 5.2 2s5.2-.9 5.2-2"/></g>
+  <text class="t-card-title zh" x="94" y="650">LocalDataStore 只读 PMDG SQLite 引擎</text><text class="t-card-title en" x="94" y="650">LocalDataStore Read-Only PMDG SQLite</text>
+  <text class="t-detail zh" x="63" y="670">分队列并发读取航路/航点/跑道/ARINC 程序表 · 零改表 · 切库身份强隔离</text><text class="t-detail en" x="63" y="670">Split read queues for airways/fixes/runways/ARINC · zero writes · switch isolation</text>
+</g>
+<g class="pb-card" data-node="pf-parity" data-label-zh="双周期全量 &amp; 历史 Parity 回归基线" data-label-en="Dual-Cycle Full &amp; Legacy Parity Baselines" data-source="Tools/Parity/run_all_parity.py" data-desc-zh="锁定真实周期导航库下的航路、轨迹与程序拟合回归基线，防止算法漂移。" data-desc-en="Locks real AIRAC cycle regression baselines across routes, tracks, and terminal procedures.">
+  <rect x="654" y="622" width="578" height="68" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f5-sh)"/>
+  <rect x="654" y="632" width="4" height="48" rx="2" fill="var(--pb-rose-stroke)"/>
+  <rect x="668" y="634" width="24" height="24" rx="6" fill="var(--pb-rose-badge)"/>
+  <g transform="translate(672,638)" fill="none" stroke="var(--pb-rose-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.8"/><path d="M5.5 8.1l1.8 1.8 3.5-3.6"/></g>
+  <text class="t-card-title zh" x="700" y="650">双周期全量 &amp; 历史 Parity 回归基线</text><text class="t-card-title en" x="700" y="650">Dual-Cycle Full &amp; Legacy Parity Baselines</text>
+  <text class="t-detail zh" x="669" y="670">2608/1 四份完整拟合冷热一致 · 2603/n3 历史 38 用例 (航路22 / 轨迹10 / 程序6)</text><text class="t-detail en" x="669" y="670">2608/1 4 full fits cold=warm · 2603/n3 38 cases (Route 22 / Track 10 / Proc 6)</text>
+</g>
+<g class="pb-edge" data-from="rt-resolve" data-to="rt-astar">
+  <path d="M 324 246 L 324 276" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f5-arr-teal)"/>
+</g>
+<g class="pb-edge" data-from="rt-astar" data-to="rt-unwrap">
+  <path d="M 324 396 L 324 426" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f5-arr-teal)"/>
+</g>
+<g class="pb-edge" data-from="tr-ingest" data-to="tr-runway">
+  <path d="M 956 246 L 956 276" fill="none" stroke="var(--pb-edge)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f5-arr)"/>
+</g>
+<g class="pb-edge" data-from="tr-runway" data-to="tr-proc">
+  <path d="M 956 382 L 956 412" fill="none" stroke="var(--pb-edge)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f5-arr)"/>
+</g>
+<g class="pb-edge" data-from="tr-proc" data-to="rt-astar">
+  <path d="M 680 474 L 640 474 L 640 336 L 600 336" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f5-arr-teal)"/>
+  <rect x="601.8" y="394.0" width="76.5" height="20" rx="10" fill="var(--pb-pill-bg)" stroke="var(--pb-pill-border)" stroke-width="0.95"/>
+  <text class="t-pill zh" x="640" y="407.2" text-anchor="middle">A* 桥接</text><text class="t-pill en" x="640" y="407.2" text-anchor="middle">A* Bridge</text>
+</g>
+<g class="pb-edge" data-from="pf-navdb" data-to="rt-unwrap">
+  <path d="M 520 622 L 520 536" fill="none" stroke="var(--pb-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f5-arr-amber)"/>
+</g>
+<g class="pb-edge" data-from="pf-parity" data-to="tr-proc">
+  <path d="M 956 622 L 956 536" fill="none" stroke="var(--pb-rose-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f5-arr-rose)"/>
+</g>
+<g class="pb-legend">
+  <rect x="28" y="726" width="1224" height="34" rx="10" fill="var(--pb-canvas-subtle)" stroke="var(--pb-card-border)" stroke-width="0.9"/>
+  <rect x="50.0" y="737.0" width="16" height="12" rx="3.5" fill="var(--pb-teal-fill)" stroke="var(--pb-teal-stroke)" stroke-width="1.2"/>
+  <text class="t-legend zh" x="72.0" y="746.8">本地 A* 航路规划</text><text class="t-legend en" x="72.0" y="746.8">Local A* Planning</text>
+  <rect x="287.6" y="737.0" width="16" height="12" rx="3.5" fill="var(--pb-blue-fill)" stroke="var(--pb-blue-stroke)" stroke-width="1.2"/>
+  <text class="t-legend zh" x="309.6" y="746.8">Procedure-First 拟合</text><text class="t-legend en" x="309.6" y="746.8">Procedure-First Fit</text>
+  <rect x="525.2" y="737.0" width="16" height="12" rx="3.5" fill="var(--pb-amber-fill)" stroke="var(--pb-amber-stroke)" stroke-width="1.2"/>
+  <text class="t-legend zh" x="547.2" y="746.8">只读 PMDG 导航库</text><text class="t-legend en" x="547.2" y="746.8">Read-Only PMDG NavDB</text>
+  <rect x="762.8" y="737.0" width="16" height="12" rx="3.5" fill="var(--pb-rose-fill)" stroke="var(--pb-rose-stroke)" stroke-width="1.2"/>
+  <text class="t-legend zh" x="784.8" y="746.8">双周期 Parity 基线</text><text class="t-legend en" x="784.8" y="746.8">Parity Baselines</text>
+  <line x1="1000.4" y1="743.0" x2="1022.4" y2="743.0" stroke="var(--pb-edge-accent)" stroke-width="1.6" marker-end="url(#f5-arr-teal)"/>
+  <text class="t-legend zh" x="1028.4" y="746.8">Enroute A* 桥接</text><text class="t-legend en" x="1028.4" y="746.8">Enroute A* Bridge</text>
+</g>
+</svg>

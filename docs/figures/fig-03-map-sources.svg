@@ -1,0 +1,343 @@
+<svg id="fig-03-map-sources" class="pb-svg" viewBox="0 0 1280 780" width="1280" height="780" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Multi-Source Map Loading, Online Cache &amp; Offline Format Pipeline">
+<defs>
+  <filter id="f3-sh" x="-6%" y="-8%" width="112%" height="122%">
+    <feDropShadow dx="0" dy="2" stdDeviation="3.0" flood-color="#0f172a" flood-opacity="0.07"/>
+  </filter>
+  <marker id="f3-arr" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+    <path d="M 1.2 1.8 L 8.4 5 L 1.2 8.2 z" fill="var(--pb-edge)"/>
+  </marker>
+  <marker id="f3-arr-s" viewBox="0 0 10 10" refX="1.8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+    <path d="M 8.8 1.8 L 1.6 5 L 8.8 8.2 z" fill="var(--pb-edge)"/>
+  </marker>
+  <marker id="f3-arr-teal" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+    <path d="M 1.2 1.8 L 8.4 5 L 1.2 8.2 z" fill="var(--pb-edge-accent)"/>
+  </marker>
+  <marker id="f3-arr-teal-s" viewBox="0 0 10 10" refX="1.8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+    <path d="M 8.8 1.8 L 1.6 5 L 8.8 8.2 z" fill="var(--pb-edge-accent)"/>
+  </marker>
+  <marker id="f3-arr-violet" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+    <path d="M 1.2 1.8 L 8.4 5 L 1.2 8.2 z" fill="var(--pb-violet-stroke)"/>
+  </marker>
+  <marker id="f3-arr-rose" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+    <path d="M 1.2 1.8 L 8.4 5 L 1.2 8.2 z" fill="var(--pb-rose-stroke)"/>
+  </marker>
+  <marker id="f3-arr-amber" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+    <path d="M 1.2 1.8 L 8.4 5 L 1.2 8.2 z" fill="var(--pb-amber-stroke)"/>
+  </marker>
+</defs>
+<style>
+  :where(svg.pb-svg) {
+    --pb-bg: #ffffff;
+    --pb-canvas-subtle: #f8fafc;
+    --pb-card: #ffffff;
+    --pb-card-border: #cbd5e1;
+    --pb-ink: #0f172a;
+    --pb-muted: #475569;
+    --pb-edge: #64748b;
+    --pb-edge-accent: #0f766e;
+    --pb-pill-bg: #ffffff;
+    --pb-pill-border: #cbd5e1;
+    --pb-blue-fill: #eff6ff;
+    --pb-blue-stroke: #93c5fd;
+    --pb-blue-ink: #1e3a8a;
+    --pb-blue-badge: #dbeafe;
+    --pb-teal-fill: #f0fdfa;
+    --pb-teal-stroke: #5eead4;
+    --pb-teal-ink: #115e59;
+    --pb-teal-badge: #ccfbf1;
+    --pb-violet-fill: #f5f3ff;
+    --pb-violet-stroke: #a78bfa;
+    --pb-violet-ink: #4c1d95;
+    --pb-violet-badge: #ede9fe;
+    --pb-amber-fill: #fffbeb;
+    --pb-amber-stroke: #f59e0b;
+    --pb-amber-ink: #78350f;
+    --pb-amber-badge: #fef3c7;
+    --pb-rose-fill: #fff1f2;
+    --pb-rose-stroke: #fb7185;
+    --pb-rose-ink: #881337;
+    --pb-rose-badge: #ffe4e6;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  }
+  svg.pb-svg[data-theme="dark"],
+  html[data-theme="dark"] svg.pb-svg {
+    --pb-bg: #0f172a;
+    --pb-canvas-subtle: #111c33;
+    --pb-card: #1e293b;
+    --pb-card-border: #334155;
+    --pb-ink: #e2e8f0;
+    --pb-muted: #94a3b8;
+    --pb-edge: #94a3b8;
+    --pb-edge-accent: #2dd4bf;
+    --pb-pill-bg: #1e293b;
+    --pb-pill-border: #475569;
+    --pb-blue-fill: #172554;
+    --pb-blue-stroke: #3b82f6;
+    --pb-blue-ink: #dbeafe;
+    --pb-blue-badge: #1e3a8a;
+    --pb-teal-fill: #042f2e;
+    --pb-teal-stroke: #14b8a6;
+    --pb-teal-ink: #ccfbf1;
+    --pb-teal-badge: #115e59;
+    --pb-violet-fill: #2e1065;
+    --pb-violet-stroke: #a78bfa;
+    --pb-violet-ink: #ede9fe;
+    --pb-violet-badge: #4c1d95;
+    --pb-amber-fill: #451a03;
+    --pb-amber-stroke: #f59e0b;
+    --pb-amber-ink: #fef3c7;
+    --pb-amber-badge: #78350f;
+    --pb-rose-fill: #4c0519;
+    --pb-rose-stroke: #fb7185;
+    --pb-rose-ink: #ffe4e6;
+    --pb-rose-badge: #881337;
+  }
+  html[data-lang="en"] svg.pb-svg .zh,
+  svg.pb-svg[data-lang="en"] .zh { display: none !important; }
+  html[data-lang="zh"] svg.pb-svg .en,
+  svg.pb-svg[data-lang="zh"] .en { display: none !important; }
+  :root:not([data-lang]) svg.pb-svg:not([data-lang]) .en,
+  svg.pb-svg:root:not([data-lang]) .en { display: none; }
+
+  svg.pb-svg .t-tag { font-size: 10.6px; font-weight: 700; letter-spacing: 0.05em; font-family: ui-monospace, "SF Mono", Menlo, monospace; fill: var(--pb-teal-ink); }
+  svg.pb-svg .t-title { font-size: 19.5px; font-weight: 750; fill: var(--pb-ink); letter-spacing: -0.01em; }
+  svg.pb-svg .t-sub { font-size: 12.2px; font-weight: 450; fill: var(--pb-muted); }
+  svg.pb-svg .t-badge { font-size: 11px; font-weight: 650; font-family: ui-monospace, "SF Mono", Menlo, monospace; fill: var(--pb-muted); }
+  svg.pb-svg .t-num { font-size: 11px; font-weight: 750; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  svg.pb-svg .t-zone { font-size: 13.5px; font-weight: 700; }
+  svg.pb-svg .t-card-title { font-size: 13px; font-weight: 700; fill: var(--pb-ink); }
+  svg.pb-svg .t-detail { font-size: 11px; font-weight: 450; fill: var(--pb-muted); }
+  svg.pb-svg .t-mono { font-size: 10.6px; font-weight: 600; font-family: ui-monospace, "SF Mono", Menlo, monospace; fill: var(--pb-teal-ink); }
+  svg.pb-svg .t-pill { font-size: 10.5px; font-weight: 650; font-family: ui-monospace, "SF Mono", Menlo, monospace; fill: var(--pb-ink); }
+  svg.pb-svg .t-mini-badge { font-size: 10px; font-weight: 700; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  svg.pb-svg .t-bus { font-size: 12px; font-weight: 700; font-family: ui-monospace, "SF Mono", Menlo, monospace; fill: var(--pb-teal-ink); }
+  svg.pb-svg .t-legend { font-size: 11.2px; font-weight: 550; fill: var(--pb-muted); }
+</style>
+
+<!-- Canvas Background -->
+<rect x="0" y="0" width="1280" height="780" rx="16" fill="var(--pb-bg)"/>
+<rect x="0" y="0" width="1280" height="80" rx="16" fill="var(--pb-canvas-subtle)"/>
+<rect x="0" y="64" width="1280" height="16" fill="var(--pb-canvas-subtle)"/>
+<line x1="28" y1="80" x2="1252" y2="80" stroke="var(--pb-card-border)" stroke-width="1"/>
+
+<!-- Header Block -->
+<rect x="28" y="16" width="181" height="22" rx="11" fill="var(--pb-teal-badge)" stroke="var(--pb-teal-stroke)" stroke-width="0.9"/>
+<text class="t-tag zh" x="118.5" y="30.8" text-anchor="middle">FIG 03 · 地图多源离线</text><text class="t-tag en" x="118.5" y="30.8" text-anchor="middle">FIG 03 · MAP SOURCES</text>
+<text class="t-title zh" x="225" y="34">地图多源加载、在线缓存域与离线格式管线</text><text class="t-title en" x="225" y="34">Multi-Source Map Loading, Online Cache &amp; Offline Format Pipeline</text>
+<text class="t-sub zh" x="28" y="62">在线 384 队列 LRU 合并与需求调度 · 离线 PMTiles/MBTiles 魔数识别与 vector_schema 原生暗色矢量切换</text><text class="t-sub en" x="28" y="62">Bounded 384-queue online LRU caching &amp; /demand scheduling · Offline PMTiles/MBTiles magic &amp; vector_schema native dark vector styling</text>
+<rect x="1068" y="17" width="184" height="24" rx="12" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1"/>
+<text class="t-badge" x="1160.0" y="32.8" text-anchor="middle">Online + Offline Maps</text>
+
+<!-- Diagram Body -->
+<g class="pb-zone">
+  <rect x="28" y="96" width="376" height="290" rx="14" fill="var(--pb-violet-fill)" stroke="var(--pb-violet-stroke)" stroke-width="1.35" stroke-dasharray="6 4"/>
+  <rect x="42" y="107" width="28" height="20" rx="6" fill="var(--pb-violet-badge)" stroke="var(--pb-violet-stroke)" stroke-width="0.9"/>
+  <text class="t-num" x="56" y="121" text-anchor="middle" fill="var(--pb-violet-ink)">01</text>
+  <text class="t-zone zh" x="78" y="121.5" fill="var(--pb-violet-ink)">可选在线图源（虚线增强）</text><text class="t-zone en" x="78" y="121.5" fill="var(--pb-violet-ink)">Optional Online Sources (Dashed)</text>
+</g>
+<g class="pb-card" data-node="src-arcgis" data-label-zh="ArcGIS 卫星 &amp; Dark LOD16" data-label-en="ArcGIS Imagery &amp; Dark LOD16" data-source="NavPlanner/Core/MapStore/OnlineTileCache.swift" data-desc-zh="在线栅格图源，暗色底图严格尊重上游 LOD16 最大层级避免无效 404。" data-desc-en="Online raster sources; Dark basemap respects upstream LOD16 ceiling cleanly.">
+  <rect x="46" y="138" width="340" height="72" rx="10" fill="var(--pb-card)" stroke="var(--pb-violet-stroke)" stroke-width="1.15" stroke-dasharray="5 3" filter="url(#f3-sh)"/>
+  <rect x="46" y="148" width="4" height="52" rx="2" fill="var(--pb-violet-stroke)"/>
+  <rect x="60" y="150" width="24" height="24" rx="6" fill="var(--pb-violet-badge)"/>
+  <g transform="translate(64,154)" fill="none" stroke="var(--pb-violet-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.2L2.2 5.3 8 8.4l5.8-3.1L8 2.2z"/><path d="M2.2 8.2L8 11.3l5.8-3.1"/><path d="M2.2 11.1L8 14.2l5.8-3.1"/></g>
+  <text class="t-card-title zh" x="92" y="166">ArcGIS 卫星 &amp; Dark LOD16</text><text class="t-card-title en" x="92" y="166">ArcGIS Imagery &amp; Dark LOD16</text>
+  <text class="t-detail zh" x="61" y="186">高分卫星底图 · 暗色栅格按 LOD16 上限取图</text><text class="t-detail en" x="61" y="186">High-res imagery · Dark raster capped at LOD16</text>
+</g>
+<g class="pb-card" data-node="src-ofm" data-label-zh="OpenFreeMap 矢量 PBF" data-label-en="OpenFreeMap Vector PBF" data-source="NavPlanner/Core/MapStore/MapStore.swift" data-desc-zh="在线开放矢量瓦片源，支撑 Topo Vector 与 Aero 两种航空底图风格。" data-desc-en="Online OpenFreeMap vector tiles powering Topo Vector and Aero basemaps.">
+  <rect x="46" y="222" width="340" height="72" rx="10" fill="var(--pb-card)" stroke="var(--pb-violet-stroke)" stroke-width="1.15" stroke-dasharray="5 3" filter="url(#f3-sh)"/>
+  <rect x="46" y="232" width="4" height="52" rx="2" fill="var(--pb-violet-stroke)"/>
+  <rect x="60" y="234" width="24" height="24" rx="6" fill="var(--pb-violet-badge)"/>
+  <g transform="translate(64,238)" fill="none" stroke="var(--pb-violet-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M2.5 8h11M8 2a9 9 0 0 1 0 12M8 2a9 9 0 0 0 0 12"/></g>
+  <text class="t-card-title zh" x="92" y="250">OpenFreeMap 矢量 PBF</text><text class="t-card-title en" x="92" y="250">OpenFreeMap Vector PBF</text>
+  <text class="t-detail zh" x="61" y="270">Topo Vector / Aero 航空样式 · 矢量瓦片按需加载</text><text class="t-detail en" x="61" y="270">Topo Vector / Aero styles · lazy vector tiles</text>
+</g>
+<g class="pb-card" data-node="src-dem" data-label-zh="AWS Terrarium DEM" data-label-en="AWS Terrarium DEM" data-source="NavPlanner/Core/MapStore/OnlineTileCache.swift" data-desc-zh="RGB 编码 Terrarium 高程瓦片，复用于地图山影、等高线及飞行计算地形剖面。" data-desc-en="RGB-encoded Terrarium elevation tiles shared across hillshade, contours, and Calc terrain profiles.">
+  <rect x="46" y="306" width="340" height="68" rx="10" fill="var(--pb-card)" stroke="var(--pb-violet-stroke)" stroke-width="1.15" stroke-dasharray="5 3" filter="url(#f3-sh)"/>
+  <rect x="46" y="316" width="4" height="48" rx="2" fill="var(--pb-violet-stroke)"/>
+  <rect x="60" y="318" width="24" height="24" rx="6" fill="var(--pb-violet-badge)"/>
+  <g transform="translate(64,322)" fill="none" stroke="var(--pb-violet-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 13.5h11"/><path d="M3 11l3-4 3 2 4-5.5"/></g>
+  <text class="t-card-title zh" x="92" y="334">AWS Terrarium DEM</text><text class="t-card-title en" x="92" y="334">AWS Terrarium DEM</text>
+  <text class="t-detail zh" x="61" y="354">共享 dem-shared 源 · 供山影/等高线与 Calc 剖面</text><text class="t-detail en" x="61" y="354">Shared dem-shared source · hillshade/contours &amp; Calc</text>
+</g>
+<g class="pb-zone">
+  <rect x="436" y="96" width="408" height="290" rx="14" fill="var(--pb-amber-fill)" stroke="var(--pb-amber-stroke)" stroke-width="1.35"/>
+  <rect x="450" y="107" width="28" height="20" rx="6" fill="var(--pb-amber-badge)" stroke="var(--pb-amber-stroke)" stroke-width="0.9"/>
+  <text class="t-num" x="464" y="121" text-anchor="middle" fill="var(--pb-amber-ink)">02</text>
+  <text class="t-zone zh" x="486" y="121.5" fill="var(--pb-amber-ink)">在线瓦片缓存与需求队列</text><text class="t-zone en" x="486" y="121.5" fill="var(--pb-amber-ink)">Online Cache &amp; Demand Queue</text>
+</g>
+<g class="pb-card" data-node="cache-lru" data-label-zh="OnlineTileCache 合并与 384 队列" data-label-en="OnlineTileCache 384-Queue LRU" data-source="NavPlanner/Core/MapStore/OnlineTileCache.swift" data-desc-zh="合并相同坐标的上游下载，维持有界 384 挂起队列与按源可清理的本地 LRU 缓存。" data-desc-en="Coalesces concurrent tile fetches with a 384-item pending cap and per-source disk LRU.">
+  <rect x="454" y="138" width="372" height="112" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f3-sh)"/>
+  <rect x="454" y="148" width="4" height="92" rx="2" fill="var(--pb-amber-stroke)"/>
+  <rect x="468" y="150" width="24" height="24" rx="6" fill="var(--pb-amber-badge)"/>
+  <g transform="translate(472,154)" fill="none" stroke="var(--pb-amber-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="8" cy="3.8" rx="5.2" ry="2"/><path d="M2.8 3.8v8.4c0 1.1 2.3 2 5.2 2s5.2-.9 5.2-2V3.8"/><path d="M2.8 8c0 1.1 2.3 2 5.2 2s5.2-.9 5.2-2"/></g>
+  <text class="t-card-title zh" x="500" y="166">OnlineTileCache 合并与 384 队列</text><text class="t-card-title en" x="500" y="166">OnlineTileCache 384-Queue LRU</text>
+  <line x1="468" y1="180" x2="812" y2="180" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="469" y="196">按 (source, z, x, y) 合并重复在途下载请求</text><text class="t-detail en" x="469" y="196">Coalesces duplicate in-flight downloads by coord</text>
+  <text class="t-detail zh" x="469" y="212">maxPendingDownloads = 384 有界队列 + 磁盘 LRU</text><text class="t-detail en" x="469" y="212">maxPendingDownloads = 384 bounded queue + LRU</text>
+  <text class="t-detail zh" x="469" y="228">/api/map-cache/ready 批量探测已就绪瓦片</text><text class="t-detail en" x="469" y="228">/api/map-cache/ready batch readiness probe</text>
+</g>
+<g class="pb-card" data-node="cache-demand" data-label-zh="/demand/&lt;gen&gt;/&lt;consumer&gt; 调度" data-label-en="/demand/&lt;gen&gt;/&lt;consumer&gt; Priority" data-source="NavPlanner/Core/MapStore/OnlineTileCache.swift" data-desc-zh="通过代际与消费者标识避免快速拖动造成的请求堆积，并指导前端 Worker 按退避头重试。" data-desc-en="Prevents stale-pan backlog via generation-scoped consumer queues and retry backoff headers.">
+  <rect x="454" y="264" width="372" height="108" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f3-sh)"/>
+  <rect x="454" y="274" width="4" height="88" rx="2" fill="var(--pb-amber-stroke)"/>
+  <rect x="468" y="276" width="24" height="24" rx="6" fill="var(--pb-amber-badge)"/>
+  <g transform="translate(472,280)" fill="none" stroke="var(--pb-amber-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2L3.8 8.8h4L7 14l5.2-6.8h-4L9 2z"/></g>
+  <text class="t-card-title zh" x="500" y="292">/demand/&lt;gen&gt;/&lt;consumer&gt; 调度</text><text class="t-card-title en" x="500" y="292">/demand/&lt;gen&gt;/&lt;consumer&gt; Priority</text>
+  <line x1="468" y1="306" x2="812" y2="306" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="469" y="322">每个消费者按请求代际独立排序淘汰旧视角</text><text class="t-detail en" x="469" y="322">Per-consumer generation ordering drops stale views</text>
+  <text class="t-detail zh" x="469" y="338">尾部 /preview 标记同源概览低优先级调度</text><text class="t-detail en" x="469" y="338">Trailing /preview runs low-priority overview fetches</text>
+  <text class="t-detail zh" x="469" y="354">QUEUED/PENDING 响应附 X-Map-Retry-After-Ms</text><text class="t-detail en" x="469" y="354">QUEUED/PENDING returns X-Map-Retry-After-Ms</text>
+</g>
+<g class="pb-zone">
+  <rect x="28" y="414" width="376" height="290" rx="14" fill="var(--pb-amber-fill)" stroke="var(--pb-amber-stroke)" stroke-width="1.35"/>
+  <rect x="42" y="425" width="28" height="20" rx="6" fill="var(--pb-amber-badge)" stroke="var(--pb-amber-stroke)" stroke-width="0.9"/>
+  <text class="t-num" x="56" y="439" text-anchor="middle" fill="var(--pb-amber-ink)">03</text>
+  <text class="t-zone zh" x="78" y="439.5" fill="var(--pb-amber-ink)">离线地图格式与魔数探测</text><text class="t-zone en" x="78" y="439.5" fill="var(--pb-amber-ink)">Offline Formats &amp; Magic Detection</text>
+</g>
+<g class="pb-card" data-node="fmt-pmtiles" data-label-zh="PMTiles v3 单文件归档" data-label-en="PMTiles v3 Single Archive" data-source="NavPlanner/Core/MapStore/MapStore.swift" data-desc-zh="支持单文件矢量/栅格 PMTiles v3，通过 HTTP Range 与目录缓存零解压直接读取。" data-desc-en="Zero-extract PMTiles v3 reader via Range requests and shared header/directory caching.">
+  <rect x="46" y="456" width="340" height="72" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f3-sh)"/>
+  <rect x="46" y="466" width="4" height="52" rx="2" fill="var(--pb-amber-stroke)"/>
+  <rect x="60" y="468" width="24" height="24" rx="6" fill="var(--pb-amber-badge)"/>
+  <g transform="translate(64,472)" fill="none" stroke="var(--pb-amber-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2L2.5 5v6L8 14l5.5-3V5L8 2z"/><path d="M2.5 5L8 8l5.5-3M8 8v6"/></g>
+  <text class="t-card-title zh" x="92" y="484">PMTiles v3 单文件归档</text><text class="t-card-title en" x="92" y="484">PMTiles v3 Single Archive</text>
+  <text class="t-detail zh" x="61" y="504">解析 v3 文件头范围 · pmtiles:// 共享目录缓存</text><text class="t-detail en" x="61" y="504">Reads v3 header bounds · pmtiles:// dir cache</text>
+</g>
+<g class="pb-card" data-node="fmt-mbtiles" data-label-zh="MBTiles / SQLite 离线包" data-label-en="MBTiles / SQLite Containers" data-source="NavPlanner/Core/MapStore/MapStore.swift" data-desc-zh="基于魔数字节识别瓦片实际编码，自动解压 gzip PBF，绝不把栅格包误解释为 MVT。" data-desc-en="Sniffs binary magic bytes, auto-gunzips compressed PBF, and never misclassifies raster as MVT.">
+  <rect x="46" y="540" width="340" height="72" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f3-sh)"/>
+  <rect x="46" y="550" width="4" height="52" rx="2" fill="var(--pb-amber-stroke)"/>
+  <rect x="60" y="552" width="24" height="24" rx="6" fill="var(--pb-amber-badge)"/>
+  <g transform="translate(64,556)" fill="none" stroke="var(--pb-amber-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="8" cy="3.8" rx="5.2" ry="2"/><path d="M2.8 3.8v8.4c0 1.1 2.3 2 5.2 2s5.2-.9 5.2-2V3.8"/><path d="M2.8 8c0 1.1 2.3 2 5.2 2s5.2-.9 5.2-2"/></g>
+  <text class="t-card-title zh" x="92" y="568">MBTiles / SQLite 离线包</text><text class="t-card-title en" x="92" y="568">MBTiles / SQLite Containers</text>
+  <text class="t-detail zh" x="61" y="588">探测 gzip/PBF/PNG/WebP 魔数 · 自动 gunzip</text><text class="t-detail en" x="61" y="588">Sniffs gzip/PBF/PNG/WebP magic · auto gunzip</text>
+</g>
+<g class="pb-card" data-node="fmt-corridor" data-label-zh="tiles/ 目录与 ±50 NM 航路走廊包" data-label-en="tiles/ Dir &amp; ±50 NM Corridor" data-source="NavPlanner/Resources/Web/shared/route-exchange.js" data-desc-zh="支持标准 tiles/{z}/{x}/{y} 目录，以及按当前航路 ±50 NM 自动框选并打包离线瓦片与 DEM。" data-desc-en="Supports tiles/{z}/{x}/{y} trees and ±50 NM route-corridor offline pack &amp; DEM prewarming.">
+  <rect x="46" y="624" width="340" height="68" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f3-sh)"/>
+  <rect x="46" y="634" width="4" height="48" rx="2" fill="var(--pb-amber-stroke)"/>
+  <rect x="60" y="636" width="24" height="24" rx="6" fill="var(--pb-amber-badge)"/>
+  <g transform="translate(64,640)" fill="none" stroke="var(--pb-amber-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="3.5" cy="12.5" r="1.8"/><circle cx="12.5" cy="3.5" r="1.8"/><path d="M5 11.2C7.2 9.5 6.5 6 10.8 4.4"/></g>
+  <text class="t-card-title zh" x="92" y="652">tiles/ 目录与 ±50 NM 航路走廊包</text><text class="t-card-title en" x="92" y="652">tiles/ Dir &amp; ±50 NM Corridor</text>
+  <text class="t-detail zh" x="61" y="672">computeRouteCorridorBounds 沿航路自动框选</text><text class="t-detail en" x="61" y="672">computeRouteCorridorBounds corridor bbox</text>
+</g>
+<g class="pb-zone">
+  <rect x="436" y="414" width="408" height="290" rx="14" fill="var(--pb-teal-fill)" stroke="var(--pb-teal-stroke)" stroke-width="1.35"/>
+  <rect x="450" y="425" width="28" height="20" rx="6" fill="var(--pb-teal-badge)" stroke="var(--pb-teal-stroke)" stroke-width="0.9"/>
+  <text class="t-num" x="464" y="439" text-anchor="middle" fill="var(--pb-teal-ink)">04</text>
+  <text class="t-zone zh" x="486" y="439.5" fill="var(--pb-teal-ink)">MapStore 识别与离线隔离</text><text class="t-zone en" x="486" y="439.5" fill="var(--pb-teal-ink)">MapStore Schema &amp; Isolation</text>
+</g>
+<g class="pb-card" data-node="ms-schema" data-label-zh="vector_schema 矢量图层自动识别" data-label-en="vector_schema Auto-Detection" data-source="NavPlanner/Core/MapStore/MapStore.swift" data-desc-zh="在后端自动识别离线矢量包属于 Protomaps v4 还是 OpenMapTiles，输出精确图层描述供前端构建样式。" data-desc-en="Inspects offline metadata to identify Protomaps v4 vs OpenMapTiles schemas for frontend styling.">
+  <rect x="454" y="456" width="372" height="122" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f3-sh)"/>
+  <rect x="454" y="466" width="4" height="102" rx="2" fill="var(--pb-teal-stroke)"/>
+  <rect x="468" y="468" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
+  <g transform="translate(472,472)" fill="none" stroke="var(--pb-teal-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.2" cy="7.2" r="4.5"/><path d="M10.7 10.7L14 14"/></g>
+  <text class="t-card-title zh" x="500" y="484">vector_schema 矢量图层自动识别</text><text class="t-card-title en" x="500" y="484">vector_schema Auto-Detection</text>
+  <line x1="468" y1="498" x2="812" y2="498" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="469" y="514">解析元数据 metadata.vector_layers 归类结构</text><text class="t-detail en" x="469" y="514">Parses metadata.vector_layers to classify schema</text>
+  <text class="t-mono zh" x="469" y="531.5">精准识别: protomaps (v4) / openmaptiles</text><text class="t-mono en" x="469" y="531.5">Classifies: protomaps (v4) / openmaptiles</text>
+  <text class="t-detail zh" x="469" y="549.0">唯一文件 ID 选取 · 旧名仅无歧义时回退匹配</text><text class="t-detail en" x="469" y="549.0">Unique file ID binding · unambiguous legacy match</text>
+  <text class="t-detail zh" x="469" y="566.5">只读连接池隔离 · 不修改离线包任何字节</text><text class="t-detail en" x="469" y="566.5">Read-only SQLite handles · zero container writes</text>
+</g>
+<g class="pb-card" data-node="ms-guard" data-label-zh="离线模式零外网泄露约束" data-label-en="Strict Offline Boundary Guard" data-source="NavPlanner/Resources/Web/map/raster.js" data-desc-zh="严格守卫离线工作模式：边界以外永不静默请求在线图源。" data-desc-en="Enforces true offline mode: out-of-bounds areas never silently trigger online fallback requests.">
+  <rect x="454" y="592" width="372" height="98" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f3-sh)"/>
+  <rect x="454" y="602" width="4" height="78" rx="2" fill="var(--pb-rose-stroke)"/>
+  <rect x="468" y="604" width="24" height="24" rx="6" fill="var(--pb-rose-badge)"/>
+  <g transform="translate(472,608)" fill="none" stroke="var(--pb-rose-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2L3 4.2v3.6c0 3.2 2.2 5.4 5 6.2 2.8-.8 5-3 5-6.2V4.2L8 2z"/><path d="M5.8 8.1l1.5 1.5 3-3.1"/></g>
+  <text class="t-card-title zh" x="500" y="620">离线模式零外网泄露约束</text><text class="t-card-title en" x="500" y="620">Strict Offline Boundary Guard</text>
+  <line x1="468" y1="634" x2="812" y2="634" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="469" y="650">离线模式下绝不为了补边偷开在线底图源</text><text class="t-detail en" x="469" y="650">Never silently fetches online tiles to fill edges</text>
+  <text class="t-detail zh" x="469" y="666">无本地/网络像素区域保持透明，不伪造底图</text><text class="t-detail en" x="469" y="666">Missing regions stay blank rather than faking pixels</text>
+</g>
+<g class="pb-zone">
+  <rect x="876" y="96" width="376" height="608" rx="14" fill="var(--pb-blue-fill)" stroke="var(--pb-blue-stroke)" stroke-width="1.35"/>
+  <rect x="890" y="107" width="28" height="20" rx="6" fill="var(--pb-blue-badge)" stroke="var(--pb-blue-stroke)" stroke-width="0.9"/>
+  <text class="t-num" x="904" y="121" text-anchor="middle" fill="var(--pb-blue-ink)">05</text>
+  <text class="t-zone zh" x="926" y="121.5" fill="var(--pb-blue-ink)">前端样式构建与瓦片交付</text><text class="t-zone en" x="926" y="121.5" fill="var(--pb-blue-ink)">Frontend Styling &amp; Tile Delivery</text>
+</g>
+<g class="pb-card" data-node="fe-online-style" data-label-zh="在线矢量/栅格 &amp; DEM Worker" data-label-en="Online Style &amp; DEM Worker" data-source="NavPlanner/Resources/Web/map/vector-runtime.js" data-desc-zh="在线矢量样式生成与 Terrarium DEM Worker 退避补丁，消除占位图高程伪影。" data-desc-en="Builds online vector styles and patches DEM fetch workers to back off on QUEUED/PENDING stubs.">
+  <rect x="894" y="138" width="340" height="174" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f3-sh)"/>
+  <rect x="894" y="148" width="4" height="154" rx="2" fill="var(--pb-blue-stroke)"/>
+  <rect x="908" y="150" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
+  <g transform="translate(912,154)" fill="none" stroke="var(--pb-blue-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.2L2.2 5.3 8 8.4l5.8-3.1L8 2.2z"/><path d="M2.2 8.2L8 11.3l5.8-3.1"/><path d="M2.2 11.1L8 14.2l5.8-3.1"/></g>
+  <text class="t-card-title zh" x="940" y="166">在线矢量/栅格 &amp; DEM Worker</text><text class="t-card-title en" x="940" y="166">Online Style &amp; DEM Worker</text>
+  <line x1="908" y1="180" x2="1220" y2="180" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="909" y="196">buildOnlineVectorStyle 原生低眩光暗色</text><text class="t-detail en" x="909" y="196">buildOnlineVectorStyle native dark tint</text>
+  <text class="t-detail zh" x="909" y="213.5">installTerrainFetch Worker 补丁:</text><text class="t-detail en" x="909" y="213.5">installTerrainFetch Worker patch:</text>
+  <text class="t-detail zh" x="909" y="231.0">遇 QUEUED/PENDING 占位按退避头重试</text><text class="t-detail en" x="909" y="231.0">Retries QUEUED/PENDING via backoff</text>
+  <text class="t-detail zh" x="909" y="248.5">防止把透明占位图误判为 0m 真实高程</text><text class="t-detail en" x="909" y="248.5">Prevents transparent stub misread as 0m</text>
+  <text class="t-detail zh" x="909" y="266.0">栅格走 cover → detail → refine 管线</text><text class="t-detail en" x="909" y="266.0">Raster uses cover → detail → refine</text>
+</g>
+<g class="pb-card" data-node="fe-offline-style" data-label-zh="离线矢量原生暗色原地切换" data-label-en="Offline Native Dark Vector" data-source="NavPlanner/Resources/Web/map/vector-runtime.js" data-desc-zh="v122 升级：依据 MapStore 输出的 vector_schema 原地切换 Protomaps v4 / OpenMapTiles 原生暗色矢量。" data-desc-en="v122 upgrade: switches offline Protomaps v4 &amp; OpenMapTiles vectors to native dark styling in-place.">
+  <rect x="894" y="336" width="340" height="174" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f3-sh)"/>
+  <rect x="894" y="346" width="4" height="154" rx="2" fill="var(--pb-teal-stroke)"/>
+  <rect x="908" y="348" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
+  <g transform="translate(912,352)" fill="none" stroke="var(--pb-teal-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><polygon points="10.5,5.5 6.8,7 5.5,10.5 9.2,9" fill="none"/></g>
+  <text class="t-card-title zh" x="940" y="364">离线矢量原生暗色原地切换</text><text class="t-card-title en" x="940" y="364">Offline Native Dark Vector</text>
+  <line x1="908" y1="378" x2="1220" y2="378" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="909" y="394">buildOfflineVectorStyle 读取后端 schema</text><text class="t-detail en" x="909" y="394">buildOfflineVectorStyle reads schema</text>
+  <text class="t-detail zh" x="909" y="411.5">同步适配 Protomaps v4 与 OpenMapTiles</text><text class="t-detail en" x="909" y="411.5">Adapts both Protomaps v4 &amp; OMT</text>
+  <text class="t-detail zh" x="909" y="429.0">开启 Dark Mode 时原地重着色矢量图层</text><text class="t-detail en" x="909" y="429.0">Recolors vector layers in-place for Dark</text>
+  <text class="t-detail zh" x="909" y="446.5">绝不再把离线矢量强踢回在线栅格底图</text><text class="t-detail en" x="909" y="446.5">Never kicks offline vector back to raster</text>
+  <text class="t-detail zh" x="909" y="464.0">v122 离线暗图与在线暗图视觉一致</text><text class="t-detail en" x="909" y="464.0">Unified v122 dark aviation palette</text>
+</g>
+<g class="pb-card" data-node="fe-corridor-ui" data-label-zh="航路走廊离线下载弹窗" data-label-en="Route Corridor Download UX" data-source="NavPlanner/Resources/Web/pages/settings.js" data-desc-zh="在设置页一键打包当前航路沿线 ±50 NM 的底图、DEM 与气象快照，实现真正零网执飞。" data-desc-en="Packages ±50 NM route-corridor basemaps, DEM tiles, and weather snapshots for full offline flight.">
+  <rect x="894" y="534" width="340" height="152" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f3-sh)"/>
+  <rect x="894" y="544" width="4" height="132" rx="2" fill="var(--pb-blue-stroke)"/>
+  <rect x="908" y="546" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
+  <g transform="translate(912,550)" fill="none" stroke="var(--pb-blue-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2L2.5 5v6L8 14l5.5-3V5L8 2z"/><path d="M2.5 5L8 8l5.5-3M8 8v6"/></g>
+  <text class="t-card-title zh" x="940" y="562">航路走廊离线下载弹窗</text><text class="t-card-title en" x="940" y="562">Route Corridor Download UX</text>
+  <line x1="908" y1="576" x2="1220" y2="576" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="909" y="592">按当前计划航路 ±50 NM 自动生成下载框</text><text class="t-detail en" x="909" y="592">Auto-frames ±50 NM corridor around route</text>
+  <text class="t-detail zh" x="909" y="609.5">同步预热沿线 Terrarium DEM 高程瓦片</text><text class="t-detail en" x="909" y="609.5">Co-prewarms Terrarium DEM along route</text>
+  <text class="t-detail zh" x="909" y="627.0">一键保存离线高空气象快照供 Calc 使用</text><text class="t-detail en" x="909" y="627.0">Saves offline upper-air WX for Calc</text>
+  <text class="t-detail zh" x="909" y="644.5">支持断点续传与按域清空缓存</text><text class="t-detail en" x="909" y="644.5">Resumable pack + per-domain cache clear</text>
+</g>
+<g class="pb-edge" data-from="src-arcgis" data-to="cache-lru">
+  <path d="M 386 174 L 454 174" fill="none" stroke="var(--pb-violet-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 3.5" marker-end="url(#f3-arr-violet)"/>
+</g>
+<g class="pb-edge" data-from="src-ofm" data-to="cache-lru">
+  <path d="M 386 258 L 418 258 Q 426 258 426 250 L 426 206 Q 426 198 434 198 L 454 198" fill="none" stroke="var(--pb-violet-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 3.5" marker-end="url(#f3-arr-violet)"/>
+</g>
+<g class="pb-edge" data-from="src-dem" data-to="cache-demand">
+  <path d="M 386 340 L 454 340" fill="none" stroke="var(--pb-violet-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 3.5" marker-end="url(#f3-arr-violet)"/>
+</g>
+<g class="pb-edge" data-from="cache-lru" data-to="cache-demand">
+  <path d="M 640 250 L 640 264" fill="none" stroke="var(--pb-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f3-arr-amber)"/>
+</g>
+<g class="pb-edge" data-from="cache-lru" data-to="fe-online-style">
+  <path d="M 826 218 L 894 218" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f3-arr-teal)"/>
+</g>
+<g class="pb-edge" data-from="cache-demand" data-to="fe-online-style">
+  <path d="M 826 318 L 860 318 Q 868 318 868 310 L 868 258 Q 868 250 876 250 L 894 250" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f3-arr-teal)"/>
+</g>
+<g class="pb-edge" data-from="fmt-pmtiles" data-to="ms-schema">
+  <path d="M 386 492 L 454 492" fill="none" stroke="var(--pb-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f3-arr-amber)"/>
+</g>
+<g class="pb-edge" data-from="fmt-mbtiles" data-to="ms-schema">
+  <path d="M 386 576 L 418 576 Q 426 576 426 568 L 426 530 Q 426 522 434 522 L 454 522" fill="none" stroke="var(--pb-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f3-arr-amber)"/>
+</g>
+<g class="pb-edge" data-from="fmt-corridor" data-to="ms-guard">
+  <path d="M 386 658 L 454 658" fill="none" stroke="var(--pb-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f3-arr-amber)"/>
+</g>
+<g class="pb-edge" data-from="ms-schema" data-to="ms-guard">
+  <path d="M 640 578 L 640 592" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f3-arr-teal)"/>
+</g>
+<g class="pb-edge" data-from="ms-schema" data-to="fe-offline-style">
+  <path d="M 826 498 L 860 498 Q 868 498 868 490 L 868 432 Q 868 424 876 424 L 894 424" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f3-arr-teal)"/>
+</g>
+<g class="pb-edge" data-from="ms-guard" data-to="fe-corridor-ui">
+  <path d="M 826 640 L 894 640" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f3-arr-teal)"/>
+</g>
+<g class="pb-legend">
+  <rect x="28" y="726" width="1224" height="34" rx="10" fill="var(--pb-canvas-subtle)" stroke="var(--pb-card-border)" stroke-width="0.9"/>
+  <rect x="50.0" y="737.0" width="16" height="12" rx="3.5" fill="var(--pb-violet-fill)" stroke="var(--pb-violet-stroke)" stroke-width="1.2" stroke-dasharray="3 2"/>
+  <text class="t-legend zh" x="72.0" y="746.8">可选在线图源 (虚线)</text><text class="t-legend en" x="72.0" y="746.8">Optional Online (Dashed)</text>
+  <rect x="248.0" y="737.0" width="16" height="12" rx="3.5" fill="var(--pb-amber-fill)" stroke="var(--pb-amber-stroke)" stroke-width="1.2"/>
+  <text class="t-legend zh" x="270.0" y="746.8">缓存队列与离线容器</text><text class="t-legend en" x="270.0" y="746.8">Cache &amp; Offline Containers</text>
+  <rect x="446.0" y="737.0" width="16" height="12" rx="3.5" fill="var(--pb-teal-fill)" stroke="var(--pb-teal-stroke)" stroke-width="1.2"/>
+  <text class="t-legend zh" x="468.0" y="746.8">Schema 识别与暗色矢量</text><text class="t-legend en" x="468.0" y="746.8">Schema &amp; Dark Vector</text>
+  <rect x="644.0" y="737.0" width="16" height="12" rx="3.5" fill="var(--pb-blue-fill)" stroke="var(--pb-blue-stroke)" stroke-width="1.2"/>
+  <text class="t-legend zh" x="666.0" y="746.8">前端样式与打包交付</text><text class="t-legend en" x="666.0" y="746.8">Frontend Styling &amp; UI</text>
+  <rect x="842.0" y="737.0" width="16" height="12" rx="3.5" fill="var(--pb-rose-fill)" stroke="var(--pb-rose-stroke)" stroke-width="1.2"/>
+  <text class="t-legend zh" x="864.0" y="746.8">离线边界守卫</text><text class="t-legend en" x="864.0" y="746.8">Offline Guard</text>
+  <line x1="1040.0" y1="743.0" x2="1062.0" y2="743.0" stroke="var(--pb-violet-stroke)" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#f3-arr-violet)"/>
+  <text class="t-legend zh" x="1068.0" y="746.8">按需在线抓取</text><text class="t-legend en" x="1068.0" y="746.8">On-Demand Fetch</text>
+</g>
+</svg>

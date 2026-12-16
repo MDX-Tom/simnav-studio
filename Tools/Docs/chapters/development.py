@@ -1,0 +1,267 @@
+"""Volume 6 · Source Development, Local Web Ops & Data Contracts (docs/development.html)."""
+
+from __future__ import annotations
+
+from . import (
+    abstract,
+    callout,
+    code_block,
+    h3_bi,
+    inbrief,
+    interpret,
+    method_pair,
+    p_bi,
+    role,
+    table,
+)
+
+CHAPTER = {
+    "id": "development",
+    "slug": "development",
+    "filename": "development.html",
+    "num": "06",
+    "short_zh": "开发与数据",
+    "short_en": "Development",
+    "title_zh": "第 6 册 · 源码开发、Local Web 运维与数据规范",
+    "title_en": "Vol. 6 · Source Development, Local Web Ops & Data Contracts",
+    "summary_zh": "开发环境与工具链要求、setup_local_signing.sh 零身份泄漏签名机制、Local Web 跨平台启动与 Windows 原生 SwiftNIO 构建、PMDG SQLite 自定义导航库表字段契约、合成测试库与第三方 Vendor SHA-256 台账。",
+    "summary_en": "Toolchain requirements, zero-leakage local signing via setup_local_signing.sh, cross-platform Local Web startup & Windows native SwiftNIO builds, PMDG SQLite schema contracts, Synthetic.sql fixtures, and vendored SHA-256 inventory.",
+    "sections": [
+        {
+            "id": "sec-01",
+            "num": "01",
+            "kicker_zh": "01 · 开发环境、工具链与工程约束",
+            "kicker_en": "01 · Environment, Toolchains & Project Constraints",
+            "title_zh": "一次克隆，同时构建 Apple App 与跨平台 SwiftPM 服务端",
+            "title_en": "One Clone to Build Both Apple Apps & Cross-Platform SwiftPM Server",
+            "body": "\n".join([
+                abstract(
+                    "SimNav Studio 不存在第二个 Web 开发树，也不依赖旧版 Python server。所有前端代码只修改 <code>NavPlanner/Resources/Web/</code>，所有业务逻辑只修改 <code>NavPlanner/Core/</code>；请保留内部工程、Scheme、可执行文件与旧数据目录名 <code>NavPlanner</code>，切勿添加原生 AppKit 目标替代 Mac Catalyst。",
+                    "SimNav Studio has no second Web source tree and no Python server. All UI edits live in <code>NavPlanner/Resources/Web/</code> and all domain logic lives in <code>NavPlanner/Core/</code>. Preserve the internal <code>NavPlanner</code> project/scheme/binary names and never add a separate AppKit target to replace Mac Catalyst.",
+                ),
+                table(
+                    [
+                        ("构建目标", "Target"),
+                        ("必需工具链与平台要求", "Required Toolchain &amp; Host"),
+                        ("关键版本锁定说明", "Pinned Manifest &amp; Compatibility"),
+                    ],
+                    [
+                        [
+                            (f"<strong>iOS / iPadOS &amp; Mac Catalyst</strong> {role('apple', 'Xcode', 'Xcode')}", f"<strong>iOS / iPadOS &amp; Mac Catalyst</strong> {role('apple', 'Xcode', 'Xcode')}"),
+                            ("macOS + 完整 Xcode（Deployment Target iOS 17.0+；工程目标编译为 <strong>Swift 5.0 语言模式</strong>）", "macOS + full Xcode (iOS 17.0+ deployment target; target built in <strong>Swift 5.0 language mode</strong>)"),
+                            ("支持 <code>generic/platform=iOS Simulator</code> 与 <code>generic/platform=macOS,variant=Mac Catalyst</code>；<code>NavPlanner/Resources/Database/.gitkeep</code> 允许无私有库 Debug 启动", "Supports iOS Simulator &amp; Mac Catalyst; <code>Database/.gitkeep</code> enables database-less Debug startup"),
+                        ],
+                        [
+                            (f"<strong>Local Web 源码编译与单测</strong> {role('web', 'SwiftPM', 'SwiftPM')}", f"<strong>Local Web Source Build &amp; Tests</strong> {role('web', 'SwiftPM', 'SwiftPM')}"),
+                            ("macOS 14+ / Linux / Windows x86_64，需 <strong>Swift 6.1+</strong> 工具链（Windows 另需 vcpkg SQLite）与 <code>curl</code>", "macOS 14+ / Linux / Windows x86_64 with <strong>Swift 6.1+</strong> toolchain (plus vcpkg SQLite on Windows) &amp; <code>curl</code>"),
+                            ("<code>Package.swift</code> 声明 <code>swift-tools-version: 5.10</code>，搭配锁定文件 <code>Package.resolved</code>（Hummingbird <code>2.22.0</code>、SwiftNIO <code>2.101.3</code>），构建务必传 <code>--force-resolved-versions</code>", "<code>Package.swift</code> declares <code>swift-tools-version: 5.10</code> with pinned <code>Package.resolved</code> (Hummingbird <code>2.22.0</code>, SwiftNIO <code>2.101.3</code>); always pass <code>--force-resolved-versions</code>"),
+                        ],
+                        [
+                            ("<strong>前端检查、浏览器回归与容器审计</strong>", "<strong>JS Lint, Playwright &amp; Docker Audit</strong>"),
+                            ("Node.js（<code>node --check</code>）、Playwright + Chromium/Edge（无头回归）、Docker Engine + Compose v2（<code>--docker-smoke</code>）", "Node.js (<code>node --check</code>), Playwright + Chromium/Edge (headless suites), Docker Engine + Compose v2 (<code>--docker-smoke</code>)"),
+                            ("修改前端 JS 后必须重跑全部第一方 <code>node --check</code> 并核对 <code>shared/translations.js</code> 双语键；增删核心文件须同步更新 <code>Tools/LocalWeb/audit_web_release.sh</code> 的 <code>required_files</code>", "Re-run <code>node --check</code> on all first-party JS and verify <code>translations.js</code> key parity; update <code>required_files</code> in <code>audit_web_release.sh</code> whenever core assets change"),
+                        ],
+                    ],
+                ),
+                code_block(
+                    """
+# 公开克隆后即可运行（无需私有导航数据库）
+swift test --force-resolved-versions
+swift build --product simnav-local-web --force-resolved-versions
+
+# Apple iOS Simulator 与 Mac Catalyst 命令行 Debug 编译（仅编译可禁用签名）
+xcodebuild -project NavPlanner.xcodeproj -scheme NavPlanner -configuration Debug \\
+  -destination 'generic/platform=iOS Simulator' \\
+  -derivedDataPath /private/tmp/NavPlannerDerived CODE_SIGNING_ALLOWED=NO build
+
+xcodebuild -project NavPlanner.xcodeproj -scheme NavPlanner -configuration Debug \\
+  -destination 'generic/platform=macOS,variant=Mac Catalyst' \\
+  -derivedDataPath /private/tmp/NavPlannerDerived CODE_SIGNING_ALLOWED=NO build
+""",
+                    lang="bash",
+                    caption=("公开克隆零私有数据快速验证命令", "Zero-private-data quick verification after a fresh public clone"),
+                ),
+            ]),
+        },
+        {
+            "id": "sec-02",
+            "num": "02",
+            "kicker_zh": "02 · 零身份泄漏的本机私有签名机制",
+            "kicker_en": "02 · Zero-Leakage Local Code Signing",
+            "title_zh": "setup_local_signing.sh 如何彻底隔离个人开发者身份",
+            "title_en": "How setup_local_signing.sh Isolates Maintainer Identity",
+            "body": "\n".join([
+                inbrief(
+                    "已签名二进制和 <code>project.pbxproj</code> 极易泄漏维护者 Team ID 与证书身份。SimNav 通过受跟踪的 <code>Config/CodeSigning.xcconfig</code> 可选加载（<code>#include?</code>）Git 忽略的 <code>Config/CodeSigning.local.xcconfig</code>，使 Xcode GUI 与命令行在本机顺畅签名，而公开仓库与无签名发布永远保持零身份污染。",
+                    "Signed binaries and <code>project.pbxproj</code> easily leak Team IDs and certificate metadata. SimNav's tracked <code>Config/CodeSigning.xcconfig</code> optionally includes (<code>#include?</code>) the Git-ignored <code>Config/CodeSigning.local.xcconfig</code>, enabling seamless local Xcode runs while keeping Git history and public unsigned builds identity-free.",
+                ),
+                code_block(
+                    """
+# 自动读取本机有效 Apple Development 证书 subject OU 写入本地忽略配置（不打印身份值）
+Tools/Signing/setup_local_signing.sh
+
+# 若个人 Apple 账号无法注册公开 Bundle ID (com.mdxtom.simnavstudio)，仅在本机覆盖：
+Tools/Signing/setup_local_signing.sh --bundle-id com.example.simnavstudio --force
+""",
+                    lang="bash",
+                    caption=("本机真机运行前的私有签名初始化（生成文件已被 .gitignore 排除）", "Initialize local device signing before opening Xcode (output file is Git-ignored)"),
+                ),
+                interpret(
+                    [
+                        (
+                            "凭据红线",
+                            "Credential Rule",
+                            "真实 Apple Development / Distribution / Developer ID 凭据只留在 Xcode 与本机钥匙串，绝不得写入受跟踪 xcconfig、示例文件 <code>Config/CodeSigning.local.xcconfig.example</code>、脚本或日志。",
+                            "Real Apple Development, Distribution, and Developer ID credentials remain exclusively in Xcode and Keychain—never in tracked xcconfigs, <code>CodeSigning.local.xcconfig.example</code>, scripts, or logs.",
+                        ),
+                        (
+                            "发布覆盖优先级",
+                            "Release Override",
+                            "公开封包脚本 <code>Tools/Release/build_public_release.sh</code> 在 <code>xcodebuild</code> 命令行以最高优先级显式传 <code>CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM=</code>，确保绝不误继承本机私有配置。",
+                            "<code>Tools/Release/build_public_release.sh</code> passes empty signing flags at highest CLI precedence (<code>CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM=</code>), guaranteeing local overrides can never bleed into public artifacts.",
+                        ),
+                        (
+                            "Bundle ID 沙盒边界",
+                            "Sandbox Boundary",
+                            "当前 Bundle Identifier 为 <code>com.mdxtom.simnavstudio</code>。Apple 平台将其视为与历史旧标识独立的 App，旧沙盒数据不会自动迁移。",
+                            "The active Bundle Identifier is <code>com.mdxtom.simnavstudio</code>; Apple treats it as distinct from legacy identifiers and does not migrate older sandbox data automatically.",
+                        ),
+                    ],
+                    "本机签名运维守则",
+                    "Local Signing Operational Rules",
+                ),
+            ]),
+        },
+        {
+            "id": "sec-03",
+            "num": "03",
+            "kicker_zh": "03 · Local Web 开发启动、跨平台构建与运维",
+            "kicker_en": "03 · Local Web Startup, Cross-Platform Builds & Operations",
+            "title_zh": "run.sh、Windows 原生 SwiftNIO 与 Docker 容器运维",
+            "title_en": "run.sh, Native Windows SwiftNIO & Docker Container Ops",
+            "body": "\n".join([
+                p_bi(
+                    "<code>Tools/LocalWeb/run.sh</code> 可从任意工作目录直接编译并启动本机服务器（默认监听 <code>http://127.0.0.1:8010</code>），直接服务仓库内 <code>NavPlanner/Resources/Web/</code> 而不生成冗余 UI 副本。若省略 <code>--database</code>，开发检出中会自动探测 Git 忽略的 <code>database/e_dfd_PMDG_release.s3db</code> 并复制进独立 Local Web 数据根，绝不就地修改原始数据库。",
+                    "<code>Tools/LocalWeb/run.sh</code> builds and starts the native localhost server from any directory (default <code>http://127.0.0.1:8010</code>), serving <code>NavPlanner/Resources/Web/</code> directly without duplicating UI files. When <code>--database</code> is omitted, it detects the Git-ignored <code>database/e_dfd_PMDG_release.s3db</code> and copies it into the isolated Local Web data root without modifying the source file.",
+                ),
+                code_block(
+                    """
+# 1) macOS / Linux 开发启动（自定义写 Token 优先经环境变量传入）
+SIMNAV_WRITE_TOKEN=devtoken0123456789abcdef Tools/LocalWeb/run.sh \\
+  --port 8010 --data-dir /tmp/simnav-dev-data --no-open
+
+# 2) 强制在 macOS/Linux 上验证便携式 SwiftNIO 传输层
+SIMNAV_HTTP_TRANSPORT=nio Tools/LocalWeb/run.sh --no-open
+
+# 3) Windows x86_64 本机构建并 Smoke 原生 SwiftNIO .exe + SQLite/Swift DLL
+Tools/LocalWeb/build_windows_native.ps1 -OutputDirectory C:\\Temp\\SimNavLocalWeb-windows-x86_64
+""",
+                    lang="bash",
+                    caption=("Local Web 开发启动、SwiftNIO 切换与 Windows 原生构建入口", "Local Web launch, SwiftNIO transport override, and Windows native build"),
+                ),
+                method_pair([
+                    (
+                        "三端发布启动器",
+                        "Release Launchers",
+                        "发行包解压目录 <code>SimNav-Studio-&lt;ver&gt;-web/</code> 内置三套启停脚本：macOS <code>run-macos.command</code>（优先原生通用二进制，Docker 兜底）、Windows <code>run-windows.ps1</code>（优先随包 SwiftNIO <code>simnav-local-web.exe</code> 与 DLL，无须 Swift/WSL，缺失时回退 Docker Desktop）、Linux <code>./run-linux.sh</code>（在固定镜像中编译运行原生 Swift）。",
+                        "Extracted release root <code>SimNav-Studio-&lt;ver&gt;-web/</code> ships three launcher pairs: macOS <code>run-macos.command</code> (universal native binary preferred), Windows <code>run-windows.ps1</code> (bundled SwiftNIO <code>.exe</code> + DLLs preferred without Swift/WSL; Docker Desktop fallback), and Linux <code>./run-linux.sh</code> (pinned Docker Swift build).",
+                    ),
+                    (
+                        "安全停止与无损升级",
+                        "Safe Stop &amp; Upgrade",
+                        "原生启动器按端口记录 PID，对应 <code>stop-*</code> 脚本会先校验进程可执行文件路径再停止；Docker <code>stop-*</code> 严格保留命名卷 <code>simnav-studio-web-data</code>。升级时只需替换为新版已审计目录并重新运行启动器，绝不可将旧目录 <code>app/</code> 拷入新包；用户已导入数据库在进程/容器重启及升级后继续生效。",
+                        "Native launchers track per-port PIDs and <code>stop-*</code> scripts verify executable paths before terminating; Docker stop scripts preserve the named volume <code>simnav-studio-web-data</code>. Upgrade by replacing the package folder and relaunching—never copy old <code>app/</code> trees forward.",
+                    ),
+                ]),
+            ]),
+        },
+        {
+            "id": "sec-04",
+            "num": "04",
+            "kicker_zh": "04 · PMDG SQLite 自定义导航库契约与合成测试库",
+            "kicker_en": "04 · PMDG SQLite Schema Contract & Synthetic Fixtures",
+            "title_zh": "导入校验的必需核心表、可选增强表与 Synthetic.sql",
+            "title_en": "Mandatory Core Tables, Optional Tables & Synthetic.sql",
+            "body": "\n".join([
+                p_bi(
+                    "SimNav Studio 推荐直接使用 PMDG 导航数据库 <code>e_dfd_PMDG.s3db</code> 或基于其结构自定义。文件扩展名（<code>.s3db / .sqlite / .sqlite3 / .db</code>）仅作文件选择器过滤；导入时 <code>LocalDataStore.swift</code> 会将文件复制到沙盒/独立数据根的暂存文件，校验 <code>PRAGMA quick_check</code>、<code>tbl_header</code> 周期信息以及必需核心表与关键字段后以<strong>只读模式</strong>启用。不支持直接转换 CSV、JSON、原始 ARINC 424 文本或加密库。",
+                    "SimNav Studio expects a valid <strong>SQLite 3</strong> database matching the PMDG navigation schema (e.g. <code>e_dfd_PMDG.s3db</code>). Extensions filter the picker only; on import <code>LocalDataStore.swift</code> copies the file to staging, enforces <code>PRAGMA quick_check</code>, <code>tbl_header</code> metadata, and mandatory core tables/columns, then mounts it strictly <strong>read-only</strong>.",
+                ),
+                table(
+                    [
+                        ("数据范围", "Data Domain"),
+                        ("表名与核心字段", "Table &amp; Principal Columns"),
+                        ("导入门禁级别", "Import Gate"),
+                    ],
+                    [
+                        [("周期元数据", "Cycle Metadata"), ("<code>tbl_header</code>（<code>current_airac</code>、<code>revision</code>；一行 header）", "<code>tbl_header</code> (<code>current_airac</code>, <code>revision</code>; one header row)"), (role("security", "必需 · 缺即拒", "Required · Reject"), role("security", "Required · Reject", "Required · Reject"))],
+                        [("机场", "Airports"), ("<code>tbl_airports</code>（<code>airport_identifier</code>、<code>iata_ata_designator</code>、<code>airport_name</code>、<code>airport_ref_latitude</code>、<code>airport_ref_longitude</code>）", "<code>tbl_airports</code> (<code>airport_identifier</code>, <code>iata_ata_designator</code>, <code>airport_name</code>, <code>airport_ref_latitude</code>, <code>airport_ref_longitude</code>)"), (role("security", "必需 · 缺即拒", "Required · Reject"), role("security", "Required · Reject", "Required · Reject"))],
+                        [("跑道", "Runways"), ("<code>tbl_runways</code>（<code>airport_identifier</code>、<code>runway_identifier</code>、入口坐标、方位与尺寸；长度按英尺解释）", "<code>tbl_runways</code> (<code>airport_identifier</code>, <code>runway_identifier</code>, threshold coords, bearing, dimensions in feet)"), (role("security", "必需 · 缺即拒", "Required · Reject"), role("security", "Required · Reject", "Required · Reject"))],
+                        [("航路与航路点", "Airways &amp; Fixes"), ("<code>tbl_enroute_waypoints</code>（<code>waypoint_identifier/latitude/longitude</code>）、<code>tbl_enroute_airways</code>（<code>route_identifier</code>、<code>seqno</code>、坐标、<code>direction_restriction</code> 等）", "<code>tbl_enroute_waypoints</code> &amp; <code>tbl_enroute_airways</code> (<code>route_identifier</code>, <code>seqno</code>, coords, <code>direction_restriction</code>)"), (role("security", "必需 · 缺即拒", "Required · Reject"), role("security", "Required · Reject", "Required · Reject"))],
+                        [("通信与导航台", "Comms &amp; Navaids"), ("<code>tbl_airport_communication</code>、<code>tbl_terminal_waypoints</code>、<code>tbl_vhfnavaids</code>、<code>tbl_enroute_ndbnavaids</code>、<code>tbl_terminal_ndbnavaids</code>", "<code>tbl_airport_communication</code>, <code>tbl_terminal_waypoints</code>, <code>tbl_vhfnavaids</code>, <code>tbl_enroute_ndbnavaids</code>, <code>tbl_terminal_ndbnavaids</code>"), (role("core", "可选 · 缺则降级", "Optional · Graceful"), role("core", "Optional · Graceful", "Optional · Graceful"))],
+                        [("终端程序与 ILS", "Procedures &amp; ILS"), ("<code>tbl_sids</code>、<code>tbl_stars</code>、<code>tbl_iaps</code>（含 <code>route_type</code>、<code>seqno</code>、path termination、圆弧/高度/速度字段）、<code>tbl_localizers_glideslopes</code>", "<code>tbl_sids</code>, <code>tbl_stars</code>, <code>tbl_iaps</code> (<code>route_type</code>, <code>seqno</code>, path termination, arc/alt/speed), <code>tbl_localizers_glideslopes</code>"), (role("core", "可选 · 缺则降级", "Optional · Graceful"), role("core", "Optional · Graceful", "Optional · Graceful"))],
+                    ],
+                    note=(
+                        "标识符应为大写 ICAO/PMDG 规范值，经纬度为 WGS-84 十进制度，seqno 必须按飞行路径顺序递增；允许新增自定义表与索引，但不得重命名被查询的表或字段。",
+                        "Identifiers must use uppercase ICAO/PMDG values, coordinates in WGS-84 decimal degrees, and seqno ordered along flight path. Extra tables/indexes are allowed, but queried table/column names must remain unchanged.",
+                    ),
+                ),
+                code_block(
+                    """
+# 导入自定义数据库前的基础完整性与结构预检
+sqlite3 -readonly custom.s3db "PRAGMA quick_check;"
+sqlite3 -readonly custom.s3db "SELECT current_airac, revision FROM tbl_header LIMIT 1;"
+sqlite3 -readonly custom.s3db "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;"
+
+# 使用仓库内置合成样本库（仅虚构机场与跨日界线航路，严禁作正式发行输入）测试 Web 封包审计
+work=$(mktemp -d)
+sqlite3 "$work/ci.sqlite" < LocalWeb/Tests/SimNavCoreTests/Fixtures/Synthetic.sql
+Tools/LocalWeb/package_web_release.sh --database "$work/ci.sqlite" --output "$work/web"
+Tools/LocalWeb/audit_web_release.sh "$work/web" --expected-database "$work/ci.sqlite"
+""",
+                    lang="bash",
+                    caption=("SQLite 预检命令与 Synthetic.sql 无私有库打包审计流水线", "SQLite pre-import check and Synthetic.sql private-data-free Web audit"),
+                ),
+            ]),
+        },
+        {
+            "id": "sec-05",
+            "num": "05",
+            "kicker_zh": "05 · 第三方 Vendor 与历史本地补丁台账",
+            "kicker_en": "05 · Vendored Dependencies & Local Patch Inventory",
+            "title_zh": "零 CDN 内置前端库 SHA-256 指纹与 MapLibre WebP 补丁说明",
+            "title_en": "Zero-CDN Vendored Library SHA-256 Registry & MapLibre WebP Patch",
+            "body": "\n".join([
+                p_bi(
+                    "SimNav Studio 将所有地图前端库直接打包于 <code>NavPlanner/Resources/Web/vendor/</code>，启动零外部 CDN 请求：包含 <strong>Leaflet 1.9.4</strong>、<strong>MapLibre GL JS 5.10.0</strong>、<strong>maplibre-contour</strong> 与 <strong>PMTiles</strong>（未可靠标明发行的打包文件严格以实际字节 SHA-256 定位，不猜测版本）。",
+                    "All frontend map libraries are vendored under <code>NavPlanner/Resources/Web/vendor/</code> with zero runtime CDN calls: <strong>Leaflet 1.9.4</strong>, <strong>MapLibre GL JS 5.10.0</strong>, <strong>maplibre-contour</strong>, and <strong>PMTiles</strong> (anchored strictly by exact file SHA-256).",
+                ),
+                callout(
+                    "note",
+                    "重要历史本地补丁：vendor/maplibre-gl/maplibre-gl.js",
+                    "Critical Local Patch: vendor/maplibre-gl/maplibre-gl.js",
+                    "当前随库携带的 MapLibre GL JS 5.10.0 包含一处有意的本地补丁——在 <code>getImage</code> 初始化前直接将内部 WebP 探测完成标记置位（<code>\"undefined\"!=typeof document&amp;&amp;(_=!0)</code>），从而禁用启动阶段的内联 <code>data:image/webp</code> 能力探测并保持 <code>webpSupported = false</code>。此举避免 Apple <code>WKWebView</code> 自定义 <code>navplanner://</code> 协议与 iOS ImageIO 模拟器在探测片段上打印 <code>makeImagePlus 'WEBP'</code> 异常红字；实际底图瓦片仍正常按 JPEG/PNG/PBF 解码。<strong>升级 MapLibre GL JS 或 Leaflet 前，必须复核该补丁、<code>map/camera.js</code> 钩子与离线首次矢量切换，重跑完整回归并刷新下表 SHA-256。</strong>",
+                    "The vendored MapLibre GL JS 5.10.0 carries one deliberate local patch: setting the internal WebP probe flag before <code>getImage</code> initializes (<code>\"undefined\"!=typeof document&amp;&amp;(_=!0)</code>), disabling runtime inline <code>data:image/webp</code> probing and keeping <code>webpSupported = false</code>. This prevents noisy <code>makeImagePlus 'WEBP'</code> errors under Apple <code>WKWebView</code>'s custom <code>navplanner://</code> scheme while normal JPEG/PNG/PBF tiles decode normally. <strong>Re-verify this patch, <code>map/camera.js</code> hooks, and vector regressions before any vendor upgrade and refresh the SHA-256 table below.</strong>",
+                ),
+                table(
+                    [
+                        ("<code>NavPlanner/Resources/Web/vendor/</code> 相对路径", "Relative Path under <code>vendor/</code>"),
+                        ("SHA-256 指纹", "SHA-256 Digest"),
+                    ],
+                    [
+                        [("<code>leaflet/images/marker-icon-2x.png</code>", "<code>leaflet/images/marker-icon-2x.png</code>"), ("<code>00179c4c1ee830d3a108412ae0d294f55776cfeb085c60129a39aa6fc4ae2528</code>", "<code>00179c4c1ee830d3a108412ae0d294f55776cfeb085c60129a39aa6fc4ae2528</code>")],
+                        [("<code>leaflet/images/marker-icon.png</code>", "<code>leaflet/images/marker-icon.png</code>"), ("<code>574c3a5cca85f4114085b6841596d62f00d7c892c7b03f28cbfa301deb1dc437</code>", "<code>574c3a5cca85f4114085b6841596d62f00d7c892c7b03f28cbfa301deb1dc437</code>")],
+                        [("<code>leaflet/images/marker-shadow.png</code>", "<code>leaflet/images/marker-shadow.png</code>"), ("<code>264f5c640339f042dd729062cfc404c17f8ea0f29882b538e3848ed8f10edb4da</code>", "<code>264f5c640339f042dd729062cfc404c17f8ea0f29882b538e3848ed8f10edb4da</code>")],
+                        [("<code>leaflet/leaflet.css</code>", "<code>leaflet/leaflet.css</code>"), ("<code>337bfca5cabd03b39815b2700febe2b3b7edf55921c59cd49f88ecb328212303</code>", "<code>337bfca5cabd03b39815b2700febe2b3b7edf55921c59cd49f88ecb328212303</code>")],
+                        [("<code>leaflet/leaflet.js</code>", "<code>leaflet/leaflet.js</code>"), ("<code>dc71f8a6880bc3ca1bd9fa8dc5f1af48c702dc510b0a78240a07c5feed7ce935</code>", "<code>dc71f8a6880bc3ca1bd9fa8dc5f1af48c702dc510b0a78240a07c5feed7ce935</code>")],
+                        [("<code>maplibre-contour/index.min.js</code>", "<code>maplibre-contour/index.min.js</code>"), ("<code>3aefa03f39326ad81b1809dce540dc8f50f5f2b84921dbc24da1d531b7ecf638</code>", "<code>3aefa03f39326ad81b1809dce540dc8f50f5f2b84921dbc24da1d531b7ecf638</code>")],
+                        [("<code>maplibre-gl/maplibre-gl.css</code>", "<code>maplibre-gl/maplibre-gl.css</code>"), ("<code>43c1d886b5fdf0aac4e7135bd6f84b823d9f48283a648012665f9be52c01389f</code>", "<code>43c1d886b5fdf0aac4e7135bd6f84b823d9f48283a648012665f9be52c01389f</code>")],
+                        [("<code>maplibre-gl/maplibre-gl.js</code>（含本地 WebP 补丁）", "<code>maplibre-gl/maplibre-gl.js</code> (local WebP patch)"), ("<code>9711df89702c353ce88d6d145a38d313e6887028514c0961a6218f9c6d895d84</code>", "<code>9711df89702c353ce88d6d145a38d313e6887028514c0961a6218f9c6d895d84</code>")],
+                        [("<code>pmtiles/pmtiles.js</code>", "<code>pmtiles/pmtiles.js</code>"), ("<code>367c19f8936d1d6c1b1820b0dee053f793fc29277655c3e471f5ed4d37b5f045</code>", "<code>367c19f8936d1d6c1b1820b0dee053f793fc29277655c3e471f5ed4d37b5f045</code>")],
+                    ],
+                    cls="numbers",
+                ),
+            ]),
+        },
+    ],
+}

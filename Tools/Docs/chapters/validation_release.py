@@ -1,0 +1,297 @@
+"""Volume 7 · Nine-Layer Validation Matrix & Public Release Pipeline (docs/validation-release.html)."""
+
+from __future__ import annotations
+
+from . import (
+    abstract,
+    callout,
+    code_block,
+    diagram,
+    h3_bi,
+    inbrief,
+    interpret,
+    method_pair,
+    p_bi,
+    role,
+    table,
+)
+
+CHAPTER = {
+    "id": "validation-release",
+    "slug": "validation-release",
+    "filename": "validation-release.html",
+    "num": "07",
+    "short_zh": "验证与发布",
+    "short_en": "Validation & Release",
+    "title_zh": "第 7 册 · 验证矩阵、行为回归与公开发布流水线",
+    "title_en": "Vol. 7 · Nine-Layer Validation & Public Release Pipeline",
+    "summary_zh": "从静态门禁、82/82 SwiftPM 单测、2608/1 全库、2603/n3 Core Parity 38 用例、Playwright 渲染/工作台与矢量回归、README 5 场景截图回归，到三端同库 SHA-256 封包、无签名 IPA / Ad-hoc DMG / Web ZIP 与 RENAME_SWAP 原子发布。",
+    "summary_en": "Full nine-layer verification funnel (static lint, 82/82 SwiftPM tests, 2608/1 full DB, 2603/n3 38-case Core Parity, Playwright rendering/workbench/vector, 5-scene README screenshot regression) through single-DB SHA-256 packaging, unsigned IPA / ad-hoc DMG / Web ZIP, and RENAME_SWAP atomic publishing.",
+    "sections": [
+        {
+            "id": "sec-01",
+            "num": "01",
+            "kicker_zh": "01 · 九层验证漏斗全景",
+            "kicker_en": "01 · Nine-Layer Validation Funnel",
+            "title_zh": "逐层锁定确定性：从静态检查到双模拟器实测与归档复核",
+            "title_en": "Layered Determinism: From Static Gates to Simulators & Archive Audits",
+            "body": "\n".join([
+                abstract(
+                    "SimNav Studio 采用<strong>九层递进验证矩阵</strong>，绝不用无头测试代替设备合成器验收，也绝不用新 AIRAC 周期覆盖旧行为预期。公开克隆即可跑通静态门禁与 SwiftPM 单测，具备私有导航库后进一步锁死 2608/1 完整拟合、2603/n3 38 项历史 Parity 与 Playwright 高密度图形回归。",
+                    "SimNav Studio enforces a <strong>nine-layer validation matrix</strong>—never substituting headless checks for physical/simulator compositors and never overwriting frozen AIRAC behavior expectations. Public clones run static and SwiftPM suites immediately; private nav databases unlock 2608/1 full track checks, 2603/n3 38-case Parity, and Playwright rendering benchmarks.",
+                ),
+                diagram(
+                    "fig-08",
+                    "九层验证矩阵与三端同库公开发布流水线：左侧展示九层递进验证漏斗（静态门禁 → SwiftPM 82/82 → 2608/1 → 2603/n3 Parity 38 → Playwright 交互/渲染/工作台/矢量 → Xcode 双端与双模拟器 → 截图与 Docker 审计）；右侧展示单一 e_dfd_PMDG_release.s3db 隔离暂存、三端并行封包、零身份泄漏审计与 RENAME_SWAP 原子发布。",
+                    "Nine-layer validation matrix and tri-platform public release pipeline: the nine-tier verification funnel on the left flows into single-database SHA-256 staging, parallel IPA/DMG/Web ZIP builds, zero-identity-leak auditing, and RENAME_SWAP atomic publishing on the right.",
+                    [
+                        ("blue", "自动化测试与回归", "Automated Tests &amp; Parity"),
+                        ("teal", "三端同库构建引擎", "Tri-Platform Build Engine"),
+                        ("amber", "SHA-256 隔离暂存与归档", "SHA-256 Staging &amp; Archive"),
+                        ("rose", "零泄漏审计与原子替换", "Zero-Leak Audit &amp; Atomic Swap"),
+                    ],
+                ),
+                table(
+                    [
+                        ("层级", "Layer"),
+                        ("入口命令 / 工具", "Entrypoint"),
+                        ("验证范围与失败门禁（Fail-Closed）", "Scope &amp; Fail-Closed Gate"),
+                    ],
+                    [
+                        [
+                            ("<strong>L1 静态门禁</strong>", "<strong>L1 Static Gates</strong>"),
+                            ("<code>node --check</code> (22 文件)<br><code>plutil -lint</code> · <code>git diff --check</code>", "<code>node --check</code> (22 files)<br><code>plutil -lint</code> · <code>git diff --check</code>"),
+                            ("全量第一方 JS/MJS 语法、<code>translations.js</code> 中英键对齐、Xcode <code>pbxproj</code> 与 <code>PrivacyInfo.xcprivacy</code> 合法性、零 <code>DEVELOPMENT_TEAM</code> 泄漏", "All first-party JS/MJS syntax, bilingual key parity, <code>pbxproj</code>/<code>PrivacyInfo.xcprivacy</code> lint, zero leaked <code>DEVELOPMENT_TEAM</code>"),
+                        ],
+                        [
+                            ("<strong>L2 公开 SwiftPM</strong>", "<strong>L2 Public SwiftPM</strong>"),
+                            ("<code>swift test --force-resolved-versions</code>", "<code>swift test --force-resolved-versions</code>"),
+                            ("<code>SimNavCoreTests</code>（47 项：合成库、离线矢量探测、绕飞与 5 种坐标、<code>TelemetryService</code>、METAR/SimBrief 离线与换算、资源生命周期）+ <code>SimNavLocalWebTests</code>（35 项：Hummingbird &amp; SwiftNIO Keep-Alive、Range、Host/Origin/CSRF/405 全矩阵）", "<code>SimNavCoreTests</code> (47 cases: synthetic DB, offline vector schemas, avoid/custom fixes, telemetry, METAR/SimBrief, lifecycle) + <code>SimNavLocalWebTests</code> (35 cases: Hummingbird &amp; SwiftNIO security/Range/pipelining)"),
+                        ],
+                        [
+                            ("<strong>L3 2608/1 全库轨迹</strong>", "<strong>L3 2608/1 Full DB</strong>"),
+                            ("<code>SIMNAV_REQUIRE_FULL_DATABASE=1 swift test --force-resolved-versions</code>", "<code>SIMNAV_REQUIRE_FULL_DATABASE=1 swift test --force-resolved-versions</code>"),
+                            ("绑定 2608/1（SHA-256 <code>11e6d7d0...8c505bf</code>）比对 4 份完整拟合 JSON，验证冷/热缓存结果 100% 一致（共 <strong>82/82 PASS</strong>），缺库直接失败", "Pins 2608/1 (SHA-256 <code>11e6d7d0...8c505bf</code>) across 4 full track JSON fixtures with cold/warm parity (<strong>82/82 PASS</strong>); fails if DB absent"),
+                        ],
+                        [
+                            ("<strong>L4 2603/n3 Core Parity</strong>", "<strong>L4 2603/n3 Parity</strong>"),
+                            ("<code>python3 Tools/Parity/run_all_parity.py</code><br>（或 Xcode <code>ParityChecks</code> Scheme）", "<code>python3 Tools/Parity/run_all_parity.py</code><br>(or Xcode <code>ParityChecks</code> Scheme)"),
+                            ("绑定 2603/n3（SHA-256 <code>f08e0459...935932</code>）：Route <strong>22</strong> + Track <strong>10</strong> + Procedure <strong>6</strong> = <strong>38/38</strong>；错库直接 fail closed，不自动重写预期", "Pins 2603/n3 (SHA-256 <code>f08e0459...935932</code>): Route <strong>22</strong> + Track <strong>10</strong> + Procedure <strong>6</strong> = <strong>38/38</strong>; fails closed on wrong DB"),
+                        ],
+                        [
+                            ("<strong>L5 地图连续交互</strong>", "<strong>L5 Map Interaction</strong>"),
+                            ("<code>SIMNAV_ORIGIN=... node Tools/Parity/map_interaction.mjs</code>", "<code>SIMNAV_ORIGIN=... node Tools/Parity/map_interaction.mjs</code>"),
+                            ("1800×1100 z4 连续 20 帧滚轮缩放（至 z7.12 并反向复位）、1366×1024 DPR 2 触控多级直缩（z16/13/11/8/6 缩 3.12 级）、双指切单指续拖、五点无缺图与锚点误差 &lt; 1 px", "1800×1100 20-frame wheel zoom/reverse, 1366×1024 DPR 2 multi-level zoom-out, pinch-to-pan handoff, 5-point pixel coverage &amp; &lt; 1 px anchor error"),
+                        ],
+                        [
+                            ("<strong>L6 叠加层与矢量实拖</strong>", "<strong>L6 Rendering &amp; Vector</strong>"),
+                            ("<code>node Tools/Parity/map_rendering.mjs</code><br>（可选 <code>SIMNAV_VECTOR=1</code>）", "<code>node Tools/Parity/map_rendering.mjs</code><br>(optional <code>SIMNAV_VECTOR=1</code>)"),
+                            ("2608/1 下测密集区拖动反向接滚轮、5,000 点轨迹、440×956 DPR 3 手机 SVG 首字 <code>getStartPositionOfChar</code> 核验、EDDF z7–12 分级、EDDM RW08R 10 张 STAR 卡片零重叠；<code>SIMNAV_VECTOR=1</code> 另验慕尼黑 z9 离线矢量 <code>GL z = Leaflet z − 1</code> 与原生暗色矢量", "Dense drag+wheel, 5k-point track, 440×956 DPR 3 SVG char placement, EDDF z7–12 staging, EDDM RW08R 10 STAR cards zero-overlap; <code>SIMNAV_VECTOR=1</code> verifies Munich z9 offline GL &amp; dark vector"),
+                        ],
+                        [
+                            ("<strong>L7 工作台端到端</strong>", "<strong>L7 Workbench E2E</strong>"),
+                            ("<code>node Tools/Parity/workbench.mjs</code>", "<code>node Tools/Parity/workbench.mjs</code>"),
+                            ("五页联动、无库启动、手输/自动规划、CA1519 历史、天气故障恢复、跨日界线、缓存清理 + v122 全套（6 格式往返、绕飞/坐标、ALTN/ETOPS/CI/阶梯、±50 NM 走廊、离线演示跟飞）", "5-tab E2E, empty-DB launch, manual/auto plan, CA1519, weather fallback, antimeridian, cache clear + full v122 exchange/ALTN/ETOPS/CI/corridor/demo checks"),
+                        ],
+                        [
+                            ("<strong>L8 平台、截图与容器</strong>", "<strong>L8 Platform &amp; Docker</strong>"),
+                            ("<code>xcodebuild</code> 双端 + 双模拟器目视<br><code>audit_web_release.sh --docker-smoke</code>", "<code>xcodebuild</code> iOS/Catalyst + Simulators<br><code>audit_web_release.sh --docker-smoke</code>"),
+                            ("iOS Simulator &amp; Mac Catalyst 0 warning 编译、双目标模拟器无崩溃目视审查、README 40 张截图回归、Linux 容器 Hummingbird &amp; 强制 SwiftNIO 双传输全量 smoke", "Zero-warning iOS/Catalyst builds, dual-simulator visual audit, 40 README screenshots, Linux Docker Hummingbird &amp; forced-SwiftNIO smoke"),
+                        ],
+                        [
+                            ("<strong>L9 归档与公开审计</strong>", "<strong>L9 Archive &amp; Release Audit</strong>"),
+                            ("<code>verify_archive.py releases/release-&lt;ver&gt;</code><br><code>audit_public_release.sh</code>", "<code>verify_archive.py releases/release-&lt;ver&gt;</code><br><code>audit_public_release.sh</code>"),
+                            ("离线校验历史归档 manifest、ZIP 树哈希与 <code>unpacked_size_bytes</code>；新候选强制执行零身份泄漏与三端同库逐字节复验", "Offline audit of historical archive manifests/ZIP hashes/unpacked sizes; strict zero-identity-leak and 3-platform DB parity audit on new candidates"),
+                        ],
+                    ],
+                ),
+            ]),
+        },
+        {
+            "id": "sec-02",
+            "num": "02",
+            "kicker_zh": "02 · Core Parity 38 项历史行为基线明细",
+            "kicker_en": "02 · Core Parity 38 Frozen Behavior Fixtures",
+            "title_zh": "Route 22 + Track 10 + Procedure 6：直接编译 Swift 核心的确定性回归",
+            "title_en": "Route 22 + Track 10 + Procedure 6: Compiled Swift Core Regression",
+            "body": "\n".join([
+                p_bi(
+                    "<code>Tools/Parity/run_all_parity.py</code> 依次调用三组独立 Swift 探针（直接编译 <code>PlannerService</code>、<code>LocalDataStore</code> 与 <code>SQLiteDatabase</code>，输出放入自动清理的 <code>/private/tmp/SimNav*</code>），将当前完整摘要的 canonical SHA-256 与关键可读字段同 <code>Fixtures/expected.json</code> 比对。仅允许检查其他周期时，可对单项脚本传入 <code>--dump</code>（只读打印，绝不修改 fixture）。",
+                    "<code>Tools/Parity/run_all_parity.py</code> runs three compiled Swift probes directly against <code>PlannerService</code>, <code>LocalDataStore</code>, and <code>SQLiteDatabase</code> (staging binaries in ephemeral <code>/private/tmp/SimNav*</code>), comparing canonical SHA-256 digests and readable fields against <code>Fixtures/expected.json</code>. Passing <code>--dump</code> inspects other cycles read-only without mutating fixtures.",
+                ),
+                table(
+                    [
+                        ("套件与脚本", "Suite &amp; Script"),
+                        ("用例总数", "Count"),
+                        ("固化样本与核心断言明细", "Pinned Cases &amp; Key Assertions"),
+                    ],
+                    [
+                        [
+                            ("<strong>RouteParity</strong><br><code>Tools/RouteParity/route_parity.py</code>", "<strong>RouteParity</strong><br><code>Tools/RouteParity/route_parity.py</code>"),
+                            ("<strong>22</strong>", "<strong>22</strong>"),
+                            ("<strong>8 条自动航线</strong>：<code>ZBAA→ZSPD</code>、<code>KLAX→KPSP</code>、<code>RJTT→PHNL</code>、<code>EGLL→KJFK</code>、<code>YSSY→NZAA</code>、<code>VHHH→WSSS</code>、<code>OMDB→EDDF</code>、<code>AGGF→AYKM</code>；<br><strong>6 条跨日界线</strong>：自动 <code>NFFN→NSTU</code>、<code>NSTU→NFFN</code>、<code>PHNL→PGUM</code>、<code>NFFN→NSFA</code>，手动 <code>NN G224 TUT</code>、<code>TUT G224 NN</code>；<br><strong>3 条手动语法</strong>：<code>DODGR V370 GARNE</code>、<code>DODGR DCT GARNE</code>、<code>DODGR *** GARNE</code>；<br><strong>1 条优先级</strong>：<code>FRE</code> 同时为 IATA 与航点时仍解为航点；<br><strong>4 条错误语义</strong>：起始 <code>DCT</code>、缺 <code>DCT</code> 目标、航路缺 exit、<code>***</code> 缺目标", "<strong>8 auto routes</strong> (<code>ZBAA→ZSPD</code> .. <code>AGGF→AYKM</code>); <strong>6 antimeridian</strong> (<code>NFFN↔NSTU</code>, <code>PHNL→PGUM</code>, <code>NFFN→NSFA</code>, <code>NN G224 TUT</code>, <code>TUT G224 NN</code>); <strong>3 manual syntax</strong> (<code>V370</code>/<code>DCT</code>/<code>***</code>); <strong>1 precedence</strong> (<code>FRE</code> as waypoint); <strong>4 error semantics</strong>"),
+                        ],
+                        [
+                            ("<strong>TrackParity</strong><br><code>Tools/TrackParity/track_parity.py</code>", "<strong>TrackParity</strong><br><code>Tools/TrackParity/track_parity.py</code>"),
+                            ("<strong>10</strong>", "<strong>10</strong>"),
+                            ("<strong>5 条离线合成轨迹</strong>：<code>KLAX→KPSP</code> airway / <code>***</code>、<code>ZBAA→ZSPD</code>、<code>VHHH→WSSS</code>、<code>NFFN→NSTU</code>；<br><strong>3 条稠密真实轨迹</strong>（显式锁定完整 Procedure 首末航点与跑道，防截断）：<code>ZPPP→ZBAA</code>（<code>DAD9W RW03</code> / <code>GUVB7X ALL</code>）、部分 SID 的 <code>ZBAA→ZSSS</code>（CA1519：<code>ELKU9Z RW36R</code> 至 <code>ELKUR</code> + <code>SAS62A RW18B</code> + <code>I18LZ SS201</code>）、平行跑道 <code>ZBAA→ZPPP</code>（CA1475：<code>RUSD9Z RW36R</code> + <code>MEB1J ALL</code> + <code>I03-Y ALL</code>）；<br><strong>2 条错误语义</strong>：导入点不足、出发机场无法解析", "<strong>5 synthetic tracks</strong>; <strong>3 dense real tracks</strong> locking complete unclipped procedures &amp; parallel runways (<code>ZPPP→ZBAA</code>, CA1519 <code>ZBAA→ZSSS</code>, CA1475 <code>ZBAA→ZPPP</code>); <strong>2 error cases</strong>"),
+                        ],
+                        [
+                            ("<strong>ProcedureParity</strong><br><code>Tools/ProcedureParity/procedure_parity.py</code>", "<strong>ProcedureParity</strong><br><code>Tools/ProcedureParity/procedure_parity.py</code>"),
+                            ("<strong>6</strong>", "<strong>6</strong>"),
+                            ("SID RF 弧线 <code>BIAR ASKU1D RW19</code>（5 项 / 28 点）；STAR RF 弧线 <code>MTCH NOSO1L RW05</code>（3 项 / 26 点）；复飞与末端盘旋 <code>07FA R05-P ALL</code>（7 项 / 48 点，missed 45）；过渡+跑道合并 <code>07FA R05-P ADONE</code>（9 项 / 50 点）；异常 <code>LSC*</code> RF 大圆回归 <code>ZULS R10L LS995</code>（36 项 / 588 点）；空结果容错 <code>XXXX NOPE ALL</code>", "SID RF <code>BIAR ASKU1D RW19</code>; STAR RF <code>MTCH NOSO1L RW05</code>; missed+holding <code>07FA R05-P ALL</code>; transition merge <code>07FA R05-P ADONE</code>; <code>LSC*</code> arc regression <code>ZULS R10L LS995</code>; empty tolerance <code>XXXX NOPE ALL</code>"),
+                        ],
+                    ],
+                ),
+            ]),
+        },
+        {
+            "id": "sec-03",
+            "num": "03",
+            "kicker_zh": "03 · Playwright 图形基准与 README 40 图回归",
+            "kicker_en": "03 · Playwright Benchmarks & 40-Image README Screenshot Suite",
+            "title_zh": "隔离实例地图性能回归与 5 场景双端 40 张 WebP 自动化拍摄",
+            "title_en": "Isolated Map Benchmarks & Automated 5-Scene / 40-WebP Capture",
+            "body": "\n".join([
+                p_bi(
+                    "地图渲染与交互回归绝不在用户的日常数据目录中运行，而是使用 Release 编译的 <code>simnav-local-web</code> 配独立临时 <code>--data-dir</code> 启动。需安装本机 Playwright（<code>PLAYWRIGHT_PATH</code>）与 Chromium/Edge（<code>BROWSER_PATH</code>）。",
+                    "Browser rendering and workbench benchmarks always run against a release-built <code>simnav-local-web</code> using a fresh temporary <code>--data-dir</code>—never touching user data.",
+                ),
+                code_block(
+                    """
+# 1) 启动隔离 Local Web 实例（2608/1 完整导航库）
+swift build -c release --product simnav-local-web --force-resolved-versions
+.build/release/simnav-local-web --web-root "$PWD/NavPlanner/Resources/Web" \\
+  --database "$PWD/database/e_dfd_PMDG_release.s3db" --data-dir "$(mktemp -d)" --port 8010
+
+# 2) 另开终端依次执行交互、密集叠加层渲染、工作台 E2E（可选 SIMNAV_VECTOR=1）
+SIMNAV_ORIGIN=http://127.0.0.1:8010 node Tools/Parity/map_interaction.mjs
+SIMNAV_ORIGIN=http://127.0.0.1:8010 node Tools/Parity/map_rendering.mjs
+SIMNAV_ORIGIN=http://127.0.0.1:8010 node Tools/Parity/workbench.mjs
+""",
+                    lang="bash",
+                    caption=("隔离 Local Web + Playwright 三大浏览器回归命令", "Isolated Local Web + Playwright three-suite browser regression"),
+                ),
+                h3_bi("README 5 场景 × 双设备 × 中英 × 日夜 = 40 张 WebP 截图规程", "README 5 Scenes × 2 Devices × 2 Languages × 2 Themes = 40 WebP Spec"),
+                p_bi(
+                    "<code>Tools/ReadmeScreenshots/capture_readme_screenshots.sh</code> 自动探测可用 iPhone（竖屏）与 iPad（横屏三栏）模拟器（亦可用 <code>NAVPLANNER_IPHONE_UDID</code> / <code>NAVPLANNER_IPAD_UDID</code> 指定，或用 <code>NAVPLANNER_CAPTURE_FILTER</code> 定向重拍），等待 Debug 日志确认 <code>NavPlanner screenshot ready</code> 且 <code>clippedPoints: 0</code>、<code>clippedLabels: 0</code> 与 SVG 剖面轴比等比后，将每张严格压缩至 <strong>&lt; 150 KB</strong> 输出到 <code>Media/workflows/</code>，并等距垂直居中合成 4 张首页 Hero（1450×900 pt 画布上 iPad 含 7 pt 框上下留白精确各 30.5 pt / 61 px）。原始 PNG 与 8 张联系表归档至 <code>codex/ux-tests/readme-*</code>。",
+                    "<code>Tools/ReadmeScreenshots/capture_readme_screenshots.sh</code> auto-detects available iPhone (portrait) and iPad (landscape 3-pane) simulators (overridable via <code>NAVPLANNER_IPHONE_UDID</code> / <code>NAVPLANNER_IPAD_UDID</code> / <code>NAVPLANNER_CAPTURE_FILTER</code>), asserts <code>clippedPoints: 0</code>, <code>clippedLabels: 0</code>, and aspect-locked SVG charts, compresses every WebP under <strong>150 KB</strong> into <code>Media/workflows/</code>, and composites the 4 Hero images with exact 30.5 pt (61 px) vertical symmetry.",
+                ),
+                table(
+                    [
+                        ("编号", "No."),
+                        ("场景", "Scene"),
+                        ("固定重放动作（统一基于 LGAV → EDDM）", "Deterministic Replay Action (LGAV → EDDM)"),
+                    ],
+                    [
+                        [("<code>01</code>", "<code>01</code>"), ("<strong>Plan</strong>", "<strong>Plan</strong>"), ("留空自动规划 LGAV → EDDM，关闭密集 nav-overlay；iPhone 展开 banner 至地图占 52%，重新 fit 留 52 px 边距", "Auto-plan LGAV → EDDM with dense nav-overlay off; iPhone sheet exposes 52% map height; re-fit with 52 px padding")],
+                        [("<code>02</code>", "<code>02</code>"), ("<strong>Airport / STAR</strong>", "<strong>Airport / STAR</strong>"), ("切至 EDDM，<strong>先选 RW08R</strong>，点 STAR 标题进入 10 条程序总览并按总览几何 fit（防跨国主线拉小机场）；iPhone 地图占 58%", "Switch to EDDM, select <strong>RW08R</strong>, tap STAR heading for 10-procedure overview, fit overview geometry; iPhone map 58%")],
+                        [("<code>03</code>", "<code>03</code>"), ("<strong>Calculate</strong>", "<strong>Calculate</strong>"), ("选 A320-200，设 ZFW/燃油/FL370/M0.78/下降率，滚至航路剖面并强断言 SVG 横纵缩放比等比", "Select A320-200 at FL370 M0.78, scroll to route profile, assert 1:1 SVG axis aspect ratio")],
+                        [("<code>04</code>", "<code>04</code>"), ("<strong>FR24</strong>", "<strong>FR24</strong>"), ("加载确定性 A3 802 / 480 点本地航迹，绘制并展示高度/速度剖面（同步断言 SVG 轴比）", "Load deterministic A3 802 / 480-point track, draw and display altitude/speed profile with aspect check")],
+                        [("<code>05</code>", "<code>05</code>"), ("<strong>Settings</strong>", "<strong>Settings</strong>"), ("打开 Settings 切换至离线地图子菜单，滚至离线地图管理卡片", "Open Settings offline-map submenu and scroll to offline map management card")],
+                    ],
+                ),
+            ]),
+        },
+        {
+            "id": "sec-04",
+            "num": "04",
+            "kicker_zh": "04 · 三端同库公开发布封包与零身份泄漏审计",
+            "kicker_en": "04 · Tri-Platform Single-DB Release Packaging & Zero-Leak Audit",
+            "title_zh": "无签名 IPA、Ad-hoc Catalyst DMG、Web ZIP 与 RENAME_SWAP 原子发布",
+            "title_en": "Unsigned IPA, Ad-hoc Catalyst DMG, Web ZIP & RENAME_SWAP Atomic Publish",
+            "body": "\n".join([
+                abstract(
+                    "SimNav Studio 借鉴 UTM、Provenance 的开源侧载规范：公开 GitHub 工件绝不携带维护者个人证书、Team ID 或 Profile。<code>Tools/Release/build_public_release.sh</code> 从单一 <code>database/e_dfd_PMDG_release.s3db</code> 隔离暂存出发，一次性并行产出三端逐字节同库工件，经强制独立审计后再通过 Darwin <code>RENAME_SWAP / RENAME_EXCL</code> 原子发布。",
+                    "Following the open-source sideloading model of UTM and Provenance, public GitHub assets never include maintainer certificates, Team IDs, or profiles. <code>Tools/Release/build_public_release.sh</code> stages one validated <code>database/e_dfd_PMDG_release.s3db</code> across all three platforms, runs mandatory audits, and publishes atomically via Darwin <code>RENAME_SWAP / RENAME_EXCL</code>.",
+                ),
+                interpret(
+                    [
+                        (
+                            "单一数据库暂存",
+                            "Single-DB Staging",
+                            "构建前须将最新授权示例库放入 Git 忽略的 <code>database/e_dfd_PMDG_release.s3db</code>（严禁使用 <code>e_dfd_PMDG_local.s3db</code>、开发库或合成库）。脚本先校 <code>PRAGMA quick_check</code> 与核心 PMDG 表，在私有临时目录 <code>releases/.navplanner-build-*</code> 内准备 <code>Database/navdata.sqlite</code> 并以 <code>NAVPLANNER_DATABASE_DIR</code> 注入本次 Xcode 构建，同时逐字节拷入 Web 包；封包结束复验源文件、IPA、DMG 与 Web 四处 SHA-256 完全一致。",
+                            "Place the validated release DB at Git-ignored <code>database/e_dfd_PMDG_release.s3db</code> (never dev or synthetic DBs). The script validates <code>PRAGMA quick_check</code> and core PMDG tables, stages an isolated copy inside <code>releases/.navplanner-build-*</code> injected via <code>NAVPLANNER_DATABASE_DIR</code>, copies it byte-for-byte into the Web ZIP, and asserts identical SHA-256 across source, IPA, DMG, and Web.",
+                        ),
+                        (
+                            "三端正式产出",
+                            "Three Shipped Artifacts",
+                            "① <code>SimNav-Studio-&lt;ver&gt;-unsigned.ipa</code>（关闭签名、无 Profile）；② <code>SimNav-Studio-&lt;ver&gt;-catalyst-adhoc.dmg</code>（Universal arm64/x86_64，仅 <code>codesign --sign -</code>，未 notarize）；③ <code>web-bundle/SimNav-Studio-&lt;ver&gt;-web.zip</code>（单一顶层目录 <code>SimNav-Studio-&lt;ver&gt;-web/</code>，含三平台启停脚本、manifest schema 6 与逐文件 checksum；传入 <code>SIMNAV_WINDOWS_NATIVE_BUNDLE</code> 时自动内置已 smoke 的 Windows SwiftNIO <code>.exe</code>）。顶层 <code>SHA256SUMS.txt</code> 严格只列这 3 个下载工件。",
+                            "① <code>-unsigned.ipa</code> (no signing/profiles); ② <code>-catalyst-adhoc.dmg</code> (universal arm64/x86_64, ad-hoc signed only); ③ <code>web-bundle/SimNav-Studio-&lt;ver&gt;-web.zip</code> (single top-level root, manifest schema 6, optional smoked Windows native bundle via <code>SIMNAV_WINDOWS_NATIVE_BUNDLE</code>). Root <code>SHA256SUMS.txt</code> lists strictly these 3 deliverables.",
+                        ),
+                        (
+                            "原子发布与历史保全",
+                            "Atomic Swap &amp; History",
+                            "<code>releases/</code> 中每个不同版本号必须长期保留于独立 <code>release-VERSION/</code> 目录，<strong>严禁删除、移动或覆盖其他既有版本</strong>。仅当用户明确要求重建同一版本号且新候选通过全部审计后，才使用 Darwin <code>RENAME_SWAP</code> 原子交换（全新版本用 <code>RENAME_EXCL</code>）；所有临时构建日志、DerivedData 与暂存目录在正常退出、失败或中断信号下均自动销毁。",
+                            "Every distinct <code>releases/release-VERSION/</code> is preserved permanently—never deleting or overwriting other versions. Same-version rebuilds atomically swap via Darwin <code>RENAME_SWAP</code> only after every audit passes (new versions use <code>RENAME_EXCL</code>); temporary staging dirs auto-clean on exit, error, or signal.",
+                        ),
+                        (
+                            "零泄漏阻断审计",
+                            "Zero-Leak Blocking Audit",
+                            "<code>audit_public_release.sh</code> 发现任一以下问题即强制失败：公开源码含具体 Development Team、IPA 含签名/Profile、二进制含证书 Authority 或 TeamIdentifier、包含开发者家目录路径/账号邮箱/原始日志/xcarchive、DMG 内 App 与暂存不一致、Web 含用户数据或 Docker Hummingbird/SwiftNIO 双传输 smoke 失败。",
+                            "<code>audit_public_release.sh</code> fails hard on any leaked Development Team, embedded IPA signature/profile, certificate Authority/TeamIdentifier, developer home paths/emails, raw logs/xcarchives, DMG mismatch, user data in Web ZIP, or Docker Hummingbird/SwiftNIO smoke failure.",
+                        ),
+                    ],
+                    "公开发布四大铁律",
+                    "Four Iron Rules of Public Releases",
+                ),
+                code_block(
+                    """
+# 1) 全自动构建并审计三端正式公开发布候选（可选注入 Windows 原生 bundle）
+# export SIMNAV_WINDOWS_NATIVE_BUNDLE=/path/to/SimNavLocalWeb-windows-x86_64
+Tools/Release/build_public_release.sh
+
+# 2) 独立复跑某候选的严格公开审计 / 或只读复核历史归档
+Tools/Release/audit_public_release.sh releases/release-<version>
+python3 Tools/Release/verify_archive.py releases/release-0.1.2
+
+# 3) 独立打包并 Docker 双传输（Hummingbird + 强制 SwiftNIO）审计 Web 候选
+Tools/LocalWeb/package_web_release.sh --output /tmp/SimNav-Web --build-macos-native \\
+  --database database/e_dfd_PMDG_release.s3db
+Tools/LocalWeb/audit_web_release.sh /tmp/SimNav-Web \\
+  --expected-database database/e_dfd_PMDG_release.s3db --docker-smoke
+""",
+                    lang="bash",
+                    caption=("公开发布封包、独立审计与历史归档复核命令", "Release packaging, independent audit, and read-only archive verification"),
+                ),
+            ]),
+        },
+        {
+            "id": "sec-05",
+            "num": "05",
+            "kicker_zh": "05 · 发布前人工复核与参考实践",
+            "kicker_en": "05 · Pre-Release Checklist & Upstream References",
+            "title_zh": "终端安装指引、正式商店签名边界与参考实现",
+            "title_en": "End-User Install Guidance, Formal Store Signing & References",
+            "body": "\n".join([
+                method_pair([
+                    (
+                        "终端用户安装",
+                        "End-User Install",
+                        "<strong>iPhone / iPad</strong>：核验 <code>SHA256SUMS.txt</code> 后将 <code>-unsigned.ipa</code> 导入 AltStore / SideStore / Sideloadly 以个人账号重签安装（或本机跑 <code>setup_local_signing.sh</code> 经 Xcode 直装）；<strong>Mac</strong>：核验 DMG 后拖入应用程序，首次右键“打开”并在核对校验和后按需允许；<strong>Local Web</strong>：解压 ZIP 运行对应平台启动器并访问 <code>http://127.0.0.1:8010</code>。",
+                        "<strong>iPhone / iPad</strong>: verify <code>SHA256SUMS.txt</code> and re-sign <code>-unsigned.ipa</code> via AltStore / SideStore / Sideloadly (or build locally with Xcode); <strong>Mac</strong>: verify DMG, drag to Applications, Control-click Open; <strong>Local Web</strong>: unzip, run platform launcher, open <code>http://127.0.0.1:8010</code>.",
+                    ),
+                    (
+                        "正式商店 / 公证边界",
+                        "Store / Notarization",
+                        "若未来启用正式 Developer ID 公证或 App Store 分发，P12 / Profile / API Key 只能于受保护私有 CI 中从 encrypted secrets 临时导入并在 job 结束即刻销毁临时 keychain，且仅在维护者明确同意公开最终签名身份后方可发布。排查 Xcode 日志时请按 <code>NavPlanner</code> 进程过滤，避免 beta 模拟器无关系统噪声。",
+                        "If official Developer ID notarization or App Store signing is ever added, credentials must be imported solely from protected private CI encrypted secrets into ephemeral keychains destroyed on job exit, and published only with explicit maintainer consent to expose signing identity. Filter Xcode logs by the <code>NavPlanner</code> process.",
+                    ),
+                    (
+                        "开源参考范例",
+                        "Open-Source Precedents",
+                        "无签名 IPA 与私有 CI 签名隔离参考了 <strong>UTM</strong>（<code>build_utm.sh</code> / <code>package.sh</code> / <code>CodeSigning.xcconfig.sample</code>）、<strong>Provenance</strong>（unsigned IPA workflow）及 GitHub Actions Encrypted Secrets 最佳实践。",
+                        "Unsigned IPA and private CI signing isolation follow proven open-source patterns from <strong>UTM</strong> (<code>build_utm.sh</code>, <code>package.sh</code>, <code>CodeSigning.xcconfig.sample</code>), <strong>Provenance</strong>, and GitHub Actions encrypted secrets guidance.",
+                    ),
+                ]),
+                callout(
+                    "tip",
+                    "发布前终检清单（必过项）",
+                    "Final Pre-Release Verification Checklist",
+                    "发布前须复核：① <code>PrivacyInfo.xcprivacy</code> 与实际网络/缓存/FR24 行为一致；② 飞行模式下启动、搜索、规划（含自定义坐标/绕飞）、程序绘制、离线图（含原生暗色矢量与 ±50 NM 走廊）、6 格式交换、离线演示跟飞与 METAR/SimBrief 静默降级全通；③ iPhone 竖/横屏与 iPad 竖/横屏布局无裁切；④ 三套 Web 启动器与 Docker 双传输持久化全通；⑤ <code>releases/</code> 所有历史版本完好无损。",
+                    "Before publishing verify: ① <code>PrivacyInfo.xcprivacy</code> matches real network/cache/FR24 behavior; ② airplane-mode launch, planning (custom coords/avoid), procedures, offline maps (dark vector + ±50 NM corridors), 6-format exchange, demo playback, and silent METAR/SimBrief fallback; ③ iPhone &amp; iPad portrait/landscape layouts; ④ all 3 Web launchers &amp; Docker dual-transport persistence; ⑤ every historical version under <code>releases/</code> remains intact.",
+                ),
+            ]),
+        },
+    ],
+}

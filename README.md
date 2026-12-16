@@ -25,6 +25,7 @@
 <p>iPhone &amp; iPad App · macOS App · Local Web · One shared local-first core</p>
 
 <p>
+  <a href="#documentation">Docs</a> ·
   <a href="#overview">Overview</a> ·
   <a href="#highlights">Highlights</a> ·
   <a href="#showcase">Showcase</a> ·
@@ -36,6 +37,17 @@
 </div>
 
 <!-- README_SYNC: Keep README.md and README.zh-CN.md structurally aligned; visual assets must work in both light and dark themes. -->
+
+<a id="documentation"></a>
+
+## 📖 [Open Technical Documentation Portal](docs/index.html)
+
+SimNav Studio ships a self-contained, zero-dependency **bilingual (EN / 中文) Light/Dark offline HTML technical manual** under [`docs/`](docs/index.html)—complete with **8 interactive PaperBanana architecture diagrams** (click to zoom &amp; inspect source paths). Clone the repository and double-click [`docs/index.html`](docs/index.html) directly in any browser (`file://`, no build server required):
+
+- **[Documentation Portal (`docs/index.html`)](docs/index.html)** — Front door, 7-volume directory, and 8-diagram visual gallery
+- **[Combined 7-Volume Reader (`docs/reader.html`)](docs/reader.html)** — All 36 sections and 8 diagrams in one continuous searchable page (`Cmd+F` &amp; live keyword filter)
+- **[Live Reference Index (`docs/reference.html`)](docs/reference.html)** — Instant filter across all 56 HTTP/Bridge API routes, Swift/JS module tree, PMDG SQLite schema, env vars &amp; CLI checks
+- **Individual Volumes**: [01 Overview](docs/overview.html) · [02 Architecture &amp; Security](docs/architecture.html) · [03 Map Kernel &amp; Offline Maps](docs/map-engine.html) · [04 Route Engine &amp; Calc](docs/planner-calc.html) · [05 Telemetry, FR24 &amp; Sim Ecosystem](docs/ecosystem.html) · [06 Development &amp; SQLite](docs/development.html) · [07 Nine-Layer Validation &amp; Release](docs/validation-release.html)
 
 <a id="overview"></a>
 
@@ -335,7 +347,7 @@ The numbered workflow makes the dependency direction explicit: route planning pr
 
 ## Build From Source 🛠️
 
-[Architecture](docs/architecture.md) · [Development environments](docs/development.md) · [Validation matrix](docs/validation.md) · [Release procedure](Tools/Release/README.md)
+[Docs Portal](docs/index.html) · [Architecture](docs/architecture.html) · [Map Kernel](docs/map-engine.html) · [Development](docs/development.html) · [Validation &amp; Release](docs/validation-release.html) · [API Reference](docs/reference.html)
 
 Docker needs a running engine. A Chromium host session is optional for core planning and map use; if the FR24 bridge is unavailable, the launcher reports this separately.
 
@@ -473,7 +485,7 @@ work locally while a fresh clone and public unsigned builds contain no private
 identity. A Mac artifact without private CI credentials is ad-hoc signed and
 not notarized; Developer ID/App Store signing, if ever used, must import
 credentials only from protected CI secrets. See
-[public release packaging](Tools/Release/README.md).
+[Vol. 7 · Public Release Packaging](docs/validation-release.html#sec-04).
 
 </details>
 
@@ -557,6 +569,7 @@ swift build --product simnav-local-web --force-resolved-versions
 SIMNAV_REQUIRE_FULL_DATABASE=1 swift test --force-resolved-versions
 python3 Tools/Parity/run_all_parity.py
 python3 Tools/Release/verify_archive.py releases/release-0.1.2
+python3 Tools/Docs/audit_docs.py
 Tools/LocalWeb/package_web_release.sh --output /tmp/SimNav-Web-check
 Tools/LocalWeb/audit_web_release.sh /tmp/SimNav-Web-check --docker-smoke
 ```
@@ -603,9 +616,9 @@ NavPlanner/
   Support/                     Asset catalog and privacy manifest
 LocalWeb/                      Shared HTTP processor, Hummingbird/SwiftNIO adapters, and SwiftPM tests
 Package.swift                  Shared-core and Local Web SwiftPM graph (tools-version 5.10; Swift 6.1+)
-Tools/                         Local Web, release, signing, icon, screenshot, and parity tools
-docs/                          Architecture, development, and validation
-Media/                         README screenshots and visual assets
+Tools/                         Local Web, release, signing, icon, screenshot, parity, and HTML docs tools (`Tools/Docs/`)
+docs/                          Offline bilingual HTML docs (`index.html`, 7 volumes, `reader.html`, `reference.html`, `assets/`, 8 PaperBanana SVGs in `figures/`)
+Media/                         README hero, 40 workflow screenshots, and PaperBanana architecture WebP exports
 ```
 
 <a id="data-notice"></a>

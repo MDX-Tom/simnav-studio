@@ -25,6 +25,7 @@
 <p>iPhone &amp; iPad App · macOS App · Local Web · 同一套本地优先核心</p>
 
 <p>
+  <a href="#documentation">技术文档</a> ·
   <a href="#overview">项目概览</a> ·
   <a href="#highlights">功能亮点</a> ·
   <a href="#showcase">界面展示</a> ·
@@ -36,6 +37,17 @@
 </div>
 
 <!-- README_SYNC: README.md 与 README.zh-CN.md 必须保持结构同步；视觉素材须同时适配亮色与暗色主题。 -->
+
+<a id="documentation"></a>
+
+## 📖 [打开 SimNav Studio 技术文档总目录](docs/index.html)
+
+SimNav Studio 内置零外部依赖、支持 **中文 / EN 一键切换** 与 **亮色 / 暗色原生联动** 的离线 HTML 技术手册（[`docs/`](docs/index.html)），内置 **8 幅交互式 PaperBanana 矢量原理图**（支持点击全屏缩放与节点源码路径高亮）。克隆仓库后在本地直接双击 [`docs/index.html`](docs/index.html) 即可打开（100% 兼容 `file://`，无需启动任何文档服务器）：
+
+- **[文档门户总目录（`docs/index.html`）](docs/index.html)** — 首页导览、七册目录与 8 幅架构原理图预览廊
+- **[七册全站合订本（`docs/reader.html`）](docs/reader.html)** — 单页连续阅读全部 36 节与 8 幅原理图，支持关键词实时筛选与浏览器 `Cmd+F`
+- **[实时速查索引（`docs/reference.html`）](docs/reference.html)** — 一键检索全部 56 条 HTTP/Bridge API 路由、Swift/JS 模块树、PMDG SQLite 表契约、环境变量与 CLI 命令
+- **按主题分册**：[01 产品全景](docs/overview.html) · [02 架构与安全](docs/architecture.html) · [03 地图与离线内核](docs/map-engine.html) · [04 航路与飞行计算](docs/planner-calc.html) · [05 跟飞、FR24 与生态](docs/ecosystem.html) · [06 开发与数据规范](docs/development.html) · [07 九层验证与发布](docs/validation-release.html)
 
 <a id="overview"></a>
 
@@ -328,7 +340,7 @@ Procedure 或 ILS 表）时，仅对应功能不可用。自定义数据库的�
 
 ## 从源码构建 🛠️
 
-[架构与模块](docs/architecture.md) · [开发环境](docs/development.md) · [验证矩阵](docs/validation.md) · [发布流程](Tools/Release/README.md)
+[文档总目录](docs/index.html) · [架构与安全](docs/architecture.html) · [地图内核](docs/map-engine.html) · [开发与数据](docs/development.html) · [验证与发布](docs/validation-release.html) · [速查索引](docs/reference.html)
 
 Docker 启动方式需要已运行的容器引擎。主机上的 Chromium 会话用于 FR24 增强功能；会话不可用时单独提示，不阻止本地规划、地图与导入。
 
@@ -452,7 +464,7 @@ xcarchive 或原始构建日志。
 正常签名，而新克隆和公开 unsigned 构建不包含个人身份。没有私有 CI 凭据时，
 Mac 工件只做 ad-hoc 签名且不进行 notarization；如未来需要 Developer ID /
 App Store 签名，只能在受保护 CI 中从 Secret 临时导入。详见
-[公开发布封包说明](Tools/Release/README.md)。
+[第 7 册 · 公开发布封包说明](docs/validation-release.html#sec-04)。
 
 </details>
 
@@ -528,6 +540,7 @@ swift build --product simnav-local-web --force-resolved-versions
 SIMNAV_REQUIRE_FULL_DATABASE=1 swift test --force-resolved-versions
 python3 Tools/Parity/run_all_parity.py
 python3 Tools/Release/verify_archive.py releases/release-0.1.2
+python3 Tools/Docs/audit_docs.py
 Tools/LocalWeb/package_web_release.sh --output /tmp/SimNav-Web-check
 Tools/LocalWeb/audit_web_release.sh /tmp/SimNav-Web-check --docker-smoke
 ```
@@ -574,9 +587,9 @@ NavPlanner/
   Support/                     Asset Catalog 与隐私清单
 LocalWeb/                      共享 HTTP 处理器、Hummingbird/SwiftNIO adapter 与 SwiftPM 测试
 Package.swift                  共享核心与 Local Web 的 SwiftPM 依赖图（tools-version 5.10；需 Swift 6.1+）
-Tools/                         Local Web、发布、签名、图标、截图和 parity 工具
-docs/                          架构、开发环境和验证矩阵
-Media/                         README 截图与视觉素材
+Tools/                         Local Web、发布、签名、图标、截图、parity 与 HTML 文档生成/审计工具（`Tools/Docs/`）
+docs/                          双语亮暗离线 HTML 文档中心（`index.html`、7 册正文、`reader.html`、`reference.html`、`assets/`、8 幅 PaperBanana SVG 原理图 `figures/`）
+Media/                         README 首页 Hero、40 张工作流截图与 PaperBanana 架构图 WebP 导出
 ```
 
 <a id="data-notice"></a>

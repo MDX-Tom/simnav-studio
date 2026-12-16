@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="zh-CN" data-lang="zh" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="Apple WKWebView vs. Local Web Hummingbird/SwiftNIO dual transports, SimNavRuntimeRouter dispatch, LocalDataStore multi-lane concurrency &amp; UUID invalidation, loopback Host/Origin/CSRF security gates, and five separated cache domains.">
+  <title data-zh="第 2 册 · 系统架构、三端同源与安全边界 · SimNav Studio" data-en="Vol. 2 · System Architecture, Tri-Platform Parity &amp; Security · SimNav Studio">第 2 册 · 系统架构、三端同源与安全边界 · SimNav Studio</title>
+  <link rel="stylesheet" href="assets/docs.css">
+  <script defer src="assets/docs.js"></script>
+</head>
+<body id="top">
+<header class="topbar">
+  <div class="topbar-inner">
+    <nav aria-label="Documentation navigation"><a href="index.html" class="back-home"><span class="zh">文档目录</span><span class="en">Docs Home</span></a><a href="overview.html"><span class="zh">01 全景</span><span class="en">01 Overview</span></a><a href="architecture.html" aria-current="page"><span class="zh">02 架构</span><span class="en">02 Architecture</span></a><a href="map-engine.html"><span class="zh">03 地图</span><span class="en">03 Map</span></a><a href="planner-calc.html"><span class="zh">04 航路</span><span class="en">04 Planner</span></a><a href="ecosystem.html"><span class="zh">05 生态</span><span class="en">05 Ecosystem</span></a><a href="development.html"><span class="zh">06 开发</span><span class="en">06 Dev</span></a><a href="validation-release.html"><span class="zh">07 发布</span><span class="en">07 Release</span></a><a href="reader.html"><span class="zh">合订本</span><span class="en">Reader</span></a><a href="reference.html"><span class="zh">速查索引</span><span class="en">Reference</span></a></nav>
+    <div class="topbar-controls">
+      <button type="button" id="langToggle" class="ctrl-btn" data-lang-toggle aria-label="Switch language"><span class="zh">EN</span><span class="en">中文</span></button>
+      <button type="button" id="themeToggle" class="ctrl-btn" data-theme-toggle aria-label="Toggle color theme"><span class="theme-light"><span class="zh">暗色</span><span class="en">Dark</span></span><span class="theme-dark"><span class="zh">亮色</span><span class="en">Light</span></span></button>
+    </div>
+  </div>
+</header>
+<main class="layout">
+  <aside class="rail" aria-label="Section table of contents">
+    <p class="rail-heading"><span class="zh">第 02 册目录</span><span class="en">VOLUME 02 TOC</span></p>
+    <h2><span class="zh">系统架构</span><span class="en">Architecture</span></h2>
+    <nav>
+      <a href="#sec-01"><span>01</span><span class="zh">Apple 原生外壳与跨平台 Local Web 如何共享唯一内核？</span><span class="en">How Apple Native Shell & Cross-Platform Local Web Share One Core</span></a>
+<a href="#sec-02"><span>02</span><span class="zh">SimNavRuntimeRouter、RuntimeFileBody 与前端装配顺序</span><span class="en">SimNavRuntimeRouter, RuntimeFileBody & Web Assembly Order</span></a>
+<a href="#sec-03"><span>03</span><span class="zh">三队列读写隔离与切库 UUID 身份失效</span><span class="en">Three-Lane Read Isolation & Database-Switch UUID Invalidation</span></a>
+<a href="#sec-04"><span>04</span><span class="zh">回环绑定、Host/Origin 校验、CSRF Token 与流式上传上限</span><span class="en">Loopback Binding, Host/Origin Checks, CSRF Token & Upload Caps</span></a>
+<a href="#sec-05"><span>05</span><span class="zh">独立数据根与互不误伤的五域隔离设计</span><span class="en">Independent Data Roots & Non-Interfering Five-Domain Isolation</span></a>
+    </nav>
+    <div class="rail-extra">
+      <a href="reader.html#architecture-sec-01"><span>≡</span><span class="zh">在合订本中读</span><span class="en">Open in Reader</span></a>
+      <a href="reference.html"><span>⌕</span><span class="zh">速查索引</span><span class="en">Reference Index</span></a>
+    </div>
+  </aside>
+  <div class="reading">
+    <h1><span class="zh">第 2 册 · 系统架构、三端同源与安全边界</span><span class="en">Vol. 2 · System Architecture, Tri-Platform Parity & Security</span></h1>
+    <p class="fine"><span class="zh">Apple WKWebView 与 Local Web Hummingbird/SwiftNIO 双传输同源架构、SimNavRuntimeRouter 统一路由、LocalDataStore 三通道并发与 UUID 失效、回环 Host/Origin/CSRF 门禁及五大分离缓存域。</span><span class="en">Apple WKWebView vs. Local Web Hummingbird/SwiftNIO dual transports, SimNavRuntimeRouter dispatch, LocalDataStore multi-lane concurrency & UUID invalidation, loopback Host/Origin/CSRF security gates, and five separated cache domains.</span></p>
+    <details class="compact">
+      <summary><span class="zh">展开本册目录</span><span class="en">Chapter Contents</span></summary>
+      <a href="#sec-01"><span>01</span><span class="zh">Apple 原生外壳与跨平台 Local Web 如何共享唯一内核？</span><span class="en">How Apple Native Shell & Cross-Platform Local Web Share One Core</span></a>
+<a href="#sec-02"><span>02</span><span class="zh">SimNavRuntimeRouter、RuntimeFileBody 与前端装配顺序</span><span class="en">SimNavRuntimeRouter, RuntimeFileBody & Web Assembly Order</span></a>
+<a href="#sec-03"><span>03</span><span class="zh">三队列读写隔离与切库 UUID 身份失效</span><span class="en">Three-Lane Read Isolation & Database-Switch UUID Invalidation</span></a>
+<a href="#sec-04"><span>04</span><span class="zh">回环绑定、Host/Origin 校验、CSRF Token 与流式上传上限</span><span class="en">Loopback Binding, Host/Origin Checks, CSRF Token & Upload Caps</span></a>
+<a href="#sec-05"><span>05</span><span class="zh">独立数据根与互不误伤的五域隔离设计</span><span class="en">Independent Data Roots & Non-Interfering Five-Domain Isolation</span></a>
+    </details>
+    <article id="sec-01">
+  <div class="kicker"><span><span class="zh">01 · 双传输单核心架构</span><span class="en">01 · Dual-Transport Single-Core Architecture</span></span><a href="reader.html#architecture-sec-01"><span class="zh">在合订本中查看 ↗</span><span class="en">View in Reader ↗</span></a></div>
+  <h2><span class="zh">Apple 原生外壳与跨平台 Local Web 如何共享唯一内核？</span><span class="en">How Apple Native Shell & Cross-Platform Local Web Share One Core</span></h2>
+  <div class="abstract"><p class="zh">SimNav Studio 通过<strong>传输无关的 <code>SimNavRuntimeRouter</code></strong> 彻底解耦协议层与业务层：Apple 端借 <code>WKURLSchemeHandler</code>（<code>navplanner://</code>）直接调用 Swift 核心，Local Web 则经 Hummingbird（macOS/Linux）或 SwiftNIO（Windows）把 HTTP 请求归一为同一 <code>RuntimeRequest</code>，确保三端行为、校验与返回 payload 逐字节一致。</p><p class="en">SimNav Studio decouples transport from domain logic behind a <strong>transport-neutral <code>SimNavRuntimeRouter</code></strong>. Apple Apps invoke Swift directly through <code>WKURLSchemeHandler</code> (<code>navplanner://</code>), while Local Web normalizes HTTP traffic from Hummingbird (macOS/Linux) or SwiftNIO (Windows) into the exact same <code>RuntimeRequest</code>, guaranteeing identical behavior and typed payloads across all three platforms.</p></div>
+<figure class="diagram" data-figure="fig-02" data-figure-id="FIG 02" data-title-zh="图 2 · 三端同源与本地安全传输架构" data-title-en="Fig. 2 · Tri-Platform Shared Core &amp; Local Security Transport" data-svg-src="figures/fig-02-platforms.svg">
+  <div class="diagram-toolbar">
+    <div class="diagram-toolbar-title"><span class="role core">FIG 02</span><span><span class="zh">图 2 · 三端同源与本地安全传输架构</span><span class="en">Fig. 2 · Tri-Platform Shared Core & Local Security Transport</span></span></div>
+    <div class="diagram-toolbar-actions">
+      <a class="diagram-btn" href="figures/fig-02-platforms.svg" target="_blank" rel="noopener">SVG ↗</a>
+      <button type="button" class="diagram-btn diagram-zoom" data-diagram-zoom aria-label="Zoom diagram"><span class="zh">放大查看 ⤢</span><span class="en">Zoom ⤢</span></button>
+    </div>
+  </div>
+  <div class="diagram-stage" data-diagram-stage><svg id="f2-fig-02-platforms" class="pb-svg" viewBox="0 0 1280 760" width="1280" height="760" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Tri-Platform Shared Runtime &amp; Localhost Security Transport">
+<defs>
+  <filter id="f2-sh" x="-6%" y="-8%" width="112%" height="122%">
+    <feDropShadow dx="0" dy="2" stdDeviation="3.0" flood-color="#0f172a" flood-opacity="0.07"/>
+  </filter>
+  <marker id="f2-arr" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+    <path d="M 1.2 1.8 L 8.4 5 L 1.2 8.2 z" fill="var(--pb-edge)"/>
+  </marker>
+  <marker id="f2-arr-s" viewBox="0 0 10 10" refX="1.8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+    <path d="M 8.8 1.8 L 1.6 5 L 8.8 8.2 z" fill="var(--pb-edge)"/>
+  </marker>
+  <marker id="f2-arr-teal" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+    <path d="M 1.2 1.8 L 8.4 5 L 1.2 8.2 z" fill="var(--pb-edge-accent)"/>
+  </marker>
+  <marker id="f2-arr-teal-s" viewBox="0 0 10 10" refX="1.8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+    <path d="M 8.8 1.8 L 1.6 5 L 8.8 8.2 z" fill="var(--pb-edge-accent)"/>
+  </marker>
+  <marker id="f2-arr-violet" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+    <path d="M 1.2 1.8 L 8.4 5 L 1.2 8.2 z" fill="var(--pb-violet-stroke)"/>
+  </marker>
+  <marker id="f2-arr-rose" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+    <path d="M 1.2 1.8 L 8.4 5 L 1.2 8.2 z" fill="var(--pb-rose-stroke)"/>
+  </marker>
+  <marker id="f2-arr-amber" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+    <path d="M 1.2 1.8 L 8.4 5 L 1.2 8.2 z" fill="var(--pb-amber-stroke)"/>
+  </marker>
+</defs>
+<style>
+  :where(svg.pb-svg) {
+    --pb-bg: #ffffff;
+    --pb-canvas-subtle: #f8fafc;
+    --pb-card: #ffffff;
+    --pb-card-border: #cbd5e1;
+    --pb-ink: #0f172a;
+    --pb-muted: #475569;
+    --pb-edge: #64748b;
+    --pb-edge-accent: #0f766e;
+    --pb-pill-bg: #ffffff;
+    --pb-pill-border: #cbd5e1;
+    --pb-blue-fill: #eff6ff;
+    --pb-blue-stroke: #93c5fd;
+    --pb-blue-ink: #1e3a8a;
+    --pb-blue-badge: #dbeafe;
+    --pb-teal-fill: #f0fdfa;
+    --pb-teal-stroke: #5eead4;
+    --pb-teal-ink: #115e59;
+    --pb-teal-badge: #ccfbf1;
+    --pb-violet-fill: #f5f3ff;
+    --pb-violet-stroke: #a78bfa;
+    --pb-violet-ink: #4c1d95;
+    --pb-violet-badge: #ede9fe;
+    --pb-amber-fill: #fffbeb;
+    --pb-amber-stroke: #f59e0b;
+    --pb-amber-ink: #78350f;
+    --pb-amber-badge: #fef3c7;
+    --pb-rose-fill: #fff1f2;
+    --pb-rose-stroke: #fb7185;
+    --pb-rose-ink: #881337;
+    --pb-rose-badge: #ffe4e6;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  }
+  svg.pb-svg[data-theme="dark"],
+  html[data-theme="dark"] svg.pb-svg {
+    --pb-bg: #0f172a;
+    --pb-canvas-subtle: #111c33;
+    --pb-card: #1e293b;
+    --pb-card-border: #334155;
+    --pb-ink: #e2e8f0;
+    --pb-muted: #94a3b8;
+    --pb-edge: #94a3b8;
+    --pb-edge-accent: #2dd4bf;
+    --pb-pill-bg: #1e293b;
+    --pb-pill-border: #475569;
+    --pb-blue-fill: #172554;
+    --pb-blue-stroke: #3b82f6;
+    --pb-blue-ink: #dbeafe;
+    --pb-blue-badge: #1e3a8a;
+    --pb-teal-fill: #042f2e;
+    --pb-teal-stroke: #14b8a6;
+    --pb-teal-ink: #ccfbf1;
+    --pb-teal-badge: #115e59;
+    --pb-violet-fill: #2e1065;
+    --pb-violet-stroke: #a78bfa;
+    --pb-violet-ink: #ede9fe;
+    --pb-violet-badge: #4c1d95;
+    --pb-amber-fill: #451a03;
+    --pb-amber-stroke: #f59e0b;
+    --pb-amber-ink: #fef3c7;
+    --pb-amber-badge: #78350f;
+    --pb-rose-fill: #4c0519;
+    --pb-rose-stroke: #fb7185;
+    --pb-rose-ink: #ffe4e6;
+    --pb-rose-badge: #881337;
+  }
+  html[data-lang="en"] svg.pb-svg .zh,
+  svg.pb-svg[data-lang="en"] .zh { display: none !important; }
+  html[data-lang="zh"] svg.pb-svg .en,
+  svg.pb-svg[data-lang="zh"] .en { display: none !important; }
+  :root:not([data-lang]) svg.pb-svg:not([data-lang]) .en,
+  svg.pb-svg:root:not([data-lang]) .en { display: none; }
+
+  svg.pb-svg .t-tag { font-size: 10.6px; font-weight: 700; letter-spacing: 0.05em; font-family: ui-monospace, "SF Mono", Menlo, monospace; fill: var(--pb-teal-ink); }
+  svg.pb-svg .t-title { font-size: 19.5px; font-weight: 750; fill: var(--pb-ink); letter-spacing: -0.01em; }
+  svg.pb-svg .t-sub { font-size: 12.2px; font-weight: 450; fill: var(--pb-muted); }
+  svg.pb-svg .t-badge { font-size: 11px; font-weight: 650; font-family: ui-monospace, "SF Mono", Menlo, monospace; fill: var(--pb-muted); }
+  svg.pb-svg .t-num { font-size: 11px; font-weight: 750; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  svg.pb-svg .t-zone { font-size: 13.5px; font-weight: 700; }
+  svg.pb-svg .t-card-title { font-size: 13px; font-weight: 700; fill: var(--pb-ink); }
+  svg.pb-svg .t-detail { font-size: 11px; font-weight: 450; fill: var(--pb-muted); }
+  svg.pb-svg .t-mono { font-size: 10.6px; font-weight: 600; font-family: ui-monospace, "SF Mono", Menlo, monospace; fill: var(--pb-teal-ink); }
+  svg.pb-svg .t-pill { font-size: 10.5px; font-weight: 650; font-family: ui-monospace, "SF Mono", Menlo, monospace; fill: var(--pb-ink); }
+  svg.pb-svg .t-mini-badge { font-size: 10px; font-weight: 700; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  svg.pb-svg .t-bus { font-size: 12px; font-weight: 700; font-family: ui-monospace, "SF Mono", Menlo, monospace; fill: var(--pb-teal-ink); }
+  svg.pb-svg .t-legend { font-size: 11.2px; font-weight: 550; fill: var(--pb-muted); }
+</style>
+
+<!-- Canvas Background -->
+<rect x="0" y="0" width="1280" height="760" rx="16" fill="var(--pb-bg)"/>
+<rect x="0" y="0" width="1280" height="80" rx="16" fill="var(--pb-canvas-subtle)"/>
+<rect x="0" y="64" width="1280" height="16" fill="var(--pb-canvas-subtle)"/>
+<line x1="28" y1="80" x2="1252" y2="80" stroke="var(--pb-card-border)" stroke-width="1"/>
+
+<!-- Header Block -->
+<rect x="28" y="16" width="172" height="22" rx="11" fill="var(--pb-teal-badge)" stroke="var(--pb-teal-stroke)" stroke-width="0.9"/>
+<text class="t-tag zh" x="114.0" y="30.8" text-anchor="middle">FIG 02 · 三端与安全</text><text class="t-tag en" x="114.0" y="30.8" text-anchor="middle">FIG 02 · PLATFORMS</text>
+<text class="t-title zh" x="216" y="34">三端同源运行时与 Local Web 回环安全传输架构</text><text class="t-title en" x="216" y="34">Tri-Platform Shared Runtime &amp; Localhost Security Transport</text>
+<text class="t-sub zh" x="28" y="62">Apple 进程内 WKWebView 与跨平台 Hummingbird / SwiftNIO 共用唯一 SimNavRuntimeRouter 与流式句柄</text><text class="t-sub en" x="28" y="62">In-process Apple WKWebView, macOS/Linux Hummingbird, and Windows SwiftNIO sharing SimNavRuntimeRouter &amp; RuntimeFileBody</text>
+<rect x="1062" y="17" width="190" height="24" rx="12" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1"/>
+<text class="t-badge" x="1157.0" y="32.8" text-anchor="middle">3 Platforms · 1 Router</text>
+
+<!-- Diagram Body -->
+<g class="pb-zone">
+  <rect x="28" y="96" width="312" height="594" rx="14" fill="var(--pb-blue-fill)" stroke="var(--pb-blue-stroke)" stroke-width="1.35"/>
+  <rect x="42" y="107" width="28" height="20" rx="6" fill="var(--pb-blue-badge)" stroke="var(--pb-blue-stroke)" stroke-width="0.9"/>
+  <text class="t-num" x="56" y="121" text-anchor="middle" fill="var(--pb-blue-ink)">01</text>
+  <text class="t-zone zh" x="78" y="121.5" fill="var(--pb-blue-ink)">三端宿主与网络适配器</text><text class="t-zone en" x="78" y="121.5" fill="var(--pb-blue-ink)">Tri-Platform Hosts &amp; Adapters</text>
+</g>
+<g class="pb-card" data-node="plat-apple" data-label-zh="iOS / iPadOS / Catalyst" data-label-en="iOS / iPadOS / Catalyst" data-source="NavPlanner/Core/WebBridge/NavPlannerSchemeHandler.swift" data-desc-zh="Apple 原生容器通过自定义 URL Scheme 进程内直连共享路由，零端口监听并支持系统快捷指令。" data-desc-en="Apple native container routes navplanner:// in-process with zero open TCP ports and native AppIntents.">
+  <rect x="44" y="138" width="280" height="168" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f2-sh)"/>
+  <rect x="44" y="148" width="4" height="148" rx="2" fill="var(--pb-blue-stroke)"/>
+  <rect x="58" y="150" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
+  <g transform="translate(62,154)" fill="none" stroke="var(--pb-blue-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="2" width="10" height="12" rx="2"/><line x1="6.5" y1="11.5" x2="9.5" y2="11.5"/></g>
+  <text class="t-card-title zh" x="90" y="166">iOS / iPadOS / Catalyst</text><text class="t-card-title en" x="90" y="166">iOS / iPadOS / Catalyst</text>
+  <line x1="58" y1="180" x2="310" y2="180" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="59" y="196">AppRootView → MapWebView</text><text class="t-detail en" x="59" y="196">AppRootView → MapWebView</text>
+  <text class="t-detail zh" x="59" y="213.5">NavPlannerSchemeHandler</text><text class="t-detail en" x="59" y="213.5">NavPlannerSchemeHandler</text>
+  <text class="t-detail zh" x="59" y="231.0">自定义协议 navplanner://app/</text><text class="t-detail en" x="59" y="231.0">Custom navplanner://app/ scheme</text>
+  <text class="t-detail zh" x="59" y="248.5">MapBridgeScriptHandler 原生桥</text><text class="t-detail en" x="59" y="248.5">MapBridgeScriptHandler native bridge</text>
+  <text class="t-detail zh" x="59" y="266.0">AppIntents: PlanFlightRouteIntent</text><text class="t-detail en" x="59" y="266.0">AppIntents: PlanFlightRouteIntent</text>
+</g>
+<g class="pb-card" data-node="plat-hb" data-label-zh="macOS / Linux · Hummingbird" data-label-en="macOS / Linux · Hummingbird" data-source="LocalWeb/Sources/SimNavLocalWeb/LocalWebHTTPServer.swift" data-desc-zh="macOS 与 Linux 本地服务使用 Hummingbird HTTP 引擎与独立阻塞工作池承载高并发请求。" data-desc-en="macOS/Linux Local Web uses Hummingbird with a dedicated blocking pool for SQLite and tile I/O.">
+  <rect x="44" y="328" width="280" height="162" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f2-sh)"/>
+  <rect x="44" y="338" width="4" height="142" rx="2" fill="var(--pb-blue-stroke)"/>
+  <rect x="58" y="340" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
+  <g transform="translate(62,344)" fill="none" stroke="var(--pb-blue-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="4.5" rx="1.2"/><rect x="2" y="9" width="12" height="4.5" rx="1.2"/><circle cx="4.5" cy="4.75" r="0.6" fill="currentColor"/><circle cx="4.5" cy="11.25" r="0.6" fill="currentColor"/></g>
+  <text class="t-card-title zh" x="90" y="356">macOS / Linux · Hummingbird</text><text class="t-card-title en" x="90" y="356">macOS / Linux · Hummingbird</text>
+  <line x1="58" y1="370" x2="310" y2="370" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="59" y="386">LocalWebHTTPServer.swift</text><text class="t-detail en" x="59" y="386">LocalWebHTTPServer.swift</text>
+  <text class="t-detail zh" x="59" y="403.5">独立阻塞工作池执行 SQLite/I/O</text><text class="t-detail en" x="59" y="403.5">Dedicated blocking pool for I/O</text>
+  <text class="t-detail zh" x="59" y="421.0">不阻塞 NIO EventLoop 并发响应</text><text class="t-detail en" x="59" y="421.0">Keeps EventLoop non-blocking</text>
+  <text class="t-detail zh" x="59" y="438.5">Keep-Alive + 大文件 Range 直传</text><text class="t-detail en" x="59" y="438.5">Keep-Alive + streaming Range</text>
+</g>
+<g class="pb-card" data-node="plat-nio" data-label-zh="Windows · SwiftNIO 双池适配器" data-label-en="Windows · SwiftNIO Adapter" data-source="LocalWeb/Sources/SimNavLocalWeb/NIOHTTPServer.swift" data-desc-zh="Windows 原生 SwiftNIO 适配器通过双池串行化保证 Keep-Alive 流水线与并发安全。" data-desc-en="Windows native SwiftNIO adapter serializes pipelined requests across dual pools cleanly.">
+  <rect x="44" y="512" width="280" height="160" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f2-sh)"/>
+  <rect x="44" y="522" width="4" height="140" rx="2" fill="var(--pb-blue-stroke)"/>
+  <rect x="58" y="524" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
+  <g transform="translate(62,528)" fill="none" stroke="var(--pb-blue-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="4.2" y="4.2" width="7.6" height="7.6" rx="1.4"/><path d="M6.5 2v2.2M9.5 2v2.2M6.5 11.8V14M9.5 11.8V14M2 6.5h2.2M2 9.5h2.2M11.8 6.5H14M11.8 9.5H14"/></g>
+  <text class="t-card-title zh" x="90" y="540">Windows · SwiftNIO 双池适配器</text><text class="t-card-title en" x="90" y="540">Windows · SwiftNIO Adapter</text>
+  <line x1="58" y1="554" x2="310" y2="554" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="59" y="570">NIOHTTPServer.swift 原生实现</text><text class="t-detail en" x="59" y="570">Native NIOHTTPServer.swift</text>
+  <text class="t-detail zh" x="59" y="587.5">双池串行化连接请求处理</text><text class="t-detail en" x="59" y="587.5">Dual-pool serialized request pipe</text>
+  <text class="t-detail zh" x="59" y="605.0">无外部运行时 · 单目录原生 .exe</text><text class="t-detail en" x="59" y="605.0">Zero external runtime · native .exe</text>
+  <text class="t-detail zh" x="59" y="622.5">HTTP 遥测推流安全替代 POSIX UDP</text><text class="t-detail en" x="59" y="622.5">Auth HTTP telemetry fallback</text>
+</g>
+<g class="pb-zone">
+  <rect x="376" y="96" width="300" height="594" rx="14" fill="var(--pb-rose-fill)" stroke="var(--pb-rose-stroke)" stroke-width="1.35"/>
+  <rect x="390" y="107" width="28" height="20" rx="6" fill="var(--pb-rose-badge)" stroke="var(--pb-rose-stroke)" stroke-width="0.9"/>
+  <text class="t-num" x="404" y="121" text-anchor="middle" fill="var(--pb-rose-ink)">02</text>
+  <text class="t-zone zh" x="426" y="121.5" fill="var(--pb-rose-ink)">本地安全与 CSRF 门禁</text><text class="t-zone en" x="426" y="121.5" fill="var(--pb-rose-ink)">Localhost Security &amp; CSRF Gate</text>
+</g>
+<g class="pb-card" data-node="apple-bypass" data-label-zh="Apple 进程内信任边界" data-label-en="Apple In-Process Boundary" data-source="NavPlanner/Core/Runtime/RuntimeURLRequestAdapter.swift" data-desc-zh="Apple 端通过进程内 Scheme Handler 直连路由器，无需经过 TCP 栈或 CSRF Token。" data-desc-en="Apple WKWebView invokes the router in-process via custom scheme adapters without TCP exposure.">
+  <rect x="392" y="138" width="268" height="114" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f2-sh)"/>
+  <rect x="392" y="148" width="4" height="94" rx="2" fill="var(--pb-teal-stroke)"/>
+  <rect x="406" y="150" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
+  <g transform="translate(410,154)" fill="none" stroke="var(--pb-teal-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.4"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/></g>
+  <text class="t-card-title zh" x="438" y="166">Apple 进程内信任边界</text><text class="t-card-title en" x="438" y="166">Apple In-Process Boundary</text>
+  <line x1="406" y1="180" x2="646" y2="180" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="407" y="196">无 TCP 监听端口 · 无跨站暴露面</text><text class="t-detail en" x="407" y="196">Zero TCP ports · no CSRF surface</text>
+  <text class="t-detail zh" x="407" y="212">RuntimeURLRequestAdapter 适配</text><text class="t-detail en" x="407" y="212">RuntimeURLRequestAdapter bridge</text>
+  <text class="t-detail zh" x="407" y="228">RuntimeWebKitResponseAdapter</text><text class="t-detail en" x="407" y="228">RuntimeWebKitResponseAdapter</text>
+</g>
+<g class="pb-card" data-node="sec-proc" data-label-zh="LocalWebRequestProcessor" data-label-en="LocalWebRequestProcessor" data-source="LocalWeb/Sources/SimNavLocalWeb/LocalWebRequestProcessor.swift" data-desc-zh="所有 Hummingbird 与 SwiftNIO 请求必须先经过统一的回环 Host/Origin、方法与 CSRF 门禁。" data-desc-en="Unified security gate validating loopback Host/Origin, HTTP verbs, CSRF token, and 4 MiB limit.">
+  <rect x="392" y="276" width="268" height="224" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f2-sh)"/>
+  <rect x="392" y="286" width="4" height="204" rx="2" fill="var(--pb-rose-stroke)"/>
+  <rect x="406" y="288" width="24" height="24" rx="6" fill="var(--pb-rose-badge)"/>
+  <g transform="translate(410,292)" fill="none" stroke="var(--pb-rose-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2L3 4.2v3.6c0 3.2 2.2 5.4 5 6.2 2.8-.8 5-3 5-6.2V4.2L8 2z"/><path d="M5.8 8.1l1.5 1.5 3-3.1"/></g>
+  <text class="t-card-title zh" x="438" y="304">LocalWebRequestProcessor</text><text class="t-card-title en" x="438" y="304">LocalWebRequestProcessor</text>
+  <line x1="406" y1="318" x2="646" y2="318" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="407" y="334">1. 强制绑定 127.0.0.1 回环接口</text><text class="t-detail en" x="407" y="334">1. Bind strictly to 127.0.0.1</text>
+  <text class="t-detail zh" x="407" y="351.5">2. Host / Origin 回环白名单校验</text><text class="t-detail en" x="407" y="351.5">2. Strict Host / Origin allowlist</text>
+  <text class="t-detail zh" x="407" y="369.0">3. 写接口强验 X-SimNav-Token</text><text class="t-detail en" x="407" y="369.0">3. X-SimNav-Token on writes</text>
+  <text class="t-detail zh" x="407" y="386.5">4. 严格方法白名单 (违规返 405)</text><text class="t-detail en" x="407" y="386.5">4. Strict method guard (405)</text>
+  <text class="t-detail zh" x="407" y="404.0">5. 共享 4 MiB 请求体统一限流</text><text class="t-detail en" x="407" y="404.0">5. Shared 4 MiB body size cap</text>
+  <text class="t-detail zh" x="407" y="421.5">6. 阻断跨站脚本与 DNS 重绑定</text><text class="t-detail en" x="407" y="421.5">6. Blocks cross-origin &amp; rebind</text>
+</g>
+<g class="pb-card" data-node="v122-policy" data-label-zh="v122 读写路由分级边界" data-label-en="v122 Read / Write Split" data-source="LocalWeb/Tests/SimNavLocalWebTests/LocalWebHTTPServerTests.swift" data-desc-zh="v122 新增代理与遥测路由遵循最小权限分级：只读查询限 GET/HEAD，配置与推流强验 POST+CSRF。" data-desc-en="v122 APIs enforce least privilege: GET/HEAD-only read endpoints and POST+CSRF write endpoints.">
+  <rect x="392" y="522" width="268" height="150" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f2-sh)"/>
+  <rect x="392" y="532" width="4" height="130" rx="2" fill="var(--pb-rose-stroke)"/>
+  <rect x="406" y="534" width="24" height="24" rx="6" fill="var(--pb-rose-badge)"/>
+  <g transform="translate(410,538)" fill="none" stroke="var(--pb-rose-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.8"/><path d="M5.5 8.1l1.8 1.8 3.5-3.6"/></g>
+  <text class="t-card-title zh" x="438" y="550">v122 读写路由分级边界</text><text class="t-card-title en" x="438" y="550">v122 Read / Write Split</text>
+  <line x1="406" y1="564" x2="646" y2="564" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="407" y="580">只读 GET/HEAD (免写 Token):</text><text class="t-detail en" x="407" y="580">Read-only GET/HEAD (no token):</text>
+  <text class="t-mono zh" x="407" y="597.5">/weather/metar · /simbrief/ofp</text><text class="t-mono en" x="407" y="597.5">/weather/metar · /simbrief/ofp</text>
+  <text class="t-mono zh" x="407" y="615.0">/api/telemetry/state</text><text class="t-mono en" x="407" y="615.0">/api/telemetry/state</text>
+  <text class="t-detail zh" x="407" y="632.5">强制 POST + X-SimNav-Token:</text><text class="t-detail en" x="407" y="632.5">Strict POST + X-SimNav-Token:</text>
+  <text class="t-mono zh" x="407" y="650.0">/telemetry/config · /update</text><text class="t-mono en" x="407" y="650.0">/telemetry/config · /update</text>
+</g>
+<g class="pb-zone">
+  <rect x="712" y="96" width="266" height="594" rx="14" fill="var(--pb-teal-fill)" stroke="var(--pb-teal-stroke)" stroke-width="1.35"/>
+  <rect x="726" y="107" width="28" height="20" rx="6" fill="var(--pb-teal-badge)" stroke="var(--pb-teal-stroke)" stroke-width="0.9"/>
+  <text class="t-num" x="740" y="121" text-anchor="middle" fill="var(--pb-teal-ink)">03</text>
+  <text class="t-zone zh" x="762" y="121.5" fill="var(--pb-teal-ink)">唯一共享业务核心</text><text class="t-zone en" x="762" y="121.5" fill="var(--pb-teal-ink)">Single Shared Core</text>
+</g>
+<g class="pb-card" data-node="core-router" data-label-zh="SimNavRuntimeRouter" data-label-en="SimNavRuntimeRouter" data-source="NavPlanner/Core/Runtime/SimNavRuntimeRouter.swift" data-desc-zh="三端共用的核心路由分发器，统一处理规划、地图缓存、离线包、气象代理与遥测接口。" data-desc-en="Shared core router dispatching planning, tile cache, offline packs, weather proxies, and telemetry.">
+  <rect x="728" y="138" width="234" height="180" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f2-sh)"/>
+  <rect x="728" y="148" width="4" height="160" rx="2" fill="var(--pb-teal-stroke)"/>
+  <rect x="742" y="150" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
+  <g transform="translate(746,154)" fill="none" stroke="var(--pb-teal-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="3.5" cy="12.5" r="1.8"/><circle cx="12.5" cy="3.5" r="1.8"/><path d="M5 11.2C7.2 9.5 6.5 6 10.8 4.4"/></g>
+  <text class="t-card-title zh" x="774" y="166">SimNavRuntimeRouter</text><text class="t-card-title en" x="774" y="166">SimNavRuntimeRouter</text>
+  <line x1="742" y1="180" x2="948" y2="180" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="743" y="196">静态 coreRoutes 声明式路由表</text><text class="t-detail en" x="743" y="196">Declarative coreRoutes table</text>
+  <text class="t-detail zh" x="743" y="213.5">动态解析版本/坐标/需求标记</text><text class="t-detail en" x="743" y="213.5">Dynamic ver/coord/demand URLs</text>
+  <text class="t-detail zh" x="743" y="231.0">驱动 Planner / MapStore / WX</text><text class="t-detail en" x="743" y="231.0">Dispatches Planner/Map/WX</text>
+  <text class="t-detail zh" x="743" y="248.5">HEAD 零正文 · 416 Range 校验</text><text class="t-detail en" x="743" y="248.5">HEAD zero-body · 416 guard</text>
+  <text class="t-detail zh" x="743" y="266.0">三端 JSON/二进制响应一致</text><text class="t-detail en" x="743" y="266.0">Identical payloads on 3 OSes</text>
+</g>
+<g class="pb-card" data-node="file-body" data-label-zh="RuntimeFileBody 流式体" data-label-en="RuntimeFileBody Stream" data-source="NavPlanner/Core/Runtime/RuntimeResponse.swift" data-desc-zh="通过固定打开的文件句柄逐块流式发送大文件，让 WebKit、Hummingbird 与 SwiftNIO 均支持断点 Range。" data-desc-en="Streams large files chunk-by-chunk from pinned file handles across WebKit, Hummingbird, and SwiftNIO.">
+  <rect x="728" y="342" width="234" height="156" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f2-sh)"/>
+  <rect x="728" y="352" width="4" height="136" rx="2" fill="var(--pb-teal-stroke)"/>
+  <rect x="742" y="354" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
+  <g transform="translate(746,358)" fill="none" stroke="var(--pb-teal-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2h5.5L13 5.5V14H4V2z"/><path d="M9.5 2v3.5H13"/></g>
+  <text class="t-card-title zh" x="774" y="370">RuntimeFileBody 流式体</text><text class="t-card-title en" x="774" y="370">RuntimeFileBody Stream</text>
+  <line x1="742" y1="384" x2="948" y2="384" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="743" y="400">固定已打开文件描述符 (FD)</text><text class="t-detail en" x="743" y="400">Pins open file descriptor (FD)</text>
+  <text class="t-detail zh" x="743" y="417.5">逐块流式响应大 Range 请求</text><text class="t-detail en" x="743" y="417.5">Chunked streaming for Ranges</text>
+  <text class="t-detail zh" x="743" y="435.0">支持普通 Range 与后缀 Range</text><text class="t-detail en" x="743" y="435.0">Standard &amp; suffix Ranges</text>
+  <text class="t-detail zh" x="743" y="452.5">避免大离线包全量拷入内存</text><text class="t-detail en" x="743" y="452.5">Avoids full-file RAM buffering</text>
+</g>
+<g class="pb-card" data-node="web-res" data-label-zh="SimNavWebResourceStore" data-label-en="SimNavWebResourceStore" data-source="NavPlanner/Core/Runtime/SimNavWebResourceStore.swift" data-desc-zh="向 Apple Bundle 与 Local Web 提供同一份静态前端资产并管理安全路径规范化。" data-desc-en="Serves the single NavPlanner/Resources/Web bundle safely to both Apple WebKit and Local Web.">
+  <rect x="728" y="522" width="234" height="150" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f2-sh)"/>
+  <rect x="728" y="532" width="4" height="130" rx="2" fill="var(--pb-teal-stroke)"/>
+  <rect x="742" y="534" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
+  <g transform="translate(746,538)" fill="none" stroke="var(--pb-teal-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M2.5 8h11M8 2a9 9 0 0 1 0 12M8 2a9 9 0 0 0 0 12"/></g>
+  <text class="t-card-title zh" x="774" y="550">SimNavWebResourceStore</text><text class="t-card-title en" x="774" y="550">SimNavWebResourceStore</text>
+  <line x1="742" y1="564" x2="948" y2="564" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="743" y="580">承载唯一 Resources/Web 资产</text><text class="t-detail en" x="743" y="580">Serves single Resources/Web</text>
+  <text class="t-detail zh" x="743" y="597.5">固定样式序: styles→pages→map</text><text class="t-detail en" x="743" y="597.5">Fixed CSS: styles→pages→map</text>
+  <text class="t-detail zh" x="743" y="615.0">runtime.js 透明抹平平台差异</text><text class="t-detail en" x="743" y="615.0">runtime.js hides OS bridge</text>
+  <text class="t-detail zh" x="743" y="632.5">诊断探针仅按需懒加载</text><text class="t-detail en" x="743" y="632.5">Diagnostics loaded on demand</text>
+</g>
+<g class="pb-zone">
+  <rect x="1014" y="96" width="238" height="594" rx="14" fill="var(--pb-amber-fill)" stroke="var(--pb-amber-stroke)" stroke-width="1.35"/>
+  <rect x="1028" y="107" width="28" height="20" rx="6" fill="var(--pb-amber-badge)" stroke="var(--pb-amber-stroke)" stroke-width="0.9"/>
+  <text class="t-num" x="1042" y="121" text-anchor="middle" fill="var(--pb-amber-ink)">04</text>
+  <text class="t-zone zh" x="1064" y="121.5" fill="var(--pb-amber-ink)">隔离数据根目录</text><text class="t-zone en" x="1064" y="121.5" fill="var(--pb-amber-ink)">Isolated Data Roots</text>
+</g>
+<g class="pb-card" data-node="root-apple" data-label-zh="Apple 沙盒数据根" data-label-en="Apple Sandbox Root" data-source="NavPlanner/App/AppEnvironment.swift" data-desc-zh="Apple App 独立沙盒目录，存放活动导航库、离线地图与在线缓存。" data-desc-en="Apple App sandbox storage root for NavDB, offline maps, and tile caches.">
+  <rect x="1030" y="156" width="206" height="224" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f2-sh)"/>
+  <rect x="1030" y="166" width="4" height="204" rx="2" fill="var(--pb-amber-stroke)"/>
+  <rect x="1044" y="168" width="24" height="24" rx="6" fill="var(--pb-amber-badge)"/>
+  <g transform="translate(1048,172)" fill="none" stroke="var(--pb-amber-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="8" cy="3.8" rx="5.2" ry="2"/><path d="M2.8 3.8v8.4c0 1.1 2.3 2 5.2 2s5.2-.9 5.2-2V3.8"/><path d="M2.8 8c0 1.1 2.3 2 5.2 2s5.2-.9 5.2-2"/></g>
+  <text class="t-card-title zh" x="1076" y="184">Apple 沙盒数据根</text><text class="t-card-title en" x="1076" y="184">Apple Sandbox Root</text>
+  <line x1="1044" y1="198" x2="1222" y2="198" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="1045" y="214">App Support / Caches</text><text class="t-detail en" x="1045" y="214">App Support / Caches</text>
+  <text class="t-mono zh" x="1045" y="231.5">com.mdxtom.simnavstudio</text><text class="t-mono en" x="1045" y="231.5">com.mdxtom.simnavstudio</text>
+  <text class="t-detail zh" x="1045" y="249.0">独立导航库与在线瓦片缓存</text><text class="t-detail en" x="1045" y="249.0">Isolated NavDB &amp; tile cache</text>
+  <text class="t-detail zh" x="1045" y="266.5">离线包与走廊缓存独立存放</text><text class="t-detail en" x="1045" y="266.5">Dedicated offline pack dir</text>
+  <text class="t-detail zh" x="1045" y="284.0">绝不与 Local Web 互相写入</text><text class="t-detail en" x="1045" y="284.0">Zero cross-write with Web</text>
+</g>
+<g class="pb-card" data-node="root-web" data-label-zh="Local Web 数据根" data-label-en="Local Web Data Root" data-source="LocalWeb/Sources/SimNavLocalWeb/LocalWebSettings.swift" data-desc-zh="Local Web 独立数据目录，支持 CLI 指定隔离根以便并发运维与自动化回归。" data-desc-en="Local Web standalone data root configurable via --data-dir for clean isolation and CI tests.">
+  <rect x="1030" y="422" width="206" height="236" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15" filter="url(#f2-sh)"/>
+  <rect x="1030" y="432" width="4" height="216" rx="2" fill="var(--pb-amber-stroke)"/>
+  <rect x="1044" y="434" width="24" height="24" rx="6" fill="var(--pb-amber-badge)"/>
+  <g transform="translate(1048,438)" fill="none" stroke="var(--pb-amber-ink)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2L2.5 5v6L8 14l5.5-3V5L8 2z"/><path d="M2.5 5L8 8l5.5-3M8 8v6"/></g>
+  <text class="t-card-title zh" x="1076" y="450">Local Web 数据根</text><text class="t-card-title en" x="1076" y="450">Local Web Data Root</text>
+  <line x1="1044" y1="464" x2="1222" y2="464" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
+  <text class="t-detail zh" x="1045" y="480">--data-dir 显式可配置路径</text><text class="t-detail en" x="1045" y="480">Explicit --data-dir option</text>
+  <text class="t-detail zh" x="1045" y="497.5">默认与 Apple 沙盒完全隔离</text><text class="t-detail en" x="1045" y="497.5">Separate from Apple root</text>
+  <text class="t-detail zh" x="1045" y="515.0">独立导航库 / 瓦片 / 快照</text><text class="t-detail en" x="1045" y="515.0">NavDB / tiles / snapshots</text>
+  <text class="t-detail zh" x="1045" y="532.5">FR24 隔离临时验证 Profile</text><text class="t-detail en" x="1045" y="532.5">Isolated FR24 verify profile</text>
+  <text class="t-detail zh" x="1045" y="550.0">自动化回归使用 mktemp -d</text><text class="t-detail en" x="1045" y="550.0">CI tests use mktemp -d</text>
+</g>
+<g class="pb-edge" data-from="plat-apple" data-to="apple-bypass">
+  <path d="M 324 195 L 392 195" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f2-arr-teal)"/>
+</g>
+<g class="pb-edge" data-from="apple-bypass" data-to="core-router">
+  <path d="M 660 195 L 728 195" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f2-arr-teal)"/>
+</g>
+<g class="pb-edge" data-from="plat-hb" data-to="sec-proc">
+  <path d="M 324 398 L 392 398" fill="none" stroke="var(--pb-rose-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f2-arr-rose)"/>
+</g>
+<g class="pb-edge" data-from="plat-nio" data-to="sec-proc">
+  <path d="M 324 582 L 354 582 Q 360 582 360 574 L 360 436 Q 360 428 368 428 L 392 428" fill="none" stroke="var(--pb-rose-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f2-arr-rose)"/>
+</g>
+<g class="pb-edge" data-from="sec-proc" data-to="v122-policy">
+  <path d="M 526 500 L 526 522" fill="none" stroke="var(--pb-rose-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f2-arr-rose)"/>
+</g>
+<g class="pb-edge" data-from="sec-proc" data-to="core-router">
+  <path d="M 660 360 L 690 360 Q 696 360 696 352 L 696 250 Q 696 242 704 242 L 728 242" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f2-arr-teal)"/>
+</g>
+<g class="pb-edge" data-from="core-router" data-to="file-body">
+  <path d="M 845 318 L 845 342" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f2-arr-teal)"/>
+</g>
+<g class="pb-edge" data-from="file-body" data-to="web-res">
+  <path d="M 845 498 L 845 522" fill="none" stroke="var(--pb-edge-accent)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f2-arr-teal)"/>
+</g>
+<g class="pb-edge" data-from="core-router" data-to="root-apple">
+  <path d="M 962 224 L 1030 224" fill="none" stroke="var(--pb-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f2-arr-amber)"/>
+</g>
+<g class="pb-edge" data-from="file-body" data-to="root-web">
+  <path d="M 962 420 L 992 420 Q 998 420 998 428 L 998 510 Q 998 518 1006 518 L 1030 518" fill="none" stroke="var(--pb-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#f2-arr-amber)"/>
+</g>
+<g class="pb-legend">
+  <rect x="28" y="708" width="1224" height="34" rx="10" fill="var(--pb-canvas-subtle)" stroke="var(--pb-card-border)" stroke-width="0.9"/>
+  <rect x="50.0" y="719.0" width="16" height="12" rx="3.5" fill="var(--pb-blue-fill)" stroke="var(--pb-blue-stroke)" stroke-width="1.2"/>
+  <text class="t-legend zh" x="72.0" y="728.8">三端平台宿主</text><text class="t-legend en" x="72.0" y="728.8">Platform Hosts</text>
+  <rect x="248.0" y="719.0" width="16" height="12" rx="3.5" fill="var(--pb-rose-fill)" stroke="var(--pb-rose-stroke)" stroke-width="1.2"/>
+  <text class="t-legend zh" x="270.0" y="728.8">回环/CSRF 门禁</text><text class="t-legend en" x="270.0" y="728.8">Loopback/CSRF Gate</text>
+  <rect x="446.0" y="719.0" width="16" height="12" rx="3.5" fill="var(--pb-teal-fill)" stroke="var(--pb-teal-stroke)" stroke-width="1.2"/>
+  <text class="t-legend zh" x="468.0" y="728.8">唯一共享核心</text><text class="t-legend en" x="468.0" y="728.8">Shared Core</text>
+  <rect x="644.0" y="719.0" width="16" height="12" rx="3.5" fill="var(--pb-amber-fill)" stroke="var(--pb-amber-stroke)" stroke-width="1.2"/>
+  <text class="t-legend zh" x="666.0" y="728.8">隔离数据根</text><text class="t-legend en" x="666.0" y="728.8">Isolated Data Roots</text>
+  <line x1="842.0" y1="725.0" x2="864.0" y2="725.0" stroke="var(--pb-edge-accent)" stroke-width="1.6" marker-end="url(#f2-arr-teal)"/>
+  <text class="t-legend zh" x="870.0" y="728.8">可信内部调用</text><text class="t-legend en" x="870.0" y="728.8">Trusted Core Call</text>
+  <line x1="1040.0" y1="725.0" x2="1062.0" y2="725.0" stroke="var(--pb-rose-stroke)" stroke-width="1.6" marker-end="url(#f2-arr-rose)"/>
+  <text class="t-legend zh" x="1068.0" y="728.8">受限 HTTP 校验</text><text class="t-legend en" x="1068.0" y="728.8">Guarded HTTP Path</text>
+</g>
+</svg></div>
+  <div class="diagram-inspector" data-diagram-inspector aria-live="polite"><span class="diagram-inspector-hint"><span class="zh">提示：点击图面或右上角放大键进入全屏缩放看图；悬停或点选任意模块卡片即可高亮上下游连线并查看对应源码路径。</span><span class="en">Tip: Click the diagram or zoom button to inspect fullscreen; hover or click any module card to highlight connected flows and reveal source paths.</span></span></div>
+  <figcaption><span class="zh">三端同源与本地安全传输架构：左侧 Apple SwiftUI + WKWebView（双队列 SchemeHandler + MapBridge + AppIntents），右侧 macOS/Linux Hummingbird 与 Windows SwiftNIO 经 LocalWebRequestProcessor 安全门禁汇入共享 SimNavRuntimeRouter 与独立数据根。</span><span class="en">Tri-platform shared core and local security transport: Apple SwiftUI + WKWebView (dual-queue SchemeHandler + MapBridge + AppIntents) on the left and macOS/Linux Hummingbird + Windows SwiftNIO through LocalWebRequestProcessor on the right converging onto SimNavRuntimeRouter and isolated data roots.</span></figcaption>
+</figure>
+<p class="key"><span class="zh">图例语义：</span><span class="en">Legend: </span><span class="role apple"><span class="zh">平台传输适配器</span><span class="en">Platform Transport Adapter</span></span> · <span class="role security"><span class="zh">回环/Host/Origin/CSRF 门禁</span><span class="en">Loopback/Host/Origin/CSRF Gate</span></span> · <span class="role core"><span class="zh">共享 Swift 业务核心</span><span class="en">Shared Swift Core</span></span> · <span class="role v122"><span class="zh">独立数据根与流式 Range</span><span class="en">Isolated Data Roots & Streaming Range</span></span></p>
+<div class="method-pair">
+<p><b><span class="zh">Apple 传输链</span><span class="en">Apple Path</span></b><span><span class="zh"><span class="role apple"><span class="zh">Apple 端</span><span class="en">Apple Native</span></span> <code>AppRootView → MapContainerView → MapWebView</code> 以 <code>loadFileURL</code> 加载 Bundle 中的 <code>Web/map.html</code>（规避 iOS 27 模拟器对 <code>.app</code> 沙盒扩展失败），并借 <code>&lt;base href="navplanner://app/"&gt;</code> 将资源、vendor 与 API 全部路由至 <code>NavPlannerSchemeHandler</code>。该处理器将请求拆分为 <code>lightOperationQueue</code>（并发 12）与 <code>heavyOperationQueue</code>（并发 4，专承 <code>/route/</code>、<code>/fr24/</code>、<code>/databases/</code> 与离线地图下载/导入），并通过 <code>stoppedTasks</code> 在 <code>webView(_:stop:)</code> 时即刻取消过期计算。</span><span class="en"><span class="role apple"><span class="zh">Apple Native</span><span class="en">Apple Native</span></span> <code>AppRootView → MapContainerView → MapWebView</code> loads bundled <code>Web/map.html</code> via <code>loadFileURL</code> (avoiding iOS 27 Simulator sandbox-extension errors) with <code>&lt;base href="navplanner://app/"&gt;</code> so assets, vendors, and APIs route through <code>NavPlannerSchemeHandler</code>. Traffic splits across <code>lightOperationQueue</code> (12 concurrent) and <code>heavyOperationQueue</code> (4 concurrent for <code>/route/</code>, <code>/fr24/</code>, <code>/databases/</code>, and offline map transfers), propagating cancellation via <code>stoppedTasks</code>.</span></span></p>
+<p><b><span class="zh">原生能力桥接</span><span class="en">Native Bridge</span></b><span><span class="zh"><code>MapBridgeScriptHandler</code> 承载 12 类原生消息（导库、导离线图、导 GPX、切换备用图标、FR24 WebKit 验证/同步、打开缓存目录、原生分享 <code>shareFile</code>、文本导出 <code>exportTextFile</code>、航路文件选取 <code>pickFlightPlanFile</code>、表单焦点与 Debug 诊断）；<code>NavPlanner/App/SimNavShortcuts.swift</code> 在 <code>#if canImport(AppIntents)</code> 下提供 <code>PlanFlightRouteIntent</code>，触发 <code>SimNavShortcutRouteNotification</code> 回调前端 <code>window.__simnavHandleShortcutRoute</code> 自动规划绘制。</span><span class="en"><code>MapBridgeScriptHandler</code> bridges 12 native capabilities (DB/offline-map/GPX pickers, alternate icons, FR24 WebKit verification/sync, cache folder reveal, <code>shareFile</code>, <code>exportTextFile</code>, <code>pickFlightPlanFile</code>, form focus, and debug diagnostics). <code>SimNavShortcuts.swift</code> exposes <code>PlanFlightRouteIntent</code> under <code>#if canImport(AppIntents)</code>, notifying <code>window.__simnavHandleShortcutRoute</code> to plan and draw on launch.</span></span></p>
+<p><b><span class="zh">Hummingbird 池</span><span class="en">Hummingbird Pool</span></b><span><span class="zh"><span class="role web"><span class="zh">macOS / Linux</span><span class="en">macOS / Linux</span></span> Local Web 默认采用锁定版 <strong>Hummingbird 2.22.0</strong>（<code>LocalWebHTTPServer.swift</code>）。为防止同步 SQLite/网络阻塞 Swift 协作线程池，采用三组独立有界 <code>OperationQueue</code>：<code>apiWorkerPool</code>（上限 16）、<code>staticWorkerPool</code>（<code>max(4, CPU)</code>）与 <code>fileIO</code>（<code>max(4, CPU)</code>）；<code>/healthz</code> 零阻塞直出，即使 API 池满载也不拖慢健康探针。</span><span class="en"><span class="role web"><span class="zh">macOS / Linux</span><span class="en">macOS / Linux</span></span> Local Web defaults to pinned <strong>Hummingbird 2.22.0</strong> (<code>LocalWebHTTPServer.swift</code>). To ensure synchronous SQLite or upstream I/O never starves Swift's cooperative pool, it isolates work into bounded queues: <code>apiWorkerPool</code> (cap 16), <code>staticWorkerPool</code> (<code>max(4, CPU)</code>), and <code>fileIO</code> (<code>max(4, CPU)</code>), while <code>/healthz</code> bypasses all queues with zero blocking I/O.</span></span></p>
+<p><b><span class="zh">Windows NIO</span><span class="en">Windows NIO</span></b><span><span class="zh"><span class="role web"><span class="zh">Windows 原生</span><span class="en">Windows Native</span></span> 因 Hummingbird 2.22.0 不支持 Windows，<code>NIOHTTPServer.swift</code> 直接基于锁定版 <strong>SwiftNIO 2.101.3</strong> 构建薄传输层（macOS/Linux 亦可通过 <code>SIMNAV_HTTP_TRANSPORT=nio</code> 强制切换以供交叉审计）：独立配置 <code>MultiThreadedEventLoopGroup(cores)</code>、<code>ioPool</code>（<code>max(4, cores)</code>）与 <code>requestPool</code>（<code>max(8, cores×2)</code>），并在单连接内严格串行化 HTTP/1.1 Keep-Alive 流水线与 <code>RuntimeFileBody</code> 流式 Range 分块传送。</span><span class="en"><span class="role web"><span class="zh">Windows Native</span><span class="en">Windows Native</span></span> Because Hummingbird 2.22.0 does not target Windows, <code>NIOHTTPServer.swift</code> implements a thin direct transport on pinned <strong>SwiftNIO 2.101.3</strong> (also selectable on macOS/Linux via <code>SIMNAV_HTTP_TRANSPORT=nio</code> for cross-transport audits). It provisions dedicated <code>MultiThreadedEventLoopGroup</code>, <code>ioPool</code> (<code>max(4, cores)</code>), and <code>requestPool</code> (<code>max(8, cores×2)</code>) threads with strict per-connection HTTP/1.1 Keep-Alive pipelining serialization and chunked <code>RuntimeFileBody</code> Range streaming.</span></span></p>
+</div>
+  <footer><a href="reader.html#architecture-sec-01"><span class="zh">合订本定位</span><span class="en">Reader Anchor</span></a><a href="reference.html"><span class="zh">API / 模块索引</span><span class="en">Reference Index</span></a><a href="#top"><span class="zh">回到开头 ↑</span><span class="en">Back to Top ↑</span></a></footer>
+</article><article id="sec-02">
+  <div class="kicker"><span><span class="zh">02 · 共享运行时路由与流式响应</span><span class="en">02 · Unified Runtime Router & Streaming I/O</span></span><a href="reader.html#architecture-sec-02"><span class="zh">在合订本中查看 ↗</span><span class="en">View in Reader ↗</span></a></div>
+  <h2><span class="zh">SimNavRuntimeRouter、RuntimeFileBody 与前端装配顺序</span><span class="en">SimNavRuntimeRouter, RuntimeFileBody & Web Assembly Order</span></h2>
+  <p><span class="zh"><code>NavPlanner/Core/Runtime/SimNavRuntimeRouter.swift</code> 声明了 <strong>55 条 <code>coreRoutes</code> 规范路由</strong>（详见 <a href="reference.html#ref-routes">速查索引 · 完整 API 路由表</a>），覆盖导航库查询、航路规划、轨迹拟合、离线地图 Range/Tile、在线瓦片缓存、DEM 地形、气象/METAR/SimBrief 代理、遥测跟飞与 FR24 全生命周期。对于大体积离线包（如数 GB 的 PMTiles Range 读取），<code>RuntimeFileBody</code> 持有已打开的只读文件句柄并逐块流式写出，<code>HEAD</code> 请求绝不读取正文。</span><span class="en"><code>NavPlanner/Core/Runtime/SimNavRuntimeRouter.swift</code> declares <strong>55 canonical <code>coreRoutes</code></strong> (see the <a href="reference.html#ref-routes">Reference Index · Complete API Table</a>) spanning nav-DB queries, route resolution, track matching, offline-map Range/tile reads, online tile cache, Terrarium DEM, weather/METAR/SimBrief proxies, telemetry, and FR24 operations. For multi-gigabyte PMTiles Range reads, <code>RuntimeFileBody</code> streams directly from an open read-only file descriptor without buffering the whole payload in RAM, and <code>HEAD</code> requests never read body bytes.</span></p>
+<div class="interpret">
+<strong><span class="zh">核心运行时不变量</span><span class="en">Core Runtime Invariants</span></strong>
+<p><b><span class="zh">前端唯一 UI</span><span class="en">Single Web UI</span></b><span><span class="zh"><code>NavPlanner/Resources/Web/</code> 是 Apple App 与 Local Web 唯一的 UI 源码树：<code>app.js</code> 负责工作台装配与状态提交；<code>runtime.js</code> 抹平 Apple/Browser 平台差异（文件选取、下载、<code>exportTextFile</code>、<code>pickFlightPlanFile</code>、剪贴板）；<code>pages/{plan,airport,calculate,query,settings}.js</code> 承载五页逻辑；<code>shared/translations.js</code> 提供中英双语键；<code>shared/route-exchange.js</code> 为零依赖 ES 模块；<code>diagnostics/{probes,rendering}.js</code> 仅在显式调用探针或注入模拟器调试参数时懒加载。</span><span class="en"><code>NavPlanner/Resources/Web/</code> is the single UI tree shared by Apple Apps and Local Web: <code>app.js</code> orchestrates the workbench; <code>runtime.js</code> abstracts platform capabilities (file pickers, downloads, <code>exportTextFile</code>, <code>pickFlightPlanFile</code>, clipboard); <code>pages/*.js</code> implements the five tabs; <code>shared/translations.js</code> holds synchronized bilingual strings; <code>shared/route-exchange.js</code> is a zero-dependency ES module; and <code>diagnostics/*.js</code> loads lazily only under explicit probes or simulator debug flags.</span></span></p>
+<p><b><span class="zh">样式级联顺序</span><span class="en">CSS Cascade Order</span></b><span><span class="zh"><code>map.html</code> 严格锁定样式加载次序：<code>styles.css</code> → <code>styles/pages.css</code> → <code>styles/map.css</code> → <code>styles/responsive.css</code>。设备断点变化不得破坏航路徽标锚点（<code>--airway-badge-height</code> 统一驱动 CSS 与 JS 测量）。</span><span class="en"><code>map.html</code> locks stylesheet order to <code>styles.css</code> → <code>styles/pages.css</code> → <code>styles/map.css</code> → <code>styles/responsive.css</code>. Responsive breakpoint changes must never drift airway badge anchors (CSS and JS share <code>--airway-badge-height</code>).</span></span></p>
+<p><b><span class="zh">路径脱敏边界</span><span class="en">Path Sanitization</span></b><span><span class="zh">Local Web 构造 <code>SimNavRuntimeRouter</code> 时默认置 <code>exposesLocalFilePaths = false</code>，确保 <code>/api/header</code>、<code>/api/databases/list</code> 等公开 JSON 响应仅暴露文件名与安全状态，不向浏览器泄漏宿主绝对路径。</span><span class="en">Local Web constructs <code>SimNavRuntimeRouter</code> with <code>exposesLocalFilePaths = false</code> so public JSON endpoints such as <code>/api/header</code> and <code>/api/databases/list</code> report filenames and status without exposing host absolute directory paths.</span></span></p>
+</div>
+  <footer><a href="reader.html#architecture-sec-02"><span class="zh">合订本定位</span><span class="en">Reader Anchor</span></a><a href="reference.html"><span class="zh">API / 模块索引</span><span class="en">Reference Index</span></a><a href="#top"><span class="zh">回到开头 ↑</span><span class="en">Back to Top ↑</span></a></footer>
+</article><article id="sec-03">
+  <div class="kicker"><span><span class="zh">03 · LocalDataStore 并发与身份隔离</span><span class="en">03 · LocalDataStore Concurrency & Identity Isolation</span></span><a href="reader.html#architecture-sec-03"><span class="zh">在合订本中查看 ↗</span><span class="en">View in Reader ↗</span></a></div>
+  <h2><span class="zh">三队列读写隔离与切库 UUID 身份失效</span><span class="en">Three-Lane Read Isolation & Database-Switch UUID Invalidation</span></h2>
+  <div class="inbrief"><p class="zh">地图平移时会以数十毫秒间隔触发大量 <code>/api/nav-overlay</code> 查询，同时用户可能在规划跨洋航路或于 Settings 切换整套导航数据库。<code>LocalDataStore</code> 通过<strong>三队列分道 + 连接 UUID 身份校验</strong>，做到短查询不被重计算阻塞、旧库飞行中查询绝不污染新库缓存。</p><p class="en">Map panning emits frequent <code>/api/nav-overlay</code> reads while the user may simultaneously resolve a long-haul route or switch databases in Settings. <code>LocalDataStore</code> combines <strong>three dedicated queues</strong> with <strong>connection UUID identity checks</strong> so short lookups never stall behind heavy planning and in-flight reads from a superseded database can never commit back.</p></div>
+<div class="scroll"><table class="prose"><thead><tr><th><span class="zh">队列 / 通道</span><span class="en">Queue / Lane</span></th><th><span class="zh">串行队列标识</span><span class="en">DispatchQueue Label</span></th><th><span class="zh">连接与职责边界</span><span class="en">Handle &amp; Responsibility</span></th></tr></thead><tbody><tr><td><span class="zh">主控制与短查询</span><span class="en">Control &amp; Short Reads</span></td><td><span class="zh"><code>com.navplanner.local-data</code></span><span class="en"><code>com.navplanner.local-data</code></span></td><td><span class="zh">持有主只读 <code>SQLiteDatabase</code>、<code>.active-database</code> 持久化标记、导入暂存与切库切换；执行 <code>/header</code>、<code>/search</code>、<code>/airport</code> 等毫秒级查询</span><span class="en">Owns primary read-only <code>SQLiteDatabase</code>, <code>.active-database</code> marker, staging imports, and switches; serves millisecond lookups (<code>/header</code>, <code>/search</code>, <code>/airport</code>)</span></td></tr><tr><td><span class="zh">规划与拟合通道</span><span class="en">Planning Lane</span></td><td><span class="zh"><code>com.navplanner.planning</code></span><span class="en"><code>com.navplanner.planning</code></span></td><td><span class="zh">按需创建独立只读 <code>readers[.planning]</code> 连接，专责 A* 航路解析、Procedure 几何与 FR24 轨迹拟合，不阻塞地图叠加层与搜索</span><span class="en">Lazily opens dedicated read-only <code>readers[.planning]</code> handle for A* route resolution, procedure geometry, and track matching without blocking overlays or search</span></td></tr><tr><td><span class="zh">地图叠加层通道</span><span class="en">Overlay Lane</span></td><td><span class="zh"><code>com.navplanner.overlay</code></span><span class="en"><code>com.navplanner.overlay</code></span></td><td><span class="zh">按需创建独立只读 <code>readers[.overlay]</code> 连接，配合 <code>OverlayIndex.swift</code> 粗筛空间候选并恢复 SQL 原始顺序；支持 <code>shouldCancel</code> 及时中止过期视口</span><span class="en">Lazily opens dedicated read-only <code>readers[.overlay]</code> handle paired with <code>OverlayIndex.swift</code> spatial indexing; honors <code>shouldCancel</code> to drop superseded viewports</span></td></tr></tbody></table></div>
+<p><span class="zh"><strong>切库身份失效机制</strong>：每次成功导入、切换或恢复数据库时，<code>database</code> 属性的 <code>didSet</code> 立即清空 <code>readers</code> 字典并生成全新 <code>SQLiteDatabase.identity</code>（UUID）。此前已在 <code>planning</code> 或 <code>overlay</code> 通道上运行的闭包继续安全持有旧句柄直至返回，但在提交结果前强制校验 <code>database?.identity == snapshot.identity</code>；若身份不符则丢弃过期结果并触发航路图缓存与 <code>OverlayIndex</code> 各自重建。SimNav 始终以只读模式打开导航库，绝不向用户 SQLite 文件写入额外表。</span><span class="en"><strong>Switch identity invalidation</strong>: whenever a database is imported, selected, or restored, assigning <code>database</code> clears <code>readers</code> atomically and establishes a new <code>SQLiteDatabase.identity</code> UUID. In-flight closures on the planning or overlay lane safely finish on their old handle, then check <code>database?.identity == snapshot.identity</code> before committing—dropping stale outputs and forcing independent airway-graph and <code>OverlayIndex</code> rebuilds. Navigation databases are always opened strictly read-only; no extra tables are ever injected.</span></p>
+  <footer><a href="reader.html#architecture-sec-03"><span class="zh">合订本定位</span><span class="en">Reader Anchor</span></a><a href="reference.html"><span class="zh">API / 模块索引</span><span class="en">Reference Index</span></a><a href="#top"><span class="zh">回到开头 ↑</span><span class="en">Back to Top ↑</span></a></footer>
+</article><article id="sec-04">
+  <div class="kicker"><span><span class="zh">04 · Local Web 纵深安全门禁</span><span class="en">04 · Local Web Defense-in-Depth Security Gates</span></span><a href="reader.html#architecture-sec-04"><span class="zh">在合订本中查看 ↗</span><span class="en">View in Reader ↗</span></a></div>
+  <h2><span class="zh">回环绑定、Host/Origin 校验、CSRF Token 与流式上传上限</span><span class="en">Loopback Binding, Host/Origin Checks, CSRF Token & Upload Caps</span></h2>
+  <div class="abstract"><p class="zh">虽然 Local Web 面向本机浏览器，但恶意网页仍可能尝试 DNS Rebinding 或跨站 POST 攻击本机服务。<code>LocalWebRequestProcessor.swift</code> 在进入任何路由前集中实施五道硬门禁，Hummingbird 与 SwiftNIO 共享同一套鉴权代码，杜绝跨平台实现漂移。</p><p class="en">Even a localhost service faces browser-originated DNS-rebinding and cross-site POST threats. <code>LocalWebRequestProcessor.swift</code> enforces five unified security gates before any route executes, shared identically by Hummingbird and SwiftNIO to prevent cross-platform drift.</p></div>
+<div class="scroll"><table class="prose"><thead><tr><th><span class="zh">安全层</span><span class="en">Security Gate</span></th><th><span class="zh">强制策略与状态码</span><span class="en">Enforcement &amp; HTTP Status</span></th><th><span class="zh">工程细节</span><span class="en">Implementation Detail</span></th></tr></thead><tbody><tr><td><span class="zh"><span class="role security"><span class="zh">监听地址</span><span class="en">Bind Host</span></span></span><span class="en"><span class="role security"><span class="zh">Bind Host</span><span class="en">Bind Host</span></span></span></td><td><span class="zh">默认仅绑定 <code>127.0.0.1</code>（端口 8010）</span><span class="en">Binds strictly to <code>127.0.0.1</code> (default port 8010)</span></td><td><span class="zh">绝不向局域网或公网暴露；仅显式标记的 Docker 容器内部允许监听 <code>0.0.0.0</code> 且宿主机端口发布仍锁定 <code>127.0.0.1</code></span><span class="en">Never exposed to LAN/Internet; only the explicitly marked Docker container binds <code>0.0.0.0</code> internally while host publication stays locked to <code>127.0.0.1</code></span></td></tr><tr><td><span class="zh"><span class="role security"><span class="zh">Host / Origin</span><span class="en">Host / Origin</span></span></span><span class="en"><span class="role security"><span class="zh">Host / Origin</span><span class="en">Host / Origin</span></span></span></td><td><span class="zh">仅允许回环 Host 与 Origin；非法一律 <code>403</code> 且不返 <code>ACAO</code></span><span class="en">Loopback Host/Origin only; rejects foreign values with <code>403</code> and no <code>ACAO</code> header</span></td><td><span class="zh">彻底阻断 DNS Rebinding 与外部网页跨域探测；合法回环 <code>OPTIONS</code> 预检返回 <code>204</code> 并显式暴露 18 个缓存/气象/Range 响应头</span><span class="en">Blocks DNS rebinding and cross-origin probing; valid loopback <code>OPTIONS</code> preflight returns <code>204</code> exposing 18 cache/weather/Range headers</span></td></tr><tr><td><span class="zh"><span class="role security"><span class="zh">CSRF 写 Token</span><span class="en">CSRF Write Token</span></span></span><span class="en"><span class="role security"><span class="zh">CSRF Token</span><span class="en">CSRF Token</span></span></span></td><td><span class="zh">所有变更动词及 POST-only 接口强制校验 <code>X-SimNav-Token</code>（缺失/不匹配返 <code>403</code>）</span><span class="en">All mutating methods and POST-only endpoints require <code>X-SimNav-Token</code> (<code>403</code> on mismatch)</span></td><td><span class="zh">每进程生成 32 位随机 Token（自定义优先经 <code>SIMNAV_WRITE_TOKEN</code> 环境变量传入，避免命令行参数暴露至 <code>ps</code>）；加载 <code>map.html</code> 时动态替换 <code>__SIMNAV_WRITE_TOKEN__</code> 并附 <code>Cache-Control: no-store</code>，常量时间比对 <code>tokensEqual</code></span><span class="en">Per-process random token (custom tokens passed via <code>SIMNAV_WRITE_TOKEN</code> env var to avoid process-list exposure); injected into <code>map.html</code> with <code>Cache-Control: no-store</code> and verified in constant time via <code>tokensEqual</code></span></td></tr><tr><td><span class="zh"><span class="role security"><span class="zh">方法契约</span><span class="en">Method Gate</span></span></span><span class="en"><span class="role security"><span class="zh">Method Gate</span><span class="en">Method Gate</span></span></span></td><td><span class="zh">方法不符强制返回 <code>405</code> + <code>Allow</code> 头</span><span class="en">Strict method validation returns <code>405</code> with <code>Allow</code> header</span></td><td><span class="zh">只读增强路由（<code>/api/weather/metar</code>、<code>/api/simbrief/ofp</code>、<code>/api/telemetry/state</code>）仅允 <code>GET/HEAD</code>（免写 Token）；副作用路由（<code>/api/route/fr24-match</code>、<code>/api/telemetry/config</code>、<code>/api/telemetry/update</code>）强制 <code>POST</code> + Token</span><span class="en">Read-only enhancements (<code>/weather/metar</code>, <code>/simbrief/ofp</code>, <code>/telemetry/state</code>) allow <code>GET/HEAD</code> only (no write token); side-effecting routes (<code>/route/fr24-match</code>, <code>/telemetry/config</code>, <code>/telemetry/update</code>) mandate <code>POST</code> + token</span></td></tr><tr><td><span class="zh"><span class="role security"><span class="zh">体积与路径门禁</span><span class="en">Body &amp; Path Caps</span></span></span><span class="en"><span class="role security"><span class="zh">Body &amp; Path Caps</span><span class="en">Body &amp; Path Caps</span></span></span></td><td><span class="zh">普通 API <strong>4 MiB</strong> · 导库 <strong>8 GiB</strong> · 离线图 <strong>64 GiB</strong>（超限 <code>413</code>）；路径越界 <code>400/404</code></span><span class="en">JSON APIs <strong>4 MiB</strong> · DB upload <strong>8 GiB</strong> · Offline map <strong>64 GiB</strong> (<code>413</code> on overflow); traversal rejected with <code>400/404</code></span></td><td><span class="zh">静态路径经 <code>standardizePath</code> 归一化防逃逸；大文件上传按 <code>X-SimNav-Filename</code> 校验扩展名并直写独立 UUID 暂存目录 <code>Uploads/&lt;UUID&gt;/</code>，绝不加载整文件入内存</span><span class="en">Static paths normalized against traversal; large uploads validate extension from <code>X-SimNav-Filename</code> and stream into isolated <code>Uploads/&lt;UUID&gt;/</code> directories without buffering into RAM</span></td></tr></tbody></table></div>
+<h3><span class="zh">v122 新增五条拓展接口安全与降级矩阵</span><span class="en">v122 Five Extension Endpoints: Security & Fallback Matrix</span></h3>
+<div class="scroll"><table class="prose"><thead><tr><th><span class="zh">路由</span><span class="en">Endpoint</span></th><th><span class="zh">核心归属</span><span class="en">Core Owner</span></th><th><span class="zh">Local Web 安全门禁</span><span class="en">Local Web Gate</span></th><th><span class="zh">行为与离线降级语义</span><span class="en">Behavior &amp; Offline Fallback</span></th></tr></thead><tbody><tr><td><span class="zh"><code>GET /api/weather/metar</code></span><span class="en"><code>GET /api/weather/metar</code></span></td><td><span class="zh"><code>WeatherProxy.swift</code></span><span class="en"><code>WeatherProxy.swift</code></span></td><td><span class="zh">只读 GET/HEAD（免 Token；非 GET/HEAD 返 <code>405</code>）</span><span class="en">Read-only GET/HEAD (no write token; <code>405</code> otherwise)</span></td><td><span class="zh"><code>?icao=XXXX</code> 代理 AviationWeather（5 min 内存缓存、128 条上限、8 s 超时、1 MiB 限额）；断网返回 <code>200</code> + <code>available: false</code></span><span class="en"><code>?icao=XXXX</code> proxies AviationWeather (5 min cache, 128 cap, 8 s timeout, 1 MiB cap); offline returns <code>200</code> with <code>available: false</code></span></td></tr><tr><td><span class="zh"><code>GET /api/simbrief/ofp</code></span><span class="en"><code>GET /api/simbrief/ofp</code></span></td><td><span class="zh"><code>WeatherProxy.swift</code></span><span class="en"><code>WeatherProxy.swift</code></span></td><td><span class="zh">只读 GET/HEAD（免 Token；非 GET/HEAD 返 <code>405</code>）</span><span class="en">Read-only GET/HEAD (no write token; <code>405</code> otherwise)</span></td><td><span class="zh"><code>?username=PilotID</code> 代理 SimBrief OFP JSON（10 s 超时、4 MiB 限额，自动识别 <code>lbs</code> 按 0.45359237 换算 <code>kg</code>）；失败静默降级</span><span class="en"><code>?username=PilotID</code> fetches SimBrief OFP JSON (10 s timeout, 4 MiB cap, auto <code>lbs→kg</code> conversion); degrades silently on failure</span></td></tr><tr><td><span class="zh"><code>GET /api/telemetry/state</code></span><span class="en"><code>GET /api/telemetry/state</code></span></td><td><span class="zh"><code>TelemetryService.swift</code></span><span class="en"><code>TelemetryService.swift</code></span></td><td><span class="zh">只读 GET/HEAD（免 Token；非 GET/HEAD 返 <code>405</code>）</span><span class="en">Read-only GET/HEAD (no write token; <code>405</code> otherwise)</span></td><td><span class="zh">返回线程安全遥测快照（<code>active/connected/source/listening/udp_port</code>、经纬高/航向/GS/VS 及最多 1,200 点尾迹）</span><span class="en">Returns thread-safe telemetry snapshot (status, coordinates, altitude, heading, GS, VS, and up to 1,200 deduplicated trail points)</span></td></tr><tr><td><span class="zh"><code>POST /api/telemetry/config</code></span><span class="en"><code>POST /api/telemetry/config</code></span></td><td><span class="zh"><code>TelemetryService.swift</code></span><span class="en"><code>TelemetryService.swift</code></span></td><td><span class="zh">强制 POST + <code>X-SimNav-Token</code> + 回环校验</span><span class="en">POST-only + <code>X-SimNav-Token</code> + loopback gate</span></td><td><span class="zh">启停仅绑定 <code>127.0.0.1</code> 的本机 UDP 监听（默认关闭、默认端口 <code>49003</code>）或清空尾迹；Windows 安全提示改用 HTTP 推流</span><span class="en">Toggles loopback-only <code>127.0.0.1</code> UDP listener (off by default, port <code>49003</code>) or clears trail; Windows advises HTTP push</span></td></tr><tr><td><span class="zh"><code>POST /api/telemetry/update</code></span><span class="en"><code>POST /api/telemetry/update</code></span></td><td><span class="zh"><code>TelemetryService.swift</code></span><span class="en"><code>TelemetryService.swift</code></span></td><td><span class="zh">强制 POST + <code>X-SimNav-Token</code> + 4 MiB 上限</span><span class="en">POST-only + <code>X-SimNav-Token</code> + 4 MiB cap</span></td><td><span class="zh">接收本机伴侣脚本推送的有限坐标 JSON（越界坐标拒返 <code>400</code>），同步更新地图飞机图标与 Calc 剖面</span><span class="en">Ingests finite telemetry JSON from companion bridges (out-of-range coords rejected with <code>400</code>), syncing map and Calc profile</span></td></tr></tbody></table></div>
+  <footer><a href="reader.html#architecture-sec-04"><span class="zh">合订本定位</span><span class="en">Reader Anchor</span></a><a href="reference.html"><span class="zh">API / 模块索引</span><span class="en">Reference Index</span></a><a href="#top"><span class="zh">回到开头 ↑</span><span class="en">Back to Top ↑</span></a></footer>
+</article><article id="sec-05">
+  <div class="kicker"><span><span class="zh">05 · 五大分离存储与缓存域</span><span class="en">05 · Five Separated Storage & Cache Domains</span></span><a href="reader.html#architecture-sec-05"><span class="zh">在合订本中查看 ↗</span><span class="en">View in Reader ↗</span></a></div>
+  <h2><span class="zh">独立数据根与互不误伤的五域隔离设计</span><span class="en">Independent Data Roots & Non-Interfering Five-Domain Isolation</span></h2>
+  <p><span class="zh">Apple App 数据驻留在沙盒内，Local Web 拥有完全独立的数据根目录（可通过 <code>--data-dir</code> 或 <code>SIMNAV_DATA_DIR</code> 指定，Docker 持久化于命名卷 <code>simnav-studio-web-data</code>）。在同一数据根内部，五大状态域严格按子目录分离，清理任何一层缓存都绝不会波及用户导入的导航数据库、离线地图包或收藏航迹。</span><span class="en">Apple Apps keep storage inside the App sandbox while Local Web uses an independent data root (configurable via <code>--data-dir</code> / <code>SIMNAV_DATA_DIR</code>, or Docker volume <code>simnav-studio-web-data</code>). Inside every data root, five distinct domains keep import, refresh, cleanup, and rollback strictly scoped.</span></p>
+<div class="scroll"><table class="prose"><thead><tr><th><span class="zh">数据域</span><span class="en">Domain</span></th><th><span class="zh">目录 / 存储载体</span><span class="en">Directory / Store</span></th><th><span class="zh">写入与清理策略</span><span class="en">Write &amp; Eviction Policy</span></th></tr></thead><tbody><tr><td><span class="zh"><strong>1. 导航数据库</strong></span><span class="en"><strong>1. Navigation DB</strong></span></td><td><span class="zh"><code>Databases/</code> + <code>.active-database</code></span><span class="en"><code>Databases/</code> + <code>.active-database</code></span></td><td><span class="zh">首次启动复制内置/发行库；用户后续导入持久保留且升级不覆盖；禁止删除当前活跃库与内置基准库</span><span class="en">First launch seeds bundled/release copy; subsequent user imports persist across upgrades; active &amp; bundled copies are protected from deletion</span></td></tr><tr><td><span class="zh"><strong>2. 离线地图包</strong></span><span class="en"><strong>2. Offline Maps</strong></span></td><td><span class="zh"><code>MapOffline/</code>（PMTiles / MBTiles / SQLite / <code>tiles/</code>）</span><span class="en"><code>MapOffline/</code> (PMTiles / MBTiles / SQLite / <code>tiles/</code>)</span></td><td><span class="zh">按唯一十六进制文件名 ID 选取；清理在线瓦片缓存绝不删除此处资源</span><span class="en">Selected by unique hex filename ID; clearing online tile cache never touches offline packages</span></td></tr><tr><td><span class="zh"><strong>3. 在线瓦片与 DEM 缓存</strong></span><span class="en"><strong>3. Online Tile &amp; DEM Cache</strong></span></td><td><span class="zh"><code>MapCacheV3/</code>（512 MiB 磁盘 LRU + <code>rasterHot</code>/<code>demHot</code>）</span><span class="en"><code>MapCacheV3/</code> (512 MiB disk LRU + <code>rasterHot</code>/<code>demHot</code>)</span></td><td><span class="zh"><code>POST /api/map-cache/clear</code> 仅清空在线栅格/DEM 缓存并递增前端 URL 版本段 <code>_v...</code></span><span class="en"><code>POST /api/map-cache/clear</code> evicts only online raster/DEM tiles and bumps the frontend <code>_v...</code> path segment</span></td></tr><tr><td><span class="zh"><strong>4. FR24 缓存与私有会话</strong></span><span class="en"><strong>4. FR24 Cache &amp; Session</strong></span></td><td><span class="zh"><code>FR24/</code>（GPX/JSON/元数据）+ <code>Config/fr24-session.json</code></span><span class="en"><code>FR24/</code> (GPX/JSON/meta) + <code>Config/fr24-session.json</code></span></td><td><span class="zh">支持一键清理未收藏轨迹；WebKit / Chromium 私有验证 Profile 同样受限于独立数据根，不接触用户日常浏览器配置</span><span class="en">Supports clearing non-favorited downloads; private WebKit/Chromium verification profiles stay isolated inside the data root</span></td></tr><tr><td><span class="zh"><strong>5. 暂存与内存代理缓存</strong></span><span class="en"><strong>5. Staging &amp; Proxy Caches</strong></span></td><td><span class="zh"><code>Uploads/&lt;UUID&gt;/</code> + <code>WeatherProxy</code> 内存 LRU</span><span class="en"><code>Uploads/&lt;UUID&gt;/</code> + <code>WeatherProxy</code> in-memory LRU</span></td><td><span class="zh">上传完成后立即回收 UUID 暂存目录；Open-Meteo（64 项，5m 新鲜/30m 过期降级）与 METAR（128 项，5m）纯内存管理</span><span class="en">UUID upload staging cleaned immediately after import; Open-Meteo (64 entries, 5m fresh / 30m stale) and METAR (128 entries, 5m) live strictly in RAM</span></td></tr></tbody></table></div>
+<p class="tabnote"><span class="zh">隔离数据根启动示例（不触碰默认开发或生产目录）</span><span class="en">Launching Local Web with an isolated data root (leaves default data untouched)</span></p>
+<pre><code class="language-bash"># 示例：为隔离测试或独立环境指定 Local Web 数据根
+Tools/LocalWeb/run.sh \
+  --database /path/to/e_dfd_PMDG_release.s3db \
+  --data-dir /tmp/simnav-isolated-data \
+  --port 8010</code></pre>
+  <footer><a href="reader.html#architecture-sec-05"><span class="zh">合订本定位</span><span class="en">Reader Anchor</span></a><a href="reference.html"><span class="zh">API / 模块索引</span><span class="en">Reference Index</span></a><a href="#top"><span class="zh">回到开头 ↑</span><span class="en">Back to Top ↑</span></a></footer>
+</article>
+    <footer class="site-footer" aria-label="Chapter pagination">
+      <a class="pager-prev" href="overview.html">← <span class="zh">第 1 册 · 产品全景与核心工作流</span><span class="en">Vol. 1 · Product Overview & Core Workflows</span></a>
+      <a href="index.html"><span class="zh">返回总目录</span><span class="en">Docs Home</span></a>
+      <a class="pager-next" href="map-engine.html"><span class="zh">第 3 册 · 地图内核、矢量渲染与离线地图</span><span class="en">Vol. 3 · Map Kernel, Vector Rendering & Offline Maps</span> →</a>
+    </footer>
+  </div>
+</main>
+</body>
+</html>
