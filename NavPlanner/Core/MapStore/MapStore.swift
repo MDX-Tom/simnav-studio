@@ -17,6 +17,7 @@ struct OfflineTileResult {
 }
 
 struct OfflineFileRangeResult {
+    var fileBody: RuntimeFileBody? = nil
     let statusCode: Int
     let data: Data
     let contentType: String
@@ -46,11 +47,14 @@ struct OfflineMapResource: Identifiable {
     let maxZoom: Int
     let sourceMaxZoom: Int
 
-    var id: String { name }
+    var id: String { "local-" + url.lastPathComponent.utf8.map { String(format: "%02x", $0) }.joined() }
 
     func payload(active: Bool) -> [String: Any] {
         [
             "name": name,
+            "id": id,
+            "file_name": url.lastPathComponent,
+            "can_compact": false,
             "label": name,
             "provider": "local_import",
             "provider_label": "本地导入",
@@ -237,6 +241,45 @@ final class MapStore {
     private let downloadLock = NSLock()
     private let tileCache = NSCache<NSString, CachedOfflineTile>()
     private var downloadJob: OfflineDownloadJobState?
+    private var catalog: [OfflineMapResource]?
+    private var activeID: String?
+    private var catalogChecked = Date.distantPast
+    private var catalogStamp: [URL: Date] = [:]
+    private var tileReaders: [URL: TileReader] = [:]
+
+    private final class TileReader {
+        let db: OpaquePointer
+        var statement: OpaquePointer?
+        init(_ db: OpaquePointer) { self.db = db }
+        deinit {
+            sqlite3_finalize(statement)
+            sqlite3_close(db)
+        }
+    }
+
+    private func invalidateCatalog() {
+        catalog = nil
+        activeID = nil
+        tileCache.removeAllObjects()
+        tileReaders.removeAll()
+    }
+
+    private func modificationDates(_ resources: [OfflineMapResource]) -> [URL: Date] {
+        var dates: [URL: Date] = [:]
+        var urls = [rootDirectory, activeFileURL]
+        for resource in resources {
+            urls.append(resource.url)
+            if resource.isDirectory {
+                for name in ["metadata.json", "tiles.sqlite", "resource.pmtiles"] {
+                    urls.append(resource.url.appendingPathComponent(name))
+                }
+            }
+        }
+        for url in urls {
+            dates[url] = (try? fileManager.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
+        }
+        return dates
+    }
 
     private let maxDownloadTiles = 5_000_000
     private let downloadWorkers = 12
@@ -334,6 +377,7 @@ final class MapStore {
             self.rootDirectory = supportRoot.appendingPathComponent("MapOffline", isDirectory: true)
         }
         tileCache.countLimit = 512
+        tileCache.totalCostLimit = 32 * 1024 * 1024
         try? fileManager.createDirectory(at: self.rootDirectory, withIntermediateDirectories: true)
     }
 
@@ -384,13 +428,18 @@ final class MapStore {
 
             let targetURL = rootDirectory.appendingPathComponent(targetName)
             try fileManager.moveItem(at: stagedURL, to: targetURL)
-            tileCache.removeAllObjects()
+            invalidateCatalog()
             let resources = scanResources()
             guard let imported = resources.first(where: { $0.url.standardizedFileURL == targetURL.standardizedFileURL }) else {
                 try? fileManager.removeItem(at: targetURL)
                 throw OfflineMapImportError(message: "地图包已复制，但无法识别其瓦片布局。")
             }
-            writeActiveResourceName(imported.name)
+            do { try writeActiveResource(imported) }
+            catch {
+                invalidateCatalog()
+                try fileManager.removeItem(at: targetURL)
+                throw error
+            }
             var payload = statusPayloadLocked(resources: resources)
             payload["imported"] = imported.payload(active: true)
             payload["message"] = "已导入并启用离线地图：\(imported.name)"
@@ -401,8 +450,7 @@ final class MapStore {
     func activeTile(z: Int, x: Int, y: Int) -> OfflineTileResult? {
         queue.sync {
             let resources = scanResources()
-            guard let active = activeResourceName(resources: resources),
-                  let resource = resources.first(where: { $0.name == active }) else {
+            guard let resource = resources.first(where: { $0.id == activeID }) else {
                 return nil
             }
             return tile(resource: resource, z: z, x: x, y: y)
@@ -411,68 +459,77 @@ final class MapStore {
 
     func resourceTile(name: String, z: Int, x: Int, y: Int) -> OfflineTileResult? {
         queue.sync {
-            let normalized = safeResourceName(name)
-            guard let resource = scanResources().first(where: { $0.name == normalized || $0.name == name }) else {
+            guard let resource = resolve(name, in: scanResources()) else {
                 return nil
             }
             return tile(resource: resource, z: z, x: x, y: y)
         }
     }
 
-    func pmtilesFileResponse(name: String, rangeHeader: String?) -> OfflineFileRangeResult? {
+    func pmtilesFileResponse(name: String, rangeHeader: String?, head: Bool = false) -> OfflineFileRangeResult? {
         queue.sync {
-            let normalized = safeResourceName(name)
-            guard let resource = scanResources().first(where: { $0.name == normalized || $0.name == name }),
+            guard let resource = resolve(name, in: scanResources()),
                   let url = pmtilesURL(for: resource) else {
                 return nil
             }
-            return fileRangeResponse(url: url, contentType: "application/octet-stream", rangeHeader: rangeHeader)
+            return fileRangeResponse(url: url, contentType: "application/octet-stream", rangeHeader: rangeHeader, head: head)
         }
+    }
+
+    /// Older clients send display names. Never guess when more than one file matches.
+    private func resolve(_ value: String, in resources: [OfflineMapResource]) -> OfflineMapResource? {
+        if let match = resources.first(where: { $0.id == value }) { return match }
+        guard !value.isEmpty else { return nil }
+        let matches = resources.filter { $0.name == value || $0.name == safeResourceName(value) }
+        return matches.count == 1 ? matches[0] : nil
     }
 
     func selectResource(name: String) -> [String: Any] {
         queue.sync {
-            let normalized = safeResourceName(name)
             let resources = scanResources()
-            guard resources.contains(where: { $0.name == normalized || $0.name == name }) else {
-                var payload = statusPayloadLocked(resources: resources)
-                payload["message"] = "未找到离线地图资源：\(name)"
-                return payload
+            guard let resource = resolve(name, in: resources), resource.kind != "unsupported" else {
+                return ["error": "资源不可用或名称不唯一，请刷新后重新选择。"]
             }
-            writeActiveResourceName(normalized)
-            return statusPayloadLocked(resources: resources)
+            do {
+                try writeActiveResource(resource)
+                return statusPayloadLocked(resources: resources)
+            } catch { return ["error": error.localizedDescription] }
         }
     }
 
     func deleteResource(name: String) -> [String: Any] {
         queue.sync {
-            let normalized = safeResourceName(name)
             let resources = scanResources()
-            if let resource = resources.first(where: { $0.name == normalized || $0.name == name }) {
-                try? fileManager.removeItem(at: resource.url)
-                tileCache.removeAllObjects()
-                if activeResourceName(resources: resources) == resource.name {
-                    try? fileManager.removeItem(at: activeFileURL)
-                }
+            guard let resource = resolve(name, in: resources) else {
+                return ["error": "未找到唯一的离线地图资源，请刷新后重试。"]
             }
-            return statusPayloadLocked(resources: scanResources())
+            if let job = downloadLock.withLock({ downloadJob?.snapshot() }),
+               job["running"] as? Bool == true, job["name"] as? String == resource.url.lastPathComponent {
+                return ["error": "此资源正在下载，请先取消下载。"]
+            }
+            let selected = activeID == resource.id
+            do {
+                let next = resources.first { $0.id != resource.id && $0.kind != "unsupported" }
+                if selected {
+                    if let next { try writeActiveResource(next) }
+                    else if fileManager.fileExists(atPath: activeFileURL.path) { try fileManager.removeItem(at: activeFileURL) }
+                }
+                invalidateCatalog()
+                do { try fileManager.removeItem(at: resource.url) }
+                catch {
+                    if selected { try writeActiveResource(resource) }
+                    throw error
+                }
+                return statusPayloadLocked(resources: scanResources())
+            } catch { return ["error": error.localizedDescription] }
         }
     }
 
     func compactResource(name: String) -> [String: Any] {
-        queue.sync {
-            var payload = statusPayloadLocked(resources: scanResources())
-            payload["message"] = "iOS 已支持读取 SQLite / MBTiles / 文件布局离线瓦片；旧目录压缩迁移将在下载器接入阶段补齐。"
-            return payload
-        }
+        ["supported": false, "error": "暂不支持压缩迁移；原离线地图未改变。"]
     }
 
     func startDownload(payload: [String: Any]) -> [String: Any] {
-        let existing = downloadLock.withLock { downloadJob }
-        if let existing, existing.snapshot()["running"] as? Bool == true {
-            return failedDownloadJob(message: "已有离线地图下载任务正在运行。", name: stringValue(payload["name"]) ?? "离线地图资源")
-        }
-
         guard let request = makeDownloadRequest(payload: payload) else {
             return failedDownloadJob(message: "离线地图下载参数无效。", name: stringValue(payload["name"]) ?? "离线地图资源")
         }
@@ -482,18 +539,22 @@ final class MapStore {
         if request.total > maxDownloadTiles {
             return failedDownloadJob(message: "下载将包含 \(request.total) 个瓦片，超过上限 \(maxDownloadTiles)。", name: request.name)
         }
-        do {
-            try probeDownloadProvider(request: request)
-        } catch {
-            return failedDownloadJob(
-                message: "\(request.provider.label) 当前无法访问，已取消下载任务。请换用 Esri World Topographic 或稍后重试。原因：\(cleanTileError(error))",
-                name: request.name
-            )
-        }
-
         let job = OfflineDownloadJobState(payload: initialDownloadJobPayload(request: request))
-        downloadLock.withLock {
+        let reserved = downloadLock.withLock {
+            guard downloadJob?.snapshot()["running"] as? Bool != true else { return false }
             downloadJob = job
+            return true
+        }
+        guard reserved else { return failedDownloadJob(message: "已有离线地图下载任务正在运行。", name: request.name) }
+        do { try probeDownloadProvider(request: request) }
+        catch {
+            let failure = failedDownloadJob(message: "\(request.provider.label) 当前无法访问：\(cleanTileError(error))", name: request.name)
+            job.update { $0 = failure }
+            return failure
+        }
+        if job.isCancelled {
+            job.update { $0["running"] = false }
+            return job.snapshot()
         }
         downloadQueue.async { [weak self, job] in
             self?.runDownload(request: request, job: job)
@@ -510,6 +571,12 @@ final class MapStore {
     }
 
     private func scanResources() -> [OfflineMapResource] {
+        if let catalog {
+            if Date().timeIntervalSince(catalogChecked) < 1 { return catalog }
+            catalogChecked = Date()
+            if modificationDates(catalog) == catalogStamp { return catalog }
+            invalidateCatalog()
+        }
         try? fileManager.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
         guard let items = try? fileManager.contentsOfDirectory(
             at: rootDirectory,
@@ -519,7 +586,7 @@ final class MapStore {
             return []
         }
 
-        return items.compactMap { url in
+        let resources: [OfflineMapResource] = items.compactMap { url in
             let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
             if values?.isDirectory == true {
                 return directoryResource(url: url)
@@ -529,7 +596,18 @@ final class MapStore {
             }
             return nil
         }
-        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        .sorted { $0.name == $1.name ? $0.id < $1.id : $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        catalog = resources
+        catalogChecked = Date()
+        catalogStamp = modificationDates(resources)
+        let available = resources.filter { $0.kind != "unsupported" }
+        if let data = try? Data(contentsOf: activeFileURL),
+           let marker = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let requested = (marker["id"] ?? marker["name"] ?? marker["active"]) as? String ?? ""
+            activeID = resolve(requested, in: available)?.id
+            if activeID == nil && !available.contains(where: { $0.name == requested }) { activeID = available.first?.id }
+        } else { activeID = available.first?.id }
+        return resources
     }
 
     private func directoryResource(url: URL) -> OfflineMapResource? {
@@ -551,7 +629,7 @@ final class MapStore {
         let storageLayout = stringValue(metadata?["storage_layout"])
             ?? (fileManager.fileExists(atPath: pmtilesURL.path) ? "pmtiles_v1" : (fileManager.fileExists(atPath: tilesSQLiteURL.path) ? "sqlite_v1" : "files_legacy"))
         let kind = stringValue(metadata?["kind"]) ?? kindForContentType(contentType, format: format, storageLayout: storageLayout)
-        let tileCount = intValue(metadata?["tile_count"]) ?? sqliteTileCount(url: tilesSQLiteURL, layout: "sqlite_v1") ?? 0
+        let tileCount = sqliteTileCount(url: tilesSQLiteURL, layout: "sqlite_v1") ?? intValue(metadata?["tile_count"]) ?? 0
         let minZoom = intValue(metadata?["min_zoom"]) ?? sqliteZoomRange(url: tilesSQLiteURL, layout: "sqlite_v1")?.min ?? 0
         let maxZoom = intValue(metadata?["max_zoom"]) ?? sqliteZoomRange(url: tilesSQLiteURL, layout: "sqlite_v1")?.max ?? 14
         return OfflineMapResource(
@@ -571,26 +649,59 @@ final class MapStore {
         )
     }
 
+    // PMTiles v3, little-endian fixed header. Layer names live in the optional
+    // compressed metadata, read through the bundled PMTiles reader on first use.
+    private func pmtilesHeader(_ url: URL) throws -> (min: Int, max: Int, count: Int, bounds: [String: Any]) {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        let bytes = try file.read(upToCount: 127) ?? Data()
+        guard bytes.count == 127, bytes.starts(with: Data("PMTiles".utf8)), bytes[7] == 3 else {
+            throw OfflineMapImportError(message: "无法读取 PMTiles v3 文件头。")
+        }
+        func uint(_ offset: Int) -> UInt64 {
+            UInt64(littleEndian: bytes.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: UInt64.self) })
+        }
+        func coordinate(_ offset: Int) -> Double {
+            let value = bytes.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: Int32.self) }
+            return Double(Int32(littleEndian: value)) / 10_000_000
+        }
+        let size = try file.seekToEnd()
+        for offset in [8, 24, 40, 56] {
+            guard uint(offset) <= size, uint(offset + 8) <= size - uint(offset) else {
+                throw OfflineMapImportError(message: "PMTiles 数据不完整。")
+            }
+        }
+        guard bytes[99] == 1, [1, 2].contains(bytes[97]), [1, 2].contains(bytes[98]) else {
+            throw OfflineMapImportError(message: "此 PMTiles 类型或压缩方式不支持；请选择 MVT 矢量包。")
+        }
+        guard uint(72) > 0, uint(16) > 0, uint(64) > 0, bytes[100] <= bytes[101], bytes[101] <= 30 else {
+            throw OfflineMapImportError(message: "PMTiles 没有可用瓦片或缩放范围无效。")
+        }
+        return (Int(bytes[100]), Int(bytes[101]), Int(clamping: uint(72)),
+                ["west": coordinate(102), "south": coordinate(106), "east": coordinate(110), "north": coordinate(114)])
+    }
+
     private func fileResource(url: URL) -> OfflineMapResource? {
         let ext = url.pathExtension.lowercased()
         guard ["pmtiles", "mbtiles", "sqlite", "sqlite3"].contains(ext) else {
             return nil
         }
         if ext == "pmtiles" {
+            let header = try? pmtilesHeader(url)
             return OfflineMapResource(
                 name: safeResourceName(url.deletingPathExtension().lastPathComponent),
                 url: url,
                 isDirectory: false,
-                kind: "vector",
+                kind: header == nil ? "unsupported" : "vector",
                 storageLayout: "pmtiles_v1",
                 format: "pbf",
                 contentType: "application/vnd.mapbox-vector-tile",
                 size: fileSize(url),
-                tileCount: 0,
-                bounds: nil,
-                minZoom: 0,
-                maxZoom: 14,
-                sourceMaxZoom: 14
+                tileCount: header?.count ?? 0,
+                bounds: header?.bounds,
+                minZoom: header?.min ?? 0,
+                maxZoom: header?.max ?? 0,
+                sourceMaxZoom: header?.max ?? 0
             )
         }
         return sqliteFileResource(url: url)
@@ -603,7 +714,7 @@ final class MapStore {
         defer { sqlite3_close(db) }
 
         let metadata = sqliteMetadata(db)
-        let layout = sqliteLayout(db) ?? (url.pathExtension.lowercased() == "mbtiles" ? "mbtiles" : "sqlite_v1")
+        guard let layout = sqliteLayout(db) else { return nil }
         let format = metadata["format"]?.lowercased() ?? "png"
         let contentType = contentType(forFormat: format)
         let zoomRange = sqliteZoomRange(db: db, layout: layout)
@@ -625,7 +736,7 @@ final class MapStore {
     }
 
     private func tile(resource: OfflineMapResource, z: Int, x: Int, y: Int) -> OfflineTileResult? {
-        guard z >= 0, x >= 0, y >= 0 else { return nil }
+        guard (0...30).contains(z), x >= 0, y >= 0, x < 1 << z, y < 1 << z else { return nil }
         let cacheKey = "\(resource.url.path)|\(z)|\(x)|\(y)" as NSString
         if let cached = tileCache.object(forKey: cacheKey) {
             return cached.result
@@ -652,31 +763,20 @@ final class MapStore {
             contentType: resource.contentType,
             headers: vectorTileHeaders(data: data, resource: resource)
         )
-        tileCache.setObject(CachedOfflineTile(result: result), forKey: cacheKey)
+        tileCache.setObject(CachedOfflineTile(result: result), forKey: cacheKey, cost: data.count)
         return result
     }
 
     private func readSQLiteV1Tile(resource: OfflineMapResource, z: Int, x: Int, y: Int) -> Data? {
         let sqliteURL = resource.isDirectory ? resource.url.appendingPathComponent("tiles.sqlite") : resource.url
-        guard fileManager.fileExists(atPath: sqliteURL.path),
-              let db = openSQLiteReadOnly(sqliteURL) else {
-            return nil
-        }
-        defer { sqlite3_close(db) }
-        return sqliteBlob(db: db, sql: "SELECT data FROM tiles WHERE z=? AND x=? AND y=?", arguments: [z, x, y])
+        return sqliteBlob(url: sqliteURL, sql: "SELECT data FROM tiles WHERE z=? AND x=? AND y=?", arguments: [z, x, y])
     }
 
     private func readMBTilesTile(resource: OfflineMapResource, z: Int, x: Int, y: Int) -> Data? {
-        guard let db = openSQLiteReadOnly(resource.url) else {
-            return nil
-        }
-        defer { sqlite3_close(db) }
         let tmsY = (1 << z) - 1 - y
-        return sqliteBlob(
-            db: db,
-            sql: "SELECT tile_data FROM tiles WHERE zoom_level=? AND tile_column=? AND tile_row=?",
-            arguments: [z, x, tmsY]
-        )
+        return sqliteBlob(url: resource.url,
+                          sql: "SELECT tile_data FROM tiles WHERE zoom_level=? AND tile_column=? AND tile_row=?",
+                          arguments: [z, x, tmsY])
     }
 
     private func readFileLayoutTile(resource: OfflineMapResource, z: Int, x: Int, y: Int) -> Data? {
@@ -695,37 +795,32 @@ final class MapStore {
         return nil
     }
 
-    private func activeResourceName(resources: [OfflineMapResource]) -> String? {
-        guard !resources.isEmpty else { return nil }
-        guard let data = try? Data(contentsOf: activeFileURL),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return resources.first?.name
-        }
-        let active = safeResourceName((object["name"] as? String) ?? (object["active"] as? String) ?? "")
-        guard !active.isEmpty,
-              resources.contains(where: { $0.name == active }) else {
-            return resources.first?.name
-        }
-        return active
-    }
+    private var activeFileURL: URL { rootDirectory.appendingPathComponent("active.json") }
 
-    private var activeFileURL: URL {
-        rootDirectory.appendingPathComponent("active.json")
-    }
-
-    private func writeActiveResourceName(_ name: String) {
-        let payload = ["name": safeResourceName(name)]
-        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted]) else {
-            return
-        }
-        try? data.write(to: activeFileURL, options: [.atomic])
+    private func writeActiveResource(_ resource: OfflineMapResource) throws {
+        let data = try JSONSerialization.data(withJSONObject: ["id": resource.id, "name": resource.name])
+        try data.write(to: activeFileURL, options: [.atomic])
+        activeID = resource.id
+        catalogStamp = modificationDates(catalog ?? [])
     }
 
     private func statusPayloadLocked(resources: [OfflineMapResource]) -> [String: Any] {
-        let active = activeResourceName(resources: resources)
+        let active = resources.first { $0.id == activeID }
+        let groups = Dictionary(grouping: resources, by: \.name)
         return [
-            "active": active as Any,
-            "resources": resources.map { $0.payload(active: $0.name == active) },
+            "active": active?.name as Any,
+            "active_id": activeID as Any,
+            "resources": resources.map { resource in
+                var item = resource.payload(active: resource.id == activeID)
+                if groups[resource.name, default: []].count > 1 {
+                    item["label"] = "\(resource.name) · \(resource.url.lastPathComponent)"
+                }
+                let updated = resource.isDirectory ? ["tiles.sqlite", "resource.pmtiles", "metadata.json"].compactMap {
+                    catalogStamp[resource.url.appendingPathComponent($0)]
+                }.max() : nil
+                item["revision"] = max(updated ?? .distantPast, catalogStamp[resource.url] ?? .distantPast).timeIntervalSince1970
+                return item
+            },
             "providers": ["opentopomap", "esri_topo", "osm_standard", "openfreemap_vector"]
                 .compactMap { downloadProviders[$0]?.payload() },
             "download_job": currentDownloadJobPayload() as Any,
@@ -771,6 +866,10 @@ final class MapStore {
             return nil
         }
 
+        let boundsKeys = ["west", "east", "south", "north", "base_west", "base_east", "base_south", "base_north"]
+        for key in boundsKeys where payload[key] != nil {
+            guard let number = doubleValue(payload[key]), number.isFinite else { return nil }
+        }
         let minZoom = clampInt(intValue(payload["min_zoom"]) ?? 0, min: 0, max: provider.maxZoom)
         let maxZoom = clampInt(intValue(payload["max_zoom"]) ?? min(14, provider.maxZoom), min: minZoom, max: provider.maxZoom)
         let sourceMaxZoom = clampInt(
@@ -805,8 +904,19 @@ final class MapStore {
             tiered: tiered
         )
         let total = ranges.reduce(0) { $0 + $1.tileCount }
+        guard total <= Int.max / max(1, provider.estimatedTileBytes) else { return nil }
         let defaultName = "\(provider.key)_z\(minZoom)_\(maxZoom)_src\(sourceMaxZoom)"
-        let name = safeResourceName(stringValue(payload["name"]) ?? defaultName)
+        let requested = safeResourceName(stringValue(payload["name"]) ?? defaultName)
+        var name = requested
+        var suffix = 2
+        while fileManager.fileExists(atPath: rootDirectory.appendingPathComponent(name).path) {
+            let metadata = loadMetadata(directory: rootDirectory.appendingPathComponent(name))
+            if metadata?["provider"] as? String == provider.key,
+               metadata?["storage_layout"] as? String == "sqlite_v1",
+               metadata?["format"] as? String == provider.format { break }
+            name = "\(requested.prefix(68))-\(suffix)"
+            suffix += 1
+        }
         return OfflineDownloadRequest(
             provider: provider,
             name: name,
@@ -825,7 +935,7 @@ final class MapStore {
 
     private func initialDownloadJobPayload(request: OfflineDownloadRequest) -> [String: Any] {
         [
-            "id": "job_\(Int(Date().timeIntervalSince1970))",
+            "id": "job_\(UUID().uuidString)",
             "running": true,
             "name": request.name,
             "provider": request.provider.key,
@@ -873,8 +983,13 @@ final class MapStore {
             fetchQueue?.cancelAllOperations()
             session?.invalidateAndCancel()
             if let db {
-                sqlite3_exec(db, "COMMIT", nil, nil, nil)
-                sqlite3_exec(db, "PRAGMA optimize", nil, nil, nil)
+                if sqlite3_get_autocommit(db) == 0 {
+                    // Preserve completed batches on cancellation, never claim a failed commit.
+                    if sqlite3_exec(db, "COMMIT", nil, nil, nil) != SQLITE_OK {
+                        sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
+                        job.update { $0["commit_failed"] = true }
+                    }
+                }
                 sqlite3_close(db)
             }
             job.update { payload in
@@ -882,11 +997,12 @@ final class MapStore {
                 payload["active_downloads"] = 0
                 payload["aborted"] = aborted || (payload["aborted"] as? Bool == true)
                 payload["finished_at"] = OfflineDownloadJobState.timestamp()
-                if let message {
-                    payload["message"] = message
-                }
+                if payload["commit_failed"] as? Bool == true {
+                    payload["aborted"] = true
+                    payload["message"] = "离线瓦片提交失败；已保留此前成功写入的批次。"
+                } else if let message { payload["message"] = message }
             }
-            tileCache.removeAllObjects()
+            queue.sync { invalidateCatalog() }
         }
 
         do {
@@ -897,7 +1013,15 @@ final class MapStore {
                 return
             }
             try createTileStoreIfNeeded(db)
-            sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil)
+            if loadMetadata(directory: resourceDirectory) == nil {
+                try writeDownloadMetadata(request: request, job: job, directory: resourceDirectory)
+            }
+            func transaction(_ sql: String) throws {
+                guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
+                    throw OfflineMapImportError(message: "SQLite \(sql): \(String(cString: sqlite3_errmsg(db)))")
+                }
+            }
+            try transaction("BEGIN IMMEDIATE")
 
             session = URLSession(configuration: tileSessionConfiguration(timeout: tileTimeoutSeconds, maxConnections: downloadWorkers))
             fetchQueue = OperationQueue()
@@ -944,11 +1068,11 @@ final class MapStore {
                 return nil
             }
 
-            func commitIfNeeded(force: Bool = false) {
-                guard pendingWrites > 0, force || pendingWrites >= 250 else { return }
-                sqlite3_exec(db, "COMMIT", nil, nil, nil)
-                sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil)
+            func commitIfNeeded(force: Bool = false) throws {
+                guard force || pendingWrites >= 250 else { return }
+                try transaction("COMMIT")
                 pendingWrites = 0
+                if !force { try transaction("BEGIN IMMEDIATE") }
             }
 
             func markAcceptedTile(coordinate: OfflineTileCoordinate, data: Data?, size: Int) throws {
@@ -963,7 +1087,7 @@ final class MapStore {
                     payload["skipped"] = (intValue(payload["skipped"]) ?? 0) + 1
                     payload["bytes_downloaded"] = (intValue(payload["bytes_downloaded"]) ?? 0) + byteCount
                 }
-                commitIfNeeded()
+                try commitIfNeeded()
                 updateDownloadSpeed(job: job, processedAtLastSample: &processedAtLastSample, bytesAtLastSample: &bytesAtLastSample, sampleDate: &sampleDate)
             }
 
@@ -1036,7 +1160,7 @@ final class MapStore {
                             payload["downloaded"] = (intValue(payload["downloaded"]) ?? 0) + 1
                             payload["bytes_downloaded"] = (intValue(payload["bytes_downloaded"]) ?? 0) + data.count
                         }
-                        commitIfNeeded()
+                        try commitIfNeeded()
                     case let .failure(error):
                         consecutiveFailures += 1
                         job.update { payload in
@@ -1069,9 +1193,21 @@ final class MapStore {
                 return
             }
 
-            commitIfNeeded(force: true)
+            try commitIfNeeded(force: true)
             try writeDownloadMetadata(request: request, job: job, directory: resourceDirectory)
-            writeActiveResourceName(request.name)
+            let failed = intValue(job.snapshot()["failed"]) ?? 0
+            if failed > 0 {
+                job.update { $0["partial"] = true }
+                finish(message: "有 \(failed) 张瓦片未下载，按相同设置重试可补齐。")
+                return
+            }
+            try queue.sync {
+                invalidateCatalog()
+                guard let resource = directoryResource(url: resourceDirectory) else {
+                    throw OfflineMapImportError(message: "下载目录不可读取")
+                }
+                try writeActiveResource(resource)
+            }
             finish(message: "离线地图下载完成。")
         } catch {
             finish(aborted: true, message: "离线地图下载失败：\(error.localizedDescription)")
@@ -1346,7 +1482,8 @@ final class MapStore {
             "min_zoom": request.minZoom,
             "max_zoom": request.maxZoom,
             "source_max_zoom": request.sourceMaxZoom,
-            "tile_count": request.total,
+            "tile_count": sqliteTileCount(url: directory.appendingPathComponent("tiles.sqlite"), layout: "sqlite_v1") ?? downloaded,
+            "planned_tile_count": request.total,
             "failed": intValue(snapshot["failed"]) ?? 0,
             "storage_layout": "sqlite_v1",
             "estimated_tile_bytes": request.provider.estimatedTileBytes,
@@ -1503,7 +1640,7 @@ final class MapStore {
         case unsatisfiable
     }
 
-    private func fileRangeResponse(url: URL, contentType: String, rangeHeader: String?) -> OfflineFileRangeResult? {
+    private func fileRangeResponse(url: URL, contentType: String, rangeHeader: String?, head: Bool) -> OfflineFileRangeResult? {
         let size = fileSize(url)
         let range = parseRange(rangeHeader, fileSize: size)
         if case .unsatisfiable = range {
@@ -1549,26 +1686,23 @@ final class MapStore {
             )
         }
 
-        let length = end - start + 1
-        guard let handle = try? FileHandle(forReadingFrom: url) else {
-            return nil
-        }
-        defer { try? handle.close() }
+        let length = size == 0 ? 0 : end - start + 1
+        let stream: RuntimeFileBody?
+        let data: Data
         do {
-            try handle.seek(toOffset: UInt64(start))
-        } catch {
-            return nil
-        }
-        let data = handle.readData(ofLength: Int(length))
+            let reader = head ? nil : try RuntimeFileBody(url: url, start: UInt64(start), length: Int(length))
+            stream = length > 256 * 1024 ? reader : nil
+            data = stream == nil ? try reader?.nextChunk() ?? Data() : Data()
+        } catch { return nil }
         var headers = [
             "Accept-Ranges": "bytes",
-            "Content-Length": "\(data.count)",
+            "Content-Length": "\(length)",
             "Cache-Control": "public, max-age=31536000, immutable"
         ]
         if statusCode == 206 {
             headers["Content-Range"] = "bytes \(start)-\(end)/\(size)"
         }
-        return OfflineFileRangeResult(statusCode: statusCode, data: data, contentType: contentType, headers: headers)
+        return OfflineFileRangeResult(fileBody: stream, statusCode: statusCode, data: data, contentType: contentType, headers: headers)
     }
 
     private func parseRange(_ rangeHeader: String?, fileSize size: Int64) -> FileRange {
@@ -1649,14 +1783,7 @@ final class MapStore {
 
     private func validateImportedMap(at url: URL, pathExtension: String) throws {
         if pathExtension == "pmtiles" {
-            let handle = try FileHandle(forReadingFrom: url)
-            defer { try? handle.close() }
-            let header = try handle.read(upToCount: 8) ?? Data()
-            guard header.count == 8,
-                  header.starts(with: Data("PMTiles".utf8)),
-                  header[header.index(header.startIndex, offsetBy: 7)] > 0 else {
-                throw OfflineMapImportError(message: "PMTiles 文件头无效。")
-            }
+            _ = try pmtilesHeader(url)
             return
         }
 
@@ -1769,12 +1896,16 @@ final class MapStore {
         }
     }
 
-    private func sqliteBlob(db: OpaquePointer, sql: String, arguments: [Int]) -> Data? {
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
-            return nil
+    private func sqliteBlob(url: URL, sql: String, arguments: [Int]) -> Data? {
+        if tileReaders[url] == nil {
+            guard let db = openSQLiteReadOnly(url) else { return nil }
+            if tileReaders.count >= 4 { tileReaders.remove(at: tileReaders.startIndex) }
+            let reader = TileReader(db)
+            guard sqlite3_prepare_v2(db, sql, -1, &reader.statement, nil) == SQLITE_OK else { return nil }
+            tileReaders[url] = reader
         }
-        defer { sqlite3_finalize(statement) }
+        guard let statement = tileReaders[url]?.statement else { return nil }
+        defer { sqlite3_reset(statement) }
         for (index, value) in arguments.enumerated() {
             sqlite3_bind_int64(statement, Int32(index + 1), sqlite3_int64(value))
         }

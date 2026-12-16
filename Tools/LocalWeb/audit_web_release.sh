@@ -56,6 +56,13 @@ required_files=(
   app/NavPlanner/Resources/Database/navdata.sqlite
   app/NavPlanner/Resources/Web/map.html
   app/NavPlanner/Resources/Web/runtime.js
+  app/NavPlanner/Resources/Web/map/camera.js
+  app/NavPlanner/Resources/Web/map/raster.js
+  app/NavPlanner/Resources/Web/map/airways.js
+  app/NavPlanner/Resources/Web/diagnostics/probes.js
+  app/NavPlanner/Resources/Web/styles/map.css
+  app/NavPlanner/Core/PlannerCore/OverlayIndex.swift
+  app/LocalWeb/Tests/SimNavCoreTests/Fixtures/Synthetic.sql
   app/NavPlanner/Core/Runtime/SimNavRuntimeRouter.swift
   app/NavPlanner/Core/FR24/FR24BrowserScripts.swift
   app/LocalWeb/Sources/SimNavLocalWeb/LocalWebFR24BrowserFetch.swift
@@ -125,7 +132,7 @@ if [[ -n "${unexpected_database}" ]]; then
 fi
 if find "${package_dir}" -type f \
     \( -iname '*.mbtiles' -o -iname '*.pmtiles' -o -iname '*.gpx' -o -iname '*.log' \
-       -o -iname '.DS_Store' \) -print -quit | grep -q .; then
+       -o -iname '.DS_Store' \) -print -quit | grep . >/dev/null; then
   echo "Web package contains a user map, track, log, or Finder metadata file." >&2
   exit 3
 fi
@@ -252,21 +259,17 @@ if ! rg -q 'SIMNAV_DATABASE=/opt/simnav/Database/navdata.sqlite' "${package_dir}
   echo "A Web launcher does not select the bundled release database." >&2
   exit 3
 fi
-bash -n \
-  "${package_dir}/run-container.sh" \
-  "${package_dir}/run-linux.sh" \
-  "${package_dir}/run-macos.command" \
-  "${package_dir}/stop-container.sh" \
-  "${package_dir}/stop-linux.sh" \
-  "${package_dir}/stop-macos.command"
+for launcher in run-container.sh run-linux.sh run-macos.command stop-container.sh stop-linux.sh stop-macos.command; do
+  bash -n "${package_dir}/${launcher}"
+done
 
 if ((docker_smoke == 1)); then
   if ! docker info >/dev/null 2>&1; then
     echo "Docker smoke was requested, but the Docker engine is unavailable." >&2
     exit 4
   fi
-  image_name="simnav-local-web-audit:local"
-  test_image_name="simnav-local-web-audit-tests:local"
+  image_name="simnav-local-web-audit:check-$$"
+  test_image_name="simnav-local-web-audit-tests:check-$$"
   container_name="simnav-local-web-audit-$$"
   volume_name="simnav-local-web-audit-data-$$"
   smoke_root="$(mktemp -d "${TMPDIR:-/tmp}/simnav-web-audit.XXXXXX")"
@@ -275,30 +278,24 @@ if ((docker_smoke == 1)); then
     if [[ -n "${container_id:-}" ]]; then
       docker rm --force "${container_id}" >/dev/null 2>&1 || true
     fi
+    docker image rm "${test_image_name}" "${image_name}" >/dev/null 2>&1 || true
     docker volume rm --force "${volume_name}" >/dev/null 2>&1 || true
     rm -rf -- "${smoke_root}"
   }
   trap cleanup_container EXIT HUP INT TERM
   fixture_database="${smoke_root}/linux-fixture.s3db"
   nio_fixture_database="${smoke_root}/linux-nio-fixture.s3db"
-  python3 - "${fixture_database}" "${nio_fixture_database}" <<'PY'
+  python3 - "${project_root}/LocalWeb/Tests/SimNavCoreTests/Fixtures/Synthetic.sql" \
+    "${fixture_database}" "${nio_fixture_database}" <<'PY'
+from pathlib import Path
 import sqlite3
 import sys
 
-for path, revision in (
-    (sys.argv[1], "linux-container-smoke"),
-    (sys.argv[2], "linux-nio-smoke"),
-):
-    database = sqlite3.connect(path)
-    database.executescript(f"""
-    CREATE TABLE tbl_header (current_airac TEXT, revision TEXT);
-    INSERT INTO tbl_header VALUES ('9999', '{revision}');
-    CREATE TABLE tbl_airports (airport_identifier TEXT);
-    CREATE TABLE tbl_runways (airport_identifier TEXT);
-    CREATE TABLE tbl_enroute_waypoints (waypoint_identifier TEXT);
-    CREATE TABLE tbl_enroute_airways (route_identifier TEXT);
-    """)
-    database.close()
+schema = Path(sys.argv[1]).read_text(encoding="utf-8")
+for path, revision in zip(sys.argv[2:], ("linux-container-smoke", "linux-nio-smoke")):
+    with sqlite3.connect(path) as database:
+        database.executescript(schema)
+        database.execute("UPDATE tbl_header SET revision = ?", (revision,))
 PY
   smoke_port="$(python3 - <<'PY'
 import socket
@@ -307,8 +304,13 @@ with socket.socket() as listener:
     print(listener.getsockname()[1])
 PY
 )"
-  docker build --quiet --target tester --tag "${test_image_name}" "${package_dir}" >/dev/null
-  docker run --rm --init --entrypoint /bin/sh "${test_image_name}" -lc '
+  docker build --target tester --tag "${test_image_name}" "${package_dir}" >/dev/null
+  docker run --rm --init --env "SIMNAV_TEST_REVISION=${database_revision}" --entrypoint /bin/sh "${test_image_name}" -lc '
+    if [ "$SIMNAV_TEST_REVISION" = "synthetic" ]; then
+      mv /source/NavPlanner/Resources/Database/navdata.sqlite /tmp/ci-fixture.sqlite
+    else
+      export SIMNAV_REQUIRE_FULL_DATABASE=1
+    fi
     set -eu
     test_binary="$(find /source/.build -type f -name "SimNavStudioPackageTests.xctest" -perm -111 -print -quit)"
     test -n "${test_binary}"
@@ -344,7 +346,7 @@ PY
       echo "Packaged Swift test passed: ${test_name}"
     done < "${test_list}"
   '
-  docker build --quiet --tag "${image_name}" "${package_dir}" >/dev/null
+  docker build --tag "${image_name}" "${package_dir}" >/dev/null
   docker volume create "${volume_name}" >/dev/null
   container_id="$(docker run --rm --detach \
     --name "${container_name}" \

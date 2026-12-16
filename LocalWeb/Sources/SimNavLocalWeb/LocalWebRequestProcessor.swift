@@ -191,7 +191,7 @@ struct LocalWebRequestProcessor: Sendable {
         ))
     }
 
-    func response(to request: LocalWebTransportRequest) -> RuntimeResponse {
+    func response(to request: LocalWebTransportRequest, shouldCancel: @escaping () -> Bool = { false }) -> RuntimeResponse {
         if let rejection = headRejection(for: request) {
             return rejection
         }
@@ -224,7 +224,7 @@ struct LocalWebRequestProcessor: Sendable {
             guard runtimeRouter.canHandle(runtimeRequest) else {
                 return errorResponse("API not found.", status: 404, request: request)
             }
-            return finalize(runtimeRouter.handle(runtimeRequest), request: request)
+            return finalize(runtimeRouter.handle(runtimeRequest, shouldCancel: shouldCancel), request: request)
         }
 
         guard request.method == "GET" || request.method == "HEAD" else {
@@ -290,7 +290,8 @@ struct LocalWebRequestProcessor: Sendable {
             response.headers["Vary"] = "Origin"
         }
         if request.method == "HEAD" {
-            response.headers["Content-Length"] = String(response.body.count)
+            if response.headers["Content-Length"] == nil { response.headers["Content-Length"] = String(response.body.count) }
+            response.fileBody = nil
             response.body = Data()
         }
         return response

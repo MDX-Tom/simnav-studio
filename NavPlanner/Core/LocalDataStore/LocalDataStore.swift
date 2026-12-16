@@ -6,21 +6,23 @@ final class LocalDataStore: @unchecked Sendable {
     private let bundle: Bundle
     private let rootDirectory: URL?
     private let explicitBundledDatabaseURL: URL?
-    private var database: SQLiteDatabase?
-    private(set) var databaseURL: URL?
+    // Publish the selected connection and invalidate its bounded read lanes as
+    // a unit. In-flight readers own their old handle until their closure returns.
+    private var database: SQLiteDatabase? {
+        didSet { readers.removeAll() }
+    }
+    private var readers: [Lane: SQLiteDatabase] = [:]
+    private let planningQueue = DispatchQueue(label: "com.navplanner.planning", qos: .userInitiated)
+    private let overlayQueue = DispatchQueue(label: "com.navplanner.overlay", qos: .userInitiated)
+    enum Lane { case planning, overlay }
+    private var selectedURL: URL?
+    var databaseURL: URL? { queue.sync { selectedURL } }
+    private var fileHeaders: [URL: (Date?, Int?, [String: Any])] = [:]
     private(set) var startupError: String?
     private let bundledDatabaseName = "navdata.sqlite"
     private let activeDatabaseMarkerName = ".active-database"
     private static let supportedDatabaseExtensions = Set(["sqlite", "sqlite3", "s3db", "db"])
     private static let maximumDatabaseBytes = 8 * 1_024 * 1_024 * 1_024
-    private static let requiredTables = Set([
-        "tbl_header",
-        "tbl_airports",
-        "tbl_runways",
-        "tbl_enroute_waypoints",
-        "tbl_enroute_airways"
-    ])
-
     init(
         bundle: Bundle = .main,
         fileManager: FileManager = .default,
@@ -46,7 +48,7 @@ final class LocalDataStore: @unchecked Sendable {
         self.explicitBundledDatabaseURL = nil
 
         do {
-            self.databaseURL = databaseURL
+            self.selectedURL = databaseURL
             self.database = try SQLiteDatabase(path: databaseURL)
         } catch {
             startupError = error.localizedDescription
@@ -66,12 +68,35 @@ final class LocalDataStore: @unchecked Sendable {
         }
     }
 
+    func read<T>(on lane: Lane, fallback: T, shouldCancel: @escaping () -> Bool = { false },
+                 _ work: (SQLiteDatabase) throws -> T) -> T {
+        let executor = lane == .overlay ? overlayQueue : planningQueue
+        return executor.sync {
+            let snapshot = queue.sync { () -> SQLiteDatabase? in
+                guard let database else { return nil }
+                if let reader = readers[lane] { return reader }
+                let reader = try? SQLiteDatabase(path: database.path, identity: database.identity)
+                readers[lane] = reader
+                return reader
+            }
+            guard let snapshot, !shouldCancel() else { return fallback }
+            snapshot.shouldCancel = shouldCancel
+            defer { snapshot.shouldCancel = { false } }
+            do {
+                let value = try work(snapshot)
+                return !shouldCancel() && queue.sync { database?.identity == snapshot.identity } ? value : fallback
+            } catch {
+                return fallback
+            }
+        }
+    }
+
     func statusPayload() -> [String: Any] {
         queue.sync {
             [
                 "local_status": database == nil ? "missing_database" : "ready",
-                "database_path": databaseURL?.path ?? "",
-                "database_name": databaseURL?.lastPathComponent ?? "",
+                "database_path": selectedURL?.path ?? "",
+                "database_name": selectedURL?.lastPathComponent ?? "",
                 "message": startupError ?? "本地导航数据库已就绪"
             ]
         }
@@ -108,10 +133,10 @@ final class LocalDataStore: @unchecked Sendable {
                 throw error
             }
             database = nextDatabase
-            databaseURL = destination
+            selectedURL = destination
             startupError = nil
             var payload = statusPayloadLocked(message: "已切换本地导航数据库：\(destination.lastPathComponent)")
-            payload["databases"] = try databaseListPayloadLocked(query: "", limit: 200)
+            payload["databases"] = refreshedListLocked()
             return payload
         }
     }
@@ -141,13 +166,14 @@ final class LocalDataStore: @unchecked Sendable {
                     NSLocalizedDescriptionKey: "数据库文件不存在：\(target.lastPathComponent)"
                 ])
             }
+            try validateDatabaseFileLocked(target)
             let nextDatabase = try SQLiteDatabase(path: target)
             try persistActiveDatabaseLocked(target, directory: databaseDirectory)
             database = nextDatabase
-            databaseURL = target
+            selectedURL = target
             startupError = nil
             var payload = statusPayloadLocked(message: "已切换本地导航数据库：\(target.lastPathComponent)")
-            payload["databases"] = try databaseListPayloadLocked(query: "", limit: 200)
+            payload["databases"] = refreshedListLocked()
             return payload
         }
     }
@@ -156,7 +182,7 @@ final class LocalDataStore: @unchecked Sendable {
         try queue.sync {
             let databaseDirectory = try databaseDirectoryLocked()
             let target = try databaseFileURLLocked(name: name, directory: databaseDirectory)
-            let activePath = databaseURL?.standardizedFileURL.path ?? ""
+            let activePath = selectedURL?.standardizedFileURL.path ?? ""
             if target.standardizedFileURL.path == activePath {
                 throw CocoaError(.fileWriteNoPermission, userInfo: [
                     NSLocalizedDescriptionKey: "当前使用中的数据库不能删除。"
@@ -173,10 +199,11 @@ final class LocalDataStore: @unchecked Sendable {
                 ])
             }
             try fileManager.removeItem(at: target)
+            fileHeaders.removeValue(forKey: target)
             return [
                 "message": "已删除本地数据库：\(target.lastPathComponent)",
                 "database": statusPayloadLocked(),
-                "databases": try databaseListPayloadLocked(query: "", limit: 200)
+                "databases": refreshedListLocked()
             ]
         }
     }
@@ -190,18 +217,39 @@ final class LocalDataStore: @unchecked Sendable {
                     NSLocalizedDescriptionKey: "App Bundle 中缺少 Database/navdata.sqlite"
                 ])
             }
-            database = nil
-            if fileManager.fileExists(atPath: destination.path) {
-                try fileManager.removeItem(at: destination)
+            let stage = databaseDirectory.appendingPathComponent(".restore-\(UUID().uuidString).sqlite")
+            let backup = databaseDirectory.appendingPathComponent(".previous-\(UUID().uuidString).sqlite")
+            defer { try? fileManager.removeItem(at: stage) }
+            try fileManager.copyItem(at: source, to: stage)
+            try validateDatabaseFileLocked(stage)
+            let hadCopy = fileManager.fileExists(atPath: destination.path)
+            if hadCopy { try fileManager.moveItem(at: destination, to: backup) }
+            let nextDatabase: SQLiteDatabase
+            do {
+                try fileManager.moveItem(at: stage, to: destination)
+                nextDatabase = try SQLiteDatabase(path: destination)
+                try persistActiveDatabaseLocked(destination, directory: databaseDirectory)
+            } catch {
+                if fileManager.fileExists(atPath: destination.path) {
+                    try fileManager.removeItem(at: destination)
+                }
+                if hadCopy {
+                    try fileManager.moveItem(at: backup, to: destination)
+                    // Some SQLite VFS implementations invalidate an open
+                    // handle after a rename, even when the inode is restored.
+                    if selectedURL?.standardizedFileURL == destination.standardizedFileURL {
+                        database = try SQLiteDatabase(path: destination)
+                    }
+                }
+                throw error
             }
-            try fileManager.copyItem(at: source, to: destination)
-            let nextDatabase = try SQLiteDatabase(path: destination)
-            try persistActiveDatabaseLocked(destination, directory: databaseDirectory)
+            if hadCopy { try? fileManager.removeItem(at: backup) }
+            fileHeaders.removeValue(forKey: destination)
             database = nextDatabase
-            databaseURL = destination
+            selectedURL = destination
             startupError = nil
             var payload = statusPayloadLocked(message: "已恢复并启用内置导航数据库：\(bundledDatabaseName)")
-            payload["databases"] = try databaseListPayloadLocked(query: "", limit: 200)
+            payload["databases"] = refreshedListLocked()
             return payload
         }
     }
@@ -210,11 +258,11 @@ final class LocalDataStore: @unchecked Sendable {
         let databaseDirectory = try databaseDirectoryLocked()
         if let activeURL = activeDatabaseURLLocked(directory: databaseDirectory) {
             do {
-                databaseURL = activeURL
+                selectedURL = activeURL
                 database = try SQLiteDatabase(path: activeURL)
                 return
             } catch {
-                databaseURL = nil
+                selectedURL = nil
                 database = nil
                 clearActiveDatabaseMarkerLocked(directory: databaseDirectory)
             }
@@ -230,7 +278,7 @@ final class LocalDataStore: @unchecked Sendable {
             try fileManager.copyItem(at: source, to: destination)
         }
 
-        databaseURL = destination
+        selectedURL = destination
         database = try SQLiteDatabase(path: destination)
         try? persistActiveDatabaseLocked(destination, directory: databaseDirectory)
     }
@@ -238,8 +286,8 @@ final class LocalDataStore: @unchecked Sendable {
     private func statusPayloadLocked(message: String? = nil) -> [String: Any] {
         [
             "local_status": database == nil ? "missing_database" : "ready",
-            "database_path": databaseURL?.path ?? "",
-            "database_name": databaseURL?.lastPathComponent ?? "",
+            "database_path": selectedURL?.path ?? "",
+            "database_name": selectedURL?.lastPathComponent ?? "",
             "message": message ?? startupError ?? "本地导航数据库已就绪"
         ]
     }
@@ -367,37 +415,40 @@ final class LocalDataStore: @unchecked Sendable {
         guard String(describing: integrity?.values.first ?? "").lowercased() == "ok" else {
             throw SQLiteDatabaseError.openFailed("SQLite quick_check 未通过")
         }
-        let tableRows = try candidate.rows(sql: """
-            select name
-            from sqlite_master
-            where type = 'table'
-              and name in (
-                'tbl_header',
-                'tbl_airports',
-                'tbl_runways',
-                'tbl_enroute_waypoints',
-                'tbl_enroute_airways'
-              )
-            """)
-        let availableTables = Set(tableRows.compactMap { $0["name"] as? String })
-        let missingTables = Self.requiredTables.subtracting(availableTables).sorted()
-        guard missingTables.isEmpty,
-              try candidate.first(sql: "select * from tbl_header limit 1") != nil else {
-            throw SQLiteDatabaseError.openFailed(
-                "不是受支持的 SimNav 导航数据库；缺少表：\(missingTables.joined(separator: ", "))"
-            )
+        let columns = [
+            "tbl_header": ["current_airac"],
+            "tbl_airports": ["airport_identifier", "airport_ref_latitude", "airport_ref_longitude"],
+            "tbl_runways": ["airport_identifier", "runway_identifier"],
+            "tbl_enroute_waypoints": ["waypoint_identifier", "waypoint_latitude", "waypoint_longitude"],
+            "tbl_enroute_airways": ["route_identifier", "seqno", "waypoint_identifier", "waypoint_latitude", "waypoint_longitude"]
+        ]
+        for (table, required) in columns {
+            let actual = try candidate.rows(sql: "pragma table_info(\(table))").map { navString($0["name"]).lowercased() }
+            let missing = Set(required).subtracting(actual)
+            if !missing.isEmpty {
+                throw SQLiteDatabaseError.openFailed("缺少导航表或字段：\(table) / \(missing.sorted().joined(separator: ", "))")
+            }
         }
+        let header = try candidate.first(sql: "select current_airac from tbl_header limit 1")
+        guard !navString(header?["current_airac"]).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw SQLiteDatabaseError.openFailed("导航数据库缺少 AIRAC 周期")
+        }
+    }
+
+    private func refreshedListLocked() -> [String: Any] {
+        do { return try databaseListPayloadLocked(query: "", limit: 200) }
+        catch { return ["error": error.localizedDescription, "refresh_required": true] }
     }
 
     private func databaseListPayloadLocked(query: String, limit: Int) throws -> [String: Any] {
         let databaseDirectory = try databaseDirectoryLocked()
-        let rawItems = (try? fileManager.contentsOfDirectory(
+        let rawItems = try fileManager.contentsOfDirectory(
             at: databaseDirectory,
             includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey],
             options: [.skipsHiddenFiles]
-        )) ?? []
+        )
         let queryText = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let currentPath = databaseURL?.standardizedFileURL.path ?? ""
+        let currentPath = selectedURL?.standardizedFileURL.path ?? ""
         var items = rawItems
             .filter { Self.supportedDatabaseExtensions.contains($0.pathExtension.lowercased()) }
             .compactMap { databaseFileInfoLocked(url: $0, currentPath: currentPath) }
@@ -454,11 +505,17 @@ final class LocalDataStore: @unchecked Sendable {
             "deletable": !active && !builtIn,
             "valid": true
         ]
+        if let cached = fileHeaders[url], cached.0 == values?.contentModificationDate, cached.1 == values?.fileSize {
+            item.merge(cached.2) { _, next in next }
+            return item
+        }
         do {
             let checkDatabase = try SQLiteDatabase(path: url)
             if let header = try checkDatabase.first(sql: "select * from tbl_header limit 1") {
                 item["current_airac"] = header["current_airac"] ?? NSNull()
                 item["revision"] = header["revision"] ?? NSNull()
+                fileHeaders[url] = (values?.contentModificationDate, values?.fileSize,
+                                    item.filter { ["current_airac", "revision"].contains($0.key) })
             }
         } catch {
             item["valid"] = false

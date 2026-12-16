@@ -1,0 +1,30 @@
+# Development / 开发入口
+
+先读 [模块边界](architecture.md) 与 [验证矩阵](validation.md)。保留工程、scheme、可执行文件与旧数据目录名 `NavPlanner`。没有第二个 Web 开发树。
+
+## 公开克隆
+
+使用完整 Xcode 与项目的 SwiftPM 锁文件。`NavPlanner/Resources/Database/.gitkeep` 允许没有私有库的 Debug 构建；此时可从设置导入数据库，或先运行不需要私有数据的单测。App 文件选择器导入 GPX，浏览器还支持 CSV 和 KML。导库会校验完整性、周期和关键字段；缺少可选导航台、程序或 ILS 表时，相应数据可能不可用。
+
+```bash
+swift test --force-resolved-versions
+swift build --product simnav-local-web --force-resolved-versions
+Tools/LocalWeb/run.sh
+```
+
+Apple 目标分别使用 `generic/platform=iOS Simulator` 和 `generic/platform=macOS,variant=Mac Catalyst`。仅编译时可指定 `CODE_SIGNING_ALLOWED=NO`；实际运行按 [README](../README.md) 配置本地签名。请勿添加原生 AppKit 目标来替代 Catalyst。Local Web 只在本机访问。Docker 版依赖容器引擎；FR24 浏览器增强不可用时，离线资料和本地服务仍可用。
+
+## 私有数据与测试数据
+
+- 开发库：`NavPlanner/Resources/Database/navdata.sqlite`，也可在运行后导入。首次使用和用户选择分别由各运行环境保存，后者优先。不要修改原始数据库或用户的活动标记来运行回归。
+- 可再生样本：`LocalWeb/Tests/SimNavCoreTests/Fixtures/Synthetic.sql`。只有虚构机场和一段跨日期线航路，不可用作正式发行数据。以下命令的目录必须是新建的；审计需要 Docker Compose，`--docker-smoke` 还需要可运行的 Docker 引擎。
+
+```bash
+work=$(mktemp -d)
+sqlite3 "$work/ci.sqlite" < LocalWeb/Tests/SimNavCoreTests/Fixtures/Synthetic.sql
+Tools/LocalWeb/package_web_release.sh --database "$work/ci.sqlite" --output "$work/web"
+Tools/LocalWeb/audit_web_release.sh "$work/web" --expected-database "$work/ci.sqlite"
+```
+
+- 私有完整检查按 [验证矩阵](validation.md) 选择准确的数据版本，不能用新周期覆盖旧的行为预期。发布步骤只见 [Tools/Release](../Tools/Release/README.md)，不得把合成库、用户导入或开发库作为正式输入。
+- 版本与 Build 从 Xcode 配置读取，Web 资源标识由 `map.html` 的 `navplanner-resource-version` 给出。既有工件以自身 manifest、数据库指纹及校验清单为准，不代表当前代码。源码审计、历史归档核验和生成新版本是三个不同操作。

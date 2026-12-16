@@ -17,7 +17,7 @@ canonical SHA-256 锁住原 Route 22、Track 10、Procedure 6 的覆盖语义。
 python3 Tools/Parity/run_all_parity.py
 ```
 
-默认使用 ignored `NavPlanner/Resources/Database/navdata.sqlite`；也可显式传入同一版本的
+自动依次查找 `database/e_dfd_PMDG_local.s3db`、开发库与发布库，只有 SHA-256 符合 2603/n3 快照才运行；也可显式指定同一版本的
 数据库：
 
 ```bash
@@ -26,6 +26,8 @@ NAVPLANNER_PARITY_DATABASE=/absolute/path/navdata.sqlite \
 ```
 
 数据库 fingerprint 与 fixture 不一致会 fail closed，避免把数据周期变化误判为算法回归。
+若要只查看其他周期的结果，显式设置 `NAVPLANNER_PARITY_DATABASE` 并对单项脚本传入 `--dump`；
+该模式只输出摘要，不做基准比较，也不更新 fixture。
 输出为 JSON，任一子检查失败时以非 0 状态退出。Swift 编译产物与 case JSON 只写入自动
 回收的 `/private/tmp/SimNav*` 临时目录。
 
@@ -34,7 +36,6 @@ NAVPLANNER_PARITY_DATABASE=/absolute/path/navdata.sqlite \
 工程中的 `ParityChecks` Aggregate Target / shared scheme 可直接 Build，也可使用：
 
 ```bash
-DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer \
 xcodebuild -project NavPlanner.xcodeproj \
   -scheme ParityChecks \
   -configuration Debug \
@@ -43,3 +44,5 @@ xcodebuild -project NavPlanner.xcodeproj \
 ```
 
 该 target 不产出 App，只执行同一组 Swift fixture regression。
+
+地图交互（`map_interaction.mjs`）、密集叠加层和实拖（`map_rendering.mjs`）、合成库与四条完整轨迹验证见[验证矩阵](../../docs/validation.md)。浏览器脚本使用隔离的 Local Web 实例，不属于三组历史快照。

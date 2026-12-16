@@ -160,8 +160,14 @@
     return responseJSON(response);
   }
 
+  function optionalNumber(raw) {
+    if (raw == null || String(raw).trim() === "") return NaN;
+    const value = Number(raw);
+    return Number.isFinite(value) ? value : NaN;
+  }
+
   function numericText(element) {
-    const value = Number(String(element?.textContent || "").trim());
+    const value = optionalNumber(element?.textContent);
     return Number.isFinite(value) ? value : null;
   }
 
@@ -180,8 +186,8 @@
       ? trackNodes
       : Array.from(documentNode.getElementsByTagName("trkpt"));
     const trackPoints = fallbackNodes.flatMap((node) => {
-      const lat = Number(node.getAttribute("lat"));
-      const lon = Number(node.getAttribute("lon"));
+      const lat = optionalNumber(node.getAttribute("lat"));
+      const lon = optionalNumber(node.getAttribute("lon"));
       if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
         return [];
       }
@@ -295,13 +301,14 @@
       || (latitudeIndex >= 0 && longitudeIndex >= 0);
     const dataRows = hasNamedHeader ? rows.slice(1) : rows;
     const points = dataRows.flatMap((columns) => {
+      const column = (named, fallback) => columns[hasNamedHeader ? named : fallback];
       let lat;
       let lon;
       if (latitudeIndex >= 0 && longitudeIndex >= 0) {
-        lat = Number(columns[latitudeIndex]);
-        lon = Number(columns[longitudeIndex]);
+        lat = optionalNumber(columns[latitudeIndex]);
+        lon = optionalNumber(columns[longitudeIndex]);
       } else {
-        const position = columns[positionIndex >= 0 ? positionIndex : 2] || "";
+        const position = column(positionIndex, 2) || "";
         const coordinates = position.match(/-?\d+(?:\.\d+)?/g) || [];
         lat = Number(coordinates[0]);
         lon = Number(coordinates[1]);
@@ -310,20 +317,20 @@
         return [];
       }
       const point = { lat, lon };
-      const rawTimestamp = columns[timestampIndex >= 0 ? timestampIndex : 0];
-      const numericTimestamp = Number(rawTimestamp);
+      const rawTimestamp = column(timestampIndex, 0);
+      const numericTimestamp = optionalNumber(rawTimestamp);
       const parsedTimestamp = Number.isFinite(numericTimestamp)
         ? numericTimestamp
         : Date.parse(rawTimestamp || "") / 1000;
       if (Number.isFinite(parsedTimestamp)) {
         point.timestamp = Math.floor(parsedTimestamp > 1e12 ? parsedTimestamp / 1000 : parsedTimestamp);
       }
-      const altitude = Number(columns[altitudeIndex >= 0 ? altitudeIndex : 3]);
+      const altitude = optionalNumber(column(altitudeIndex, 3));
       if (Number.isFinite(altitude)) {
         point.altitude = altitude;
         point.altitude_ft = altitude;
       }
-      const speed = Number(columns[speedIndex >= 0 ? speedIndex : 4]);
+      const speed = optionalNumber(column(speedIndex, 4));
       if (Number.isFinite(speed)) {
         point.speed = speed;
         point.speed_kt = speed;
@@ -354,7 +361,7 @@
         .map((node) => Date.parse(String(node.textContent || "").trim()))
         .map((value) => Number.isFinite(value) ? Math.floor(value / 1000) : null);
       const points = Array.from(trackNode.getElementsByTagNameNS("*", "coord")).flatMap((node, index) => {
-        const values = String(node.textContent || "").trim().split(/\s+/).map(Number);
+        const values = String(node.textContent || "").trim().split(/\s+/).map(optionalNumber);
         const [lon, lat, altitudeMeters] = values;
         if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
           return [];
@@ -376,7 +383,7 @@
     });
     Array.from(documentNode.getElementsByTagNameNS("*", "coordinates")).forEach((node) => {
       const points = String(node.textContent || "").trim().split(/\s+/).flatMap((token) => {
-        const [lon, lat, altitudeMeters] = token.split(",").map(Number);
+        const [lon, lat, altitudeMeters] = token.split(",").map(optionalNumber);
         if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
           return [];
         }
@@ -536,6 +543,7 @@
   });
 
   window.SimNavRuntime = Object.freeze({
+    optionalNumber,
     version: 1,
     capabilities,
     authorizeFetchOptions,

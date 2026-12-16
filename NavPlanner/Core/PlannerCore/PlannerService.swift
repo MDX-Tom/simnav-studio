@@ -22,8 +22,8 @@ final class PlannerService: @unchecked Sendable {
     private var trackMatchCacheOrder: [TrackMatchCacheKey] = []
     private let trackMatchPerformanceLock = NSLock()
     private var lastTrackMatchPerformance: [String: Any] = [:]
-    private var navOverlayCacheDatabaseKey: String?
-    private var navOverlayCache: [String: [[String: Any]]]?
+    // Owned exclusively by LocalDataStore’s overlay lane.
+    private var overlayIndex: OverlayIndex?
     private static let localizedAirportAliases: [String: [String]] = [
         "上海": ["ZSPD", "ZSSS"],
         "上海浦东": ["ZSPD"],
@@ -168,8 +168,13 @@ final class PlannerService: @unchecked Sendable {
         dataStore.read(fallback: dataStore.statusPayload()) { database in
             var header = try database.first(sql: "select * from tbl_header limit 1") ?? [:]
             header["local_status"] = "ready"
-            header["database_path"] = self.dataStore.databaseURL?.path ?? ""
-            header["database_name"] = self.dataStore.databaseURL?.lastPathComponent ?? "navdata.sqlite"
+            header["database_revision"] = database.identity
+            let tables = Set(try database.rows(sql: "select name from sqlite_master where type='table'").map { navString($0["name"]).lowercased() })
+            header["missing_optional_tables"] = ["tbl_terminal_waypoints", "tbl_vhfnavaids", "tbl_enroute_ndbnavaids",
+                                                   "tbl_terminal_ndbnavaids", "tbl_localizers_glideslopes", "tbl_sids", "tbl_stars", "tbl_iaps"]
+                .filter { !tables.contains($0) }
+            header["database_path"] = database.path.path
+            header["database_name"] = database.path.lastPathComponent
             header["message"] = "本地导航数据库已就绪"
             return header
         }
@@ -186,6 +191,7 @@ final class PlannerService: @unchecked Sendable {
         let contains = "%\(token)%"
 
         let rows = dataStore.read(fallback: [[String: Any]]()) { database in
+            let airports = try database.readSource(.airports)
             var combinedRows: [[String: Any]] = []
             for identifier in aliasIdentifiers {
                 if let row = try database.first(
@@ -195,7 +201,7 @@ final class PlannerService: @unchecked Sendable {
                            airport_ref_latitude as lat,
                            airport_ref_longitude as lon,
                            'airport' as kind
-                    from tbl_airports
+                    from \(airports)
                     where airport_identifier = ?
                       and airport_ref_latitude is not null
                       and airport_ref_longitude is not null
@@ -214,7 +220,7 @@ final class PlannerService: @unchecked Sendable {
                            airport_ref_latitude as lat,
                            airport_ref_longitude as lon,
                            'airport' as kind
-                    from tbl_airports
+                    from \(airports)
                     where airport_identifier like ? or iata_ata_designator like ? or airport_name like ?
                     union all
                     select waypoint_identifier as ident,
@@ -222,7 +228,7 @@ final class PlannerService: @unchecked Sendable {
                            waypoint_latitude as lat,
                            waypoint_longitude as lon,
                            'waypoint' as kind
-                    from tbl_enroute_waypoints
+                    from \(database.readSource(.waypoints))
                     where waypoint_identifier like ? or waypoint_name like ?
                     union all
                     select vor_identifier as ident,
@@ -230,7 +236,7 @@ final class PlannerService: @unchecked Sendable {
                            vor_latitude as lat,
                            vor_longitude as lon,
                            'vor' as kind
-                    from tbl_vhfnavaids
+                    from \(database.readSource(.vor))
                     where vor_identifier like ? or vor_name like ?
                     union all
                     select ndb_identifier as ident,
@@ -238,7 +244,7 @@ final class PlannerService: @unchecked Sendable {
                            ndb_latitude as lat,
                            ndb_longitude as lon,
                            'ndb' as kind
-                    from tbl_enroute_ndbnavaids
+                    from \(database.readSource(.ndb))
                     where ndb_identifier like ? or ndb_name like ?
                 )
                 where lat is not null and lon is not null
@@ -305,7 +311,7 @@ final class PlannerService: @unchecked Sendable {
                 return nil
             }
 
-            let runways = try database.rows(
+            let fullRunways = try? database.rows(
                 sql: """
                 select runway_identifier, runway_length, runway_width,
                        runway_magnetic_bearing, runway_true_bearing,
@@ -319,8 +325,12 @@ final class PlannerService: @unchecked Sendable {
                 """,
                 arguments: [.text(airportIdent)]
             )
+            let runways = try fullRunways ?? database.rows(
+                sql: "SELECT runway_identifier FROM tbl_runways WHERE airport_identifier = ? ORDER BY runway_identifier",
+                arguments: [.text(airportIdent)]
+            )
 
-            let communications = try database.rows(
+            let communications = (try? database.rows(
                 sql: """
                 select communication_type, communication_frequency, callsign
                 from tbl_airport_communication
@@ -328,16 +338,16 @@ final class PlannerService: @unchecked Sendable {
                 order by communication_type, communication_frequency
                 """,
                 arguments: [.text(airportIdent)]
-            )
+            )) ?? []
 
             return [
                 "airport": airport,
                 "runways": runways,
                 "communications": communications,
                 "procedures": [
-                    "sid": try procedureSummaries(table: "tbl_sids", airport: airportIdent, database: database),
-                    "star": try procedureSummaries(table: "tbl_stars", airport: airportIdent, database: database),
-                    "approach": try procedureSummaries(table: "tbl_iaps", airport: airportIdent, database: database)
+                    "sid": (try? procedureSummaries(table: "tbl_sids", airport: airportIdent, database: database)) ?? [],
+                    "star": (try? procedureSummaries(table: "tbl_stars", airport: airportIdent, database: database)) ?? [],
+                    "approach": (try? procedureSummaries(table: "tbl_iaps", airport: airportIdent, database: database)) ?? []
                 ]
             ]
         }
@@ -492,11 +502,14 @@ final class PlannerService: @unchecked Sendable {
         north: Double,
         east: Double,
         zoom: Int,
-        shouldCancel: () -> Bool = { false }
+        compactAirways: Bool = false,
+        packedGeneration: UInt32? = nil,
+        shouldCancel: @escaping () -> Bool = { false }
     ) -> [String: Any] {
         let signpostID = beginPerformanceSignpost("NavOverlayPayload")
         defer { endPerformanceSignpost("NavOverlayPayload", signpostID: signpostID) }
-        if shouldCancel() {
+        guard !shouldCancel(), [south, north, west, east].allSatisfy(\.isFinite),
+              abs(west) < 1e9, abs(east) < 1e9, abs(east - west) <= 36000 else {
             return emptyOverlayPayload()
         }
         let southBound = min(south, north)
@@ -513,11 +526,20 @@ final class PlannerService: @unchecked Sendable {
         let requestNorth = northBound + margin
         let worldOffsets = worldCopyOffsetsForBounds(west: westBound, east: eastBound)
 
-        return dataStore.read(fallback: emptyOverlayPayload()) { database in
+        return dataStore.read(on: .overlay, fallback: emptyOverlayPayload(), shouldCancel: shouldCancel) { database in
             if shouldCancel() {
                 return emptyOverlayPayload()
             }
-            let cache = try navOverlayData(database: database)
+            let packed = zoom < 6 ? packedGeneration : nil
+            let index = try navOverlayData(database: database, zoom: packed == nil ? zoom : 4, shouldCancel: shouldCancel)
+            func candidates(_ table: String) -> [[String: Any]] {
+                index.candidates(table, south: requestSouth, west: westBound, north: requestNorth,
+                                 east: eastBound, offsets: worldOffsets)
+            }
+            func enrich(_ point: [String: Any]) -> [String: Any] {
+                let segments = index.connections(for: navString(point["ident"]))
+                return enrichNavOverlayPoint(point, segments: segments)
+            }
             if shouldCancel() {
                 return emptyOverlayPayload()
             }
@@ -525,7 +547,7 @@ final class PlannerService: @unchecked Sendable {
             let airports: [[String: Any]]
             if zoom >= 7 {
                 let maxAirports = zoom >= 8 ? 2400 : 800
-                airports = Array(cache["airports", default: []]
+                airports = Array(candidates("airports")
                     .filter { pointInBounds($0, south: requestSouth, west: westBound, north: requestNorth, east: eastBound, worldOffsets: worldOffsets) }
                     .sorted { lhs, rhs in
                         let lhsRank = navString(lhs["iata"]).isEmpty ? 1 : 0
@@ -538,8 +560,12 @@ final class PlannerService: @unchecked Sendable {
                 airports = []
             }
 
-            var airwayCandidates = cache["airways", default: []]
-                .filter { segmentIntersectsBounds($0, south: requestSouth, west: westBound, north: requestNorth, east: eastBound, worldOffsets: worldOffsets) }
+            var airwayCandidates = index.segments(south: requestSouth, west: westBound, north: requestNorth,
+                                                   east: eastBound, offsets: worldOffsets)
+            if let packed {
+                let data = try OverlayAirway.pack(airwayCandidates, generation: packed, shouldCancel: shouldCancel)
+                return ["packed_airways": data]
+            }
             if shouldCancel() {
                 return emptyOverlayPayload()
             }
@@ -556,27 +582,44 @@ final class PlannerService: @unchecked Sendable {
                 )
             }
 
+            var navaids: [[String: Any]] = []
+            if zoom >= 5 {
+                let maxNavaids = zoom >= 8 ? 700 : 260
+                navaids = Array(candidates("navaids")
+                    .filter { pointInBounds($0, south: requestSouth, west: westBound, north: requestNorth, east: eastBound, worldOffsets: worldOffsets) }
+                    .prefix(maxNavaids))
+            }
+            if zoom >= 9 {
+                let terminalNavaids = candidates("terminal_navaids")
+                    .filter { pointInBounds($0, south: requestSouth, west: westBound, north: requestNorth, east: eastBound, worldOffsets: worldOffsets) }
+                    .prefix(500)
+                navaids.append(contentsOf: terminalNavaids)
+            }
+
+            // Opt-in for our renderer only. Below z6 labels are always false;
+            // preserve all vertices and click details, without 7 keys per row.
+            if compactAirways && zoom < 6 {
+                let rows = airwayCandidates.map { segment -> [Any] in
+                    [segment.name, segment.from, segment.to, segment.path, segment.direction, segment.area]
+                }
+                return ["airway_rows": rows, "navaids": navaids.map(enrich), "airports": [], "waypoints": [], "ils": [], "runways": []]
+            }
+
             let airwayLabelBudget = zoom >= 8 ? 100_000 : zoom >= 7 ? 12 : 4
             let airwayLabelRepeat = zoom >= 9 ? 1 : zoom >= 8 ? 4 : zoom >= 7 ? 8 : 20
             var airwayLabelCounts: [String: Int] = [:]
             let airways = airwayCandidates.map { segment -> [String: Any] in
-                let name = navString(segment["name"])
+                let name = segment.name
                 let routeLabelCount = airwayLabelCounts[name, default: 0]
                 let label = zoom >= 6
                     && routeLabelCount < airwayLabelBudget
                     && (routeLabelCount == 0 || routeLabelCount.isMultiple(of: airwayLabelRepeat))
                 airwayLabelCounts[name] = routeLabelCount + 1
-                var output: [String: Any] = [
-                    "name": name,
-                    "from": navString(segment["from"]),
-                    "to": navString(segment["to"]),
-                    "path": segment["path"] ?? [],
-                    "direction": navString(segment["direction"]),
-                    "area_code": navString(segment["area_code"]),
-                    "label": label
-                ]
+                var output = segment.detail
+                output["path"] = segment.path
+                output["label"] = label
                 if label {
-                    output["label_at"] = segmentLabelPoint(segment)
+                    output["label_at"] = [segment.center.lat, segment.center.lon]
                 }
                 return output
             }
@@ -584,12 +627,12 @@ final class PlannerService: @unchecked Sendable {
             var waypoints: [[String: Any]] = []
             if zoom >= 7 {
                 let maxWaypoints = zoom >= 8 ? 1400 : 420
-                waypoints = Array(cache["waypoints", default: []]
+                waypoints = Array(candidates("waypoints")
                     .filter { pointInBounds($0, south: requestSouth, west: westBound, north: requestNorth, east: eastBound, worldOffsets: worldOffsets) }
                     .prefix(maxWaypoints))
             }
             if zoom >= 9 {
-                let terminalWaypoints = cache["terminal_waypoints", default: []]
+                let terminalWaypoints = candidates("terminal_waypoints")
                     .filter { pointInBounds($0, south: requestSouth, west: westBound, north: requestNorth, east: eastBound, worldOffsets: worldOffsets) }
                     .prefix(2400)
                 waypoints.append(contentsOf: terminalWaypoints)
@@ -599,33 +642,19 @@ final class PlannerService: @unchecked Sendable {
                 return emptyOverlayPayload()
             }
 
-            var navaids: [[String: Any]] = []
-            if zoom >= 5 {
-                let maxNavaids = zoom >= 8 ? 700 : 260
-                navaids = Array(cache["navaids", default: []]
-                    .filter { pointInBounds($0, south: requestSouth, west: westBound, north: requestNorth, east: eastBound, worldOffsets: worldOffsets) }
-                    .prefix(maxNavaids))
-            }
-            if zoom >= 9 {
-                let terminalNavaids = cache["terminal_navaids", default: []]
-                    .filter { pointInBounds($0, south: requestSouth, west: westBound, north: requestNorth, east: eastBound, worldOffsets: worldOffsets) }
-                    .prefix(500)
-                navaids.append(contentsOf: terminalNavaids)
-            }
-
-            let runways = zoom >= 9 ? Array(cache["runways", default: []]
+            let runways = zoom >= 9 ? Array(candidates("runways")
                 .filter { segmentIntersectsBounds($0, south: requestSouth, west: westBound, north: requestNorth, east: eastBound, worldOffsets: worldOffsets) }
                 .prefix(1200)) : []
 
-            let ils = zoom >= 9 ? Array(cache["ils", default: []]
+            let ils = zoom >= 9 ? Array(candidates("ils")
                 .filter { segmentIntersectsBounds($0, south: requestSouth, west: westBound, north: requestNorth, east: eastBound, worldOffsets: worldOffsets) }
                 .prefix(400)) : []
 
             return [
                 "airports": airports,
                 "airways": airways,
-                "waypoints": waypoints,
-                "navaids": navaids,
+                "waypoints": waypoints.map(enrich),
+                "navaids": navaids.map(enrich),
                 "runways": runways,
                 "ils": ils
             ]
@@ -637,7 +666,8 @@ final class PlannerService: @unchecked Sendable {
         arrival: String,
         route: String,
         departureRunway: String = "ALL",
-        arrivalRunway: String = "ALL"
+        arrivalRunway: String = "ALL",
+        shouldCancel: @escaping () -> Bool = { false }
     ) -> [String: Any] {
         let signpostID = beginPerformanceSignpost("RouteResolvePayload")
         defer { endPerformanceSignpost("RouteResolvePayload", signpostID: signpostID) }
@@ -646,7 +676,7 @@ final class PlannerService: @unchecked Sendable {
         let routeText = route.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedDepartureRunway = normalizedRunwayChoice(departureRunway)
         let normalizedArrivalRunway = normalizedRunwayChoice(arrivalRunway)
-        return dataStore.read(fallback: routeErrorPayload("本地导航数据库不可用。")) { database in
+        return dataStore.read(on: .planning, fallback: routeErrorPayload("本地导航数据库不可用。"), shouldCancel: shouldCancel) { database in
             guard let departurePoint = try lookupDepartureArrivalPoint(departureToken, database: database),
                   let arrivalPoint = try lookupDepartureArrivalPoint(arrivalToken, database: database) else {
                 return routeErrorPayload("Departure or arrival could not be resolved.")
@@ -921,7 +951,8 @@ final class PlannerService: @unchecked Sendable {
         }
     }
 
-    func trackMatchPayload(departure: String, arrival: String, trackPoints: [[String: Any]]) -> [String: Any] {
+    func trackMatchPayload(departure: String, arrival: String, trackPoints: [[String: Any]],
+                           shouldCancel: @escaping () -> Bool = { false }) -> [String: Any] {
         let context = TrackMatchContext()
         let departureToken = departure.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         let arrivalToken = arrival.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
@@ -934,24 +965,16 @@ final class PlannerService: @unchecked Sendable {
             return payload
         }
 
-        let cacheKey = TrackMatchCacheKey(
-            database: currentDatabaseCacheKey(),
-            departure: departureToken,
-            arrival: arrivalToken,
-            coordinates: normalizedTrackPoints.flatMap { [$0.lat.bitPattern, $0.lon.bitPattern] }
-        )
-        if let cached = cachedTrackMatchPayload(for: cacheKey) {
-            context.increment("response_cache_hit")
-            publishTrackMatchPerformance(context: context, cacheHit: true, outcome: "success")
-            return cached
-        }
-
-        let payload = dataStore.read(fallback: ["error": "本地导航数据库不可用。"]) { database in
+        let payload = dataStore.read(on: .planning, fallback: ["error": "本地导航数据库不可用。"], shouldCancel: shouldCancel) { database in
+            let cacheKey = TrackMatchCacheKey(
+                database: database.identity,
+                departure: departureToken,
+                arrival: arrivalToken,
+                coordinates: normalizedTrackPoints.flatMap { [$0.lat.bitPattern, $0.lon.bitPattern] }
+            )
             do {
-                // LocalDataStore serializes reads. Rechecking here means simultaneous
-                // identical requests naturally collapse behind the first completed match.
                 if let cached = cachedTrackMatchPayload(for: cacheKey) {
-                    context.increment("response_cache_hit_after_wait")
+                    context.increment("response_cache_hit")
                     return cached
                 }
                 let airportLookupStartedAt = DispatchTime.now().uptimeNanoseconds
@@ -1027,6 +1050,7 @@ final class PlannerService: @unchecked Sendable {
                     ]
                 ]
                 context.record("payload", startedAt: payloadStartedAt)
+                try database.checkCancellation()
                 cacheTrackMatchPayload(response, for: cacheKey)
                 return response
             } catch {
@@ -1035,7 +1059,7 @@ final class PlannerService: @unchecked Sendable {
         }
         publishTrackMatchPerformance(
             context: context,
-            cacheHit: (context.counters["response_cache_hit_after_wait"] ?? 0) > 0,
+            cacheHit: (context.counters["response_cache_hit"] ?? 0) > 0,
             outcome: payload["error"] == nil ? "success" : "error"
         )
         return payload
@@ -1177,6 +1201,7 @@ final class PlannerService: @unchecked Sendable {
     }
 
     private struct AirwayGraph {
+        let allKeys: Set<String>
         var nodes: [String: [String: Any]]
         var adjacency: [String: [GraphEdge]]
         var nodeAirways: [String: Set<String>]
@@ -3061,15 +3086,6 @@ final class PlannerService: @unchecked Sendable {
         return runwayMatches(candidate: candidate, selected: selectedRunway) ? 0 : 20
     }
 
-    private func currentDatabaseCacheKey() -> String {
-        guard let databaseURL = dataStore.databaseURL else {
-            return "__navplanner_database__"
-        }
-        let values = try? databaseURL.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-        let modified = values?.contentModificationDate?.timeIntervalSince1970 ?? 0
-        return "\(databaseURL.path)|\(values?.fileSize ?? 0)|\(modified)"
-    }
-
     private func cachedTrackMatchPayload(for key: TrackMatchCacheKey) -> [String: Any]? {
         planningCacheLock.lock()
         defer { planningCacheLock.unlock() }
@@ -3115,8 +3131,6 @@ final class PlannerService: @unchecked Sendable {
         routeBetweenCache.removeAll()
         trackMatchCache.removeAll()
         trackMatchCacheOrder.removeAll()
-        navOverlayCacheDatabaseKey = databaseKey
-        navOverlayCache = nil
     }
 
     private func preparePlanningCacheLocked(databaseKey: String) {
@@ -3134,7 +3148,7 @@ final class PlannerService: @unchecked Sendable {
         let normalizedExcludedAirways = Set(excludedAirways.map {
             $0.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         }.filter { !$0.isEmpty })
-        let databaseKey = currentDatabaseCacheKey()
+        let databaseKey = database.identity
         let cacheKey = RouteBetweenCacheKey(departurePoint: departurePoint, arrivalPoint: arrivalPoint)
 
         if normalizedExcludedAirways.isEmpty {
@@ -3151,12 +3165,17 @@ final class PlannerService: @unchecked Sendable {
             departurePoint,
             arrivalPoint,
             graph: buildAirwayGraph(database: database),
-            excludedAirways: normalizedExcludedAirways
+            excludedAirways: normalizedExcludedAirways,
+            shouldCancel: database.shouldCancel
         )
+        try database.checkCancellation()
 
         if normalizedExcludedAirways.isEmpty {
             planningCacheLock.lock()
             preparePlanningCacheLocked(databaseKey: databaseKey)
+            if routeBetweenCache.count >= 128, let victim = routeBetweenCache.keys.first {
+                routeBetweenCache.removeValue(forKey: victim)
+            }
             routeBetweenCache[cacheKey] = route
             planningCacheLock.unlock()
         }
@@ -3167,22 +3186,24 @@ final class PlannerService: @unchecked Sendable {
         _ departurePoint: [String: Any],
         _ arrivalPoint: [String: Any],
         graph: AirwayGraph,
-        excludedAirways: Set<String> = []
+        excludedAirways: Set<String> = [],
+        shouldCancel: () -> Bool
     ) -> RoutePath {
         let directDistance = routeDistanceNM(departurePoint, arrivalPoint)
         var preferredSingleAirway: RoutePath?
 
+        let detours = graph.nodes.mapValues { point in
+            routeDistanceNM(departurePoint, point) + routeDistanceNM(point, arrivalPoint)
+        }
         for (attemptIndex, slackFactor) in routeCorridorSlackFactors(
             departurePoint: departurePoint,
             arrivalPoint: arrivalPoint,
             directDistanceNM: directDistance
         ).enumerated() {
+            if shouldCancel() { break }
             let corridorSlack = max(120.0, directDistance * slackFactor)
-            let allowedNodes = Set(graph.nodes.compactMap { key, point in
-                let total =
-                    routeDistanceNM(departurePoint, point)
-                    + routeDistanceNM(point, arrivalPoint)
-                return total <= directDistance + corridorSlack ? key : nil
+            let allowedNodes = Set(detours.compactMap { key, total in
+                total <= directDistance + corridorSlack ? key : nil
             })
             let candidateLimit = attemptIndex == 0 ? 20 : 36
             let startCandidates = graphNodeCandidates(
@@ -3219,7 +3240,8 @@ final class PlannerService: @unchecked Sendable {
                 graph: graph,
                 directDistanceNM: directDistance,
                 preferredSingleAirway: preferredSingleAirway,
-                excludedAirways: excludedAirways
+                excludedAirways: excludedAirways,
+                shouldCancel: shouldCancel
             ) {
                 return route
             }
@@ -3237,7 +3259,8 @@ final class PlannerService: @unchecked Sendable {
         graph: AirwayGraph,
         directDistanceNM: Double,
         preferredSingleAirway: RoutePath?,
-        excludedAirways: Set<String> = []
+        excludedAirways: Set<String> = [],
+        shouldCancel: () -> Bool
     ) -> RoutePath? {
         let source = "__source__"
         var distances: [String: Double] = [source: 0]
@@ -3267,7 +3290,10 @@ final class PlannerService: @unchecked Sendable {
         var bestEnd: String?
         var bestTotal = Double.greatestFiniteMagnitude
 
+        var visited = 0
         while let current = frontier.popMin() {
+            visited += 1
+            if visited.isMultiple(of: 256), shouldCancel() { return nil }
             guard current.cost <= distances[current.key, default: .greatestFiniteMagnitude] else {
                 continue
             }
@@ -3519,7 +3545,7 @@ final class PlannerService: @unchecked Sendable {
     }
 
     private func buildAirwayGraph(database: SQLiteDatabase) throws -> AirwayGraph {
-        let databaseKey = currentDatabaseCacheKey()
+        let databaseKey = database.identity
         planningCacheLock.lock()
         preparePlanningCacheLocked(databaseKey: databaseKey)
         if let cached = airwayGraphCache {
@@ -3566,6 +3592,7 @@ final class PlannerService: @unchecked Sendable {
         var spatialBuckets: [GraphSpatialKey: [String]] = [:]
 
         for group in grouped {
+            try database.checkCancellation()
             let ordered = group.rows.sorted {
                 (navInt($0["seqno"]) ?? 0) < (navInt($1["seqno"]) ?? 0)
             }
@@ -3621,6 +3648,7 @@ final class PlannerService: @unchecked Sendable {
         }
 
         return AirwayGraph(
+            allKeys: Set(nodes.keys),
             nodes: nodes,
             adjacency: adjacency,
             nodeAirways: nodeAirways,
@@ -4050,7 +4078,7 @@ final class PlannerService: @unchecked Sendable {
         trackPoints.compactMap { item in
             let lat = navDouble(item["lat"]) ?? navDouble(item["latitude"])
             let lon = navDouble(item["lon"]) ?? navDouble(item["lng"]) ?? navDouble(item["longitude"])
-            guard let lat, let lon, lat.isFinite, lon.isFinite else {
+            guard let lat, let lon, (-90...90).contains(lat), (-180...180).contains(lon) else {
                 return nil
             }
             return TrackPoint(lat: lat, lon: lon)
@@ -4065,12 +4093,13 @@ final class PlannerService: @unchecked Sendable {
         let graphStartedAt = DispatchTime.now().uptimeNanoseconds
         let graph = try buildAirwayGraph(database: database)
         context.record("graph_build_or_hit", startedAt: graphStartedAt)
-        let allNodes = Set(graph.nodes.keys)
+        let allNodes = graph.allKeys
         let maxSnapNM = 80.0
         var snappedKeys: [String] = []
 
         let snapStartedAt = DispatchTime.now().uptimeNanoseconds
         for trackPoint in trackPoints {
+            try database.checkCancellation()
             let coordinateKey = TrackCoordinateKey(lat: trackPoint.lat, lon: trackPoint.lon)
             let candidates: [(key: String, distanceNM: Double)]
             if let cached = context.nearestNodes[coordinateKey] {
@@ -4107,6 +4136,7 @@ final class PlannerService: @unchecked Sendable {
 
         let shortestPathStartedAt = DispatchTime.now().uptimeNanoseconds
         for index in 0..<(snappedKeys.count - 1) {
+            try database.checkCancellation()
             let startKey = snappedKeys[index]
             let endKey = snappedKeys[index + 1]
             guard let startPoint = graph.nodes[startKey],
@@ -4751,7 +4781,7 @@ final class PlannerService: @unchecked Sendable {
                        airport_ref_latitude as lat,
                        airport_ref_longitude as lon,
                        'airport' as kind
-                from tbl_airports
+                from \(database.readSource(.airports))
                 where airport_identifier = ?
                 limit 1
                 """,
@@ -4776,7 +4806,7 @@ final class PlannerService: @unchecked Sendable {
             sql: """
             select airport_identifier, airport_name, iata_ata_designator,
                    airport_ref_latitude, airport_ref_longitude
-            from tbl_airports
+            from \(database.readSource(.airports))
             where airport_identifier = ?
             limit 1
             """,
@@ -4812,6 +4842,7 @@ final class PlannerService: @unchecked Sendable {
     private func lookupPoint(_ token: String, database: SQLiteDatabase) throws -> [String: Any]? {
         guard !token.isEmpty else { return nil }
         let normalized = token.uppercased()
+        let airports = try database.readSource(.airports)
         let queries: [(String, [SQLiteArgument])] = [
             (
                 """
@@ -4820,7 +4851,7 @@ final class PlannerService: @unchecked Sendable {
                        airport_ref_latitude as lat,
                        airport_ref_longitude as lon,
                        'airport' as kind
-                from tbl_airports
+                from \(airports)
                 where airport_identifier = ?
                 limit 1
                 """,
@@ -4833,7 +4864,7 @@ final class PlannerService: @unchecked Sendable {
                        waypoint_latitude as lat,
                        waypoint_longitude as lon,
                        'waypoint' as kind
-                from tbl_enroute_waypoints
+                from \(try database.readSource(.waypoints))
                 where waypoint_identifier = ?
                 limit 1
                 """,
@@ -4846,7 +4877,7 @@ final class PlannerService: @unchecked Sendable {
                        waypoint_latitude as lat,
                        waypoint_longitude as lon,
                        'waypoint' as kind
-                from tbl_terminal_waypoints
+                from \(try database.readSource(.terminal))
                 where waypoint_identifier = ?
                 limit 1
                 """,
@@ -4859,7 +4890,7 @@ final class PlannerService: @unchecked Sendable {
                        vor_latitude as lat,
                        vor_longitude as lon,
                        'vor' as kind
-                from tbl_vhfnavaids
+                from \(try database.readSource(.vor))
                 where vor_identifier = ?
                 limit 1
                 """,
@@ -4872,7 +4903,7 @@ final class PlannerService: @unchecked Sendable {
                        ndb_latitude as lat,
                        ndb_longitude as lon,
                        'ndb' as kind
-                from tbl_enroute_ndbnavaids
+                from \(try database.readSource(.ndb))
                 where ndb_identifier = ?
                 limit 1
                 """,
@@ -4885,7 +4916,7 @@ final class PlannerService: @unchecked Sendable {
                        airport_ref_latitude as lat,
                        airport_ref_longitude as lon,
                        'airport' as kind
-                from tbl_airports
+                from \(airports)
                 where iata_ata_designator = ?
                 limit 1
                 """,
@@ -5132,298 +5163,256 @@ final class PlannerService: @unchecked Sendable {
         ["airports": [], "airways": [], "waypoints": [], "navaids": [], "runways": [], "ils": []]
     }
 
-    private func navOverlayData(database: SQLiteDatabase) throws -> [String: [[String: Any]]] {
-        let databaseKey = currentDatabaseCacheKey()
-        planningCacheLock.lock()
-        if navOverlayCacheDatabaseKey == databaseKey, let navOverlayCache {
-            planningCacheLock.unlock()
-            return navOverlayCache
+    private func navOverlayData(database: SQLiteDatabase, zoom: Int, shouldCancel: () -> Bool) throws -> OverlayIndex {
+        if overlayIndex?.identity != database.identity {
+            overlayIndex = OverlayIndex(identity: database.identity)
         }
-        planningCacheLock.unlock()
+        guard let index = overlayIndex else { throw CancellationError() }
 
-        let airports = try database.rows(
-            sql: """
-            select airport_identifier as ident,
-                   area_code,
-                   coalesce(iata_ata_designator, '') as iata,
-                   coalesce(airport_name, airport_identifier) as name,
-                   airport_ref_latitude as lat,
-                   airport_ref_longitude as lon,
-                   'airport' as kind
-            from tbl_airports
-            where airport_ref_latitude is not null
-              and airport_ref_longitude is not null
-            order by airport_identifier
-            """
-        )
-
-        let airwayRows = try database.rows(
-            sql: """
-            select route_identifier, seqno, waypoint_identifier, waypoint_latitude, waypoint_longitude,
-                   coalesce(direction_restriction, '') as direction_restriction,
-                   outbound_course, inbound_course,
-                   coalesce(area_code, '') as area_code,
-                   coalesce(icao_code, '') as icao_code,
-                   coalesce(route_type, '') as route_type
-            from tbl_enroute_airways
-            where waypoint_latitude is not null and waypoint_longitude is not null
-            order by route_identifier, cast(seqno as integer), area_code, icao_code, route_type
-            """
-        )
-        var airways: [[String: Any]] = []
-        var previous: [String: Any]?
-        for row in airwayRows {
-            defer { previous = row }
-            guard let previous,
-                  navString(previous["route_identifier"]) == navString(row["route_identifier"]) else {
-                continue
+        if !index.hasAirways {
+            var airways: [OverlayAirway] = []
+            var previous: [String: Any]?
+            // Preserve the old ordering, including the tie-breakers for duplicate fixes.
+            try database.scan(sql: """
+                select route_identifier, seqno, waypoint_identifier, waypoint_latitude, waypoint_longitude,
+                       coalesce(direction_restriction, '') as direction_restriction,
+                       coalesce(area_code, '') as area_code
+                from \(database.readSource(.airways))
+                where waypoint_latitude is not null and waypoint_longitude is not null
+                order by route_identifier, cast(seqno as integer), area_code, coalesce(icao_code, ''), coalesce(route_type, '')
+                """) { row in
+                defer { previous = row }
+                guard let previous,
+                      navString(previous["route_identifier"]) == navString(row["route_identifier"]) else { return }
+                let previousSeq = navInt(previous["seqno"]) ?? 0
+                let currentSeq = navInt(row["seqno"]) ?? 0
+                let gap = currentSeq.subtractingReportingOverflow(previousSeq)
+                guard !gap.overflow, (1...5000).contains(gap.partialValue),
+                      let previousLat = navDouble(previous["waypoint_latitude"]),
+                      let previousLon = navDouble(previous["waypoint_longitude"]),
+                      let currentLat = navDouble(row["waypoint_latitude"]),
+                      let currentLon = navDouble(row["waypoint_longitude"]) else { return }
+                let displayLon = wrapLongitude(currentLon, near: previousLon)
+                if max(previousLat, currentLat) >= 60, abs(displayLon - previousLon) > 20 { return }
+                let distance = greatCircleNM(lat1: previousLat, lon1: previousLon, lat2: currentLat, lon2: currentLon)
+                guard distance > 0, distance <= 800 else { return }
+                airways.append(OverlayAirway(
+                    name: navString(row["route_identifier"]), from: navString(previous["waypoint_identifier"]),
+                    to: navString(row["waypoint_identifier"]), lat1: previousLat, lon1: previousLon,
+                    lat2: currentLat, lon2: displayLon, direction: navString(row["direction_restriction"]),
+                    area: navString(row["area_code"])
+                ))
             }
-            let previousSeq = navInt(previous["seqno"]) ?? 0
-            let currentSeq = navInt(row["seqno"]) ?? 0
-            let seqGap = abs(currentSeq - previousSeq)
-            guard currentSeq > previousSeq,
-                  seqGap <= 5000,
-                  let previousLat = navDouble(previous["waypoint_latitude"]),
-                  let previousLon = navDouble(previous["waypoint_longitude"]),
-                  let currentLat = navDouble(row["waypoint_latitude"]),
-                  let currentLon = navDouble(row["waypoint_longitude"]) else {
-                continue
-            }
-
-            let displayLon = wrapLongitude(currentLon, near: previousLon)
-            let lonDelta = abs(displayLon - previousLon)
-            if max(previousLat, currentLat) >= 60, lonDelta > 20 {
-                continue
-            }
-            let distance = greatCircleNM(lat1: previousLat, lon1: previousLon, lat2: currentLat, lon2: currentLon)
-            guard distance > 0, distance <= 800 else { continue }
-            airways.append(segmentRecord(
-                name: navString(row["route_identifier"]),
-                entry: navString(previous["waypoint_identifier"]),
-                exit: navString(row["waypoint_identifier"]),
-                path: [[previousLat, previousLon], [currentLat, displayLon]],
-                direction: navString(row["direction_restriction"]),
-                course: navDouble(row["outbound_course"]) ?? navDouble(previous["outbound_course"]),
-                areaCode: navString(row["area_code"])
-            ))
+            try index.insertAirways(airways, shouldCancel: shouldCancel)
         }
 
-        var waypoints = try database.rows(
-            sql: """
-            select waypoint_identifier as ident,
-                   area_code,
-                   coalesce(waypoint_name, waypoint_identifier) as name,
-                   coalesce(waypoint_type, '') as point_type,
-                   coalesce(waypoint_usage, '') as usage,
-                   waypoint_latitude as lat,
-                   waypoint_longitude as lon,
-                   'waypoint' as kind
-            from tbl_enroute_waypoints
-            where waypoint_latitude is not null and waypoint_longitude is not null
-            order by waypoint_identifier
-            """
-        )
+        if zoom >= 5, !index.contains("navaids") {
+            if shouldCancel() { throw CancellationError() }
+            let vors = (try? database.rows(
+                sql: """
+                select vor_identifier as ident,
+                       area_code,
+                       coalesce(vor_name, vor_identifier) as name,
+                       coalesce(navaid_class, '') as point_type,
+                       case when dme_latitude is not null and dme_longitude is not null then 1 else 0 end as has_dme,
+                       vor_frequency as frequency,
+                       vor_latitude as lat,
+                       vor_longitude as lon,
+                       'vor' as kind
+                from tbl_vhfnavaids
+                where vor_latitude is not null and vor_longitude is not null
+                order by vor_identifier
+                """
+            )) ?? []
 
-        var terminalWaypoints = try database.rows(
-            sql: """
-            select waypoint_identifier as ident,
-                   coalesce(waypoint_name, waypoint_identifier) as name,
-                   coalesce(waypoint_type, '') as point_type,
-                   region_code,
-                   region_code as area_code,
-                   waypoint_latitude as lat,
-                   waypoint_longitude as lon,
-                   'terminal_waypoint' as kind,
-                   '' as usage
-            from tbl_terminal_waypoints
-            where waypoint_latitude is not null and waypoint_longitude is not null
-            order by waypoint_identifier
-            """
-        )
-
-        var vors = try database.rows(
-            sql: """
-            select vor_identifier as ident,
-                   area_code,
-                   coalesce(vor_name, vor_identifier) as name,
-                   coalesce(navaid_class, '') as point_type,
-                   case when dme_latitude is not null and dme_longitude is not null then 1 else 0 end as has_dme,
-                   vor_frequency as frequency,
-                   vor_latitude as lat,
-                   vor_longitude as lon,
-                   'vor' as kind
-            from tbl_vhfnavaids
-            where vor_latitude is not null and vor_longitude is not null
-            order by vor_identifier
-            """
-        )
-
-        var ndbs = try database.rows(
-            sql: """
-            select ndb_identifier as ident,
-                   area_code,
-                   coalesce(ndb_name, ndb_identifier) as name,
-                   coalesce(navaid_class, '') as point_type,
-                   ndb_frequency as frequency,
-                   ndb_latitude as lat,
-                   ndb_longitude as lon,
-                   'ndb' as kind
-            from tbl_enroute_ndbnavaids
-            where ndb_latitude is not null and ndb_longitude is not null
-            order by ndb_identifier
-            """
-        )
-
-        var terminalNDBs = try database.rows(
-            sql: """
-            select ndb_identifier as ident,
-                   area_code,
-                   coalesce(ndb_name, ndb_identifier) as name,
-                   coalesce(navaid_class, '') as point_type,
-                   ndb_frequency as frequency,
-                   ndb_latitude as lat,
-                   ndb_longitude as lon,
-                   'ndb' as kind
-            from tbl_terminal_ndbnavaids
-            where ndb_latitude is not null and ndb_longitude is not null
-            order by ndb_identifier
-            """
-        )
-
-        let connectionIndex = navOverlayConnectionIndex(airways: airways)
-        waypoints = waypoints.map { enrichNavOverlayPoint($0, connectionIndex: connectionIndex) }
-        terminalWaypoints = terminalWaypoints.map { enrichNavOverlayPoint($0, connectionIndex: connectionIndex) }
-        vors = vors.map { enrichNavOverlayPoint($0, connectionIndex: connectionIndex) }
-        ndbs = ndbs.map { enrichNavOverlayPoint($0, connectionIndex: connectionIndex) }
-        terminalNDBs = terminalNDBs.map { enrichNavOverlayPoint($0, connectionIndex: connectionIndex) }
-
-        let runwayRows = try database.rows(
-            sql: """
-            select airport_identifier as airport,
-                   runway_identifier as ident,
-                   runway_latitude as lat,
-                   runway_longitude as lon,
-                   runway_true_bearing as bearing,
-                   runway_length as length_ft
-            from tbl_runways
-            where runway_latitude is not null and runway_longitude is not null
-              and runway_true_bearing is not null and runway_length is not null
-            """
-        )
-        let runways = runwayRows.compactMap { row -> [String: Any]? in
-            let lengthNM = max((navDouble(row["length_ft"]) ?? 0) / 6076.12, 0.05)
-            return courseSegment(item: row, lengthNM: lengthNM, bidirectional: false)
+            let ndbs = (try? database.rows(
+                sql: """
+                select ndb_identifier as ident,
+                       area_code,
+                       coalesce(ndb_name, ndb_identifier) as name,
+                       coalesce(navaid_class, '') as point_type,
+                       ndb_frequency as frequency,
+                       ndb_latitude as lat,
+                       ndb_longitude as lon,
+                       'ndb' as kind
+                from tbl_enroute_ndbnavaids
+                where ndb_latitude is not null and ndb_longitude is not null
+                order by ndb_identifier
+                """
+            )) ?? []
+            try database.checkCancellation()
+            index.insert("navaids", rows: vors + ndbs)
         }
 
-        let ilsRows = try database.rows(
-            sql: """
-            select l.airport_identifier as airport,
-                   l.runway_identifier as runway,
-                   l.llz_identifier as ident,
-                   l.llz_latitude as llz_lat,
-                   l.llz_longitude as llz_lon,
-                   l.llz_bearing as bearing,
-                   l.llz_frequency as frequency,
-                   r.runway_latitude as lat,
-                   r.runway_longitude as lon,
-                   r.runway_true_bearing as runway_bearing
-            from tbl_localizers_glideslopes l
-            left join tbl_runways r
-              on r.airport_identifier = l.airport_identifier
-             and r.runway_identifier = l.runway_identifier
-            where l.llz_latitude is not null
-              and l.llz_longitude is not null
-              and l.llz_bearing is not null
-            """
-        )
-        let ils = ilsRows.compactMap { row -> [String: Any]? in
-            var item = row
-            if navDouble(item["lat"]) == nil || navDouble(item["lon"]) == nil {
-                item["lat"] = item["llz_lat"]
-                item["lon"] = item["llz_lon"]
-                item["runway_bearing"] = item["bearing"]
+        if zoom >= 7, !index.contains("airports") {
+            if shouldCancel() { throw CancellationError() }
+            let airports = (try? database.rows(
+                sql: """
+                select airport_identifier as ident,
+                       area_code,
+                       coalesce(iata_ata_designator, '') as iata,
+                       coalesce(airport_name, airport_identifier) as name,
+                       airport_ref_latitude as lat,
+                       airport_ref_longitude as lon,
+                       'airport' as kind
+                from \(database.readSource(.airports))
+                where airport_ref_latitude is not null
+                  and airport_ref_longitude is not null
+                order by airport_identifier
+                """
+            )) ?? []
+            try database.checkCancellation()
+            index.insert("airports", rows: airports)
+        }
+
+        if zoom >= 7, !index.contains("waypoints") {
+            if shouldCancel() { throw CancellationError() }
+            let waypoints = (try? database.rows(
+                sql: """
+                select waypoint_identifier as ident,
+                       area_code,
+                       coalesce(waypoint_name, waypoint_identifier) as name,
+                       coalesce(waypoint_type, '') as point_type,
+                       coalesce(waypoint_usage, '') as usage,
+                       waypoint_latitude as lat,
+                       waypoint_longitude as lon,
+                       'waypoint' as kind
+                from \(database.readSource(.waypoints))
+                where waypoint_latitude is not null and waypoint_longitude is not null
+                order by waypoint_identifier
+                """
+            )) ?? []
+            try database.checkCancellation()
+            index.insert("waypoints", rows: waypoints)
+        }
+
+        if zoom >= 9, !index.contains("terminal_waypoints") {
+            if shouldCancel() { throw CancellationError() }
+            let terminalWaypoints = (try? database.rows(
+                sql: """
+                select waypoint_identifier as ident,
+                       coalesce(waypoint_name, waypoint_identifier) as name,
+                       coalesce(waypoint_type, '') as point_type,
+                       region_code,
+                       region_code as area_code,
+                       waypoint_latitude as lat,
+                       waypoint_longitude as lon,
+                       'terminal_waypoint' as kind,
+                       '' as usage
+                from tbl_terminal_waypoints
+                where waypoint_latitude is not null and waypoint_longitude is not null
+                order by waypoint_identifier
+                """
+            )) ?? []
+            try database.checkCancellation()
+            index.insert("terminal_waypoints", rows: terminalWaypoints)
+        }
+
+        if zoom >= 9, !index.contains("terminal_navaids") {
+            if shouldCancel() { throw CancellationError() }
+            let terminalNDBs = (try? database.rows(
+                sql: """
+                select ndb_identifier as ident,
+                       area_code,
+                       coalesce(ndb_name, ndb_identifier) as name,
+                       coalesce(navaid_class, '') as point_type,
+                       ndb_frequency as frequency,
+                       ndb_latitude as lat,
+                       ndb_longitude as lon,
+                       'ndb' as kind
+                from tbl_terminal_ndbnavaids
+                where ndb_latitude is not null and ndb_longitude is not null
+                order by ndb_identifier
+                """
+            )) ?? []
+            try database.checkCancellation()
+            index.insert("terminal_navaids", rows: terminalNDBs)
+        }
+
+        if zoom >= 9, !index.contains("runways") {
+            if shouldCancel() { throw CancellationError() }
+            let runwayRows = (try? database.rows(
+                sql: """
+                select airport_identifier as airport,
+                       runway_identifier as ident,
+                       runway_latitude as lat,
+                       runway_longitude as lon,
+                       runway_true_bearing as bearing,
+                       runway_length as length_ft
+                from tbl_runways
+                where runway_latitude is not null and runway_longitude is not null
+                  and runway_true_bearing is not null and runway_length is not null
+                """
+            )) ?? []
+            let runways = runwayRows.compactMap { row -> [String: Any]? in
+                let lengthNM = max((navDouble(row["length_ft"]) ?? 0) / 6076.12, 0.05)
+                return courseSegment(item: row, lengthNM: lengthNM, bidirectional: false)
             }
-            item["bearing"] = (navDouble(item["runway_bearing"]) ?? navDouble(item["bearing"]) ?? 0) + 180.0
-            return courseSegment(item: item, lengthNM: 8.0, bidirectional: false)
+            try database.checkCancellation()
+            index.insert("runways", rows: runways)
         }
 
-        let output: [String: [[String: Any]]] = [
-            "airports": airports,
-            "airways": airways,
-            "waypoints": waypoints,
-            "terminal_waypoints": terminalWaypoints,
-            "navaids": vors + ndbs,
-            "terminal_navaids": terminalNDBs,
-            "runways": runways,
-            "ils": ils
-        ]
-
-        planningCacheLock.lock()
-        navOverlayCacheDatabaseKey = databaseKey
-        navOverlayCache = output
-        planningCacheLock.unlock()
-        return output
+        if zoom >= 9, !index.contains("ils") {
+            if shouldCancel() { throw CancellationError() }
+            let ilsRows = (try? database.rows(
+                sql: """
+                select l.airport_identifier as airport,
+                       l.runway_identifier as runway,
+                       l.llz_identifier as ident,
+                       l.llz_latitude as llz_lat,
+                       l.llz_longitude as llz_lon,
+                       l.llz_bearing as bearing,
+                       l.llz_frequency as frequency,
+                       r.runway_latitude as lat,
+                       r.runway_longitude as lon,
+                       r.runway_true_bearing as runway_bearing
+                from tbl_localizers_glideslopes l
+                left join tbl_runways r
+                  on r.airport_identifier = l.airport_identifier
+                 and r.runway_identifier = l.runway_identifier
+                where l.llz_latitude is not null
+                  and l.llz_longitude is not null
+                  and l.llz_bearing is not null
+                """
+            )) ?? []
+            let ils = ilsRows.compactMap { row -> [String: Any]? in
+                var item = row
+                if navDouble(item["lat"]) == nil || navDouble(item["lon"]) == nil {
+                    item["lat"] = item["llz_lat"]
+                    item["lon"] = item["llz_lon"]
+                    item["runway_bearing"] = item["bearing"]
+                }
+                item["bearing"] = (navDouble(item["runway_bearing"]) ?? navDouble(item["bearing"]) ?? 0) + 180.0
+                return courseSegment(item: item, lengthNM: 8.0, bidirectional: false)
+            }
+            try database.checkCancellation()
+            index.insert("ils", rows: ils)
+        }
+        return index
     }
 
-    private typealias NavOverlayConnectionIndex = (
-        connections: [String: Set<String>],
-        details: [String: [[String: Any]]]
-    )
-
-    private func navOverlayConnectionIndex(airways: [[String: Any]]) -> NavOverlayConnectionIndex {
-        var connections: [String: Set<String>] = [:]
-        var details: [String: [[String: Any]]] = [:]
-        for segment in airways {
-            guard let path = segment["path"] as? [[Double]], path.count >= 2 else { continue }
-            let endpoints = [
-                (navString(segment["from"]), path[0]),
-                (navString(segment["to"]), path[path.count - 1])
-            ]
-            for (ident, point) in endpoints {
-                let airway = navString(segment["name"])
-                let detail: [String: Any] = [
-                    "name": airway,
-                    "from": navString(segment["from"]),
-                    "to": navString(segment["to"]),
-                    "direction": navString(segment["direction"]),
-                    "area_code": navString(segment["area_code"])
-                ]
-                let pointKey = navPointKey(ident: ident, lat: point[0], lon: point[1])
-                connections[pointKey, default: []].insert(airway)
-                connections[ident, default: []].insert(airway)
-                details[pointKey, default: []].append(detail)
-                details[ident, default: []].append(detail)
-            }
-        }
-        return (connections, details)
-    }
-
-    private func enrichNavOverlayPoint(_ item: [String: Any], connectionIndex: NavOverlayConnectionIndex) -> [String: Any] {
-        guard let lat = navDouble(item["lat"]),
-              let lon = navDouble(item["lon"]) else {
-            return item
-        }
+    private func enrichNavOverlayPoint(_ item: [String: Any], segments: [OverlayAirway]) -> [String: Any] {
+        guard let lat = navDouble(item["lat"]), let lon = navDouble(item["lon"]) else { return item }
         let ident = navString(item["ident"])
+        // A fix can share its identifier with a distant fix. Prefer exact
+        // coordinates, falling back to the full identifier list as before.
         let pointKey = navPointKey(ident: ident, lat: lat, lon: lon)
-        let pointConnections = connectionIndex.connections[pointKey] ?? connectionIndex.connections[ident] ?? []
-        let routeDetails = connectionIndex.details[pointKey] ?? connectionIndex.details[ident] ?? []
-        var uniqueRouteDetails: [[String: Any]] = []
+        let exact = segments.filter { segment in
+            (segment.from == ident && navPointKey(ident: ident, lat: segment.lat1, lon: segment.lon1) == pointKey)
+                || (segment.to == ident && navPointKey(ident: ident, lat: segment.lat2, lon: segment.lon2) == pointKey)
+        }
+        var connections = Set<String>()
         var seen = Set<String>()
-        for detail in routeDetails {
-            let key = [
-                navString(detail["name"]),
-                navString(detail["from"]),
-                navString(detail["to"]),
-                navString(detail["direction"])
-            ].joined(separator: "|")
-            guard !seen.contains(key) else { continue }
-            seen.insert(key)
-            uniqueRouteDetails.append(detail)
+        var details: [[String: Any]] = []
+        for segment in exact.isEmpty ? segments : exact {
+            connections.insert(segment.name)
+            let key = [segment.name, segment.from, segment.to, segment.direction].joined(separator: "|")
+            if seen.insert(key).inserted { details.append(segment.detail) }
         }
         var output = item
         output["region"] = navString(item["area_code"]).isEmpty ? navString(item["region_code"]) : navString(item["area_code"])
-        output["connections"] = pointConnections.sorted()
-        output["associated_routes"] = uniqueRouteDetails
+        output["connections"] = connections.sorted()
+        output["associated_routes"] = details
         return output
     }
 
@@ -5435,7 +5424,7 @@ final class PlannerService: @unchecked Sendable {
         let row = try database.first(
             sql: """
             select airport_identifier
-            from tbl_airports
+            from \(database.readSource(.airports))
             where airport_identifier = ? or iata_ata_designator = ?
             order by case when airport_identifier = ? then 0 else 1 end
             limit 1
@@ -6234,51 +6223,41 @@ final class PlannerService: @unchecked Sendable {
         return worldOffsets.contains { maxLon + $0 >= west && minLon + $0 <= east }
     }
 
-    private func segmentCenter(_ item: [String: Any]) -> (lat: Double, lon: Double) {
-        guard let path = item["path"] as? [[Double]],
-              let first = path.first,
-              let last = path.last,
-              first.count >= 2,
-              last.count >= 2 else {
-            return (0, 0)
-        }
-        return ((first[0] + last[0]) / 2, (first[1] + last[1]) / 2)
-    }
-
     private func spatiallyDistributeSegments(
-        _ segments: [[String: Any]],
+        _ segments: [OverlayAirway],
         maxCount: Int,
         south: Double,
         west: Double,
         north: Double,
         east: Double,
         worldOffsets: [Double]
-    ) -> [[String: Any]] {
+    ) -> [OverlayAirway] {
         guard segments.count > maxCount else { return segments }
         let rows = 6
         let columns = 8
         let latSpan = max(north - south, 0.001)
         let lonSpan = max(east - west, 0.001)
-        var buckets: [String: [[String: Any]]] = [:]
+        var buckets: [String: [OverlayAirway]] = [:]
 
         for segment in segments {
-            let center = segmentCenter(segment)
+            let center = segment.center
             let lon = longitudeForBounds(center.lon, west: west, east: east, worldOffsets: worldOffsets)
             let row = min(rows - 1, max(0, Int((center.lat - south) / latSpan * Double(rows))))
             let column = min(columns - 1, max(0, Int((lon - west) / lonSpan * Double(columns))))
             buckets["\(row):\(column)", default: []].append(segment)
         }
 
-        var selected: [[String: Any]] = []
+        var selected: [OverlayAirway] = []
         var bucketKeys = buckets.keys.sorted()
+        var positions: [String: Int] = [:]
         var cursor = 0
         while selected.count < maxCount, !bucketKeys.isEmpty {
             let key = bucketKeys[cursor % bucketKeys.count]
-            if var bucket = buckets[key], !bucket.isEmpty {
-                selected.append(bucket.removeFirst())
-                buckets[key] = bucket
-            }
-            if buckets[key]?.isEmpty != false {
+            let position = positions[key, default: 0]
+            guard let bucket = buckets[key], position < bucket.count else { break }
+            selected.append(bucket[position])
+            positions[key] = position + 1
+            if position + 1 == bucket.count {
                 bucketKeys.removeAll { $0 == key }
                 if bucketKeys.isEmpty {
                     break
@@ -6289,36 +6268,6 @@ final class PlannerService: @unchecked Sendable {
             }
         }
         return selected
-    }
-
-    private func segmentLabelPoint(_ item: [String: Any]) -> [Double] {
-        let center = segmentCenter(item)
-        return [center.lat, center.lon]
-    }
-
-    private func segmentRecord(
-        name: String,
-        entry: String,
-        exit: String,
-        path: [[Double]],
-        direction: String,
-        course: Double?,
-        areaCode: String
-    ) -> [String: Any] {
-        [
-            "name": name,
-            "from": entry,
-            "to": exit,
-            "path": path,
-            "direction": direction,
-            "course": course ?? NSNull(),
-            "area_code": areaCode,
-            "label": false,
-            "min_lat": min(path[0][0], path[1][0]),
-            "max_lat": max(path[0][0], path[1][0]),
-            "min_lon": min(path[0][1], path[1][1]),
-            "max_lon": max(path[0][1], path[1][1])
-        ]
     }
 
     private func courseSegment(item: [String: Any], lengthNM: Double, bidirectional: Bool) -> [String: Any]? {

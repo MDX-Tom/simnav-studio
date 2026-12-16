@@ -1,0 +1,22 @@
+name: Apple Debug without private data
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - NavPlanner/**
+      - NavPlanner.xcodeproj/**
+      - Config/**
+      - .github/workflows/apple-debug.yml
+permissions:
+  contents: read
+jobs:
+  apple:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Build both Apple targets
+        run: |
+          for destination in 'generic/platform=iOS Simulator' 'generic/platform=macOS,variant=Mac Catalyst'; do
+            xcodebuild -project NavPlanner.xcodeproj -scheme NavPlanner -configuration Debug \
+              -destination "$destination" CODE_SIGNING_ALLOWED=NO build
+          done

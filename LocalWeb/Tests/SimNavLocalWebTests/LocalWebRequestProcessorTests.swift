@@ -137,10 +137,10 @@ final class LocalWebRequestProcessorTests: XCTestCase {
         let sql = """
         CREATE TABLE tbl_header (current_airac TEXT, revision TEXT);
         INSERT INTO tbl_header VALUES ('9999', 'processor-restart');
-        CREATE TABLE tbl_airports (airport_identifier TEXT);
-        CREATE TABLE tbl_runways (airport_identifier TEXT);
-        CREATE TABLE tbl_enroute_waypoints (waypoint_identifier TEXT);
-        CREATE TABLE tbl_enroute_airways (route_identifier TEXT);
+        CREATE TABLE tbl_airports (airport_identifier TEXT, airport_ref_latitude REAL, airport_ref_longitude REAL);
+        CREATE TABLE tbl_runways (airport_identifier TEXT, runway_identifier TEXT);
+        CREATE TABLE tbl_enroute_waypoints (waypoint_identifier TEXT, waypoint_latitude REAL, waypoint_longitude REAL);
+        CREATE TABLE tbl_enroute_airways (route_identifier TEXT, waypoint_latitude REAL, waypoint_longitude REAL, waypoint_identifier TEXT, seqno INTEGER);
         """
         guard sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK else {
             throw NSError(

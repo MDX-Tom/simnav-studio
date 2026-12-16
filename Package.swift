@@ -60,7 +60,10 @@ let package = Package(
         ),
         .testTarget(
             name: "SimNavCoreTests",
-            dependencies: ["SimNavCore"],
+            dependencies: [
+                "SimNavCore",
+                .target(name: "CSQLite", condition: .when(platforms: [.linux, .windows]))
+            ],
             path: "LocalWeb/Tests/SimNavCoreTests",
             resources: [.copy("Fixtures")]
         ),

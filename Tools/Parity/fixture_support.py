@@ -15,20 +15,27 @@ from urllib.parse import quote
 FIXTURE_SCHEMA_VERSION = 1
 
 
-def database_path(root: Path) -> Path:
+def database_path(root: Path, *, dump: bool = False) -> Path:
     configured = os.environ.get("NAVPLANNER_PARITY_DATABASE", "").strip()
-    candidates = [
-        Path(configured) if configured else None,
+    if dump and configured:
+        # Explicit inspection is not a comparison and never updates fixtures.
+        return Path(configured).resolve(strict=True)
+    expected = json.loads((root / "Tools/RouteParity/Fixtures/expected.json").read_text())["baseline"]["database"]
+    candidates = [Path(configured)] if configured else [
+        root / "database/e_dfd_PMDG_local.s3db",
         root / "NavPlanner/Resources/Database/navdata.sqlite",
         root / "database/e_dfd_PMDG_release.s3db",
     ]
+    found = []
     for candidate in candidates:
-        if candidate is not None and candidate.is_file():
-            return candidate.resolve()
-    searched = ", ".join(str(path) for path in candidates if path is not None)
+        if candidate.is_file():
+            actual = database_metadata(candidate)
+            if actual["sha256"] == expected["sha256"]:
+                return candidate.resolve()
+            found.append(f"{candidate.name}: {actual['current_airac']}/{actual['revision']} {actual['sha256']}")
     raise FileNotFoundError(
-        "Parity regression requires a local navigation database. "
-        f"Set NAVPLANNER_PARITY_DATABASE or provide one of: {searched}"
+        f"Parity requires AIRAC {expected['current_airac']}/{expected['revision']} SHA256 {expected['sha256']}. "
+        f"Set NAVPLANNER_PARITY_DATABASE. Found: {', '.join(found) or 'no database'}"
     )
 
 

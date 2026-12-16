@@ -38,6 +38,7 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
         RuntimeRouteDescriptor(method: "GET", path: "/offline-maps/resource/{name}/{z}/{x}/{y}"),
         RuntimeRouteDescriptor(method: "GET", path: "/offline-maps/pmtiles/{name}.pmtiles"),
         RuntimeRouteDescriptor(method: "GET", path: "/map-cache/status"),
+        RuntimeRouteDescriptor(method: "GET", path: "/map-cache/ready"),
         RuntimeRouteDescriptor(method: "POST", path: "/map-cache/clear"),
         RuntimeRouteDescriptor(method: "GET", path: "/map-cache/{provider}/{z}/{x}/{y}"),
         RuntimeRouteDescriptor(method: "GET", path: "/terrain/terrarium/{z}/{x}/{y}.png"),
@@ -130,37 +131,27 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
         self.exposesLocalFilePaths = exposesLocalFilePaths
     }
 
+    private static let literalPaths = Set(coreRoutes.map(\.path).filter { !$0.contains("{") })
+    private static let parameterizedPaths = coreRoutes.filter { $0.path.contains("{") }.map {
+        $0.path.split(separator: "/")
+    }
+
     public func canHandle(_ request: RuntimeRequest) -> Bool {
         let path = normalizedAPIPath(request.path)
-        let components = path.split(separator: "/").map(String.init)
-        if ["/header", "/search", "/nav-overlay", "/route/resolve", "/route/track-match", "/route/fr24-match"].contains(path) {
-            return true
+        if Self.literalPaths.contains(path) { return true }
+        let parts = path.split(separator: "/")
+        // These resource adapters accept version segments, demand suffixes,
+        // legacy aliases and provider-specific errors beyond the base contract.
+        switch parts.first {
+        case "offline-maps", "map-cache", "terrain", "fr24": return true
+        case "procedure": return parts.count >= 5
+        default:
+            return Self.parameterizedPaths.contains { pattern in
+                pattern.count == parts.count && zip(pattern, parts).allSatisfy { key, value in
+                    key.hasPrefix("{") || key == value
+                }
+            }
         }
-        if components.first == "airport", components.count == 2 {
-            return true
-        }
-        if components.first == "procedure", components.count >= 5 {
-            return true
-        }
-        if components.first == "procedure-preview", components.count == 3 {
-            return true
-        }
-        if components.first == "databases", components.count == 2 {
-            return true
-        }
-        if components.first == "offline-maps" {
-            return true
-        }
-        if components.first == "map-cache" || components.first == "terrain" {
-            return true
-        }
-        if path == "/weather/open-meteo" {
-            return true
-        }
-        if components.first == "fr24" {
-            return true
-        }
-        return components.first == "airway" && components.count == 2
     }
 
     public func handle(
@@ -213,18 +204,33 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
             if shouldCancel() {
                 return jsonResponse(["cancelled": true, "generation": generation])
             }
+            let zoom = Double(queryValue("zoom", "4")) ?? 4
+            guard zoom.isFinite, (-1...30).contains(zoom) else { return jsonResponse(["error": "Invalid zoom"], status: 400) }
+            let encoding = queryValue("airways", "")
             var payload = plannerService.navOverlayPayload(
                 south: Double(queryValue("south", "0")) ?? 0,
                 west: Double(queryValue("west", "0")) ?? 0,
                 north: Double(queryValue("north", "0")) ?? 0,
                 east: Double(queryValue("east", "0")) ?? 0,
-                zoom: Int(Double(queryValue("zoom", "4")) ?? 4),
+                zoom: Int(zoom),
+                compactAirways: encoding == "rows-v1",
+                packedGeneration: encoding == "packed-v1" ? UInt32(exactly: generation) : nil,
                 shouldCancel: shouldCancel
             )
             if shouldCancel() {
                 return jsonResponse(["cancelled": true, "generation": generation])
             }
+            if let body = payload["packed_airways"] as? Data {
+                return RuntimeResponse(status: 200, headers: [
+                    "Cache-Control": "no-store", "Content-Type": "application/octet-stream"
+                ], body: body)
+            }
             payload["generation"] = generation
+            // Overlay rows contain only native SQLite values and numeric paths.
+            // Avoid recursively copying and sorting tens of thousands of rows.
+            if let body = try? JSONSerialization.data(withJSONObject: payload) {
+                return RuntimeResponse(status: 200, headers: ["Cache-Control": "no-store", "Content-Type": "application/json"], body: body)
+            }
             return jsonResponse(payload)
         }
         if path == "/route/resolve" {
@@ -233,7 +239,8 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
                 arrival: queryValue("arrival", ""),
                 route: queryValue("route", ""),
                 departureRunway: queryValue("departure_runway", "ALL"),
-                arrivalRunway: queryValue("arrival_runway", "ALL")
+                arrivalRunway: queryValue("arrival_runway", "ALL"),
+                shouldCancel: shouldCancel
             )
             return jsonResponse(payload, status: payload["error"] == nil ? 200 : 400)
         }
@@ -246,12 +253,13 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
             let payload = plannerService.trackMatchPayload(
                 departure: body["departure"] as? String ?? "",
                 arrival: body["arrival"] as? String ?? "",
-                trackPoints: rawTrackPoints.compactMap { $0 as? [String: Any] }
+                trackPoints: rawTrackPoints.compactMap { $0 as? [String: Any] },
+                shouldCancel: shouldCancel
             )
             return jsonResponse(payload, status: payload["error"] == nil ? 200 : 400)
         }
         if path == "/route/fr24-match" {
-            return fr24RouteMatchResponse(request: request)
+            return fr24RouteMatchResponse(request: request, shouldCancel: shouldCancel)
         }
         if pathComponents.first == "fr24" {
             return fr24Response(
@@ -332,6 +340,9 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
             }
             return jsonResponse(onlineTileCache.statusPayload())
         }
+        if path == "/map-cache/ready" {
+            return tileReadiness(request)
+        }
         if path == "/map-cache/clear" {
             guard request.method == "POST" else {
                 return jsonResponse(["error": "Map cache clear requires POST."], status: 405)
@@ -339,7 +350,8 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
             guard let onlineTileCache else {
                 return jsonResponse(["error": "Online tile cache is unavailable."], status: 503)
             }
-            return jsonResponse(onlineTileCache.clearPayload())
+            let result = onlineTileCache.clearPayload()
+            return jsonResponse(result, status: result["error"] == nil ? 200 : 500)
         }
         if pathComponents.first == "map-cache" || pathComponents.first == "terrain" {
             return onlineTileResponse(request: request, pathComponents: pathComponents)
@@ -350,7 +362,7 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
         return jsonResponse(["error": "API not found"], status: 404)
     }
 
-    private func fr24RouteMatchResponse(request: RuntimeRequest) -> RuntimeResponse {
+    private func fr24RouteMatchResponse(request: RuntimeRequest, shouldCancel: @escaping () -> Bool) -> RuntimeResponse {
         guard request.method == "GET" else {
             return jsonResponse(["error": "FR24 route matching requires GET."], status: 405)
         }
@@ -388,7 +400,7 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
         var payload = plannerService.trackMatchPayload(
             departure: departure,
             arrival: arrival,
-            trackPoints: trackPoints
+            trackPoints: trackPoints, shouldCancel: shouldCancel
         )
         if payload["error"] != nil {
             return jsonResponse(payload, status: 400)
@@ -492,7 +504,8 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
             let includeFavorites = body["include_favorites"] as? Bool
                 ?? body["includeFavorites"] as? Bool
                 ?? false
-            return fr24JSONResponse(fr24Service.clearCachePayload(includeFavorites: includeFavorites))
+            let result = fr24Service.clearCachePayload(includeFavorites: includeFavorites)
+            return fr24JSONResponse(result, status: result["error"] == nil ? 200 : 500)
         }
         if path == "/fr24/access/status" {
             guard request.method == "GET" else {
@@ -615,6 +628,32 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
         return jsonResponse(["error": "FR24 API not found"], status: 404)
     }
 
+    private func tileReadiness(_ request: RuntimeRequest) -> RuntimeResponse {
+        guard request.method == "GET" else {
+            return jsonResponse(["error": "Map tile requests require GET."], status: 405)
+        }
+        guard let onlineTileCache else {
+            return jsonResponse(["error": "Online tile cache is unavailable."], status: 503)
+        }
+        let raw = request.queryValue("tiles")
+        guard let provider = SimNavOnlineTileCache.providers[request.queryValue("provider")],
+              !raw.isEmpty, raw.utf8.count <= 2048 else {
+            return jsonResponse(["error": "Invalid map tile batch."], status: 400)
+        }
+        var tiles: [(z: Int, x: Int, y: Int)] = []
+        for tile in raw.split(separator: ";", omittingEmptySubsequences: false) {
+            let parts = tile.split(separator: ",", omittingEmptySubsequences: false)
+            guard tiles.count < 96, parts.count == 3,
+                  let z = Int(parts[0]), (0...provider.maxZoom).contains(z),
+                  let x = Int(parts[1]), let y = Int(parts[2]),
+                  x >= 0, y >= 0, x < 1 << z, y < 1 << z else {
+                return jsonResponse(["error": "Invalid map tile batch."], status: 400)
+            }
+            tiles.append((z, x, y))
+        }
+        return jsonResponse(["levels": onlineTileCache.readyLevels(provider: provider, tiles: tiles)])
+    }
+
     private func onlineTileResponse(
         request: RuntimeRequest,
         pathComponents: [String]
@@ -648,80 +687,70 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
             ? UInt64(pathComponents[suffixStart + 1]) ?? 0
             : 0
 
-        let initialState = onlineTileCache.tile(
-            providerKey: providerKey,
-            z: z,
-            x: x,
-            y: y,
-            waitForDownload: 0,
-            demandGeneration: demandGeneration,
-            priority: .visible
-        )
-        if case let .hit(data, contentType) = initialState {
-            return onlineTileHitResponse(data: data, contentType: contentType)
+        guard let provider = SimNavOnlineTileCache.providers[providerKey], (0...provider.maxZoom).contains(z),
+              x >= 0, y >= 0, x < 1 << z, y < 1 << z else {
+            return jsonResponse(["error": "Invalid map tile coordinate"], status: 400)
         }
+        let consumer = pathComponents.count > suffixStart + 2 && demandGeneration > 0
+            ? String(pathComponents[suffixStart + 2].prefix(80)) : "legacy-" + providerKey
+        let mode = pathComponents.count > suffixStart + 3 ? pathComponents[suffixStart + 3] : ""
+        let mapTile = pathComponents.first == "map-cache"
+        let preview = mode == "preview"
+        let progressive = mapTile && (mode == "cover" || mode == "detail" || mode == "refine")
 
-        let allowsParentFallback = pathComponents.first == "map-cache" && z > 0
-        let fallbackCoordinates: [(levels: Int, z: Int, x: Int, y: Int)] = allowsParentFallback
-            ? (1...min(3, z)).map { levels in
-                (levels, z - levels, x >> levels, y >> levels)
-            }
-            : []
-        for coordinate in fallbackCoordinates {
-            if case let .hit(data, contentType) = onlineTileCache.cachedTile(
-                providerKey: providerKey,
-                z: coordinate.z,
-                x: coordinate.x,
-                y: coordinate.y
-            ) {
-                return onlineTileFallbackResponse(
-                    data: data,
-                    contentType: contentType,
-                    sourceZoom: coordinate.z,
-                    fallbackLevels: coordinate.levels,
-                    targetState: initialState
-                )
-            }
-        }
-        if let parent = fallbackCoordinates.first {
-            _ = onlineTileCache.tile(
-                providerKey: providerKey,
-                z: parent.z,
-                x: parent.x,
-                y: parent.y,
-                waitForDownload: 0,
-                demandGeneration: demandGeneration,
-                priority: .preview
+        func requestTile(_ levels: Int, priority: SimNavOnlineTileCache.RequestPriority) -> SimNavOnlineTileCache.TileState {
+            onlineTileCache.tile(
+                providerKey: providerKey, z: z - levels, x: x >> levels, y: y >> levels,
+                demandGeneration: demandGeneration, consumer: consumer, priority: priority
             )
         }
 
-        // A miss already owns a shared background cache job. HTTP/WebKit
-        // callers poll X-Map-Cache, so holding the transport worker for the
-        // former 2.4-second window only amplifies a cold-view queue.
-        let finalState = initialState
-        if case let .hit(data, contentType) = finalState {
+        // On a cold high-DPI grid one parent covers up to four children. Give
+        // the first wave of slots to those parents, not to four competing
+        // refinements. A retry always asks for the final tile, even if the
+        // parent stalled. A warm child never causes a parent download.
+        var covering = false
+        let state: SimNavOnlineTileCache.TileState
+        if mapTile && mode == "cover" && z > 0 {
+            if case let .hit(data, type) = onlineTileCache.cachedTile(providerKey: providerKey, z: z, x: x, y: y) {
+                return onlineTileHitResponse(data: data, contentType: type)
+            }
+            let parent = requestTile(1, priority: .visible)
+            switch parent {
+            case .pending, .queued:
+                covering = true
+                state = parent
+            case .hit, .failed:
+                state = requestTile(0, priority: .detail)
+            }
+        } else {
+            let priority: SimNavOnlineTileCache.RequestPriority = preview ? .preview : .visible
+            state = requestTile(0, priority: progressive ? .detail : priority)
+        }
+        if case let .hit(data, contentType) = state {
             return onlineTileHitResponse(data: data, contentType: contentType)
         }
-        for coordinate in fallbackCoordinates {
-            if case let .hit(data, contentType) = onlineTileCache.cachedTile(
-                providerKey: providerKey,
-                z: coordinate.z,
-                x: coordinate.x,
-                y: coordinate.y
-            ) {
-                return onlineTileFallbackResponse(
-                    data: data,
-                    contentType: contentType,
-                    sourceZoom: coordinate.z,
-                    fallbackLevels: coordinate.levels,
-                    targetState: finalState
-                )
+
+        // Never retransmit the same parent while a client already displaying
+        // it waits for its sharper replacement.
+        if mapTile && !preview && mode != "refine" && z > 0 {
+            for levels in 1...min(3, z) {
+                if case let .hit(data, type) = onlineTileCache.cachedTile(
+                    providerKey: providerKey, z: z - levels, x: x >> levels, y: y >> levels
+                ) {
+                    return onlineTileFallbackResponse(
+                        data: data, contentType: type, sourceZoom: z - levels,
+                        fallbackLevels: levels, targetState: state
+                    )
+                }
+            }
+            if !covering, case let .hit(data, type) = requestTile(1, priority: progressive ? .visible : .preview) {
+                return onlineTileFallbackResponse(data: data, contentType: type,
+                    sourceZoom: z - 1, fallbackLevels: 1, targetState: state)
             }
         }
-        return placeholderTileResponse(
-            cacheState: onlineTileStateName(finalState),
-            retryAfterMilliseconds: 350
-        )
+        let name = onlineTileStateName(state)
+        return placeholderTileResponse(cacheState: name, retryAfterMilliseconds: name == "MISS" ? 8000 : 350)
     }
 
     private func onlineTileHitResponse(data: Data, contentType: String) -> RuntimeResponse {
@@ -787,7 +816,8 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
                 return jsonResponse(["error": "Offline map selection requires POST."], status: 405)
             }
             let body = jsonBody(request.body)
-            return jsonResponse(mapStore.selectResource(name: body["name"] as? String ?? ""))
+            let result = mapStore.selectResource(name: body["id"] as? String ?? body["name"] as? String ?? "")
+            return jsonResponse(result, status: result["error"] == nil ? 200 : 409)
         }
         if path == "/offline-maps/import" {
             guard request.method == "POST" else {
@@ -807,20 +837,26 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
                 return jsonResponse(["error": "Offline map deletion requires POST."], status: 405)
             }
             let body = jsonBody(request.body)
-            return jsonResponse(mapStore.deleteResource(name: body["name"] as? String ?? ""))
+            let result = mapStore.deleteResource(name: body["id"] as? String ?? body["name"] as? String ?? "")
+            return jsonResponse(result, status: result["error"] == nil ? 200 : 409)
         }
         if path == "/offline-maps/compact" {
             guard request.method == "POST" else {
                 return jsonResponse(["error": "Offline map compaction requires POST."], status: 405)
             }
             let body = jsonBody(request.body)
-            return jsonResponse(mapStore.compactResource(name: body["name"] as? String ?? ""))
+            let result = mapStore.compactResource(name: body["id"] as? String ?? body["name"] as? String ?? "")
+            return jsonResponse(result, status: result["error"] == nil ? 200 : 409)
         }
         if path == "/offline-maps/download" {
             guard request.method == "POST" else {
                 return jsonResponse(["error": "Offline map download requires POST."], status: 405)
             }
-            return jsonResponse(["download_job": mapStore.startDownload(payload: jsonBody(request.body))])
+            let job = mapStore.startDownload(payload: jsonBody(request.body))
+            if job["aborted"] as? Bool == true {
+                return jsonResponse(["download_job": job, "error": job["message"] ?? "Download failed"], status: 409)
+            }
+            return jsonResponse(["download_job": job])
         }
         if path == "/offline-maps/cancel" {
             guard request.method == "POST" else {
@@ -881,7 +917,8 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
             let name = String(filename.dropLast(".pmtiles".count))
             guard let result = mapStore.pmtilesFileResponse(
                 name: name,
-                rangeHeader: request.headerValue("Range")
+                rangeHeader: request.headerValue("Range"),
+                head: request.method == "HEAD"
             ) else {
                 return jsonResponse(["error": "PMTiles resource not found"], status: 404)
             }
@@ -889,7 +926,7 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
                 status: result.statusCode,
                 headers: ["Content-Type": result.contentType]
                     .merging(result.headers) { _, new in new },
-                body: result.data
+                body: result.data, fileBody: result.fileBody
             )
         }
         return jsonResponse(["error": "Offline maps API not found"], status: 404)

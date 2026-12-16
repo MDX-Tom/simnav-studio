@@ -8,15 +8,20 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
-DEVELOPER_PATH="${NAVPLANNER_XCODE_DEVELOPER_PATH:-/Applications/Xcode-beta.app/Contents/Developer}"
+DEVELOPER_PATH="${NAVPLANNER_XCODE_DEVELOPER_PATH:-${DEVELOPER_DIR:-$(xcode-select -p)}}"
 XCODEBUILD_PATH="$DEVELOPER_PATH/usr/bin/xcodebuild"
-IPHONE_UDID="${NAVPLANNER_IPHONE_UDID:-6329EAA7-B985-41A0-A73D-1E14A8A7EC82}"
-IPAD_UDID="${NAVPLANNER_IPAD_UDID:-59376FA2-71A2-4608-B1AB-9E89C1D75D5E}"
-DERIVED_DATA_DIR="${NAVPLANNER_SCREENSHOT_DERIVED_DATA:-/private/tmp/NavPlanner-ReadmeScreenshots}"
+device_id() {
+  DEVELOPER_DIR="$DEVELOPER_PATH" xcrun simctl list devices available -j | jq -er --arg family "$1" '
+    [.devices | to_entries[] | .value[] | select(.name | startswith($family))] | last | .udid // empty'
+}
+IPHONE_UDID="${NAVPLANNER_IPHONE_UDID:-$(device_id iPhone)}"
+IPAD_UDID="${NAVPLANNER_IPAD_UDID:-$(device_id iPad)}"
+mkdir -p "$ROOT_DIR/codex/ux-tests"
+RUN_DIR="$(mktemp -d "$ROOT_DIR/codex/ux-tests/readme-$(date +%Y%m%d)-XXXXXXXX")"
+DERIVED_DATA_DIR="${NAVPLANNER_SCREENSHOT_DERIVED_DATA:-$RUN_DIR/DerivedData}"
 APP_PATH="$DERIVED_DATA_DIR/Build/Products/Debug-iphonesimulator/NavPlanner.app"
 BUNDLE_ID="com.mdxtom.simnavstudio"
-MEDIA_DIR="$ROOT_DIR/Media/workflows"
-RUN_DIR="$ROOT_DIR/codex/ux-tests/2026-08-09-lgav-eddm"
+MEDIA_DIR="$RUN_DIR/Media/workflows"
 LOG_DIR="$RUN_DIR/screenshot-logs"
 RAW_DIR="$RUN_DIR/screenshot-raw"
 CONTACT_SHEET_DIR="$RUN_DIR/contact-sheets"
@@ -234,7 +239,7 @@ capture_one() {
   printf '  %6s bytes\n' "$byte_count"
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
     "$workflow_number" "$workflow" "$language" "$theme" "$device" \
-    "${output_path#$ROOT_DIR/}" "$config" >>"$MANIFEST_PATH"
+    "Media/workflows/${output_path#"$MEDIA_DIR/"}" "$config" >>"$MANIFEST_PATH"
 
   cleanup_launcher
   run_simctl terminate "$udid" "$BUNDLE_ID" >/dev/null 2>&1 || true
@@ -250,7 +255,7 @@ compose_hero() {
   local source_phone="$MEDIA_DIR/$language/$theme/02-procedure-iphone.webp"
   local source_ipad="$MEDIA_DIR/$language/$theme/02-procedure-ipad.webp"
   local hero_png="$RAW_DIR/navplanner-hero-${language}${suffix}.png"
-  local hero_webp="$ROOT_DIR/Media/navplanner-hero-${language}${suffix}.webp"
+  local hero_webp="$RUN_DIR/Media/navplanner-hero-${language}${suffix}.webp"
   DEVELOPER_DIR="$DEVELOPER_PATH" xcrun swift \
     "$SCRIPT_DIR/compose_readme_hero.swift" \
     "$source_phone" "$source_ipad" "$hero_png" "$theme"
@@ -280,6 +285,9 @@ compose_contact_sheets() {
 }
 
 mkdir -p "$MEDIA_DIR" "$LOG_DIR" "$RAW_DIR" "$CONTACT_SHEET_DIR"
+if [[ -n "$CAPTURE_FILTER_VALUE" && -d "$ROOT_DIR/Media/workflows" ]]; then
+  /usr/bin/ditto "$ROOT_DIR/Media/workflows" "$MEDIA_DIR"
+fi
 printf 'workflow_number\tworkflow\tlanguage\ttheme\tdevice\tfile\tdebug_json\n' >"$MANIFEST_PATH"
 
 if [[ "${NAVPLANNER_SKIP_SCREENSHOT_BUILD:-0}" != "1" ]]; then
@@ -316,6 +324,10 @@ for language in en zh-Hans; do
   done
 done
 
+if [[ "$(wc -l <"$MANIFEST_PATH")" -le 1 ]]; then
+  echo "No screenshot matched the requested filter." >&2
+  exit 1
+fi
 available_capture_count="$(find "$MEDIA_DIR" -type f -name '*.webp' | wc -l | tr -d ' ')"
 if [[ "$available_capture_count" == "40" ]]; then
   compose_contact_sheets
@@ -337,4 +349,6 @@ elif [[ "${NAVPLANNER_REBUILD_HERO:-0}" == "1" ]]; then
   compose_hero zh-Hans night
 fi
 
+# Existing showcase files remain untouched until every requested capture succeeds.
+/usr/bin/ditto "$RUN_DIR/Media" "$ROOT_DIR/Media"
 printf 'README 截图完成。Manifest：%s\n' "$MANIFEST_PATH"

@@ -403,6 +403,11 @@ final class FR24Service: @unchecked Sendable {
     private let browserFetcher: FR24BrowserFetching?
     private let apiBaseURL: URL
     private let isoFormatter = ISO8601DateFormatter()
+    // Serialize filesystem commits, not network time. Status/export may be
+    // requested inside an update, so use a recursive lock for this boundary.
+    private let cacheLock = NSRecursiveLock()
+    private var summaries: [String: (modified: Date, size: Int, item: [String: Any])] = [:]
+    private var lastUsage: (checked: Date, files: Int, bytes: Int64)?
     private let routeCacheLock = NSLock()
     private let routeCacheTTL: TimeInterval
     private let now: @Sendable () -> Date
@@ -508,7 +513,13 @@ final class FR24Service: @unchecked Sendable {
     }
 
     func cacheStatusPayload() -> [String: Any] {
-        let usage = diskUsage()
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        if Date().timeIntervalSince(lastUsage?.checked ?? .distantPast) >= 5 {
+            let measured = diskUsage()
+            lastUsage = (Date(), measured.files, measured.bytes)
+        }
+        let usage = lastUsage ?? (checked: Date(), files: 0, bytes: Int64(0))
         return [
             "root": rootDirectory.path,
             "file_count": usage.files,
@@ -713,28 +724,30 @@ final class FR24Service: @unchecked Sendable {
     }
 
     func clearCachePayload(includeFavorites: Bool = false) -> [String: Any] {
-        let favoriteKeys = Set(cachedFlightItems()
-            .filter { ($0["favorite"] as? Bool) == true }
-            .map { Self.stringValue($0["cache_key"]) }
-            .filter { !$0.isEmpty })
-        let favoritePaths = Set(favoriteKeys.flatMap { cacheKey in
-            cacheFileURLs(cacheKey: cacheKey).map { $0.standardizedFileURL.path }
-        })
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        var favoriteKeys = Set<String>()
         var preservedFavorites = 0
-        if let items = try? fileManager.contentsOfDirectory(
-            at: rootDirectory,
-            includingPropertiesForKeys: nil,
-            options: []
-        ) {
-            for item in items {
-                if !includeFavorites && favoritePaths.contains(item.standardizedFileURL.path) {
-                    preservedFavorites += 1
-                    continue
+        summaries.removeAll()
+        lastUsage = nil
+        do {
+            try fileManager.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
+            let items = try fileManager.contentsOfDirectory(at: rootDirectory, includingPropertiesForKeys: nil)
+            if !includeFavorites {
+                for url in items where url.lastPathComponent.hasSuffix(".meta.json") {
+                    let key = String(url.lastPathComponent.dropLast(".meta.json".count))
+                    guard let meta = readCacheMeta(cacheKey: key) else {
+                        return ["error": "无法确认收藏状态，未清理 FR24 缓存。", "cache": cacheStatusPayload()]
+                    }
+                    if meta["favorite"] as? Bool == true { favoriteKeys.insert(key) }
                 }
-                try? fileManager.removeItem(at: item)
             }
-        }
-        try? fileManager.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
+            let protected = Set(favoriteKeys.flatMap { cacheFileURLs(cacheKey: $0).map { $0.standardizedFileURL.path } })
+            for item in items {
+                if protected.contains(item.standardizedFileURL.path) { preservedFavorites += 1 }
+                else { try fileManager.removeItem(at: item) }
+            }
+        } catch { return ["error": error.localizedDescription, "cache": cacheStatusPayload()] }
         var payload = cacheStatusPayload()
         payload["preserved_favorite_file_count"] = preservedFavorites
         payload["favorite_count"] = includeFavorites ? 0 : favoriteKeys.count
@@ -743,15 +756,20 @@ final class FR24Service: @unchecked Sendable {
     }
 
     func deleteCacheItemPayload(cacheKey: String) -> [String: Any] {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
         let normalizedKey = sanitizeCacheKey(cacheKey)
         guard !normalizedKey.isEmpty else {
             return ["error": "FR24 cache key missing.", "cache": cacheStatusPayload()]
         }
+        summaries.removeValue(forKey: normalizedKey)
+        lastUsage = nil
         var removed = 0
         for url in cacheFileURLs(cacheKey: normalizedKey) where fileManager.fileExists(atPath: url.path) {
-            if (try? fileManager.removeItem(at: url)) != nil {
+            do {
+                try fileManager.removeItem(at: url)
                 removed += 1
-            }
+            } catch { return ["error": error.localizedDescription, "cache": cacheStatusPayload()] }
         }
         guard removed > 0 else {
             return ["error": "FR24 cache item not found.", "cache": cacheStatusPayload()]
@@ -765,6 +783,8 @@ final class FR24Service: @unchecked Sendable {
     }
 
     func updateCacheFavoritePayload(cacheKey: String, favorite: Bool) -> [String: Any] {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
         let normalizedKey = sanitizeCacheKey(cacheKey)
         guard !normalizedKey.isEmpty else {
             return ["error": "FR24 cache key missing.", "cache": cacheStatusPayload()]
@@ -773,7 +793,8 @@ final class FR24Service: @unchecked Sendable {
             return ["error": "FR24 cache item not found.", "cache": cacheStatusPayload()]
         }
         meta["favorite"] = favorite
-        writeCacheMeta(meta, cacheKey: normalizedKey)
+        do { try writeCacheMeta(meta, cacheKey: normalizedKey) }
+        catch { return ["error": error.localizedDescription, "cache": cacheStatusPayload()] }
         guard let item = cacheItem(cacheKey: normalizedKey, meta: meta) else {
             return ["error": "FR24 cache item not found.", "cache": cacheStatusPayload()]
         }
@@ -785,6 +806,8 @@ final class FR24Service: @unchecked Sendable {
     }
 
     func shareCacheItemPayload(cacheKey: String) -> [String: Any] {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
         let normalizedKey = sanitizeCacheKey(cacheKey)
         guard !normalizedKey.isEmpty else {
             return ["error": "FR24 cache key missing.", "cache": cacheStatusPayload()]
@@ -809,7 +832,8 @@ final class FR24Service: @unchecked Sendable {
             meta["gpx_filename"] = gpxURL.lastPathComponent
             meta["gpx_path"] = gpxURL.path
             meta["flight"] = flight
-            writeCacheMeta(meta, cacheKey: normalizedKey)
+            do { try writeCacheMeta(meta, cacheKey: normalizedKey) }
+            catch { return ["error": error.localizedDescription, "cache": cacheStatusPayload()] }
             targetURL = gpxURL
         } else if let sourceURL = cacheGPXURL(cacheKey: normalizedKey, meta: meta),
                   fileManager.fileExists(atPath: sourceURL.path) {
@@ -842,6 +866,8 @@ final class FR24Service: @unchecked Sendable {
     }
 
     func cacheExport(cacheKey: String) -> FR24CacheExport? {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
         let payload = shareCacheItemPayload(cacheKey: cacheKey)
         guard payload["error"] == nil,
               let path = payload["share_path"] as? String,
@@ -1681,19 +1707,23 @@ final class FR24Service: @unchecked Sendable {
         trackPoints: [[String: Any]],
         cacheHit: Bool
     ) throws -> [String: Any] {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
         let jsonURL = rootDirectory.appendingPathComponent("\(cacheKey).json")
+        let existingMeta = readCacheMeta(cacheKey: cacheKey)
+        if existingMeta == nil, fileManager.fileExists(atPath: rootDirectory.appendingPathComponent("\(cacheKey).meta.json").path) {
+            throw CocoaError(.fileReadCorruptFile)
+        }
         let payload: [String: Any] = [
             "flight": flight,
             "track_points": trackPoints,
             "playback": playback
         ]
-        if let payloadData = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted]) {
-            try? payloadData.write(to: jsonURL, options: [.atomic])
-        }
+        let payloadData = try JSONSerialization.data(withJSONObject: payload)
+        try payloadData.write(to: jsonURL, options: [.atomic])
         var publicFlight = flight
         publicFlight["fr24_id"] = flightID
         publicFlight["cache_key"] = cacheKey
-        let existingMeta = readCacheMeta(cacheKey: cacheKey)
         let existingFavorite = existingMeta.flatMap { meta -> Bool? in
             (meta["favorite"] as? Bool) ?? (meta["favorite"] as? NSNumber)?.boolValue
         } ?? false
@@ -1713,7 +1743,7 @@ final class FR24Service: @unchecked Sendable {
             "downloaded_at": Int(Date().timeIntervalSince1970),
             "favorite": existingFavorite
         ]
-        writeCacheMeta(meta, cacheKey: cacheKey)
+        try writeCacheMeta(meta, cacheKey: cacheKey)
         return downloadResponse(
             cacheKey: cacheKey,
             flight: publicFlight,
@@ -2599,19 +2629,19 @@ final class FR24Service: @unchecked Sendable {
         return meta
     }
 
-    private func writeCacheMeta(_ meta: [String: Any], cacheKey: String) {
-        let metaURL = rootDirectory.appendingPathComponent("\(cacheKey).meta.json")
-        if let metaData = try? JSONSerialization.data(withJSONObject: meta, options: [.prettyPrinted]) {
-            try? metaData.write(to: metaURL, options: [.atomic])
-        }
+    private func writeCacheMeta(_ meta: [String: Any], cacheKey: String) throws {
+        let url = rootDirectory.appendingPathComponent("\(cacheKey).meta.json")
+        try JSONSerialization.data(withJSONObject: meta).write(to: url, options: [.atomic])
+        lastUsage = nil
+        summaries.removeValue(forKey: cacheKey)
     }
 
     private func cacheGPXURL(cacheKey: String, meta: [String: Any]?) -> URL? {
-        if let path = meta.flatMap({ Self.stringValue($0["gpx_path"]) }), !path.isEmpty {
-            return URL(fileURLWithPath: path)
-        }
-        if let filename = meta.flatMap({ Self.stringValue($0["gpx_filename"]) }), !filename.isEmpty {
-            return rootDirectory.appendingPathComponent(filename)
+        // Sandboxes can move between installs. Use the cached leaf name, not
+        // an absolute path from a previous installation or another data root.
+        for key in ["gpx_filename", "gpx_path"] {
+            let name = (Self.stringValue(meta?[key]) as NSString).lastPathComponent
+            if name.lowercased().hasSuffix(".gpx") { return rootDirectory.appendingPathComponent(name) }
         }
         return rootDirectory.appendingPathComponent("\(cacheKey).gpx")
     }
@@ -2680,6 +2710,8 @@ final class FR24Service: @unchecked Sendable {
     }
 
     private func cachedFlightItems() -> [[String: Any]] {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
         guard let metaURLs = try? fileManager.contentsOfDirectory(
             at: rootDirectory,
             includingPropertiesForKeys: [.contentModificationDateKey],
@@ -2691,8 +2723,15 @@ final class FR24Service: @unchecked Sendable {
             .filter { $0.lastPathComponent.hasSuffix(".meta.json") }
             .compactMap { url -> [String: Any]? in
                 let cacheKey = url.lastPathComponent.replacingOccurrences(of: ".meta.json", with: "")
-                guard let meta = readCacheMeta(cacheKey: cacheKey) else { return nil }
-                return cacheItem(cacheKey: cacheKey, meta: meta)
+                let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+                if let cached = summaries[cacheKey], values?.contentModificationDate == cached.modified,
+                   values?.fileSize == cached.size { return cached.item }
+                guard let meta = readCacheMeta(cacheKey: cacheKey),
+                      let item = cacheItem(cacheKey: cacheKey, meta: meta) else { return nil }
+                if let date = values?.contentModificationDate, let size = values?.fileSize {
+                    summaries[cacheKey] = (date, size, item)
+                }
+                return item
             }
             .sorted { left, right in
                 let leftTime = Self.intValue(left["downloaded_at"]) ?? Self.intValue(left["timestamp"]) ?? 0
@@ -2728,6 +2767,8 @@ final class FR24Service: @unchecked Sendable {
     }
 
     private func cachedDownloadPayload(cacheKey: String, flight: [String: Any]) -> [String: Any]? {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
         guard let meta = readCacheMeta(cacheKey: cacheKey),
               var trackPoints = meta["track_points"] as? [[String: Any]],
               trackPoints.count >= 2 else {
@@ -2743,7 +2784,6 @@ final class FR24Service: @unchecked Sendable {
             if extractedPoints.count >= 2 {
                 trackPoints = extractedPoints
                 refreshedMeta["track_points"] = extractedPoints
-                writeCacheMeta(refreshedMeta, cacheKey: cacheKey)
             }
             let flightID = Self.stringValue(cachedFlight["fr24_id"]).isEmpty ? cacheKey : Self.stringValue(cachedFlight["fr24_id"])
             cachedFlight = enrichedFlightPayload(
@@ -2755,7 +2795,10 @@ final class FR24Service: @unchecked Sendable {
         }
         cachedFlight["favorite"] = (meta["favorite"] as? Bool) ?? (meta["favorite"] as? NSNumber)?.boolValue ?? false
         cachedFlight["cache_key"] = cacheKey
-        if let gpxURL = try? writeGPXCacheFile(
+        let hasGPX = cacheGPXURL(cacheKey: cacheKey, meta: meta).map { fileManager.fileExists(atPath: $0.path) } ?? false
+        let oldPoints = meta["track_points"] as? [[String: Any]] ?? []
+        if (!hasGPX || !(oldPoints as NSArray).isEqual(to: trackPoints)),
+           let gpxURL = try? writeGPXCacheFile(
             cacheKey: cacheKey,
             flight: cachedFlight,
             trackPoints: trackPoints,
@@ -2765,7 +2808,7 @@ final class FR24Service: @unchecked Sendable {
             refreshedMeta["gpx_path"] = gpxURL.path
             refreshedMeta["track_points"] = trackPoints
             refreshedMeta["flight"] = cachedFlight
-            writeCacheMeta(refreshedMeta, cacheKey: cacheKey)
+            try? writeCacheMeta(refreshedMeta, cacheKey: cacheKey)
         }
         return downloadResponse(
             cacheKey: cacheKey,

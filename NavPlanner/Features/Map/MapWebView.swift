@@ -313,21 +313,28 @@ struct MapWebView: UIViewRepresentable {
                 importOfflineMap(from: url, canAccessSecurityScopedResource: canAccess)
                 return
             }
-            Task { @MainActor in
-                defer {
-                    if canAccess {
-                        url.stopAccessingSecurityScopedResource()
-                    }
-                }
+            let planner = environment?.plannerService
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                defer { if canAccess { url.stopAccessingSecurityScopedResource() } }
                 switch purpose {
                 case .database:
-                    guard let environment = self.environment else { return }
-                    let payload = environment.importDatabase(from: url)
-                    self.notifyDatabaseSelection(payload)
-                case .offlineMap:
-                    break
+                    guard let planner else { return }
+                    let payload: [String: Any]
+                    do { payload = try planner.importDatabasePayload(from: url) }
+                    catch {
+                        var failed = planner.headerPayload()
+                        failed["local_status"] = "import_failed"
+                        failed["message"] = "导入数据库失败：\(error.localizedDescription)"
+                        payload = failed
+                    }
+                    DispatchQueue.main.async {
+                        self?.environment?.lastBridgeEvent = navString(payload["message"])
+                        self?.notifyDatabaseSelection(payload)
+                    }
+                case .offlineMap: break
                 case .fr24GPX:
-                    self.importFR24GPX(from: url)
+                    let payload = Self.readFR24GPX(from: url)
+                    DispatchQueue.main.async { self?.notifyFR24GPXImported(payload) }
                 }
             }
         }
@@ -496,30 +503,29 @@ struct MapWebView: UIViewRepresentable {
             notifyJavaScript(functionName: "window.navplannerNativeOfflineMapImported", payload: payload)
         }
 
-        private func importFR24GPX(from url: URL) {
+        nonisolated private static func readFR24GPX(from url: URL) -> [String: Any] {
             do {
                 let data = try Data(contentsOf: url)
                 let trackPoints = try GPXTrackPointParser.parse(data: data)
                 guard trackPoints.count >= 2 else {
-                    notifyFR24GPXImported([
+                    return [
                         "error": true,
                         "filename": url.lastPathComponent,
                         "message": "GPX 文件中的轨迹点不足，无法绘制。"
-                    ])
-                    return
+                    ]
                 }
-                notifyFR24GPXImported([
+                return [
                     "filename": url.lastPathComponent,
                     "track_points": trackPoints,
                     "track_point_count": trackPoints.count,
                     "message": "已导入 GPX 轨迹。"
-                ])
+                ]
             } catch {
-                notifyFR24GPXImported([
+                return [
                     "error": true,
                     "filename": url.lastPathComponent,
                     "message": "无法读取 GPX 文件：\(error.localizedDescription)"
-                ])
+                ]
             }
         }
 
@@ -887,8 +893,8 @@ private final class GPXTrackPointParser: NSObject, XMLParserDelegate {
         guard name == "trkpt" else { return }
         if let lat = Double(attributeDict["lat"] ?? ""),
            let lon = Double(attributeDict["lon"] ?? ""),
-           lat.isFinite,
-           lon.isFinite {
+           (-90...90).contains(lat),
+           (-180...180).contains(lon) {
             currentPoint = ["lat": lat, "lon": lon]
         } else {
             currentPoint = nil

@@ -145,7 +145,9 @@ final class LocalWebHTTPServerTests: XCTestCase {
             XCTAssertTrue(html.contains(#"window.location.protocol === "navplanner:""#))
             XCTAssertTrue(html.contains(#"window.location.protocol === "file:""#))
             XCTAssertTrue(html.contains(#"usesAppleResourceBridge ? "navplanner://app/" : "/""#))
-            XCTAssertTrue(html.contains("20260828-unused-code-cleanup-v114"))
+            let version = try XCTUnwrap(sourceHTML.range(of: #"navplanner-resource-version" content="[0-9]{8}-[a-z0-9-]+-v[0-9]+""#, options: .regularExpression))
+            XCTAssertTrue(html.contains(sourceHTML[version]))
+            XCTAssertFalse(html.contains("20260828-unused-code-cleanup-v114"))
             XCTAssertTrue(html.contains(#"href="/app-icons/style2-day-medium.png""#))
             XCTAssertTrue(html.contains(#"id="darkMapToggle" type="checkbox""#))
             XCTAssertFalse(html.contains(#"id="darkMapToggle" type="checkbox" checked"#))
@@ -1254,10 +1256,10 @@ final class LocalWebHTTPServerTests: XCTestCase {
         let sql = """
         CREATE TABLE tbl_header (current_airac TEXT, revision TEXT);
         INSERT INTO tbl_header VALUES ('9999', 'fixture');
-        CREATE TABLE tbl_airports (airport_identifier TEXT);
-        CREATE TABLE tbl_runways (airport_identifier TEXT);
-        CREATE TABLE tbl_enroute_waypoints (waypoint_identifier TEXT);
-        CREATE TABLE tbl_enroute_airways (route_identifier TEXT);
+        CREATE TABLE tbl_airports (airport_identifier TEXT, airport_ref_latitude REAL, airport_ref_longitude REAL);
+        CREATE TABLE tbl_runways (airport_identifier TEXT, runway_identifier TEXT);
+        CREATE TABLE tbl_enroute_waypoints (waypoint_identifier TEXT, waypoint_latitude REAL, waypoint_longitude REAL);
+        CREATE TABLE tbl_enroute_airways (route_identifier TEXT, waypoint_latitude REAL, waypoint_longitude REAL, waypoint_identifier TEXT, seqno INTEGER);
         CREATE TABLE fixture_padding (payload BLOB);
         INSERT INTO fixture_padding VALUES (zeroblob(\(paddingBytes)));
         """

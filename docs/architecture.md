@@ -1,0 +1,46 @@
+# Architecture / 架构与职责
+
+SimNav Studio 的三种交付方式使用一套界面和业务实现。`NavPlanner` 是兼容工程名，不是另一个产品。
+
+```text
+iOS / iPadOS & Mac Catalyst: AppRootView → MapContainerView → MapWebView → NavPlannerSchemeHandler ┐
+                                                                                                   ├─ SimNavRuntimeRouter → Core
+Local Web: browser → Hummingbird (macOS/Linux) or SwiftNIO → LocalWebRequestProcessor ───────────────┘
+```
+
+- `NavPlanner/Resources/Web` 是唯一 UI。Apple 从 bundle 加载 `map.html`，资源通过 `navplanner://app/`，浏览器通过本机 HTTP。`runtime.js` 适配文件选择、下载和平台能力。其余 SwiftUI 业务面板保留编译，但不承担当前主入口。
+- `NavPlanner/Core` 是唯一业务核心。`Runtime/SimNavRuntimeRouter.swift` 描述路由；静态路径来自 `coreRoutes`，带版本、坐标或需求标记的资源由对应处理器解释。`RuntimeFileBody` 固定打开的文件句柄，WebKit、Hummingbird 和 SwiftNIO 逐块传送大 Range，HEAD 不读取正文。App 和 Web 数据目录相互独立。
+- `LocalDataStore` 持有活动标记、导入暂存和只读连接。短查询、规划/拟合和导航索引分队列。读任务绑定连接身份，切库后旧结果不能写回；新库身份使图层和规划分别重建。`PlannerCore/OverlayIndex.swift` 按需装入图层、粗筛候选并恢复数据库原顺序；精确筛选、标签预算、同分规则和程序几何仍在 `PlannerService`。不向导航库添加表。
+- `Web/app.js` 负责工作台装配和状态提交；`pages/` 负责页面，`shared/translations.js` 提供双语文案，诊断模块在调用探针或注入模拟器参数时加载。样式次序固定为 `styles.css` → `styles/pages.css` → `styles/map.css` → `styles/responsive.css`。设备断点改变不应改变徽标锚点。
+
+## 地图
+
+`map/camera.js` 让滚轮、触控板和双指绕同一浮点投影原点连续变焦。单指和鼠标沿用 Leaflet 拖动、惯性与世界回绕，每次变焦提交根据最新 pane 位移求中心；滚轮停下不等于鼠标松开。双指变回单指时交还原拖动处理器。Leaflet 路径的裁剪缓冲在将露边时重新定位。依赖 Leaflet 1.9 的内部接口集中在这个适配器，升级 vendor 后重跑混合手势。
+
+`map/raster.js` 以同源概览、前一网格和可用父图填补新请求，当前层就绪后替换。旧区域不做固定屏幕贴图。短手势复用网格，长捏合在同一级停留时也补高清图。UI 缩放改变界面大小，Offset 改变取图级别，两者不应互相抵消。没有任何本地或网络像素的区域不能凭空生成底图。
+
+同源概览比显示缩放低约五级，最低 z1，每侧最多多取一格，按低优先级调度。预览层只在视角稳定后换级，不随手势逐帧请求；离线模式不会为了补边另开在线图源。
+
+`map/navigation.js` 让几何、符号和文字共享一个世界像素原点。底层 Canvas 绘制航路、跑道和 ILS；符号由 `map/sprites.js` 按类复用 SVG 标记。手机及不超过 50 万 CSS 像素的视口按类批量定位 SVG 文字。更大视口的 iPad 直接在 Canvas 绘字，Mac 和 Local Web 复用有总量上限的字图页。平移优先让父容器位移，缩放时按地理坐标重定位固定尺寸符号和文字。不同路径共用测量结果、配色和命中框。
+
+`map/label-layout.js` 分开处理地理锚点密度和实际字框。导航点试排相邻位置，航路徽标只沿本段投影移动；规划标注与程序卡片相互避让，给地图控件留位。`app.js` 按移动方向预取，分帧布局固定同一份投影，先处理可见候选再处理边缘，重叠区优先沿用上次位置。z6–11 依据屏幕像素间距限制同类点、文字和重复徽标。z9 起显示终端点与可辨跑道，z10 起显示 ILS 线，z11 加跑道号，z12 展开 ILS 标识并解除区域点间距限制。航路徽标和航点编号避开其他字框与符号中心，主要导航文字最多允许 15% 的框重叠；程序卡片保留并选代价最低的位置。回包与提交均检查版本和覆盖范围。命中、悬停与键盘跟随显示后的要素，偏移文字不移动航点。
+
+`OverlayIndex.swift` 以原始顺序索引航段、端点和各类点线数据。低于 z6 时共享 UI 选择 `airways=packed-v1`，只读取该级别绘制的航路。SNM1 小端头为 magic、条数、请求代际、字符串表偏移（各 UInt32）；每条 52 字节，四个 Float64 端点坐标和五个 UInt32 字符串索引，尾部为 JSON 字符串数组。`map/airways.js` 保留双精度端点及原始点击详情，用同一组投影做显示与命中；低倍多世界只绘制一份再重复显示。原对象数组和 `airways=rows-v1` 仍受支持，z6 及以上仍为 JSON。
+
+`MapStore/OnlineTileCache.swift` 仍按图源和坐标合并工作，`/demand/<generation>/<consumer>` 对每个消费者单独排序，末尾可加 `/preview`。旧 URL 仍可读。`MapStore.swift` 维护离线目录和只读连接；唯一文件标识用于选取，旧名称只有明确无歧义才匹配。独立 PMTiles 从 v3 文件头读取范围，矢量图层名通过实际 metadata 与内置样式匹配。不把栅格包解释成 MVT。
+
+## Vendor inventory / 本地依赖
+
+Leaflet 1.9.4、MapLibre GL JS 5.10.0；contour 与 PMTiles 的打包脚本未可靠标明发行版本，以下用实际字节定位，不猜测版本。此轮未替换、补丁或改用 CDN。升级前复核项目适配与上游差异，尤其是 Leaflet 的相机、网格和投影钩子，重跑 [交互回归](validation.md)，再查 Apple 自定义协议和离线首次切换。
+
+| `NavPlanner/Resources/Web/vendor/` 相对路径 | SHA-256 |
+|---|---|
+| `leaflet/images/marker-icon-2x.png` | `00179c4c1ee830d3a108412ae0d294f55776cfeb085c60129a39aa6fc4ae2528` |
+| `leaflet/images/marker-icon.png` | `574c3a5cca85f4114085b6841596d62f00d7c892c7b03f28cbfa301deb1dc437` |
+| `leaflet/images/marker-shadow.png` | `264f5c640339f042dd729062cfc04c17f8ea0f29882b538e3848ed8f10edb4da` |
+| `leaflet/leaflet.css` | `337bfca5cabd03b39815b2700febe2b3b7edf55921c59cd49f88ecb328212303` |
+| `leaflet/leaflet.js` | `dc71f8a6880bc3ca1bd9fa8dc5f1af48c702dc510b0a78240a07c5feed7ce935` |
+| `maplibre-contour/index.min.js` | `3aefa03f39326ad81b1809dce540dc8f50f5f2b84921dbc24da1d531b7ecf638` |
+| `maplibre-gl/maplibre-gl.css` | `43c1d886b5fdf0aac4e7135bd6f84b823d9f48283a648012665f9be52c01389f` |
+| `maplibre-gl/maplibre-gl.js` | `9711df89702c353ce88d6d145a38d313e6887028514c0961a6218f9c6d895d84` |
+| `pmtiles/pmtiles.js` | `367c19f8936d1d6c1b1820b0dee053f793fc29277655c3e471f5ed4d37b5f045` |

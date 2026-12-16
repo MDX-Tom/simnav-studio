@@ -41,6 +41,7 @@ def swift_results(database: Path, cases: list[dict[str, Any]]) -> dict[str, Any]
         ROOT / "NavPlanner/Core/LocalDataStore/SQLiteDatabase.swift",
         ROOT / "NavPlanner/Core/LocalDataStore/LocalDataStore.swift",
         ROOT / "NavPlanner/Core/PlannerCore/PlannerService.swift",
+        ROOT / "NavPlanner/Core/PlannerCore/OverlayIndex.swift",
         ROOT / "Tools/RouteParity/RouteParityProbe.swift",
     ]
     return run_swift_probe(
@@ -63,7 +64,7 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    database = database_path(ROOT)
+    database = database_path(ROOT, dump=args.dump)
     cases = load_json(CASES_PATH)
     results = swift_results(database, cases)
     actual = snapshot_document(ROOT, database, results, VISIBLE_FIELDS)

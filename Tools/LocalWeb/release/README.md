@@ -1,5 +1,7 @@
 # SimNav Studio Local Web
 
+**Core startup / 核心启动** — Docker needs a running engine and Compose. The FR24 browser bridge is optional. If the host has no compatible browser or desktop display, the core service remains available. A previously running service is not restarted by the launcher. Docker 需要可用引擎与 Compose；浏览器或桌面环境缺失只影响 FR24 增强能力，不中止已运行的规划服务。
+
 This is the third formal SimNav Studio platform, alongside iOS/iPadOS and macOS. It serves the
 same `Resources/Web` UI and compiles the same Swift planner, data, map, FR24, and runtime-router
 sources used by the apps. It does not contain a second frontend or backend implementation.

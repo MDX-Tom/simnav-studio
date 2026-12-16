@@ -66,10 +66,9 @@ database/e_dfd_PMDG_release.s3db
 Tools/Release/build_public_release.sh
 ```
 
-封包脚本会把上述文件临时复制为
-`NavPlanner/Resources/Database/navdata.sqlite`，让 iOS 与 Mac Catalyst 构建都将
-它作为 App 默认数据库；无论构建成功、失败或中断，脚本都会恢复构建前的本地
-资源。同一个输入文件也会逐字节复制到 Web 包的
+封包脚本在本次私有 `.navplanner-build-*` 目录创建 `Database/navdata.sqlite`，再次比对原始 SHA-256，
+只为本次 Xcode 命令设置 `NAVPLANNER_DATABASE_DIR`。不替换工作树中的开发库。
+同一份暂存文件也会逐字节复制到 Web 包的
 `app/NavPlanner/Resources/Database/navdata.sqlite`，由各平台启动器在首次启动时默认
 激活。脚本会核对源文件、IPA、Mac App 与 Web 副本的 SHA-256，记录数据库大小、AIRAC
 和 revision 到 manifest，并由独立审计再次验证三平台数据库一致且
@@ -149,3 +148,10 @@ P12/profile/API key，不能输出内容或上传这些输入。job 完成后应
 - [UTM local signing configuration sample](https://github.com/utmapp/UTM/blob/main/CodeSigning.xcconfig.sample)
 - [Provenance unsigned IPA workflow](https://github.com/Provenance-Emu/Provenance/blob/develop/.github/workflows/build.yml)
 - [GitHub Actions encrypted secrets guidance](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets)
+
+## 归档复核
+
+`python3 Tools/Release/verify_archive.py releases/release-<version>` 只读比对该目录自己的
+manifest、校验清单、App 文件树及对应平台数据库，不以当前 HEAD 重写历史。
+新候选必须继续使用 `audit_public_release.sh` 和 Web 同源审计，不能用归档复核代替。
+根目录的普通 `.DS_Store` 可保留，候选内部仍不允许。其他构建的暂存目录不由本次工作清理。

@@ -23,13 +23,17 @@ jobs:
       - name: Check out source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
+      - name: Build synthetic CI database (not a release input)
+        run: sqlite3 "$RUNNER_TEMP/ci.sqlite" < LocalWeb/Tests/SimNavCoreTests/Fixtures/Synthetic.sql
+
       - name: Generate single-source Web package
         run: >-
           Tools/LocalWeb/package_web_release.sh
           --output "$RUNNER_TEMP/SimNav-Web"
+          --database "$RUNNER_TEMP/ci.sqlite"
 
       - name: Build and smoke native Linux Swift container
         run: >-
           Tools/LocalWeb/audit_web_release.sh
           "$RUNNER_TEMP/SimNav-Web"
-          --docker-smoke
+          --expected-database "$RUNNER_TEMP/ci.sqlite" --docker-smoke

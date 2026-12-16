@@ -162,21 +162,4 @@ final class AppEnvironment: ObservableObject {
         }
     }
 
-    func importDatabase(from url: URL) -> [String: Any] {
-        do {
-            let payload = try dataStore.importDatabase(from: url)
-            plannerService.invalidatePlanningCaches()
-            lastBridgeEvent = navString(payload["message"])
-            return payload
-        } catch {
-            let message = "导入数据库失败：\(error.localizedDescription)"
-            lastBridgeEvent = message
-            return [
-                "local_status": "import_failed",
-                "database_path": dataStore.databaseURL?.path ?? "",
-                "database_name": dataStore.databaseURL?.lastPathComponent ?? "",
-                "message": message
-            ]
-        }
-    }
 }

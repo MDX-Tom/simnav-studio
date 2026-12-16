@@ -11,7 +11,7 @@
       })();
     </script>
     <meta name="simnav-write-token" content="__SIMNAV_WRITE_TOKEN__" />
-    <meta name="navplanner-resource-version" content="20260828-unused-code-cleanup-v114" />
+    <meta name="navplanner-resource-version" content="20261216-waypoint-v120" />
     <title>SimNav Studio</title>
     <link data-simnav-runtime-icon="true" rel="icon" href="/app-icons/style2-day-medium.png" />
     <script>
@@ -72,6 +72,9 @@
     <link rel="stylesheet" href="/vendor/leaflet/leaflet.css" />
     <link rel="stylesheet" href="/vendor/maplibre-gl/maplibre-gl.css" />
     <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/styles/pages.css" />
+    <link rel="stylesheet" href="/styles/map.css" />
+    <link rel="stylesheet" href="/styles/responsive.css" />
   </head>
   <body data-mobile-tab="plan">
     <div class="shell">
@@ -695,6 +698,14 @@
                   <span data-i18n="map.provider.google">Google</span>
                   <small data-i18n="map.provider.googleHint">Google 地形底图</small>
                 </button>
+                <button class="online-map-provider-choice" type="button" data-online-map-provider="vector" aria-pressed="false">
+                  <span data-i18n="map.vector.label">地形矢量</span>
+                  <small data-i18n="map.vector.title">OpenFreeMap · 山影与等高线</small>
+                </button>
+                <button class="online-map-provider-choice" type="button" data-online-map-provider="aero" aria-pressed="false">
+                  <span data-i18n="map.aero.label">航空图</span>
+                  <small data-i18n="map.aero.title">OpenFreeMap · 简洁航空矢量底图</small>
+                </button>
               </div>
               <div class="map-zoom-offset-control">
                 <div class="settings-row">
@@ -712,7 +723,7 @@
                     <span data-zoom-offset-value="2" style="--tick-position: 100%;"><i></i><b>+2</b></span>
                   </div>
                 </div>
-                <div class="helper-text" data-i18n="map.zoomOffsetHint">提高 Offset 会请求更高缩放级别的在线瓦片，文字和地形通常更清晰，但加载量会增加。</div>
+                <div class="helper-text" data-i18n="map.zoomOffsetHint">0 在高密度屏幕上自动补高清瓦片，浏览器开启节省流量时除外。−1 节省流量，+1 和 +2 固定请求更高层级，加载量会增加。</div>
               </div>
               <div class="settings-row map-cache-summary-row">
                 <div>
@@ -881,9 +892,6 @@
     </div>
 
     <script src="/vendor/leaflet/leaflet.js"></script>
-    <script src="/vendor/maplibre-gl/maplibre-gl.js"></script>
-    <script src="/vendor/maplibre-contour/index.min.js"></script>
-    <script src="/vendor/pmtiles/pmtiles.js"></script>
     <script src="/runtime.js"></script>
     <script src="/app.js" type="module"></script>
   </body>

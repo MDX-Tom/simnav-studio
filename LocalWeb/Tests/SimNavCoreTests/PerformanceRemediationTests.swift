@@ -158,7 +158,7 @@ final class PerformanceRemediationTests: XCTestCase {
         XCTAssertEqual(PerformanceWeatherURLProtocol.requestCount, 1)
     }
 
-    func testCalculateWeatherCancelsSupersededFetchAndPreservesLastProfile() throws {
+    func testCalculateWeatherCancelsSupersededFetchAndRejectsMismatchedProfiles() throws {
         let source = try String(
             contentsOf: workspaceRoot().appendingPathComponent(
                 "NavPlanner/Resources/Web/pages/calculate.js"
@@ -172,7 +172,7 @@ final class PerformanceRemediationTests: XCTestCase {
         let ensureTail = source[ensureStart.lowerBound...]
         let ensureEnd = try XCTUnwrap(ensureTail.range(of: "function onlineWeatherPointForDistance"))
         let ensureBody = ensureTail[..<ensureEnd.lowerBound]
-        XCTAssertFalse(ensureBody.contains("state.calculateOnlineWeather = null"))
+        XCTAssertTrue(ensureBody.contains("state.calculateOnlineWeather?.signature !== signature"))
     }
 
     func testOnlineTileRouterDoesNotSynchronouslyWaitForQueuedDownload() throws {
@@ -267,6 +267,86 @@ final class PerformanceRemediationTests: XCTestCase {
         XCTAssertEqual(child.body, parentHit.body)
     }
 
+    func testTileReadinessIsOrderedCacheOnlyAndClearedWithPixels() throws {
+        PerformanceTileURLProtocol.reset(delay: 0.04)
+        let fixture = makeTileRouterFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        func probe(_ tiles: String, provider: String = "openstreetmap") -> RuntimeResponse {
+            fixture.router.handle(RuntimeRequest(
+                method: "GET", path: "/map-cache/ready",
+                query: ["provider": [provider], "tiles": [tiles]]
+            ))
+        }
+        func levels() throws -> [Int] {
+            let response = probe("10,2,2;9,1,1;10,4,4")
+            let object = try JSONSerialization.jsonObject(with: response.body) as? [String: [Int]]
+            return try XCTUnwrap(object?["levels"])
+        }
+        XCTAssertEqual(try levels(), [-1, -1, -1])
+        XCTAssertEqual(PerformanceTileURLProtocol.requestCount, 0)
+        let parent = RuntimeRequest(method: "GET", path: "/map-cache/openstreetmap/9/1/1.png/demand/1/main/preview")
+        _ = try waitForTileHit(router: fixture.router, request: parent, timeout: 2)
+        XCTAssertEqual(try levels(), [1, 0, -1])
+        let child = RuntimeRequest(method: "GET", path: "/map-cache/openstreetmap/10/2/2.png/demand/1/main/detail")
+        _ = try waitForTileHit(router: fixture.router, request: child, timeout: 2)
+        XCTAssertEqual(try levels(), [0, 0, -1])
+        XCTAssertEqual(PerformanceTileURLProtocol.requestCount, 2)
+        XCTAssertEqual(probe("1,0,0", provider: "unknown").status, 400)
+        for bad in ["", "0,0,0;", "1,2,1", "-1,0,0", "0,0,1", "90,1,1", "1,,0",
+                    Array(repeating: "0,0,0", count: 97).joined(separator: ";")] {
+            XCTAssertEqual(probe(bad).status, 400)
+        }
+        _ = fixture.cache.clearPayload()
+        XCTAssertEqual(try levels(), [-1, -1, -1])
+    }
+
+    func testColdRetinaSiblingsShareParentBeforeRefining() throws {
+        PerformanceTileURLProtocol.reset(delay: 0.15)
+        let fixture = makeTileRouterFixture()
+        defer {
+            _ = fixture.cache.clearPayload()
+            try? FileManager.default.removeItem(at: fixture.root)
+        }
+        func request(_ x: Int, _ y: Int, _ mode: String) -> RuntimeRequest {
+            RuntimeRequest(method: "GET", path: "/map-cache/openstreetmap/10/\(x)/\(y).png/demand/1/main/\(mode)")
+        }
+        for x in 2...3 {
+            for y in 2...3 {
+                let response = fixture.router.handle(request(x, y, "cover"))
+                XCTAssertTrue(["QUEUED", "PENDING"].contains(response.headers["X-Map-Cache"] ?? ""))
+            }
+        }
+        let parent = RuntimeRequest(method: "GET", path: "/map-cache/openstreetmap/9/1/1.png/demand/1/main/preview")
+        _ = try waitForTileHit(router: fixture.router, request: parent, timeout: 2)
+        XCTAssertEqual(PerformanceTileURLProtocol.requestCount, 1)
+        let preview = fixture.router.handle(request(2, 3, "detail"))
+        XCTAssertEqual(preview.headers["X-Map-Cache"], "FALLBACK")
+        XCTAssertEqual(preview.headers["X-Map-Fallback-Levels"], "1")
+        let next = fixture.router.handle(request(2, 3, "refine"))
+        XCTAssertNotEqual(next.headers["X-Map-Cache"], "FALLBACK")
+        _ = try waitForTileHit(router: fixture.router, request: request(2, 3, "refine"), timeout: 2)
+        XCTAssertEqual(fixture.router.handle(request(2, 3, "cover")).headers["X-Map-Cache"], "HIT")
+        XCTAssertEqual(PerformanceTileURLProtocol.requestCount, 2)
+    }
+
+    func testDemandLeaseRenewsIdenticalTileAndIsolatesMaps() throws {
+        PerformanceTileURLProtocol.reset(delay: 0.32)
+        let fixture = makeTileRouterFixture()
+        defer {
+            _ = fixture.cache.clearPayload()
+            try? FileManager.default.removeItem(at: fixture.root)
+        }
+        for generation in 1...12 {
+            _ = fixture.router.handle(RuntimeRequest(method: "GET", path: "/terrain/terrarium/10/1/1.png/demand/\(generation)/main"))
+        }
+        let second = RuntimeRequest(method: "GET", path: "/terrain/terrarium/10/2/2.png/demand/1/mini")
+        _ = fixture.router.handle(second)
+        let hit = try waitForTileHit(router: fixture.router, request: second, timeout: 2)
+        XCTAssertEqual(hit.headers["X-Map-Cache"], "HIT")
+        XCTAssertEqual(PerformanceTileURLProtocol.requestCount, 2)
+        XCTAssertEqual(fixture.cache.statusPayload()["cancelled_stale_count"] as? Int, 0)
+    }
+
     func testTerrainSchedulerIsGenerationAwareDeduplicatedAndBounded() throws {
         let source = try String(
             contentsOf: workspaceRoot().appendingPathComponent(
@@ -283,56 +363,58 @@ final class PerformanceRemediationTests: XCTestCase {
     }
 
     func testNavOverlayBuildIsFrameBudgetedGenerationAwareAndAtomic() throws {
-        let source = try String(
-            contentsOf: workspaceRoot().appendingPathComponent(
-                "NavPlanner/Resources/Web/app.js"
-            ),
-            encoding: .utf8
-        )
+        let root = workspaceRoot().appendingPathComponent("NavPlanner/Resources/Web", isDirectory: true)
+        let source = try String(contentsOf: root.appendingPathComponent("app.js"), encoding: .utf8)
+        let navigation = try String(contentsOf: root.appendingPathComponent("map/navigation.js"), encoding: .utf8)
+        let airways = try String(contentsOf: root.appendingPathComponent("map/airways.js"), encoding: .utf8)
         XCTAssertTrue(source.contains("const NAV_OVERLAY_FRAME_BUDGET_MS = 7"))
         XCTAssertTrue(source.contains("async function buildNavOverlayChunked"))
         XCTAssertTrue(source.contains("window.requestAnimationFrame(resolve)"))
         XCTAssertTrue(source.contains("drawVersion !== state.navOverlayDrawVersion"))
         XCTAssertTrue(source.contains("let navOverlayDrawChain = Promise.resolve()"))
-        XCTAssertTrue(source.contains("state.navOverlayDrawPayload === payload"))
-        XCTAssertTrue(source.contains("const drawn = await drawNavOverlay"))
-        XCTAssertTrue(source.contains("previousNavAirwayLayerGroup"))
-        XCTAssertTrue(source.contains("applyMapOverlayVisibility();"))
-        XCTAssertTrue(source.contains("state.navOverlayBuildMetrics = {"))
-        XCTAssertTrue(source.contains("batchedAirwayPaths.push(rawAirwayPath.map"))
-        XCTAssertTrue(source.contains("state.navAirwayPaths.set(airway.name"))
-        XCTAssertTrue(source.contains("nearestAirwayForLatLng(event.latlng, batchedAirwayCandidates)"))
-        XCTAssertTrue(source.contains("highlightLayer._plannerNavAirwayHighlight = true"))
+        XCTAssertTrue(source.contains("pendingOverlay !== request"))
+        XCTAssertTrue(source.contains("await drawNavOverlay"))
+        XCTAssertTrue(source.contains("navigation.commit(scene)"))
+        XCTAssertTrue(source.contains("navigation.setVisibility(state.mapOverlayVisibility)"))
+        XCTAssertTrue(source.contains("state.navOverlayBuildMetrics = metrics"))
+        XCTAssertTrue(navigation.contains("scene.airways.nearest("))
+        XCTAssertTrue(airways.contains("stroke(this.selected)"))
+        XCTAssertTrue(source.contains("navigation.pick(event.containerPoint)"))
         XCTAssertTrue(source.contains("window.navplannerPerformanceProbe = Object.freeze"))
         XCTAssertTrue(source.contains("runWorkflowStress: (options = {})"))
 
-        let builderStart = try XCTUnwrap(source.range(of: "async function buildNavOverlay(payload, drawVersion)"))
+        let builderStart = try XCTUnwrap(source.range(of: "async function buildNavOverlay(payload,"))
         let builderTail = source[builderStart.lowerBound...]
         let builderEnd = try XCTUnwrap(builderTail.range(of: "function scheduleNavOverlayRetry"))
         let builder = builderTail[..<builderEnd.lowerBound]
         for phase in ["indexes", "airways", "runways_ils", "airports", "navaids", "waypoints_labels", "swap"] {
-            XCTAssertTrue(builder.contains("runPhase(\"\(phase)\""), "Missing timing phase \(phase)")
+            XCTAssertTrue(builder.contains("runPhase('\(phase)'"), "Missing timing phase \(phase)")
         }
-        let swapRange = try XCTUnwrap(builder.range(of: "await runPhase(\"swap\""))
+        XCTAssertFalse(builder.contains("L.marker("))
+        XCTAssertFalse(builder.contains("L.polyline("))
+        let swapRange = try XCTUnwrap(builder.range(of: "await runPhase('swap'"))
         let swapTail = builder[swapRange.lowerBound...]
-        XCTAssertTrue(swapTail.contains("removeNavOverlayLayerAfterPaint"))
+        XCTAssertTrue(swapTail.contains("assertNavOverlayDrawCurrent(drawVersion)"))
+        XCTAssertTrue(swapTail.contains("boundsContainBounds(fetchBounds, visible)"))
+        XCTAssertTrue(swapTail.contains("publishNavOverlay("))
     }
 
     func testHeldMapSnapshotsPreserveFinalWaypointAndLabelGeometry() throws {
         let root = workspaceRoot().appendingPathComponent("NavPlanner/Resources/Web", isDirectory: true)
         let source = try String(contentsOf: root.appendingPathComponent("app.js"), encoding: .utf8)
-        let styles = try String(contentsOf: root.appendingPathComponent("styles.css"), encoding: .utf8)
+        let probes = try String(contentsOf: root.appendingPathComponent("diagnostics/probes.js"), encoding: .utf8)
+        let styles = try String(contentsOf: root.appendingPathComponent("styles/map.css"), encoding: .utf8)
         let html = try String(contentsOf: root.appendingPathComponent("map.html"), encoding: .utf8)
 
-        XCTAssertTrue(source.contains("const airwayHeight = compact ? 9 : 12"))
-        XCTAssertTrue(source.contains("kind = \"box\";"))
-        XCTAssertFalse(source.contains("kind = \"waypoint\";"))
-        XCTAssertTrue(source.contains("airwayAnchors: simulatorDebugAlignmentSummary(airwayAnchorErrors)"))
-        XCTAssertTrue(source.contains("held.airwayAnchors.maxPx <= 1"))
-        XCTAssertTrue(source.contains("held.waypointSnapshotShapeMismatches === 0"))
+        XCTAssertTrue(source.contains("getPropertyValue(\"--airway-badge-height\")"))
+        XCTAssertTrue(probes.contains("sprite.shape !== \"box\""))
+        XCTAssertTrue(probes.contains("spriteErrors(navigation.symbols"))
+        XCTAssertTrue(probes.contains("airwayAnchors: simulatorDebugAlignmentSummary(airwayAnchorErrors)"))
+        XCTAssertTrue(probes.contains("held.airwayAnchors.maxPx <= 1"))
+        XCTAssertTrue(probes.contains("held.waypointSnapshotShapeMismatches === 0"))
         XCTAssertTrue(source.contains("runHeldMapInteraction: (options = {})"))
-        XCTAssertTrue(source.contains("navLabelSnapshotMode === mode && navLabelSnapshotReady"))
-        XCTAssertTrue(source.contains("deactivateNavLabelSnapshot({ rebuild: false })"))
+        XCTAssertTrue(source.contains("navigation.mode = \"zoom\""))
+        XCTAssertTrue(source.contains("navigation.mode = \"pan\""))
         XCTAssertTrue(source.contains("generation !== mapZoomInteractionGeneration"))
         XCTAssertTrue(source.contains("clearZoomingClassDebounced(mapZoomInteractionGeneration)"))
         XCTAssertTrue(styles.contains(".nav-airway-badge {"))
@@ -345,18 +427,22 @@ final class PerformanceRemediationTests: XCTestCase {
 
     func testCapturedTrackMatchesPreserveBaselineAndWarmResponseIsMemoized() throws {
         let root = workspaceRoot()
-        let databaseURL = try XCTUnwrap(
-            [
-                root.appendingPathComponent("database/e_dfd_PMDG_release.s3db"),
-                root.appendingPathComponent("NavPlanner/Resources/Database/navdata.sqlite")
-            ].first { FileManager.default.fileExists(atPath: $0.path) },
-            "A release-selected navigation database is required for captured track regression."
-        )
+        let databaseURL = [
+            root.appendingPathComponent("database/e_dfd_PMDG_release.s3db"),
+            root.appendingPathComponent("NavPlanner/Resources/Database/navdata.sqlite")
+        ].first { FileManager.default.fileExists(atPath: $0.path) }
+        if ProcessInfo.processInfo.environment["SIMNAV_REQUIRE_FULL_DATABASE"] == "1" {
+            _ = try XCTUnwrap(databaseURL, "Missing release-selected database for full regression")
+        }
+        guard let databaseURL else { throw XCTSkip("Captured tracks require the 2608/1 release database.") }
         let fixtureRoot = try XCTUnwrap(Bundle.module.resourceURL)
             .appendingPathComponent("Fixtures", isDirectory: true)
         let trackRoot = fixtureRoot.appendingPathComponent("CapturedTracks", isDirectory: true)
         let baselineRoot = fixtureRoot.appendingPathComponent("ExpectedTrackMatches", isDirectory: true)
         let service = PlannerService(dataStore: LocalDataStore(databaseURL: databaseURL))
+        let header = service.headerPayload()
+        XCTAssertEqual(navString(header["current_airac"]), "2608", "Captured track fixture database mismatch")
+        XCTAssertEqual(navString(header["revision"]), "1", "Captured track fixture revision mismatch")
         var timingRecords: [[String: Any]] = []
 
         for id in ["4143095e", "4142d706", "4141e167", "41420e18"] {

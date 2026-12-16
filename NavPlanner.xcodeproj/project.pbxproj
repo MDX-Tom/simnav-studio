@@ -36,20 +36,21 @@
 		B00000000000000000000013 /* LocalDataStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000013 /* LocalDataStore.swift */; };
 		B00000000000000000000014 /* PlannerService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000014 /* PlannerService.swift */; };
 		B00000000000000000000015 /* MapStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000015 /* MapStore.swift */; };
-		B00000000000000000000024 /* OnlineTileCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000024 /* OnlineTileCache.swift */; };
 		B00000000000000000000016 /* NavPlannerSchemeHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000016 /* NavPlannerSchemeHandler.swift */; };
 		B00000000000000000000017 /* MapBridgeScriptHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000017 /* MapBridgeScriptHandler.swift */; };
 		B00000000000000000000018 /* RuntimeRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000018 /* RuntimeRequest.swift */; };
 		B00000000000000000000019 /* RuntimeResponse.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000019 /* RuntimeResponse.swift */; };
 		B00000000000000000000020 /* RuntimeConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000020 /* RuntimeConfiguration.swift */; };
 		B00000000000000000000021 /* RuntimeURLRequestAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000021 /* RuntimeURLRequestAdapter.swift */; };
+		B00000000000000000000022 /* SimNavRuntimeRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000022 /* SimNavRuntimeRouter.swift */; };
 		B00000000000000000000023 /* RuntimeHTTPRequestAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000023 /* RuntimeHTTPRequestAdapter.swift */; };
+		B00000000000000000000024 /* OnlineTileCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000024 /* OnlineTileCache.swift */; };
 		B00000000000000000000025 /* WeatherProxy.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000025 /* WeatherProxy.swift */; };
 		B00000000000000000000026 /* FR24Service.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000026 /* FR24Service.swift */; };
-		B00000000000000000000029 /* FR24BrowserScripts.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000029 /* FR24BrowserScripts.swift */; };
 		B00000000000000000000027 /* SimNavWebResourceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000027 /* SimNavWebResourceStore.swift */; };
 		B00000000000000000000028 /* RuntimeWebKitResponseAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000028 /* RuntimeWebKitResponseAdapter.swift */; };
-		B00000000000000000000022 /* SimNavRuntimeRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000022 /* SimNavRuntimeRouter.swift */; };
+		B00000000000000000000029 /* FR24BrowserScripts.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000029 /* FR24BrowserScripts.swift */; };
+		B00000000000000000000091 /* OverlayIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000091 /* OverlayIndex.swift */; };
 		B00000000000000000000102 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000102 /* Assets.xcassets */; };
 		B00000000000000000000103 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000103 /* PrivacyInfo.xcprivacy */; };
 		B00000000000000000000104 /* Web in Resources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000104 /* Web */; };
@@ -74,24 +75,25 @@
 		F00000000000000000000013 /* LocalDataStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalDataStore.swift; sourceTree = "<group>"; };
 		F00000000000000000000014 /* PlannerService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerService.swift; sourceTree = "<group>"; };
 		F00000000000000000000015 /* MapStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapStore.swift; sourceTree = "<group>"; };
-		F00000000000000000000024 /* OnlineTileCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnlineTileCache.swift; sourceTree = "<group>"; };
 		F00000000000000000000016 /* NavPlannerSchemeHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavPlannerSchemeHandler.swift; sourceTree = "<group>"; };
 		F00000000000000000000017 /* MapBridgeScriptHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapBridgeScriptHandler.swift; sourceTree = "<group>"; };
 		F00000000000000000000018 /* RuntimeRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuntimeRequest.swift; sourceTree = "<group>"; };
 		F00000000000000000000019 /* RuntimeResponse.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuntimeResponse.swift; sourceTree = "<group>"; };
 		F00000000000000000000020 /* RuntimeConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuntimeConfiguration.swift; sourceTree = "<group>"; };
 		F00000000000000000000021 /* RuntimeURLRequestAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuntimeURLRequestAdapter.swift; sourceTree = "<group>"; };
+		F00000000000000000000022 /* SimNavRuntimeRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SimNavRuntimeRouter.swift; sourceTree = "<group>"; };
 		F00000000000000000000023 /* RuntimeHTTPRequestAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuntimeHTTPRequestAdapter.swift; sourceTree = "<group>"; };
+		F00000000000000000000024 /* OnlineTileCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnlineTileCache.swift; sourceTree = "<group>"; };
 		F00000000000000000000025 /* WeatherProxy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherProxy.swift; sourceTree = "<group>"; };
 		F00000000000000000000026 /* FR24Service.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FR24Service.swift; sourceTree = "<group>"; };
-		F00000000000000000000029 /* FR24BrowserScripts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FR24BrowserScripts.swift; sourceTree = "<group>"; };
 		F00000000000000000000027 /* SimNavWebResourceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SimNavWebResourceStore.swift; sourceTree = "<group>"; };
 		F00000000000000000000028 /* RuntimeWebKitResponseAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuntimeWebKitResponseAdapter.swift; sourceTree = "<group>"; };
-		F00000000000000000000022 /* SimNavRuntimeRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SimNavRuntimeRouter.swift; sourceTree = "<group>"; };
+		F00000000000000000000029 /* FR24BrowserScripts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FR24BrowserScripts.swift; sourceTree = "<group>"; };
+		F00000000000000000000091 /* OverlayIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverlayIndex.swift; sourceTree = "<group>"; };
 		F00000000000000000000102 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		F00000000000000000000103 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		F00000000000000000000104 /* Web */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Web; sourceTree = "<group>"; };
-		F00000000000000000000105 /* Database */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Database; sourceTree = "<group>"; };
+		F00000000000000000000105 /* Database */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Database; path = "$(NAVPLANNER_DATABASE_DIR)"; sourceTree = "<absolute>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -114,20 +116,20 @@
 			);
 			sourceTree = "<group>";
 		};
-		C10000000000000000000002 /* Config */ = {
-			isa = PBXGroup;
-			children = (
-				C10000000000000000000001 /* CodeSigning.xcconfig */,
-			);
-			path = Config;
-			sourceTree = "<group>";
-		};
 		000000000000000000000004 /* Products */ = {
 			isa = PBXGroup;
 			children = (
 				000000000000000000000005 /* NavPlanner.app */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		C10000000000000000000002 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				C10000000000000000000001 /* CodeSigning.xcconfig */,
+			);
+			path = Config;
 			sourceTree = "<group>";
 		};
 		F00000000000000000000101 /* Resources */ = {
@@ -250,6 +252,7 @@
 			isa = PBXGroup;
 			children = (
 				F00000000000000000000014 /* PlannerService.swift */,
+				F00000000000000000000091 /* OverlayIndex.swift */,
 			);
 			path = PlannerCore;
 			sourceTree = "<group>";
@@ -393,7 +396,8 @@
 			inputFileListPaths = (
 			);
 			inputPaths = (
-				"$(SRCROOT)/NavPlanner/Resources/Database/navdata.sqlite",
+				"$(SRCROOT)/database",
+				"$(SRCROOT)/NavPlanner/Resources/Database",
 				"$(SRCROOT)/NavPlanner/Core/Models/NavModels.swift",
 				"$(SRCROOT)/NavPlanner/Core/LocalDataStore/SQLiteDatabase.swift",
 				"$(SRCROOT)/NavPlanner/Core/LocalDataStore/LocalDataStore.swift",
@@ -415,6 +419,7 @@
 				"$(SRCROOT)/Tools/ProcedureParity/Fixtures/cases.json",
 				"$(SRCROOT)/Tools/ProcedureParity/Fixtures/expected.json",
 				"$(SRCROOT)/NavPlanner/Core/PlannerCore/PlannerService.swift",
+				"$(SRCROOT)/NavPlanner/Core/PlannerCore/OverlayIndex.swift",
 			);
 			name = "Run Route/Track Parity";
 			outputFileListPaths = (
@@ -446,6 +451,7 @@
 				B00000000000000000000012 /* SQLiteDatabase.swift in Sources */,
 				B00000000000000000000013 /* LocalDataStore.swift in Sources */,
 				B00000000000000000000014 /* PlannerService.swift in Sources */,
+				B00000000000000000000091 /* OverlayIndex.swift in Sources */,
 				B00000000000000000000015 /* MapStore.swift in Sources */,
 				B00000000000000000000024 /* OnlineTileCache.swift in Sources */,
 				B00000000000000000000016 /* NavPlannerSchemeHandler.swift in Sources */,
@@ -486,15 +492,15 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				LM_FORCE_LINK_GENERATION = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				LM_FORCE_LINK_GENERATION = YES;
 				MARKETING_VERSION = 0.1.2;
 				OTHER_LDFLAGS = "-lsqlite3";
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_STRICT_CONCURRENCY = minimal;
@@ -522,15 +528,15 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				LM_FORCE_LINK_GENERATION = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				LM_FORCE_LINK_GENERATION = YES;
 				MARKETING_VERSION = 0.1.2;
 				OTHER_LDFLAGS = "-lsqlite3";
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_STRICT_CONCURRENCY = minimal;
@@ -580,6 +586,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				NAVPLANNER_DATABASE_DIR = "$(SRCROOT)/NavPlanner/Resources/Database";
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -625,6 +632,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				NAVPLANNER_DATABASE_DIR = "$(SRCROOT)/NavPlanner/Resources/Database";
 				SDKROOT = iphoneos;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;

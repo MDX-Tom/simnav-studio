@@ -48,6 +48,7 @@ def swift_results(database: Path, cases: list[dict[str, Any]]) -> dict[str, Any]
         ROOT / "NavPlanner/Core/LocalDataStore/SQLiteDatabase.swift",
         ROOT / "NavPlanner/Core/LocalDataStore/LocalDataStore.swift",
         ROOT / "NavPlanner/Core/PlannerCore/PlannerService.swift",
+        ROOT / "NavPlanner/Core/PlannerCore/OverlayIndex.swift",
         ROOT / "Tools/TrackParity/TrackParityProbe.swift",
     ]
     return run_swift_probe(
@@ -109,7 +110,7 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    database = database_path(ROOT)
+    database = database_path(ROOT, dump=args.dump)
     base_cases = load_json(CASES_PATH)
     regression_cases = [load_json(path) for path in PROCEDURE_REGRESSION_PATHS]
     cases = base_cases + regression_cases

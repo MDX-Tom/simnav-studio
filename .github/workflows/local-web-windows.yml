@@ -9,7 +9,7 @@ on:
       - NavPlanner/Core/**
       - NavPlanner/Resources/Web/**
       - LocalWeb/**
-      - Tools/LocalWeb/build_windows_native.ps1
+      - Tools/LocalWeb/**
       - .github/workflows/local-web-windows.yml
 
 permissions:
@@ -35,7 +35,7 @@ jobs:
       - name: Build and smoke native Windows server
         shell: pwsh
         run: >-
-          Tools/LocalWeb/build_windows_native.ps1
+          Tools/LocalWeb/**
           -OutputDirectory "$env:RUNNER_TEMP/SimNavLocalWeb-windows-x86_64"
 
       - name: Run shared core and transport tests on Windows

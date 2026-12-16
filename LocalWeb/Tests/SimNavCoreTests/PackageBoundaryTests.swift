@@ -274,6 +274,7 @@ final class PackageBoundaryTests: XCTestCase {
             .init(method: "GET", path: "/offline-maps/resource/{name}/{z}/{x}/{y}"),
             .init(method: "GET", path: "/offline-maps/pmtiles/{name}.pmtiles"),
             .init(method: "GET", path: "/map-cache/status"),
+            .init(method: "GET", path: "/map-cache/ready"),
             .init(method: "POST", path: "/map-cache/clear"),
             .init(method: "GET", path: "/map-cache/{provider}/{z}/{x}/{y}"),
             .init(method: "GET", path: "/terrain/terrarium/{z}/{x}/{y}.png"),

@@ -4,17 +4,20 @@ public struct RuntimeTransportResponse: Sendable {
     public let statusCode: Int
     public let mimeType: String
     public let data: Data
+    public let fileBody: RuntimeFileBody?
     public let headers: [String: String]
 
     public init(
         statusCode: Int,
         mimeType: String,
         data: Data,
+        fileBody: RuntimeFileBody? = nil,
         headers: [String: String]
     ) {
         self.statusCode = statusCode
         self.mimeType = mimeType
         self.data = data
+        self.fileBody = fileBody
         self.headers = headers
     }
 }
@@ -40,6 +43,7 @@ public enum RuntimeWebKitResponseAdapter {
             statusCode: response.status,
             mimeType: response.contentType,
             data: response.body,
+            fileBody: response.fileBody,
             headers: headers
         )
     }

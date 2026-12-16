@@ -35,7 +35,9 @@ if ((port_busy == 1)) && [[ -z "${existing_container}" ]]; then
   echo "Port ${port} is already in use by another process; nothing was changed." >&2
   exit 1
 fi
-docker compose up --detach --build
+if [[ -z "${existing_container}" ]]; then
+  docker compose up --detach --build
+fi
 
 ready=0
 for _ in {1..180}; do

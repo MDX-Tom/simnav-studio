@@ -80,6 +80,15 @@ private final class NIOLocalWebHandler: ChannelInboundHandler, @unchecked Sendab
     private let processor: LocalWebRequestProcessor
     private let workerPool: NIOThreadPool
     private var state: RequestState?
+    private var pendingWrite: EventLoopFuture<Void>?
+    private var keepAlive = false
+    private var disconnected = false
+    private let cancelLock = NSLock()
+    private func cancelled() -> Bool {
+        cancelLock.lock()
+        defer { cancelLock.unlock() }
+        return disconnected
+    }
 
     init(processor: LocalWebRequestProcessor, workerPool: NIOThreadPool) {
         self.processor = processor
@@ -91,19 +100,27 @@ private final class NIOLocalWebHandler: ChannelInboundHandler, @unchecked Sendab
         case .head(let head):
             receiveHead(head, context: context)
         case .body(var buffer):
-            receiveBody(&buffer)
+            receiveBody(&buffer, context: context)
         case .end:
-            receiveEnd(context: context)
+            if let pendingWrite {
+                pendingWrite.whenComplete { _ in self.receiveEnd(context: context) }
+            } else {
+                receiveEnd(context: context)
+            }
         }
     }
 
     func errorCaught(context: ChannelHandlerContext, error: Error) {
-        cleanupUpload()
         context.close(promise: nil)
     }
 
     func channelInactive(context: ChannelHandlerContext) {
-        cleanupUpload()
+        cancelLock.lock()
+        disconnected = true
+        cancelLock.unlock()
+        if let pendingWrite {
+            pendingWrite.whenComplete { _ in self.cleanupUpload() }
+        } else { cleanupUpload() }
         context.fireChannelInactive()
     }
 
@@ -112,6 +129,7 @@ private final class NIOLocalWebHandler: ChannelInboundHandler, @unchecked Sendab
             context.close(promise: nil)
             return
         }
+        keepAlive = head.isKeepAlive
         var headers: [String: String] = [:]
         for (name, value) in head.headers {
             if let existing = headers[name] {
@@ -166,7 +184,7 @@ private final class NIOLocalWebHandler: ChannelInboundHandler, @unchecked Sendab
         state = next
     }
 
-    private func receiveBody(_ buffer: inout ByteBuffer) {
+    private func receiveBody(_ buffer: inout ByteBuffer, context: ChannelHandlerContext) {
         guard var current = state, current.response == nil else { return }
         current.receivedBytes += buffer.readableBytes
 
@@ -180,14 +198,27 @@ private final class NIOLocalWebHandler: ChannelInboundHandler, @unchecked Sendab
                 state = current
                 return
             }
-            do {
-                try current.uploadFile?.write(contentsOf: Data(buffer.readableBytesView))
-            } catch {
-                current.response = processor.uploadFailure(
-                    "\(plan.uploadKind) upload failed: \(error.localizedDescription)",
-                    status: 400,
-                    request: current.request
-                )
+            guard let file = current.uploadFile else { return }
+            let chunk = Data(buffer.readableBytesView)
+            let request = current.request
+            // Pause socket reads while dispatching this read burst to the file
+            // pool. Chain chunks already delivered by the decoder in order.
+            let prior = pendingWrite ?? context.channel.setOption(ChannelOptions.autoRead, value: false)
+            let write = prior.flatMap {
+                self.workerPool.runIfActive(eventLoop: context.eventLoop) {
+                    if !self.cancelled() { try file.write(contentsOf: chunk) }
+                }
+            }
+            pendingWrite = write
+            write.whenComplete { result in
+                if case .failure(let error) = result {
+                    self.state?.response = self.processor.uploadFailure(
+                        "\(plan.uploadKind) upload failed: \(error.localizedDescription)", status: 400, request: request)
+                }
+                if self.pendingWrite === write {
+                    self.pendingWrite = nil
+                    _ = context.channel.setOption(ChannelOptions.autoRead, value: true)
+                }
             }
         } else if current.receivedBytes <= LocalWebRequestProcessor.maxRequestBodyBytes {
             current.bodyBuffer.writeBuffer(&buffer)
@@ -208,25 +239,9 @@ private final class NIOLocalWebHandler: ChannelInboundHandler, @unchecked Sendab
         }
         state = nil
 
-        if let plan = current.uploadPlan {
-            do {
-                try current.uploadFile?.synchronize()
-                try current.uploadFile?.close()
-                current.uploadFile = nil
-                if current.response == nil, current.receivedBytes == 0 {
-                    current.response = processor.uploadFailure(
-                        "\(plan.uploadKind) upload is empty.",
-                        status: 400,
-                        request: current.request
-                    )
-                }
-            } catch {
-                current.response = processor.uploadFailure(
-                    "\(plan.uploadKind) upload failed: \(error.localizedDescription)",
-                    status: 400,
-                    request: current.request
-                )
-            }
+        if cancelled() { cleanupUpload(current); return }
+        if let plan = current.uploadPlan, current.response == nil, current.receivedBytes == 0 {
+            current.response = processor.uploadFailure("\(plan.uploadKind) upload is empty.", status: 400, request: current.request)
         }
 
         if let response = current.response {
@@ -240,12 +255,17 @@ private final class NIOLocalWebHandler: ChannelInboundHandler, @unchecked Sendab
         let request = current.request
         let version = current.version
         let uploadRoot = current.uploadPlan?.rootURL
+        let upload = current.uploadFile
         workerPool.runIfActive(eventLoop: context.eventLoop) {
-            self.processor.response(to: request)
-        }.whenComplete { result in
-            if let uploadRoot {
-                try? FileManager.default.removeItem(at: uploadRoot)
+            defer {
+                if let uploadRoot { try? FileManager.default.removeItem(at: uploadRoot) }
             }
+            try upload?.synchronize()
+            try upload?.close()
+            guard !self.cancelled() else { throw CancellationError() }
+            return self.processor.response(to: request, shouldCancel: self.cancelled)
+        }.whenComplete { result in
+            guard !self.cancelled() else { return }
             switch result {
             case .success(let response):
                 self.write(response, version: version, context: context)
@@ -272,7 +292,7 @@ private final class NIOLocalWebHandler: ChannelInboundHandler, @unchecked Sendab
         if !headers.contains(name: "Content-Length") {
             headers.replaceOrAdd(name: "Content-Length", value: String(response.body.count))
         }
-        headers.replaceOrAdd(name: "Connection", value: "close")
+        headers.replaceOrAdd(name: "Connection", value: keepAlive ? "keep-alive" : "close")
         let responseHead = HTTPResponseHead(
             version: version,
             status: HTTPResponseStatus(statusCode: response.status),
@@ -283,10 +303,31 @@ private final class NIOLocalWebHandler: ChannelInboundHandler, @unchecked Sendab
             let buffer = context.channel.allocator.buffer(bytes: response.body)
             context.write(wrapOutboundOut(.body(.byteBuffer(buffer))), promise: nil)
         }
-        context.writeAndFlush(wrapOutboundOut(.end(nil))).flatMap {
-            context.close()
-        }.whenFailure { _ in
-            context.close(promise: nil)
+        if let stream = response.fileBody { writeChunk(stream, context: context) }
+        else { endResponse(context) }
+    }
+
+    private func writeChunk(_ stream: RuntimeFileBody, context: ChannelHandlerContext) {
+        guard context.channel.isActive else { return }
+        workerPool.runIfActive(eventLoop: context.eventLoop) { try stream.nextChunk() }.whenComplete { result in
+            switch result {
+            case .success(let data?):
+                let buffer = context.channel.allocator.buffer(bytes: data)
+                context.writeAndFlush(self.wrapOutboundOut(.body(.byteBuffer(buffer)))).whenComplete { written in
+                    if case .success = written { self.writeChunk(stream, context: context) }
+                    else { context.close(promise: nil) }
+                }
+            case .success(nil): self.endResponse(context)
+            case .failure: context.close(promise: nil)
+            }
+        }
+    }
+
+    private func endResponse(_ context: ChannelHandlerContext) {
+        let close = !keepAlive
+        context.writeAndFlush(wrapOutboundOut(.end(nil))).whenComplete { result in
+            if close { context.close(promise: nil) }
+            else if case .failure = result { context.close(promise: nil) }
         }
     }
 

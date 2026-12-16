@@ -7,8 +7,6 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 PROJECT_FILE="$PROJECT_ROOT/NavPlanner.xcodeproj"
 PUBLIC_SIGNING_CONFIG="$PROJECT_ROOT/Config/CodeSigning.xcconfig"
 RELEASE_DATABASE_SOURCE="$PROJECT_ROOT/database/e_dfd_PMDG_release.s3db"
-BUNDLED_DATABASE_DIR="$PROJECT_ROOT/NavPlanner/Resources/Database"
-BUNDLED_DATABASE_TARGET="$BUNDLED_DATABASE_DIR/navdata.sqlite"
 SCHEME="NavPlanner"
 CONFIGURATION="Release"
 PRODUCT_NAME="SimNav Studio"
@@ -78,21 +76,6 @@ if [ -z "$DATABASE_REVISION" ]; then
   exit 2
 fi
 
-if [ -e "$BUNDLED_DATABASE_TARGET" ] && [ ! -f "$BUNDLED_DATABASE_TARGET" ]; then
-  echo "Bundled database target is not a regular file: $BUNDLED_DATABASE_TARGET" >&2
-  exit 2
-fi
-if [ -d "$BUNDLED_DATABASE_DIR" ]; then
-  UNEXPECTED_BUNDLED_DATABASE_RESOURCE="$(
-    find "$BUNDLED_DATABASE_DIR" -mindepth 1 -maxdepth 1 ! -name 'navdata.sqlite' -print -quit
-  )"
-  if [ -n "$UNEXPECTED_BUNDLED_DATABASE_RESOURCE" ]; then
-    echo "Unexpected resource beside navdata.sqlite: $UNEXPECTED_BUNDLED_DATABASE_RESOURCE" >&2
-    echo "Release builds may bundle only the prepared example navigation database." >&2
-    exit 2
-  fi
-fi
-
 if [ "$#" -gt 1 ]; then
   echo "usage: $0 [/path/to/project/releases/release-$VERSION]" >&2
   exit 2
@@ -128,6 +111,7 @@ if [ -e "$FINAL_OUTPUT_DIR" ] || [ -L "$FINAL_OUTPUT_DIR" ]; then
 fi
 INVALID_RELEASE_ENTRY="$(
   find "$RELEASES_ROOT" -mindepth 1 -maxdepth 1 \
+    ! \( -type f -name '.DS_Store' \) \
     \( ! -type d -o ! -name 'release-*' \) -print -quit
 )"
 if [ -n "$INVALID_RELEASE_ENTRY" ]; then
@@ -137,18 +121,8 @@ fi
 
 WORK_DIR="$(mktemp -d "$RELEASES_ROOT/.navplanner-build-$VERSION.XXXXXX")"
 OUTPUT_DIR="$WORK_DIR/release-$VERSION"
-BUNDLED_DATABASE_BACKUP="$WORK_DIR/navdata.sqlite.before-release"
-BUNDLED_DATABASE_WAS_PRESENT=0
-BUNDLED_DATABASE_RESTORE_REQUIRED=0
 cleanup() {
   local result=$?
-  if [ "$BUNDLED_DATABASE_RESTORE_REQUIRED" -eq 1 ]; then
-    if [ "$BUNDLED_DATABASE_WAS_PRESENT" -eq 1 ]; then
-      /usr/bin/ditto "$BUNDLED_DATABASE_BACKUP" "$BUNDLED_DATABASE_TARGET" || result=3
-    else
-      rm -f -- "$BUNDLED_DATABASE_TARGET" || result=3
-    fi
-  fi
   rm -rf -- "$WORK_DIR"
   trap - EXIT
   exit "$result"
@@ -156,14 +130,16 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' HUP INT TERM
 
-if [ -f "$BUNDLED_DATABASE_TARGET" ]; then
-  /usr/bin/ditto "$BUNDLED_DATABASE_TARGET" "$BUNDLED_DATABASE_BACKUP"
-  BUNDLED_DATABASE_WAS_PRESENT=1
+# Both Xcode targets and the Web packager read this immutable build input.
+# Never swap the developer's current database, including on signals or failure.
+STAGED_DATABASE_DIR="$WORK_DIR/Database"
+mkdir "$STAGED_DATABASE_DIR"
+/usr/bin/ditto "$RELEASE_DATABASE_SOURCE" "$STAGED_DATABASE_DIR/navdata.sqlite"
+RELEASE_DATABASE_SOURCE="$STAGED_DATABASE_DIR/navdata.sqlite"
+if [ "$(shasum -a 256 "$RELEASE_DATABASE_SOURCE" | awk '{print $1}')" != "$DATABASE_SHA" ]; then
+  echo "Release database changed during staging." >&2
+  exit 2
 fi
-mkdir -p "$BUNDLED_DATABASE_DIR"
-/usr/bin/ditto "$RELEASE_DATABASE_SOURCE" "$WORK_DIR/navdata.sqlite.release"
-BUNDLED_DATABASE_RESTORE_REQUIRED=1
-mv -f "$WORK_DIR/navdata.sqlite.release" "$BUNDLED_DATABASE_TARGET"
 
 TASK_DEVELOPER_DIR="${DEVELOPER_DIR:-}"
 if [ -z "$TASK_DEVELOPER_DIR" ]; then
@@ -184,7 +160,7 @@ mkdir -p "$WORK_DIR/logs" "$WORK_DIR/ios-stage/Payload" "$WORK_DIR/dmg-stage"
 IOS_DERIVED="$WORK_DIR/DerivedData-iOS"
 MAC_DERIVED="$WORK_DIR/DerivedData-Catalyst"
 
-xcodebuild -project "$PROJECT_FILE" -scheme "$SCHEME" -configuration "$CONFIGURATION" -destination 'generic/platform=iOS' -derivedDataPath "$IOS_DERIVED" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM= clean build >"$WORK_DIR/logs/ios-unsigned-release-build.txt" 2>&1
+xcodebuild -project "$PROJECT_FILE" NAVPLANNER_DATABASE_DIR="$STAGED_DATABASE_DIR" -scheme "$SCHEME" -configuration "$CONFIGURATION" -destination 'generic/platform=iOS' -derivedDataPath "$IOS_DERIVED" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM= clean build >"$WORK_DIR/logs/ios-unsigned-release-build.txt" 2>&1
 IOS_WARNING_COUNT="$(awk 'BEGIN { IGNORECASE=1 } /warning:/ { count++ } END { print count + 0 }' "$WORK_DIR/logs/ios-unsigned-release-build.txt")"
 IOS_ERROR_COUNT="$(awk 'BEGIN { IGNORECASE=1 } /error:/ { count++ } END { print count + 0 }' "$WORK_DIR/logs/ios-unsigned-release-build.txt")"
 
@@ -209,7 +185,7 @@ xattr -cr "$WORK_DIR/ios-stage/Payload/$APP_DISPLAY_NAME.app"
   COPYFILE_DISABLE=1 /usr/bin/zip -qry -X "$OUTPUT_DIR/ios/$IPA_FILENAME" Payload
 )
 
-xcodebuild -project "$PROJECT_FILE" -scheme "$SCHEME" -configuration "$CONFIGURATION" -destination 'generic/platform=macOS,variant=Mac Catalyst' -derivedDataPath "$MAC_DERIVED" ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM= clean build >"$WORK_DIR/logs/macos-unsigned-release-build.txt" 2>&1
+xcodebuild -project "$PROJECT_FILE" NAVPLANNER_DATABASE_DIR="$STAGED_DATABASE_DIR" -scheme "$SCHEME" -configuration "$CONFIGURATION" -destination 'generic/platform=macOS,variant=Mac Catalyst' -derivedDataPath "$MAC_DERIVED" ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM= clean build >"$WORK_DIR/logs/macos-unsigned-release-build.txt" 2>&1
 MAC_WARNING_COUNT="$(awk 'BEGIN { IGNORECASE=1 } /warning:/ { count++ } END { print count + 0 }' "$WORK_DIR/logs/macos-unsigned-release-build.txt")"
 MAC_ERROR_COUNT="$(awk 'BEGIN { IGNORECASE=1 } /error:/ { count++ } END { print count + 0 }' "$WORK_DIR/logs/macos-unsigned-release-build.txt")"
 
@@ -252,7 +228,7 @@ assert_resource_parity \
   "$IOS_APP/Web" \
   "$MAC_PUBLIC_APP/Contents/Resources/Web"
 assert_resource_parity \
-  "$PROJECT_ROOT/NavPlanner/Resources/Database" \
+  "$STAGED_DATABASE_DIR" \
   "$IOS_APP/Database" \
   "$MAC_PUBLIC_APP/Contents/Resources/Database"
 assert_resource_parity \
@@ -302,7 +278,7 @@ mkdir -p "$WORK_DIR/web-zip-stage/$WEB_ROOT_DIRNAME"
   cd "$WORK_DIR/web-zip-stage"
   COPYFILE_DISABLE=1 /usr/bin/zip -qry -X "$WEB_ZIP_PATH" "$WEB_ROOT_DIRNAME"
 )
-if unzip -Z1 "$WEB_ZIP_PATH" | grep -Eq '(^|/)(\.DS_Store|__MACOSX)(/|$)'; then
+if unzip -Z1 "$WEB_ZIP_PATH" | grep -E '(^|/)(\.DS_Store|__MACOSX)(/|$)' >/dev/null; then
   echo "Web release ZIP contains Finder metadata: $WEB_ZIP_PATH" >&2
   exit 3
 fi
@@ -531,7 +507,7 @@ notes = """## 🚀 $PRODUCT_NAME v$VERSION
 ### 本版本更新内容
 
 - 📡 **FR24 单击即下载并绘制**：轨迹通过共享 \x60FR24Service\x60 下载后立即校验和绘制；起降机场先即时回填、再分别解析，即使一侧详情失败也不会丢失另一侧，当前轨迹可直接拟合。
-- 🧵 **内置验证页与数据请求分离**：查询、下载和历史直接复用 App 的共享 FR24 后端，不创建浏览器数据页；只有用户点击“打开 FR24 验证页”时才显示窗口。macOS 使用 App 自有 WebKit，不启动 Edge/Chrome；Windows/Linux 从实际环境选择私有 Chrome/Chromium/Edge fallback。完成验证后自动同步并关闭。
+- 🧵 **内置验证页与数据请求分离**：查询、下载和历史直接复用 App 的共享 FR24 后端，不创建浏览器数据页；只有用户点击「打开 FR24 验证页」时才显示窗口。macOS 使用 App 自有 WebKit，不启动 Edge/Chrome；Windows/Linux 从实际环境选择私有 Chrome/Chromium/Edge fallback。完成验证后自动同步并关闭。
 - 📦 **版本化 Web 解压目录**：\x60web-bundle/SimNav-Studio-$VERSION-web.zip\x60 解压后的唯一根目录为 \x60SimNav-Studio-$VERSION-web/\x60，内含 macOS、Windows、Linux 启动器。
 - 🔍 **Local Web 新缩放基线**：旧 level 0（90%）的 92%，即 82.8%，成为新的 level 0 / 100% 基线；Apple 平台缩放基线保持不变。
 - ↔️ **桌面右侧栏加宽**：Local Web 非 compact 三栏布局的右侧详情栏由 350px 增至 385px（110%）。

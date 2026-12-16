@@ -174,129 +174,147 @@ Write-Host "A native Windows bundle is not included; using Docker with a backgro
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
     throw "Install Docker Desktop, or add native\windows-x86_64\simnav-local-web.exe and its DLLs."
 }
-if (-not (Test-Path -LiteralPath $BridgeScript -PathType Leaf)) {
-    throw "The FR24 host bridge is missing: $BridgeScript"
-}
 docker compose version | Out-Null
 docker info | Out-Null
-New-Item -ItemType Directory -Force -Path $StateRoot, $FR24ProfileRoot | Out-Null
-
+$env:SIMNAV_WEB_PORT = "$Port"
+$env:SIMNAV_WEB_VERSION = if ($env:SIMNAV_WEB_VERSION) { $env:SIMNAV_WEB_VERSION } else { "local" }
+Push-Location $PSScriptRoot
+try { $ExistingContainer = docker compose ps --quiet simnav-web }
+finally { Pop-Location }
+if ($ExistingContainer) {
+    Invoke-RestMethod -Uri "$Url/healthz" -TimeoutSec 5 | Out-Null
+    Write-Host "Keeping the existing Local Web service: $Url"
+    Start-Process $Url
+    exit 0
+}
+if ($PortBusy) { throw "Port $Port is in use. Nothing was changed." }
+$StartedBrowser = $false
+$Managed = $false
 $BrowserPid = 0
 $BrowserPort = 0
 $BridgePid = 0
 $StartupComplete = $false
 
 try {
-    if (Test-Path -LiteralPath $BridgeStateFile -PathType Leaf) {
-        try {
-            $OldState = Get-Content -LiteralPath $BridgeStateFile -Raw | ConvertFrom-Json
-            if ($OldState.bridge_pid) {
-                Stop-OwnedProcess ([int]$OldState.bridge_pid) ${function:Test-OwnedBridgeProcess}
-            }
-            if ($OldState.browser_pid -and $OldState.browser_port -and
-                (Test-OwnedBrowserProcess ([int]$OldState.browser_pid)) -and
-                (Test-BrowserEndpoint ([int]$OldState.browser_port))) {
-                $BrowserPid = [int]$OldState.browser_pid
-                $BrowserPort = [int]$OldState.browser_port
-            }
-        } catch {
-            # Stale state is ignored; ownership checks still guard every stop.
-        }
-    }
+    try {
+        New-Item -ItemType Directory -Force -Path $StateRoot, $FR24ProfileRoot | Out-Null
+        if (-not (Test-Path -LiteralPath $BridgeScript -PathType Leaf)) { throw "Optional FR24 bridge missing." }
+        if (Test-Path -LiteralPath $BridgeStateFile -PathType Leaf) {
+            try {
+                $OldState = Get-Content -LiteralPath $BridgeStateFile -Raw | ConvertFrom-Json
 
-    if ($BrowserPort -eq 0) {
-        $BrowserExecutable = Find-FR24Browser
-        Clear-RestoredFR24Tabs
-        Remove-Item -LiteralPath (Join-Path $FR24ProfileRoot "DevToolsActivePort") `
-            -Force -ErrorAction SilentlyContinue
-        $BrowserPort = Get-AvailableTCPPort
-        $BrowserArguments = @(
-            "--remote-debugging-port=$BrowserPort",
-            "--remote-debugging-address=127.0.0.1",
-            "--user-data-dir=`"$FR24ProfileRoot`"",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--disable-sync",
-            "--disable-background-mode",
-            "--no-startup-window",
-            "--window-position=-10000,-10000",
-            "--window-size=1280,900"
-        )
-        $BrowserProcess = Start-Process -FilePath $BrowserExecutable `
-            -ArgumentList $BrowserArguments -PassThru
-        $BrowserPid = $BrowserProcess.Id
-        foreach ($Attempt in 1..150) {
-            if (Test-BrowserEndpoint $BrowserPort) {
-                $Owner = Get-NetTCPConnection -LocalPort $BrowserPort -State Listen -ErrorAction SilentlyContinue |
-                    Where-Object { $_.LocalAddress -eq "127.0.0.1" } |
-                    Select-Object -First 1
-                if ($Owner -and (Test-OwnedBrowserProcess ([int]$Owner.OwningProcess))) {
-                    $BrowserPid = [int]$Owner.OwningProcess
+                if ($OldState.browser_pid -and $OldState.browser_port -and
+                    (Test-OwnedBrowserProcess ([int]$OldState.browser_pid)) -and
+                    (Test-BrowserEndpoint ([int]$OldState.browser_port))) {
+                    $BrowserPid = [int]$OldState.browser_pid
+                    $BrowserPort = [int]$OldState.browser_port
                 }
-                break
+            } catch {
+                # Stale state is ignored; ownership checks still guard every stop.
             }
-            if ($BrowserProcess.HasExited -and -not (Test-OwnedBrowserProcess $BrowserPid)) {
-                throw "The dedicated FR24 browser exited during startup."
+        }
+
+        if ($OldState.bridge_pid -and (Test-OwnedBridgeProcess ([int]$OldState.bridge_pid))) {
+            throw "An existing browser bridge is active. Leaving its state unchanged."
+        }
+        if ($BrowserPort -eq 0) {
+            $BrowserExecutable = Find-FR24Browser
+            Clear-RestoredFR24Tabs
+            Remove-Item -LiteralPath (Join-Path $FR24ProfileRoot "DevToolsActivePort") `
+                -Force -ErrorAction SilentlyContinue
+            $BrowserPort = Get-AvailableTCPPort
+            $BrowserArguments = @(
+                "--remote-debugging-port=$BrowserPort",
+                "--remote-debugging-address=127.0.0.1",
+                "--user-data-dir=`"$FR24ProfileRoot`"",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-sync",
+                "--disable-background-mode",
+                "--no-startup-window",
+                "--window-position=-10000,-10000",
+                "--window-size=1280,900"
+            )
+            $BrowserProcess = Start-Process -FilePath $BrowserExecutable `
+                -ArgumentList $BrowserArguments -PassThru
+            $BrowserPid = $BrowserProcess.Id
+            $StartedBrowser = $true
+            foreach ($Attempt in 1..150) {
+                if (Test-BrowserEndpoint $BrowserPort) {
+                    $Owner = Get-NetTCPConnection -LocalPort $BrowserPort -State Listen -ErrorAction SilentlyContinue |
+                        Where-Object { $_.LocalAddress -eq "127.0.0.1" } |
+                        Select-Object -First 1
+                    if ($Owner -and (Test-OwnedBrowserProcess ([int]$Owner.OwningProcess))) {
+                        $BrowserPid = [int]$Owner.OwningProcess
+                    }
+                    break
+                }
+                if ($BrowserProcess.HasExited -and -not (Test-OwnedBrowserProcess $BrowserPid)) {
+                    throw "The dedicated FR24 browser exited during startup."
+                }
+                Start-Sleep -Milliseconds 100
+            }
+            if (-not (Test-BrowserEndpoint $BrowserPort)) {
+                $BrowserPort = 0
+                throw "The dedicated FR24 browser did not expose its loopback session."
+            }
+        }
+
+        $BridgePort = Get-AvailableTCPPort
+        $BridgeToken = New-RandomToken
+        $env:SIMNAV_FR24_CDP_TOKEN = $BridgeToken
+        Remove-Item -LiteralPath $BridgeReadyFile -Force -ErrorAction SilentlyContinue
+        $PowerShellExecutable = (Get-Process -Id $PID).Path
+        $BridgeArguments = @(
+            "-NoLogo", "-NoProfile", "-NonInteractive",
+            "-ExecutionPolicy", "Bypass",
+            "-File", "`"$BridgeScript`"",
+            "-ListenPort", "$BridgePort",
+            "-TargetPort", "$BrowserPort",
+            "-ReadyFile", "`"$BridgeReadyFile`""
+        )
+        $BridgeProcess = Start-Process -FilePath $PowerShellExecutable `
+            -ArgumentList $BridgeArguments -WindowStyle Hidden -PassThru
+        $BridgePid = $BridgeProcess.Id
+        foreach ($Attempt in 1..100) {
+            if ($BridgeProcess.HasExited) {
+                throw "The FR24 browser bridge exited during startup."
+            }
+            if (Test-Path -LiteralPath $BridgeReadyFile -PathType Leaf) {
+                break
             }
             Start-Sleep -Milliseconds 100
         }
-        if (-not (Test-BrowserEndpoint $BrowserPort)) {
-            $BrowserPort = 0
-            throw "The dedicated FR24 browser did not expose its loopback session."
+        if (-not (Test-Path -LiteralPath $BridgeReadyFile -PathType Leaf)) {
+            throw "The FR24 browser bridge did not become ready."
         }
-    }
-
-    $BridgePort = Get-AvailableTCPPort
-    $BridgeToken = New-RandomToken
-    $env:SIMNAV_FR24_CDP_TOKEN = $BridgeToken
-    Remove-Item -LiteralPath $BridgeReadyFile -Force -ErrorAction SilentlyContinue
-    $PowerShellExecutable = (Get-Process -Id $PID).Path
-    $BridgeArguments = @(
-        "-NoLogo", "-NoProfile", "-NonInteractive",
-        "-ExecutionPolicy", "Bypass",
-        "-File", "`"$BridgeScript`"",
-        "-ListenPort", "$BridgePort",
-        "-TargetPort", "$BrowserPort",
-        "-ReadyFile", "`"$BridgeReadyFile`""
-    )
-    $BridgeProcess = Start-Process -FilePath $PowerShellExecutable `
-        -ArgumentList $BridgeArguments -WindowStyle Hidden -PassThru
-    $BridgePid = $BridgeProcess.Id
-    foreach ($Attempt in 1..100) {
-        if ($BridgeProcess.HasExited) {
-            throw "The FR24 browser bridge exited during startup."
+        $BridgeVersion = Invoke-RestMethod -Uri "http://127.0.0.1:$BridgePort/json/version" `
+            -Headers @{ "X-CDP-Token" = $BridgeToken } -TimeoutSec 3
+        if (-not $BridgeVersion.'Protocol-Version') {
+            throw "The FR24 browser bridge failed its authenticated control probe."
         }
-        if (Test-Path -LiteralPath $BridgeReadyFile -PathType Leaf) {
-            break
-        }
-        Start-Sleep -Milliseconds 100
-    }
-    if (-not (Test-Path -LiteralPath $BridgeReadyFile -PathType Leaf)) {
-        throw "The FR24 browser bridge did not become ready."
-    }
-    $BridgeVersion = Invoke-RestMethod -Uri "http://127.0.0.1:$BridgePort/json/version" `
-        -Headers @{ "X-CDP-Token" = $BridgeToken } -TimeoutSec 3
-    if (-not $BridgeVersion.'Protocol-Version') {
-        throw "The FR24 browser bridge failed its authenticated control probe."
-    }
 
-    $env:SIMNAV_WEB_PORT = "$Port"
-    $env:SIMNAV_WEB_VERSION = if ($env:SIMNAV_WEB_VERSION) { $env:SIMNAV_WEB_VERSION } else { "local" }
-    $env:SIMNAV_FR24_CDP_ENDPOINT = "http://host.docker.internal:$BridgePort"
-    $env:SIMNAV_FR24_CDP_TOKEN = $BridgeToken
-    [pscustomobject]@{
-        browser_pid = $BrowserPid
-        browser_port = $BrowserPort
-        bridge_pid = $BridgePid
-        bridge_port = $BridgePort
-    } | ConvertTo-Json | Set-Content -LiteralPath $BridgeStateFile -Encoding utf8
+        $env:SIMNAV_FR24_CDP_ENDPOINT = "http://host.docker.internal:$BridgePort"
+        $env:SIMNAV_FR24_CDP_TOKEN = $BridgeToken
+        [pscustomobject]@{
+            browser_pid = $BrowserPid
+            browser_port = $BrowserPort
+            bridge_pid = $BridgePid
+            bridge_port = $BridgePort
+        } | ConvertTo-Json | Set-Content -LiteralPath $BridgeStateFile -Encoding utf8
 
+        $Managed = $true
+    } catch {
+        Write-Warning "FR24 unavailable: $_. Starting core Local Web."
+        if ($BridgePid) { Stop-OwnedProcess $BridgePid ${function:Test-OwnedBridgeProcess} }
+        if ($StartedBrowser) { Stop-OwnedProcess $BrowserPid ${function:Test-OwnedBrowserProcess} }
+        $BridgePid = 0
+        $StartedBrowser = $false
+        $env:SIMNAV_FR24_CDP_ENDPOINT = ""
+        $env:SIMNAV_FR24_CDP_TOKEN = ""
+    }
     Push-Location $PSScriptRoot
     try {
-        $ExistingContainer = docker compose ps --quiet simnav-web
-        if ($PortBusy -and -not $ExistingContainer) {
-            throw "Port $Port is already in use by another process; nothing was changed."
-        }
         docker compose up --detach --build
         $Ready = $false
         foreach ($Attempt in 1..180) {
@@ -316,22 +334,21 @@ try {
         Pop-Location
     }
 
-    $BrowserStatus = Invoke-RestMethod -Uri "$Url/api/fr24/browser/status" -TimeoutSec 5
-    if ($BrowserStatus.browser_adapter_available -ne $true -or $BrowserStatus.browser_running -ne $true) {
-        throw "The Local Web container could not reach its dedicated FR24 browser."
-    }
     $StartupComplete = $true
+    if ($Managed) {
+        try {
+            $BrowserStatus = Invoke-RestMethod -Uri "$Url/api/fr24/browser/status" -TimeoutSec 5
+            if (-not $BrowserStatus.browser_adapter_available) { Write-Warning "FR24 adapter unavailable." }
+        } catch { Write-Warning "FR24 status unavailable: $_" }
+    }
 } finally {
     if (-not $StartupComplete) {
-        Push-Location $PSScriptRoot
-        try { docker compose down 2>$null | Out-Null } catch { }
-        finally { Pop-Location }
-        Stop-OwnedProcess $BridgePid ${function:Test-OwnedBridgeProcess}
-        Stop-OwnedProcess $BrowserPid ${function:Test-OwnedBrowserProcess}
-        Remove-Item -LiteralPath $BridgeReadyFile, $BridgeStateFile -Force -ErrorAction SilentlyContinue
+        if ($BridgePid) { Stop-OwnedProcess $BridgePid ${function:Test-OwnedBridgeProcess} }
+        if ($StartedBrowser) { Stop-OwnedProcess $BrowserPid ${function:Test-OwnedBrowserProcess} }
+        if ($Managed) { Remove-Item -LiteralPath $BridgeReadyFile, $BridgeStateFile -Force -ErrorAction SilentlyContinue }
     }
 }
 
-Write-Host "SimNav Studio Local Web is ready in Docker with its managed FR24 browser: $Url"
+Write-Host "SimNav Studio Local Web is ready in Docker: $Url"
 Start-Process $Url
-Write-Host "The container and dedicated browser stay active after this window closes. Run stop-windows.ps1 to stop them."
+Write-Host "The container stays active after this window closes. Run stop-windows.ps1 to stop them."

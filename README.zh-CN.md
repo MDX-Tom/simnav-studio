@@ -68,7 +68,7 @@ Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完�
 | 🛬 | **机场与 Procedure 查看** | 查看跑道、通信频率、`SID`、`STAR`、`APPROACH`，并支持 RF / AF 弧线、复飞段和等待航线几何。 |
 | 🗺️ | **多图层地图工作区** | 独立控制底图、各类航路、Procedure、FR24 轨迹、航点、导航台、跑道、ILS 和 airway 标签；支持撤销、重做与清除绘制。 |
 | 📐 | **飞行计算工作台** | 配置机型、重量、燃油、巡航、下降、天气和 QNH，查看风速 / 地形、地速 / 垂直速度剖面及 SimBrief 风格燃油估算。 |
-| 📡 | **FR24 轨迹对照** | 先通过共享后端直接查询。只有 FR24 实际要求验证时，Apple/macOS Local Web 才打开 App 自有 WebKit 会话，Windows/Linux Local Web 才打开隔离的 Chromium 验证会话，完成后自动同步并关闭。无需填写官方 API，即可下载、绘制并拟合轨迹，也可导入 GPX 或 FR24 CSV/KML。 |
+| 📡 | **FR24 轨迹对照** | 先通过共享后端直接查询。只有 FR24 实际要求验证时，Apple/macOS Local Web 才打开 App 自有 WebKit 会话，Windows/Linux Local Web 才打开隔离的 Chromium 验证会话，完成后自动同步并关闭。无需填写官方 API，即可下载、绘制并拟合轨迹，Apple 文件选择器支持 GPX，Local Web 另支持 FR24 CSV/KML。 |
 | 💾 | **离线地图库** | 导入或下载 PMTiles、MBTiles、SQLite 瓦片库和 Web 旧版 `tiles/` 布局，并与在线地图缓存分开管理。 |
 | 🗄️ | **本地导航数据库** | 导入 `.s3db`、`.sqlite`、`.sqlite3` 或 `.db`，切换数据库、删除未使用副本，并恢复内置数据库。 |
 
@@ -173,7 +173,7 @@ Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完�
    若 FR24 拒绝机场的首选 schedule code，共享后端会继续尝试对应的 IATA/ICAO 候选，并保留起飞或到达任一已成功的查询分支，而不是丢弃整条航线结果。
    手动航班号查询会直接读取 FR24 flight list，起降机场可以留空；选择记录并拟合时再按该记录的实际机场自动回填。
 3. 只有 FR24 实际要求验证时，才手动打开 **FR24 验证页**并正常完成 FR24 / Cloudflare 验证。Apple 与 macOS Local Web 使用 App 自有 WebKit 会话，不启动 Edge、Chrome 或用户默认浏览器；Windows/Linux Local Web 才从实际环境选择私有 Chrome/Chromium/Edge 会话。Local Web 随后自动同步并关闭验证页；schedule、history 和 playback 继续由共享 Swift 后端处理，不再创建浏览器数据页。
-4. 下载并绘制轨迹、导入 GPX 或账户授权导出的 FR24 CSV/KML、查看高度 / 速度剖面，或把当前轨迹拟合到本地航路引擎。
+4. 下载并绘制轨迹、导入 GPX（Local Web 还支持账户授权导出的 FR24 CSV/KML）、查看高度 / 速度剖面，或把当前轨迹拟合到本地航路引擎。
 
 尚未起飞的航班会使用深灰色计划卡片显示。由于 FR24 此时还没有实际 playback，SimNav Studio 会明确提示这一限制，并可使用本地自动规划器以虚线绘制计划预览；该虚线不会被表述为实际飞行轨迹或 FR24 filed route。
 
@@ -200,6 +200,12 @@ Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完�
 
 <details open>
 <summary><strong>5 · 管理离线地图和导航数据库</strong></summary>
+
+**选择底图**
+
+在 **设置 → 地图选择 → 在线地图来源** 中，可以保留默认的 ArcGIS，或选择带山影和等高线的**地形矢量**、减少地面细节的**航空图**。这两种矢量底图都使用 OpenFreeMap，需要 WebGL。原生暗色地图使用 ArcGIS。
+
+高密度屏幕上，**地图清晰度 Offset 0** 会先显示可用预览，再补高清栅格瓦片；浏览器报告开启节省流量时除外。**−1** 节省流量，**+1、+2** 固定请求更高层级，受图源上限约束。这个设置不改变地图比例尺或航路标签大小。
 
 **离线地图**
 
@@ -307,6 +313,10 @@ sqlite3 -readonly custom.s3db \
 
 ## 从源码构建 🛠️
 
+[架构与模块](docs/architecture.md) · [开发环境](docs/development.md) · [验证矩阵](docs/validation.md) · [发布流程](Tools/Release/README.md)
+
+Docker 启动方式需要已运行的容器引擎。主机上的 Chromium 会话用于 FR24 增强功能；会话不可用时单独提示，不阻止本地规划、地图与导入。
+
 ### 环境要求
 
 - Apple App：macOS 与 Xcode、iOS 17.0 及以上部署目标，以及 iPhone / iPad Simulator、Mac Catalyst 或真机目标
@@ -343,12 +353,10 @@ Identifier 为 `com.mdxtom.simnavstudio`。为保持源码兼容，现有
 目标并运行。Xcode 会自动读取被忽略的本机配置，不会把 Team ID 写回受跟踪的
 工程文件。
 
-Debug 或私有构建可把本地数据库放在
-`NavPlanner/Resources/Database/navdata.sqlite`，也可在 App 启动后从 Settings
-导入。公开 release 构建不会使用这个开发副本：
-`Tools/Release/build_public_release.sh` 要求本机 `database/` 中存在最新的
-`e_dfd_PMDG_release.s3db`，完成校验后临时把它作为 IPA 与 DMG 内的
-`Database/navdata.sqlite` （请注意，这两个数据库位置均被 Git 忽略）。
+Debug 无库也可构建和启动。需要规划时，可把本地数据库放在
+`NavPlanner/Resources/Database/navdata.sqlite`，也可启动后从设置导入。
+`Tools/Release/build_public_release.sh` 只接受通过校验的 `database/e_dfd_PMDG_release.s3db`，
+在本次构建的独立目录中准备三端通用副本，不替换开发数据库。数据库文件均被 Git 忽略。
 
 ### 运行 Local Web
 
@@ -497,9 +505,10 @@ node --check NavPlanner/Resources/Web/app.js
 node --check NavPlanner/Resources/Web/runtime.js
 node --check NavPlanner/Resources/Web/vendor/maplibre-gl/maplibre-gl.js
 plutil -lint NavPlanner.xcodeproj/project.pbxproj NavPlanner/Support/PrivacyInfo.xcprivacy
-python3 Tools/Parity/run_all_parity.py
-swift test
+swift test --force-resolved-versions
 swift build --product simnav-local-web
+# 以下为私有数据验证：2603/n3 夹具和指定发布库
+python3 Tools/Parity/run_all_parity.py
 Tools/LocalWeb/package_web_release.sh --output /tmp/SimNav-Web-check
 Tools/LocalWeb/audit_web_release.sh /tmp/SimNav-Web-check --docker-smoke
 ```
@@ -533,12 +542,14 @@ NavPlanner.xcodeproj/          Xcode 工程
 NavPlanner/
   App/                         SwiftUI App 入口和外壳
   Core/                        共享数据库、规划服务、地图存储、runtime 和 WebBridge
-  Features/                    SwiftUI 功能容器
+  Features/Map/                当前 WebView 外壳和原生文件入口
+  Features/                    保留的 SwiftUI 备用面板
   Resources/Web/               App + Local Web 唯一工作区源
   Support/                     Asset Catalog 与隐私清单
 LocalWeb/                      共享 HTTP 处理器、Hummingbird/SwiftNIO adapter 与 SwiftPM 测试
 Package.swift                  共享核心与 Local Web 的 SwiftPM 依赖图
 Tools/                         Local Web、发布、签名、图标和 parity 工具
+docs/                          架构、开发环境和验证矩阵
 Media/                         README 截图与视觉素材
 ```
 

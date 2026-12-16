@@ -146,6 +146,23 @@ final class NavPlannerSchemeHandler: NSObject, WKURLSchemeHandler {
         return path
     }
 
+    private func deliverChunk(_ stream: RuntimeFileBody, to task: WKURLSchemeTask, id: ObjectIdentifier) {
+        workQueue.async {
+            guard !self.consumeStoppedTask(id) else { return }
+            let chunk = Result { try stream.nextChunk() }
+            DispatchQueue.main.async {
+                guard !self.consumeStoppedTask(id) else { return }
+                switch chunk {
+                case .success(let data?):
+                    task.didReceive(data)
+                    self.deliverChunk(stream, to: task, id: id)
+                case .success(nil): task.didFinish()
+                case .failure(let error): task.didFailWithError(error)
+                }
+            }
+        }
+    }
+
     private func deliver(response: SchemeResponse, to task: WKURLSchemeTask) {
         let taskID = ObjectIdentifier(task as AnyObject)
         DispatchQueue.main.async {
@@ -163,7 +180,11 @@ final class NavPlannerSchemeHandler: NSObject, WKURLSchemeHandler {
             if !response.data.isEmpty {
                 task.didReceive(response.data)
             }
-            task.didFinish()
+            if let stream = response.fileBody {
+                self.deliverChunk(stream, to: task, id: taskID)
+            } else {
+                task.didFinish()
+            }
         }
     }
 

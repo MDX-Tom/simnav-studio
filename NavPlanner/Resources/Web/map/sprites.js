@@ -1,0 +1,325 @@
+// Each mark is defined once in CSS pixels around its geographic anchor.
+const svgNS = 'http://www.w3.org/2000/svg';
+const circle = radius => `m-${radius} 0a${radius} ${radius} 0 1 0 ${2 * radius} 0a${radius} ${radius} 0 1 0 -${2 * radius} 0z`;
+const hexagon = 'm-6 0 3-5.2h6l3 5.2-3 5.2h-6z';
+const station = 'm-6.5-6.5h13v13h-13z';
+const lobes = 'm-7-2 2.5-4.3 2.6 1.5h3.8l2.6-1.5 2.5 4.3-2.6 1.5-1.9 3.4v3h-5v-3l-1.9-3.4z';
+const shapes = {
+  'small-waypoint': { width: 7, shape: 'triangle', outline: 'm0-3.5 3.5 6.5h-7z' },
+  waypoint: { width: 7, shape: 'box', outline: 'm-3-3h6v6h-6z' },
+  airport: { width: 8, outline: circle(3.5), center: circle(1.25) },
+  vor: { width: 13, outline: hexagon, center: circle(1.25) },
+  dme: { width: 14, outline: station },
+  vordme: { width: 14, outline: station, inner: hexagon, center: circle(1.25) },
+  tacan: { width: 15, outline: lobes, center: circle(1.25) },
+  vortac: {
+    width: 15, outline: lobes, inner: hexagon,
+    center: 'm-7-2 2.5-4.3 2.6 1.5-2.5 4.3zm11.5-4.3 2.5 4.3-2.6 1.5-2.5-4.3zm-7 9.2h5v3h-5z',
+  },
+  ndb: { width: 14, outline: circle(6), inner: circle(3.6), center: circle(1.4) },
+};
+
+// A terminal fix may coincide with a station. Keep the more informative
+// station outline and center visible, and use this order to break hit ties.
+const symbolOrder = ['small-waypoint', 'waypoint', 'ndb', 'vor', 'dme', 'vordme', 'tacan', 'vortac', 'airport'];
+const textOrder = ['terminal', 'waypoint', 'ndb', 'vor', 'ils', 'runway', 'airport', 'airway', 'active'];
+const light = { fix: '#234357', terminal: '#486074', waypoint: '#253f53', airport: '#0a243f', vor: '#075485', ndb: '#853569', ils: '#ad2444', runway: '#142f45' };
+const night = { fix: '#e5f3ff', terminal: '#bdd2e4', waypoint: '#daebfa', airport: '#ffffff', vor: '#87deff', ndb: '#ffb2de', ils: '#ff92a7', runway: '#ffffff' };
+
+function svg(tag, attributes) {
+  const node = document.createElementNS(svgNS, tag);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  return node;
+}
+
+// The same metrics feed placement, hit testing and rendering. Measure each
+// character once per font, not one hidden HTML prototype per label type.
+export class NavigationSprites {
+  constructor(map, compact, badgeHeight, nativeText, dark) {
+    this.nativeText = nativeText;
+    const colors = dark ? night : light;
+    if (!nativeText) this.canvasInk = new CanvasInk(this, document.documentElement.dataset.platform !== 'ios');
+    this.halo = dark ? '#101d2d' : '#fff';
+    this.styles = new Map();
+    this.symbols = new Map();
+    this.labels = new Map();
+    this.measure = document.createElement('canvas').getContext('2d');
+    this.measure.textRendering = 'geometricPrecision';
+    const family = getComputedStyle(map.getContainer()).fontFamily;
+    // Keep large Canvas views legible at the Local Web baseline UI scale.
+    const terminalSize = compact && nativeText ? 7.25 : 8.5;
+    const sizes = {
+      terminal: terminalSize, waypoint: terminalSize + 1, airport: compact ? 11 : 12,
+      vor: compact ? 10 : 11, ndb: compact ? 10 : 11,
+      runway: compact ? 10 : 11, ils: compact ? 10 : 11,
+      airway: compact ? 9 : 10, active: compact ? 9 : 10,
+    };
+    for (const type of textOrder) {
+      const size = sizes[type];
+      const badge = type === 'airway' || type === 'active';
+      const fix = type === 'terminal' || type === 'waypoint';
+      const font = `${fix ? 600 : 700} ${size}px ${family}`;
+      this.measure.font = font;
+      const cap = this.measure.measureText('H8').actualBoundingBoxAscent || size * 0.73;
+      const height = badge ? badgeHeight : Math.ceil(size + 1);
+      this.styles.set(type, {
+        font, size, height, cap, badge, advances: new Map(),
+        haloWidth: fix ? 1.6 : 2.4,
+        foreground: badge ? '#fff' : colors[type],
+        background: type === 'active' ? '#993d08' : '#115a90',
+      });
+    }
+    for (const [order, type] of symbolOrder.entries()) {
+      const mark = shapes[type];
+      const { width } = mark;
+      const color = mark.shape ? colors.fix : colors[type] || colors.vor;
+      this.symbols.set(type, { ...mark, order, color, height: width, offsetX: -width / 2, offsetY: -width / 2 });
+    }
+  }
+
+  symbol(type) {
+    return this.symbols.get(type);
+  }
+
+  label(type, value) {
+    const key = `${type}:${value}`;
+    const cached = this.labels.get(key);
+    if (cached) return cached;
+    const style = this.styles.get(type);
+    const text = value.toUpperCase();
+    const advances = [];
+    let length = 0;
+    for (const glyph of text) {
+      let advance = style.advances.get(glyph);
+      if (advance === undefined) {
+        this.measure.font = style.font;
+        advance = this.measure.measureText(glyph).width + style.size * 0.025;
+        style.advances.set(glyph, advance);
+      }
+      advances.push(length);
+      length += advance;
+    }
+    const width = Math.ceil(length + (style.badge ? 6 : 1));
+    const { height } = style;
+    const sprite = { width, height, text, key, type, advances, inset: (width - length) / 2,
+      baseline: (height + style.cap) / 2, offsetX: -width / 2, offsetY: -height / 2 };
+    if (this.labels.size >= 8192) this.labels.delete(this.labels.keys().next().value);
+    this.labels.set(key, sprite);
+    return sprite;
+  }
+}
+
+// Put an unrotated SVG marker at each interior vertex of an unpainted
+// path. Only the coordinates change on zoom. This also avoids stroking
+// one very large compound path through every terminal fix in WebKit.
+function symbolTemplate(type, mark, halo) {
+  const template = svg('marker', {
+    id: `nav-pin-${type}`, markerUnits: 'userSpaceOnUse',
+    markerWidth: 18, markerHeight: 18, refX: 9, refY: 9,
+  });
+  function add(path, fill, stroke, weight, dash) {
+    const node = svg('path', {
+      d: `M9 9${path}`, fill, stroke, 'stroke-width': weight, 'stroke-linejoin': 'round',
+    });
+    if (dash) node.setAttribute('stroke-dasharray', dash);
+    template.append(node);
+  }
+  const triangle = type === 'small-waypoint';
+  const dotted = type === 'ndb';
+  if (triangle) {
+    // An inward stroke eats the tip and makes the fill shorter than the ID.
+    template.setAttribute('paint-order', 'stroke fill');
+    add(mark.outline, mark.color, halo, 1.6);
+  } else {
+    add(mark.outline, halo, mark.color, dotted ? 1.6 : 1.1, dotted ? '1.25 0.85' : null);
+  }
+  if (mark.inner) add(mark.inner, 'none', mark.color, 0.95, dotted ? '1.3 0.95' : null);
+  if (mark.center) add(mark.center, mark.color, 'none', 0);
+  return template;
+}
+
+// One persistent SVG surface per pane, not a Leaflet marker per record.
+export class VectorInk {
+  constructor(root, sprites, symbols) {
+    this.batches = new Map();
+    const nodes = document.createDocumentFragment();
+    if (symbols) {
+      const defs = svg('defs', {});
+      nodes.append(defs);
+      for (const type of symbolOrder) {
+        const template = symbolTemplate(type, sprites.symbol(type), sprites.halo);
+        defs.append(template);
+        const node = svg('path', { fill: 'none', stroke: 'none', 'marker-mid': `url(#${template.id})` });
+        nodes.append(node);
+        this.batches.set(type, { node, points: [] });
+      }
+    } else {
+      for (const type of textOrder) {
+        const style = sprites.styles.get(type);
+        const batch = { text: [], x: [], y: [], badges: [] };
+        if (style.badge) {
+          batch.background = svg('path', { class: 'nav-airway-badge', fill: style.background, stroke: sprites.halo });
+          nodes.append(batch.background);
+        }
+        batch.node = svg('text', { fill: style.foreground, stroke: style.badge ? 'none' : sprites.halo,
+          'stroke-width': style.haloWidth, 'stroke-linejoin': 'round', 'paint-order': 'stroke fill' });
+        batch.node.style.font = style.font;
+        nodes.append(batch.node);
+        this.batches.set(type, batch);
+      }
+    }
+    root.replaceChildren(nodes);
+    this.sprites = sprites;
+  }
+
+  draw(items, frame) {
+    const ratio = frame.snap;
+    for (const item of items) {
+      if (!item.drawn) continue;
+      const s = item.sprite;
+      const batch = this.batches.get(item.active ? 'active' : s.type || item.type);
+      if (batch.points) {
+        batch.points.push(item.anchorX, item.anchorY);
+        continue;
+      }
+      const x = item.x + s.inset;
+      const y = Math.round((item.y + s.baseline) * ratio) / ratio;
+      batch.text.push(s.text);
+      for (const advance of s.advances) {
+        batch.x.push(Math.round((x + advance) * ratio) / ratio);
+        batch.y.push(y);
+      }
+      if (batch.background) batch.badges.push(badgePath(item, item.x, item.y));
+    }
+    for (const batch of this.batches.values()) {
+      if (batch.points) {
+        // The two end vertices are never marked, including for a single fix.
+        const { points } = batch;
+        batch.node.setAttribute('d', points.length ? `M0 0L${points.join(' ')} 0 0` : '');
+        points.length = 0;
+        continue;
+      }
+      if (batch.background) batch.background.setAttribute('d', batch.badges.join(''));
+      batch.node.setAttribute('x', batch.x.join(' '));
+      batch.node.setAttribute('y', batch.y.join(' '));
+      const content = batch.text.join('');
+      if (batch.content !== content) batch.node.textContent = batch.content = content;
+      batch.text.length = batch.x.length = batch.y.length = batch.badges.length = 0;
+    }
+  }
+}
+
+function badgePath({ sprite: { width, height }, arrow }, x, y) {
+  const w = width - 4;
+  const h = height - 4;
+  const top = arrow === 'up' ? `h${w / 2 - 3}l3-3 3 3h${w / 2 - 3}` : `h${w}`;
+  const bottom = arrow === 'down' ? `h-${w / 2 - 3}l-3 3-3-3h-${w / 2 - 3}` : `h-${w}`;
+  const right = arrow === 'right' ? `v${h / 2 - 3}l3 3-3 3v${h / 2 - 3}` : `v${h}`;
+  const left = arrow === 'left' ? `v-${h / 2 - 3}l-3-3 3-3v-${h / 2 - 3}` : `v-${h}`;
+  return `M${x + 2} ${y}${top}q2 0 2 2${right}q0 2-2 2${bottom}q-2 0-2-2${left}q0-2 2-2z`;
+}
+
+// Thousands of individually positioned glyphs can exceed a frame on a
+// wide display. Cache whole labels on desktop, but avoid per-label image
+// copies in iPad WebKit. Both use the same fonts, outlines and hit boxes.
+const pageWidth = 512;
+const pageHeight = 128;
+const padding = 4;
+class CanvasInk {
+  constructor(sprites, cacheLabels) {
+    this.sprites = sprites;
+    if (!cacheLabels) return;
+    this.ratio = Math.min(3, Math.max(2, Math.ceil(window.devicePixelRatio || 1)));
+    this.limit = Math.floor(32 * 1024 * 1024 / (pageWidth * pageHeight * 4 * this.ratio ** 2));
+    this.pages = [];
+    this.cache = new Map();
+  }
+
+  newPage() {
+    if (this.pages.length >= this.limit) {
+      const oldest = this.pages.shift();
+      for (const key of oldest.keys) this.cache.delete(key);
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = pageWidth * this.ratio;
+    canvas.height = pageHeight * this.ratio;
+    const ctx = canvas.getContext('2d');
+    ctx.scale(this.ratio, this.ratio);
+    ctx.lineJoin = 'round';
+    ctx.textRendering = 'geometricPrecision';
+    const page = { canvas, ctx, keys: [], x: 0, y: 0, row: 0 };
+    this.pages.push(page);
+    return page;
+  }
+
+  paint(ctx, item, x, y) {
+    const s = item.sprite;
+    const style = this.sprites.styles.get(item.active ? 'active' : s.type);
+    ctx.font = style.font;
+    if ('letterSpacing' in ctx) ctx.letterSpacing = `${style.size * 0.025}px`;
+    ctx.strokeStyle = this.sprites.halo;
+    if (style.badge) {
+      const badge = new Path2D(badgePath(item, x, y));
+      ctx.fillStyle = style.background;
+      ctx.fill(badge);
+      ctx.lineWidth = 1.1;
+      ctx.stroke(badge);
+    } else {
+      ctx.lineWidth = style.haloWidth;
+      ctx.strokeText(s.text, x + s.inset, y + s.baseline);
+    }
+    ctx.fillStyle = style.foreground;
+    ctx.fillText(s.text, x + s.inset, y + s.baseline);
+  }
+
+  prepare(item) {
+    const { sprite: s } = item;
+    const w = s.width + padding * 2;
+    const h = s.height + padding * 2;
+    if (w > pageWidth || h > pageHeight) return null;
+    const key = item.airway ? `${s.key}:${item.arrow}:${item.active}` : s.key;
+    const cached = this.cache.get(key);
+    if (cached) return cached;
+    let page = this.pages.at(-1) || this.newPage();
+    if (page.x + w > pageWidth) {
+      page.x = 0;
+      page.y += page.row;
+      page.row = 0;
+    }
+    if (page.y + h > pageHeight) page = this.newPage();
+    const { ctx, x, y } = page;
+    this.paint(ctx, item, x + padding, y + padding);
+    const tile = { canvas: page.canvas, sx: x * this.ratio, sy: y * this.ratio,
+      sw: w * this.ratio, sh: h * this.ratio, w, h };
+    page.x += w;
+    page.row = Math.max(page.row, h);
+    page.keys.push(key);
+    this.cache.set(key, tile);
+    return tile;
+  }
+
+  draw(items, frame, ctx) {
+    // Finish writing before sampling. Alternating reads and writes on a
+    // shared GPU surface is particularly expensive in WebKit.
+    if (this.cache) {
+      for (const item of items) {
+        if (item.drawn) item.tile = this.prepare(item);
+      }
+    } else {
+      ctx.lineJoin = 'round';
+      ctx.textRendering = 'geometricPrecision';
+    }
+    for (const item of items) {
+      if (!item.drawn) continue;
+      const t = item.tile;
+      const x = Math.round(item.x * frame.ratio) / frame.ratio;
+      const y = Math.round(item.y * frame.ratio) / frame.ratio;
+      if (t) {
+        ctx.drawImage(t.canvas, t.sx, t.sy, t.sw, t.sh, x - padding, y - padding, t.w, t.h);
+        item.tile = null;
+      } else {
+        this.paint(ctx, item, x, y);
+      }
+    }
+  }
+}

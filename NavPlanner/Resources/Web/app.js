@@ -1,3 +1,12 @@
+import { TRANSLATIONS } from "./shared/translations.js";
+import { installPathBuffer, installZoomInput } from "./map/camera.js";
+import { loadVectorRuntime, loadOnlineStyle, vectorView, connectVectorCamera, createTerrainSource } from "./map/vector-runtime.js";
+import { NavigationLayer } from "./map/navigation.js";
+import {
+  LabelIndex, chartDetail, chartLabelRank, finishNavLabel, placeCallout, placeNavLabel, reserveChartPoint, reserveRunway,
+} from "./map/label-layout.js";
+import { AirwayLines, decodeAirways } from "./map/airways.js";
+import { createAsyncCachedTileLayer, tileCoverage, ASYNC_CACHED_TILE_REQUEST_TIMEOUT_MS } from "./map/raster.js";
 import { registerAirportPage } from "./pages/airport.js";
 import { createCalculatePage } from "./pages/calculate.js";
 import { registerPlanPage } from "./pages/plan.js";
@@ -45,6 +54,7 @@ const LEGACY_APP_ICON_CHOICES = Object.freeze({
   "night-soft": "style3-night-soft",
 });
 const MAP_SOURCE_MODES = new Set(["online", "offline"]);
+const VECTOR_BASE_MAP_TYPES = new Set(["vector", "aero"]);
 const MAP_TILE_ZOOM_OFFSETS = new Set([-1, 0, 1, 2]);
 const WEIGHT_UNITS = new Set(["lb", "kg"]);
 const PRESSURE_UNITS = new Set(["in", "hpa"]);
@@ -92,645 +102,9 @@ const ONLINE_MAP_PROVIDERS = Object.freeze({
     maxZoom: 20,
   },
 });
-const ONLINE_MAP_PROVIDER_KEYS = new Set(Object.keys(ONLINE_MAP_PROVIDERS));
+const ONLINE_MAP_PROVIDER_KEYS = new Set([...Object.keys(ONLINE_MAP_PROVIDERS), ...VECTOR_BASE_MAP_TYPES]);
 const themeMediaQuery = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: light)") : null;
 
-const TRANSLATIONS = {
-  "app.title": { "zh-Hans": "SimNav Studio", en: "SimNav Studio" },
-  "nav.plan": { "zh-Hans": "计划", en: "Plan" },
-  "nav.airport": { "zh-Hans": "机场", en: "Airport" },
-  "nav.query": { "zh-Hans": "查询", en: "Query" },
-  "nav.calculate": { "zh-Hans": "计算", en: "Calc" },
-  "nav.settings": { "zh-Hans": "设置", en: "Settings" },
-  "plan.departureAirport": { "zh-Hans": "起飞机场", en: "Departure" },
-  "plan.arrivalAirport": { "zh-Hans": "到达机场", en: "Arrival" },
-  "plan.manualAirport": { "zh-Hans": "手动机场", en: "Manual Airport" },
-  "plan.airportPlaceholder": { "zh-Hans": "ICAO / IATA / 航点", en: "ICAO / IATA / waypoint" },
-  "plan.manualPlaceholder": { "zh-Hans": "仅用于查看 SID / STAR / APPROACH", en: "For SID / STAR / APPROACH lookup only" },
-  "plan.departureRunway": { "zh-Hans": "起飞跑道", en: "Departure Runway" },
-  "plan.arrivalRunway": { "zh-Hans": "到达跑道", en: "Arrival Runway" },
-  "plan.route": { "zh-Hans": "航路", en: "Route" },
-  "plan.buildRoute": { "zh-Hans": "计算并绘制", en: "Calculate & Draw" },
-  "plan.recalculate": { "zh-Hans": "重新计算", en: "Recalculate" },
-  "plan.resetAndReplan": { "zh-Hans": "重置并重新规划", en: "Reset & Replan" },
-  "plan.resettingForReplan": { "zh-Hans": "正在清理旧航路、剖面与 FR24 结果并重新规划...", en: "Clearing the previous route, profiles, and FR24 results, then replanning..." },
-  "plan.stopTask": { "zh-Hans": "停止当前任务", en: "Stop Current Task" },
-  "plan.stopTaskShort": { "zh-Hans": "停止", en: "Stop" },
-  "plan.autoRouteHint": { "zh-Hans": "留空航路以自动规划整条航路，或在航点间输入'***'以自动规划航路片段", en: "Leave Route blank to auto-plan the whole route, or enter '***' between waypoints to auto-plan that segment." },
-  "status.waitingRoute": { "zh-Hans": "等待输入航路。", en: "Waiting for route input." },
-  "status.noDetails": { "zh-Hans": "状态已更新，但没有可显示的详情。", en: "Status updated without displayable details." },
-  "search.noResults": { "zh-Hans": "未找到“{query}”。可尝试 ICAO / IATA，例如 ZSPD、ZSSS、VHHH。", en: "No results for “{query}”. Try an ICAO / IATA code such as ZSPD, ZSSS, or VHHH." },
-  "section.legs": { "zh-Hans": "航段", en: "Legs" },
-  "section.selectedProcedures": { "zh-Hans": "已选程序", en: "Selected Procedures" },
-  "section.selection": { "zh-Hans": "选中内容", en: "Selection" },
-  "layout.expandSidebar": { "zh-Hans": "展开左侧面板", en: "Expand sidebar" },
-  "layout.expandMap": { "zh-Hans": "展开地图", en: "Expand map" },
-  "layout.restoreSidebar": { "zh-Hans": "恢复左侧面板", en: "Restore sidebar" },
-  "layout.restoreMap": { "zh-Hans": "恢复地图布局", en: "Restore map layout" },
-  "detail.tabsLabel": { "zh-Hans": "详情、查询、计算与设置", en: "Details, query, calculation, and settings" },
-  "mobile.tabsLabel": { "zh-Hans": "iPhone 下部页面", en: "iPhone lower pages" },
-  "mobile.dragHandle": { "zh-Hans": "调整下方面板高度", en: "Resize lower panel" },
-  "airport.detailTabs": { "zh-Hans": "机场详情", en: "Airport details" },
-  "airport.departureAirport": { "zh-Hans": "起飞机场", en: "Departure Airport" },
-  "airport.arrivalAirport": { "zh-Hans": "到达机场", en: "Arrival Airport" },
-  "airport.manualAirport": { "zh-Hans": "手动机场", en: "Manual Airport" },
-  "airport.runways": { "zh-Hans": "跑道", en: "Runways" },
-  "airport.communications": { "zh-Hans": "通信频率", en: "Communications" },
-  "airport.procedures": { "zh-Hans": "程序", en: "Procedures" },
-  "airport.runwayFilter": { "zh-Hans": "跑道筛选", en: "Runway Filter" },
-  "airport.focus": { "zh-Hans": "定位", en: "Focus" },
-  "airport.empty": { "zh-Hans": "选择上方机场槽位后搜索，或从机场弹窗设置。", en: "Select an airport slot above, then search or set it from an airport popup." },
-  "airport.empty.manual": { "zh-Hans": "尚未选择手动机场。请在左侧搜索，或从机场弹窗中选择“设为手动”。", en: "No manual airport selected. Search on the left, or choose \"Set Manual\" from an airport popup." },
-  "airport.empty.slot": { "zh-Hans": "尚未选择{slot}机场。请在左侧搜索，或从机场弹窗中设置。", en: "No {slot} airport selected. Search on the left, or set it from an airport popup." },
-  "airport.slot.departure": { "zh-Hans": "起飞", en: "Departure" },
-  "airport.slot.arrival": { "zh-Hans": "到达", en: "Arrival" },
-  "airport.slot.manual": { "zh-Hans": "手动", en: "Manual" },
-  "airport.unnamed": { "zh-Hans": "未命名机场", en: "Unnamed airport" },
-  "airport.elevation": { "zh-Hans": "标高", en: "Elev" },
-  "airport.magneticBearing": { "zh-Hans": "磁方位", en: "Mag bearing" },
-  "airport.surface": { "zh-Hans": "道面", en: "Surface" },
-  "airport.trueBearing": { "zh-Hans": "真方位", en: "True bearing" },
-  "airport.thresholdElevation": { "zh-Hans": "入口标高", en: "Threshold elev" },
-  "airport.displacedThreshold": { "zh-Hans": "移位入口", en: "Displaced threshold" },
-  "airport.gradient": { "zh-Hans": "坡度", en: "Gradient" },
-  "airport.details": { "zh-Hans": "机场详情", en: "Airport Details" },
-  "airport.detailsLoading": { "zh-Hans": "正在加载机场详情...", en: "Loading airport details..." },
-  "airport.detailsUnavailable": { "zh-Hans": "机场详情不可用。", en: "Airport details unavailable." },
-  "airport.noRunwayDetails": { "zh-Hans": "无跑道详情", en: "No runway details" },
-  "airport.runwayCount": { "zh-Hans": "跑道（{count}）", en: "Runways ({count})" },
-  "airport.ifrCapability": { "zh-Hans": "IFR 能力", en: "IFR capability" },
-  "airport.transitionAltLevel": { "zh-Hans": "过渡高度 / 层", en: "Transition altitude / level" },
-  "airport.longestSurface": { "zh-Hans": "最长跑道面", en: "Longest runway surface" },
-  "airport.surface.hard": { "zh-Hans": "硬质", en: "hard" },
-  "airport.surface.soft": { "zh-Hans": "软质", en: "soft" },
-  "airport.surface.water": { "zh-Hans": "水面", en: "water" },
-  "airport.surface.unknown": { "zh-Hans": "未知", en: "unknown" },
-  "settings.database": { "zh-Hans": "导航数据库", en: "Navigation Database" },
-  "settings.chooseS3db": { "zh-Hans": "选择 s3db", en: "Choose s3db" },
-  "settings.databaseHint": { "zh-Hans": "支持从“文件”中选择 .s3db / .sqlite / .db，导入后核心查询会切换到新的本地数据库。", en: "Choose .s3db / .sqlite / .db from Files. Core local queries switch to the imported database after import." },
-  "settings.appearance": { "zh-Hans": "外观", en: "Appearance" },
-  "settings.appearanceMode": { "zh-Hans": "外观模式", en: "Appearance mode" },
-  "settings.darkMapTitle": { "zh-Hans": "暗色模式地图", en: "Dark Mode Map" },
-  "settings.darkMapOn": { "zh-Hans": "已开启", en: "On" },
-  "settings.darkMapOff": { "zh-Hans": "已关闭", en: "Off" },
-  "settings.darkMapHint": { "zh-Hans": "默认关闭：夜间界面继续使用与日间相同的地图。开启后只请求图源原生暗色瓦片，不使用深色滤镜；当前地图不支持时会自动切换到 ArcGIS。", en: "Off by default: Night keeps the same map as Day. When enabled, SimNav requests native dark tiles without a darkening filter and automatically switches to ArcGIS when the current map does not support native dark mode." },
-  "settings.darkMapEnabled": { "zh-Hans": "已开启暗色模式地图；进入夜间主题时使用原生暗色图源。", en: "Dark Mode Map is on; Night now uses a native dark map source." },
-  "settings.darkMapDisabled": { "zh-Hans": "已关闭暗色模式地图；夜间地图与日间地图保持一致。", en: "Dark Mode Map is off; Night now uses the same map as Day." },
-  "settings.uiZoomTitle": { "zh-Hans": "UI 缩放", en: "UI Zoom" },
-  "settings.uiZoomValue": { "zh-Hans": "当前 {level}（{percent}%）", en: "Current {level} ({percent}%)" },
-  "settings.uiZoomAria": { "zh-Hans": "UI 缩放等级", en: "UI zoom level" },
-  "settings.uiZoomHint": { "zh-Hans": "默认等级为 0，每档以当前设备布局为基准调整 8%；文字、控件和地图界面会一起缩放，地图缩放级别不变。", en: "Level 0 is the default. Each step changes the current device layout by 8%; text, controls, and map chrome scale together without changing the geographic map zoom." },
-  "settings.uiZoomChanged": { "zh-Hans": "UI 缩放已设为 {level}（{percent}%）。", en: "UI zoom set to {level} ({percent}%)." },
-  "settings.language": { "zh-Hans": "语言", en: "Language" },
-  "settings.languageHint": { "zh-Hans": "默认跟随系统语言；无论选择哪种语言，SID / STAR / APPROACH、DCT、IFR、AIRAC 等航空标识保持英文。", en: "Default follows the system language. SID / STAR / APPROACH, DCT, IFR, AIRAC, and other aviation identifiers remain in English." },
-  "settings.weightUnit": { "zh-Hans": "重量单位", en: "Weight Unit" },
-  "settings.weightUnitHint": { "zh-Hans": "影响计算页重量、燃油和 SimBrief 样式输出显示；内部计算仍使用 kg。", en: "Controls Calc page weight, fuel, and SimBrief-style output display; internal calculations remain in kg." },
-  "settings.weightUnitChanged": { "zh-Hans": "重量单位已切换为 {unit}。", en: "Weight unit changed to {unit}." },
-  "settings.pressureUnit": { "zh-Hans": "修正海压单位", en: "Altimeter Unit" },
-  "settings.pressureUnitHint": { "zh-Hans": "影响计算页起降机场 QNH 显示；默认 inHg，内部气象计算仍使用 hPa。", en: "Controls Calc page departure/arrival QNH display; default is inHg, internal weather calculations remain in hPa." },
-  "settings.pressureUnitChanged": { "zh-Hans": "修正海压单位已切换为 {unit}。", en: "Altimeter unit changed to {unit}." },
-  "settings.appIcon": { "zh-Hans": "应用图标", en: "App Icon" },
-  "settings.appIconStyle": { "zh-Hans": "图标风格", en: "Icon style" },
-  "settings.appIconHint": { "zh-Hans": "先选择图标风格，再选择日间或夜间的高饱和、默认或柔和版本。", en: "Choose an icon style, then select a high-saturation, default, or soft Day or Night variant." },
-  "settings.mapSelection": { "zh-Hans": "地图选择", en: "Map Selection" },
-  "settings.mapSelectionMode": { "zh-Hans": "地图模式", en: "Map mode" },
-  "settings.mapSelectionHint": { "zh-Hans": "在线地图作为增强底图；离线地图读取本机资源，断网时本地航路、程序和 nav-overlay 仍可使用。", en: "Online maps are enhanced base maps. Offline maps read local resources; routes, procedures, and nav-overlay remain local-first when offline." },
-  "settings.mapCache": { "zh-Hans": "在线地图缓存", en: "Online Map Cache" },
-  "settings.resetAll": { "zh-Hans": "重置与清理", en: "Reset & Cleanup" },
-  "settings.resetAllHint": { "zh-Hans": "恢复外观、UI 缩放、语言、重量单位、修正海压单位、图标和地图设置默认值，并清理在线地图缓存与 FR24 轨迹缓存；不会删除导航数据库或离线地图包。", en: "Restore appearance, UI zoom, language, weight unit, altimeter unit, icon, and map settings to defaults, and clear online map plus FR24 track caches. Navigation databases and offline map packages are kept." },
-  "settings.resetAllButton": { "zh-Hans": "重置所有设置并删除全部缓存", en: "Reset All Settings & Delete All Caches" },
-  "settings.resetAllConfirm": { "zh-Hans": "确认重置所有设置并删除全部缓存？\n\n将恢复默认外观、UI 缩放、语言、重量单位、修正海压单位、图标和地图设置，并清理在线地图缓存与 FR24 轨迹缓存；不会删除导航数据库或离线地图包。", en: "Reset all settings and delete all caches?\n\nThis restores default appearance, UI zoom, language, weight unit, altimeter unit, icon, and map settings, and clears online map plus FR24 track caches. Navigation databases and offline map packages are kept." },
-  "settings.resetAllWorking": { "zh-Hans": "正在重置...", en: "Resetting..." },
-  "settings.resetAllDone": { "zh-Hans": "已重置所有设置，并清理在线地图与 FR24 缓存。", en: "All settings reset. Online map and FR24 caches cleared." },
-  "settings.copyright": { "zh-Hans": "版权与声明", en: "Copyright & Notices" },
-  "settings.copyrightP1": { "zh-Hans": "SimNav Studio 是面向航路规划和航图查看的本地优先工具，可在本机数据库上完成机场、航点、航路、SID / STAR / APPROACH 与 nav-overlay 查询。", en: "SimNav Studio is a local-first route planning and chart inspection tool for airports, waypoints, routes, SID / STAR / APPROACH data, and nav-overlay queries from the on-device database." },
-  "settings.copyrightP2": { "zh-Hans": "在计划页填写起降机场并生成航路，在机场页查看程序和跑道信息，在查询页检索并绘制 FR24 轨迹，在计算页估算剖面与燃油，在设置页管理数据库、离线地图、缓存、外观、语言和图标。", en: "Use Plan to enter airports and build routes, Airport to inspect procedures and runways, Query to find and draw FR24 tracks, Calc to estimate profiles and fuel, and Settings to manage databases, offline maps, cache, appearance, language, and icons." },
-  "settings.copyrightP3": { "zh-Hans": "地图底图、离线地图包和导航数据版权归各自数据来源所有；App 开发者为 MDX-Tom。", en: "Base maps, offline map packages, and navigation data remain copyrighted by their sources. The app developer is MDX-Tom." },
-  "settings.githubRepository": { "zh-Hans": "项目 GitHub 仓库：", en: "Project GitHub repository:" },
-  "theme.system": { "zh-Hans": "系统自动", en: "System" },
-  "theme.day": { "zh-Hans": "日间", en: "Day" },
-  "theme.night": { "zh-Hans": "夜间", en: "Night" },
-  "language.system": { "zh-Hans": "系统语言", en: "System" },
-  "language.zhHans": { "zh-Hans": "简体中文", en: "简体中文" },
-  "language.en": { "zh-Hans": "English", en: "English" },
-  "weight.lb": { "zh-Hans": "lb", en: "lb" },
-  "weight.kg": { "zh-Hans": "kg", en: "kg" },
-  "appIcon.highSaturation": { "zh-Hans": "高饱和", en: "High sat." },
-  "appIcon.default": { "zh-Hans": "默认", en: "Default" },
-  "appIcon.soft": { "zh-Hans": "柔和", en: "Soft" },
-  "appIcon.style1": { "zh-Hans": "风格1", en: "Style 1" },
-  "appIcon.style2": { "zh-Hans": "风格2", en: "Style 2" },
-  "appIcon.style3": { "zh-Hans": "风格3", en: "Style 3" },
-  "appIcon.choice.dayHigh": { "zh-Hans": "日间高饱和", en: "Day high saturation" },
-  "appIcon.choice.primary": { "zh-Hans": "日间默认", en: "Day default" },
-  "appIcon.choice.daySoft": { "zh-Hans": "日间柔和", en: "Day soft" },
-  "appIcon.choice.nightHigh": { "zh-Hans": "夜间高饱和", en: "Night high saturation" },
-  "appIcon.choice.nightMedium": { "zh-Hans": "夜间默认", en: "Night default" },
-  "appIcon.choice.nightSoft": { "zh-Hans": "夜间柔和", en: "Night soft" },
-  "appIcon.alreadySelected": { "zh-Hans": "应用图标已是当前选择。", en: "App icon already uses the selected variant." },
-  "appIcon.changed": { "zh-Hans": "已切换为{name}应用图标。", en: "Changed app icon to {name}." },
-  "appIcon.savedOnMac": { "zh-Hans": "已保存{name}；Mac 版的 Dock 与访达图标保持默认。", en: "Saved {name}; the Mac app keeps its default Dock and Finder icon." },
-  "appIcon.savedOnWeb": { "zh-Hans": "已保存{name}并更新浏览器标签图标；安装后的系统图标由浏览器管理。", en: "Saved {name} and updated the browser tab icon. Installed icons are managed by the browser." },
-  "appIcon.unsupported": { "zh-Hans": "当前系统不支持切换 App 图标。", en: "This system does not support changing the app icon." },
-  "appIcon.changeFailed": { "zh-Hans": "切换应用图标失败。", en: "Failed to change app icon." },
-  "database.loading": { "zh-Hans": "正在读取本地导航数据库...", en: "Reading local navigation database..." },
-  "database.ready": { "zh-Hans": "本地导航数据库已就绪", en: "Local navigation database is ready" },
-  "database.unavailable": { "zh-Hans": "数据库不可用", en: "Database unavailable" },
-  "database.revision": { "zh-Hans": "修订 {revision}", en: "Rev {revision}" },
-  "database.loaded": { "zh-Hans": "本地导航数据库已就绪。", en: "Local navigation database is ready." },
-  "database.cancelled": { "zh-Hans": "已取消选择数据库文件。", en: "Database file selection cancelled." },
-  "database.importFailed": { "zh-Hans": "导入数据库失败。", en: "Database import failed." },
-  "database.switched": { "zh-Hans": "已切换本地导航数据库。", en: "Local navigation database switched." },
-  "database.storageTitle": { "zh-Hans": "本地数据库存储", en: "Local Database Storage" },
-  "database.storageInitial": { "zh-Hans": "本地数据库文件数量和空间占用会在这里显示。", en: "Local database file count and storage usage appear here." },
-  "database.storageSummary": { "zh-Hans": "{count} 个数据库文件，占用 {size}。", en: "{count} database files, using {size}." },
-  "database.searchPlaceholder": { "zh-Hans": "搜索数据库、AIRAC 或修订", en: "Search database, AIRAC, or revision" },
-  "database.restoreBuiltIn": { "zh-Hans": "恢复内置库", en: "Restore Built-in" },
-  "database.listInitial": { "zh-Hans": "进入设置页后读取本地数据库文件。", en: "Open Settings to read local database files." },
-  "database.listLoading": { "zh-Hans": "正在读取本地数据库文件...", en: "Reading local database files..." },
-  "database.listEmpty": { "zh-Hans": "没有找到本地数据库文件。", en: "No local database files found." },
-  "database.listLoaded": { "zh-Hans": "已读取 {count} 个本地数据库文件。", en: "Loaded {count} local database files." },
-  "database.active": { "zh-Hans": "当前使用", en: "Active" },
-  "database.builtIn": { "zh-Hans": "内置", en: "Built-in" },
-  "database.invalid": { "zh-Hans": "不可读", en: "Unreadable" },
-  "database.airac": { "zh-Hans": "AIRAC {airac}", en: "AIRAC {airac}" },
-  "database.modified": { "zh-Hans": "修改 {time}", en: "Modified {time}" },
-  "database.use": { "zh-Hans": "使用此库", en: "Use Database" },
-  "database.delete": { "zh-Hans": "删除文件", en: "Delete File" },
-  "database.deleteConfirm": { "zh-Hans": "确认删除本地数据库 {name}？当前使用和内置数据库不会被删除。", en: "Delete local database {name}? Active and built-in databases are protected." },
-  "database.deleted": { "zh-Hans": "已删除本地数据库文件。", en: "Local database file deleted." },
-  "database.restored": { "zh-Hans": "已恢复并启用内置导航数据库。", en: "Built-in navigation database restored and enabled." },
-  "offline.loading": { "zh-Hans": "正在读取离线地图...", en: "Reading offline maps..." },
-  "offline.summaryInitial": { "zh-Hans": "本地资源、下载任务和启用状态会在这里显示。", en: "Local resources, download jobs, and active state appear here." },
-  "offline.manage": { "zh-Hans": "管理离线地图", en: "Manage Offline Maps" },
-  "offline.settingsHint": { "zh-Hans": "离线地图从本机 Application Support/NavPlanner/MapOffline 读取，可在这里启用、删除、下载和查看下载进度。", en: "Offline maps are read from Application Support/NavPlanner/MapOffline. Enable, delete, download, and track progress here." },
-  "offline.unread": { "zh-Hans": "离线地图未读取", en: "Offline maps not read" },
-  "offline.refreshPrompt": { "zh-Hans": "进入设置页后可刷新本机离线地图资源。", en: "Open Settings to refresh local offline map resources." },
-  "offline.downloadingTitle": { "zh-Hans": "正在下载 {name}", en: "Downloading {name}" },
-  "offline.defaultName": { "zh-Hans": "离线地图", en: "offline map" },
-  "offline.downloadSummary": { "zh-Hans": "{downloaded} / {total} 瓦片，已写入 {size}。", en: "{downloaded} / {total} tiles, {size} written." },
-  "offline.enabledTitle": { "zh-Hans": "已启用 {name}", en: "Enabled {name}" },
-  "offline.enabledSummary": { "zh-Hans": "{provider} · {kind} · {size} · 共 {count} 瓦片", en: "{provider} · {kind} · {size} · {count} tiles" },
-  "offline.notEnabled": { "zh-Hans": "未启用离线地图", en: "No offline map enabled" },
-  "offline.noResources": { "zh-Hans": "暂无离线地图资源", en: "No offline map resources" },
-  "offline.foundResources": { "zh-Hans": "已发现 {count} 个资源，请点“管理”选择一个作为离线底图。", en: "{count} resources found. Tap Manage to choose one as the offline base map." },
-  "offline.noResourcesHint": { "zh-Hans": "可以下载选区瓦片，或直接导入 PMTiles / MBTiles / SQLite 地图包。", en: "Download selected-area tiles, or directly import a PMTiles / MBTiles / SQLite map package." },
-  "offline.kind.vector": { "zh-Hans": "矢量", en: "Vector" },
-  "offline.kind.raster": { "zh-Hans": "栅格", en: "Raster" },
-  "offline.kind.resource": { "zh-Hans": "资源", en: "Resource" },
-  "offline.kind.vectorDesc": { "zh-Hans": "矢量，可作为离线地形显示", en: "Vector, usable as offline terrain" },
-  "offline.kind.rasterDesc": { "zh-Hans": "栅格，可作为离线地形显示", en: "Raster, usable as offline terrain" },
-  "offline.localResource": { "zh-Hans": "本地资源", en: "Local resource" },
-  "offline.unknownProvider": { "zh-Hans": "未知供应商", en: "Unknown provider" },
-  "offline.unknownFormat": { "zh-Hans": "未知格式", en: "Unknown format" },
-  "offline.modalAria": { "zh-Hans": "离线地图管理", en: "Offline map manager" },
-  "offline.modalKicker": { "zh-Hans": "本地资源", en: "Local Resources" },
-  "offline.modalTitle": { "zh-Hans": "离线地图管理", en: "Offline Map Manager" },
-  "offline.modalDescription": { "zh-Hans": "管理本地离线地图资源，并在下载标签中创建指定区域瓦片。", en: "Manage local offline map resources and create selected-area tiles from the Download tab." },
-  "offline.modalClose": { "zh-Hans": "关闭离线地图管理器", en: "Close offline map manager" },
-  "offline.tabManage": { "zh-Hans": "管理资源", en: "Manage" },
-  "offline.tabDownload": { "zh-Hans": "下载地图", en: "Download" },
-  "offline.noJob": { "zh-Hans": "暂无正在运行的离线地图下载任务。", en: "No offline map download job is running." },
-  "offline.progress": { "zh-Hans": "下载进度", en: "Download progress" },
-  "offline.cancelDownload": { "zh-Hans": "取消下载", en: "Cancel Download" },
-  "offline.state.canceling": { "zh-Hans": "正在取消", en: "Cancelling" },
-  "offline.state.aborted": { "zh-Hans": "已中止", en: "Aborted" },
-  "offline.state.running": { "zh-Hans": "下载中", en: "Downloading" },
-  "offline.state.done": { "zh-Hans": "已结束", en: "Finished" },
-  "offline.workers": { "zh-Hans": "并发 {count} 线程", en: "{count} workers" },
-  "offline.singleWorker": { "zh-Hans": "单线程", en: "Single worker" },
-  "offline.speed": { "zh-Hans": "速度 {speed}/s", en: "Speed {speed}/s" },
-  "offline.inflight": { "zh-Hans": "在途 {active} / {limit}", en: "In flight {active} / {limit}" },
-  "offline.displaySourceZoom": { "zh-Hans": "显示 z{min}-{max} / 源 z{min}-{source}", en: "Display z{min}-{max} / source z{min}-{source}" },
-  "offline.zoomRange": { "zh-Hans": "z{min}-{max}", en: "z{min}-{max}" },
-  "offline.writtenSize": { "zh-Hans": "已写入 {size}", en: "{size} written" },
-  "offline.estimatedSize": { "zh-Hans": "预计 {size}", en: "Estimated {size}" },
-  "offline.tileProgress": { "zh-Hans": "{downloaded} / {total} 瓦片", en: "{downloaded} / {total} tiles" },
-  "offline.failedCount": { "zh-Hans": "失败 {count}", en: "{count} failed" },
-  "offline.current": { "zh-Hans": "当前使用", en: "Active" },
-  "offline.storageSQLite": { "zh-Hans": "SQLite 单文件", en: "SQLite single file" },
-  "offline.storagePMTiles": { "zh-Hans": "PMTiles 单文件", en: "PMTiles single file" },
-  "offline.storageLegacy": { "zh-Hans": "旧版多文件", en: "Legacy files" },
-  "offline.field.type": { "zh-Hans": "类型", en: "Type" },
-  "offline.field.zoom": { "zh-Hans": "缩放", en: "Zoom" },
-  "offline.field.tiles": { "zh-Hans": "瓦片", en: "Tiles" },
-  "offline.field.size": { "zh-Hans": "大小", en: "Size" },
-  "offline.field.storage": { "zh-Hans": "存储", en: "Storage" },
-  "offline.field.average": { "zh-Hans": "均值", en: "Average" },
-  "offline.field.bounds": { "zh-Hans": "范围", en: "Bounds" },
-  "offline.action.enabled": { "zh-Hans": "已启用", en: "Enabled" },
-  "offline.action.setBase": { "zh-Hans": "设为底图", en: "Set Base Map" },
-  "offline.action.unavailable": { "zh-Hans": "不可显示", en: "Not displayable" },
-  "offline.action.compact": { "zh-Hans": "压缩存储", en: "Compact Storage" },
-  "offline.action.delete": { "zh-Hans": "删除", en: "Delete" },
-  "offline.action.refresh": { "zh-Hans": "刷新", en: "Refresh" },
-  "offline.action.import": { "zh-Hans": "导入地图包", en: "Import Map Package" },
-  "offline.action.importing": { "zh-Hans": "正在导入…", en: "Importing…" },
-  "offline.importCancelled": { "zh-Hans": "已取消选择离线地图文件。", en: "Offline map selection cancelled." },
-  "offline.importFailed": { "zh-Hans": "导入离线地图失败。", en: "Offline map import failed." },
-  "offline.importedResource": { "zh-Hans": "已导入并启用离线地图：{name}", en: "Imported and enabled offline map: {name}" },
-  "offline.activeResource": { "zh-Hans": "当前活动资源：{name}", en: "Active resource: {name}" },
-  "offline.unset": { "zh-Hans": "未设置", en: "Not set" },
-  "offline.emptyManage": { "zh-Hans": "map_offline/ 下暂无可管理资源。可以切换到“下载”标签创建一个离线地形资源。", en: "No manageable resources in map_offline/. Switch to Download to create an offline terrain resource." },
-  "offline.noProviders": { "zh-Hans": "无可用供应商", en: "No providers available" },
-  "offline.maxZoom": { "zh-Hans": "最高 z{zoom}", en: "Max z{zoom}" },
-  "offline.recommendedSource": { "zh-Hans": "建议源 z{zoom}", en: "recommended source z{zoom}" },
-  "offline.form.provider": { "zh-Hans": "供应商", en: "Provider" },
-  "offline.form.name": { "zh-Hans": "资源名称（自动生成）", en: "Resource name (auto generated)" },
-  "offline.form.minZoom": { "zh-Hans": "最小缩放", en: "Min zoom" },
-  "offline.form.maxZoom": { "zh-Hans": "显示到", en: "Display to" },
-  "offline.form.sourceMaxZoom": { "zh-Hans": "实际下载到", en: "Download to" },
-  "offline.form.baseMaxZoom": { "zh-Hans": "全局底图到", en: "Global base to" },
-  "offline.form.strategy": { "zh-Hans": "下载策略", en: "Download strategy" },
-  "offline.form.tiered": { "zh-Hans": "分级混合：低缩放全球，高缩放仅选区", en: "Tiered: global low zoom, selected area high zoom" },
-  "offline.form.west": { "zh-Hans": "西界", en: "West" },
-  "offline.form.south": { "zh-Hans": "南界", en: "South" },
-  "offline.form.east": { "zh-Hans": "东界", en: "East" },
-  "offline.form.north": { "zh-Hans": "北界", en: "North" },
-  "offline.boundsMap": { "zh-Hans": "离线地图范围选择", en: "Offline map bounds selector" },
-  "offline.boundsUnknown": { "zh-Hans": "范围未知", en: "Bounds unknown" },
-  "offline.bounds.global": { "zh-Hans": "选择全球", en: "Select Global" },
-  "offline.bounds.clear": { "zh-Hans": "取消选择", en: "Clear Selection" },
-  "offline.bounds.select": { "zh-Hans": "框选范围", en: "Draw Bounds" },
-  "offline.downloadNote": { "zh-Hans": "默认不选择下载范围，避免误下载全球高缩放瓦片；如确实需要全球底图，请点击“选择全球”。最大下载量限制：{limit} 个瓦片。\n瓦片上限由本地离线地图服务控制；请优先选择较小范围，避免长时间占用网络和存储。\n推荐优先下载 OpenFreeMap Vector：显示可到 z14，但实际源瓦片通常下载到 z10 左右，再由矢量引擎过缩放，体积会比截图式栅格瓦片小很多。若需要真正“城市几 MB”的包，请优先导入裁剪后的 PMTiles。\n新下载资源会写入单个 SQLite 瓦片库，避免大量小文件拖慢系统。", en: "No download bounds are selected by default to avoid accidental global high-zoom downloads. If you really need a global base map, tap Select Global. Maximum download limit: {limit} tiles.\nThe local offline map service controls the tile limit. Prefer a small area to avoid long network and storage use.\nOpenFreeMap Vector is recommended first: display can reach z14, while source tiles usually download around z10 and overzoom in the vector engine, much smaller than raster screenshot tiles. For true city-scale MB-sized packages, import clipped PMTiles.\nNew downloads are written to a single SQLite tile database to avoid many small files slowing the system." },
-  "offline.estimate.overzoomDisplay": { "zh-Hans": "显示 z{min}-{max}，实际下载到 z{source} 后过缩放", en: "Display z{min}-{max}; download to z{source}, then overzoom" },
-  "offline.estimate.displayDownload": { "zh-Hans": "显示/下载 z{min}-{max}", en: "Display/download z{min}-{max}" },
-  "offline.estimate.strategyTiered": { "zh-Hans": "全球 z{min}-{base} + 选区 z{next}-{source}", en: "Global z{min}-{base} + selected area z{next}-{source}" },
-  "offline.estimate.strategyGlobal": { "zh-Hans": "全球 z{min}-{source}", en: "Global z{min}-{source}" },
-  "offline.estimate.strategyBounds": { "zh-Hans": "选区 z{min}-{source}", en: "Selected area z{min}-{source}" },
-  "offline.estimate.rasterOverzoom": { "zh-Hans": " · 栅格会放大源瓦片，体积小但清晰度会下降", en: " · raster tiles overzoom from source tiles: smaller size, lower clarity" },
-  "offline.estimate.rasterLarge": { "zh-Hans": " · 栅格 z13+ 会指数级变大，建议改用 OpenFreeMap Vector 或 PMTiles", en: " · raster z13+ grows quickly; consider OpenFreeMap Vector or PMTiles" },
-  "offline.estimate.vectorOverzoom": { "zh-Hans": " · 矢量过缩放可保持轻量并继续平滑显示", en: " · vector overzoom stays lightweight and smooth" },
-  "offline.estimate.summary": { "zh-Hans": "预计 {count} 个源瓦片，约 {size}（{tileSize}/瓦片） · {overzoom} · {strategy}{warning}{limit}", en: "Estimated {count} source tiles, about {size} ({tileSize}/tile) · {overzoom} · {strategy}{warning}{limit}" },
-  "offline.estimate.limitExceeded": { "zh-Hans": "，超过上限 {limit} 个瓦片", en: ", exceeds the {limit}-tile limit" },
-  "offline.estimate.needsBounds": { "zh-Hans": "请先选择下载范围。", en: "Select download bounds first." },
-  "offline.startDownloadWithCount": { "zh-Hans": "开始下载（{count} 源瓦片 / 约 {size}）", en: "Start Download ({count} source tiles / about {size})" },
-  "offline.startDownloadNeedsBounds": { "zh-Hans": "开始下载（请先选择范围）", en: "Start Download (select bounds first)" },
-  "offline.startDownload": { "zh-Hans": "开始下载", en: "Start Download" },
-  "offline.readingResources": { "zh-Hans": "正在读取 map_offline/ 资源...", en: "Reading map_offline/ resources..." },
-  "offline.readingProviders": { "zh-Hans": "正在读取下载供应商...", en: "Reading download providers..." },
-  "offline.cancelRequested": { "zh-Hans": "已请求取消离线地图下载。", en: "Offline map download cancellation requested." },
-  "offline.selectedResource": { "zh-Hans": "已选择离线地形资源：{name}", en: "Selected offline terrain resource: {name}" },
-  "offline.deleteConfirm": { "zh-Hans": "确认从 map_offline/ 删除离线地图资源“{name}”？", en: "Delete offline map resource \"{name}\" from map_offline/?" },
-  "offline.deletedResource": { "zh-Hans": "已删除离线地形资源：{name}", en: "Deleted offline terrain resource: {name}" },
-  "offline.compacting": { "zh-Hans": "压缩中...", en: "Compacting..." },
-  "offline.compactedResource": { "zh-Hans": "离线地形资源已压缩为 SQLite：{name}", en: "Offline terrain resource compacted to SQLite: {name}" },
-  "offline.startedDownload": { "zh-Hans": "已开始离线地图下载：{name}", en: "Started offline map download: {name}" },
-  "offline.downloadNotStarted": { "zh-Hans": "下载未启动：{message}", en: "Download did not start: {message}" },
-  "offline.downloadEnded": { "zh-Hans": "离线地图下载已结束。", en: "Offline map download finished." },
-  "offline.statusRefreshed": { "zh-Hans": "离线地图状态已刷新。", en: "Offline map status refreshed." },
-  "offline.unavailable": { "zh-Hans": "离线地形暂无可用的离线底图资源，已切回地形图。请在离线地图管理器中启用一个栅格/矢量资源。", en: "Offline terrain has no usable offline base map resource. Switched back to Terrain. Enable a raster/vector resource in Offline Map Manager." },
-  "offline.notInstalledPrompt": { "zh-Hans": "当前未安装离线地图，已打开离线地图管理器。请先下载或导入 PMTiles / MBTiles / SQLite 地图包。", en: "No offline map is installed. Offline Map Manager is open; download or import a PMTiles / MBTiles / SQLite map package first." },
-  "cache.loading": { "zh-Hans": "正在统计缓存大小...", en: "Calculating cache size..." },
-  "cache.clear": { "zh-Hans": "清理缓存", en: "Clear Cache" },
-  "cache.refresh": { "zh-Hans": "刷新缓存", en: "Refresh Cache" },
-  "cache.unread": { "zh-Hans": "缓存状态尚未读取。", en: "Cache status has not been read." },
-  "cache.summary": { "zh-Hans": "在线地图缓存位于 App Caches；后台请求 {pending} 个，失败冷却 {failed} 个。", en: "Online map cache is stored in App Caches; {pending} background requests, {failed} failure cooldowns." },
-  "cache.status": { "zh-Hans": "地图缓存：{size}，{count} 个文件。", en: "Map cache: {size}, {count} files." },
-  "cache.clearConfirm": { "zh-Hans": "确认清理在线地图缓存？离线地图包和航路数据不会被删除。", en: "Clear the online map cache? Offline map packages and route data will not be deleted." },
-  "cache.cleared": { "zh-Hans": "已清理在线地图缓存。", en: "Online map cache cleared." },
-  "common.refreshStatus": { "zh-Hans": "刷新状态", en: "Refresh Status" },
-  "common.noData": { "zh-Hans": "无数据。", en: "No data." },
-  "common.noOptions": { "zh-Hans": "无可选项。", en: "No options." },
-  "common.none": { "zh-Hans": "无", en: "None" },
-  "common.auto": { "zh-Hans": "自动", en: "Auto" },
-  "common.manual": { "zh-Hans": "手动", en: "Manual" },
-  "common.allRunways": { "zh-Hans": "全部跑道", en: "All runways" },
-  "common.yes": { "zh-Hans": "是", en: "Yes" },
-  "common.no": { "zh-Hans": "否", en: "No" },
-  "common.unknown": { "zh-Hans": "未知", en: "Unknown" },
-  "map.typeAria": { "zh-Hans": "选择地图类型", en: "Choose map type" },
-  "map.typeTitle": { "zh-Hans": "地图类型", en: "Map Type" },
-  "map.terrain.label": { "zh-Hans": "地形图", en: "Terrain" },
-  "map.terrain.title": { "zh-Hans": "在线缓存地形底图", en: "Cached online terrain base map" },
-  "map.source.online": { "zh-Hans": "在线地图", en: "Online Map" },
-  "map.source.onlineHint": { "zh-Hans": "选择在线底图来源", en: "Choose an online base-map source" },
-  "map.source.offline": { "zh-Hans": "离线地图", en: "Offline Map" },
-  "map.source.offlineHint": { "zh-Hans": "使用本机离线地图资源", en: "Use local offline map resources" },
-  "map.providerTitle": { "zh-Hans": "在线地图来源", en: "Online Map Source" },
-  "map.provider.arcgis": { "zh-Hans": "ArcGIS", en: "ArcGIS" },
-  "map.provider.arcgisHint": { "zh-Hans": "默认地形底图 · 支持原生暗色", en: "Default terrain map · native dark supported" },
-  "map.provider.openstreetmap": { "zh-Hans": "OpenStreetMap", en: "OpenStreetMap" },
-  "map.provider.openstreetmapHint": { "zh-Hans": "OSM 标准底图", en: "OSM standard base map" },
-  "map.provider.opentopomap": { "zh-Hans": "OpenTopoMap", en: "OpenTopoMap" },
-  "map.provider.opentopomapHint": { "zh-Hans": "开源地形底图", en: "Open topographic base map" },
-  "map.provider.google": { "zh-Hans": "Google", en: "Google" },
-  "map.provider.googleHint": { "zh-Hans": "Google 地形底图", en: "Google terrain base map" },
-  "map.zoomOffsetTitle": { "zh-Hans": "地图清晰度 Offset", en: "Map Clarity Offset" },
-  "map.zoomOffsetAria": { "zh-Hans": "在线地图瓦片缩放 Offset", en: "Online map tile zoom offset" },
-  "map.zoomOffsetHint": { "zh-Hans": "提高 Offset 会请求更高缩放级别的在线瓦片，文字和地形通常更清晰，但加载量会增加。", en: "Higher offsets request higher-zoom online tiles, usually making labels and terrain sharper while increasing tile loading." },
-  "map.zoomOffsetValue": { "zh-Hans": "当前 {value}", en: "Current {value}" },
-  "map.zoomOffsetDefault": { "zh-Hans": "默认", en: "Default" },
-  "map.sourceChanged": { "zh-Hans": "已切换为{mode}。", en: "Switched to {mode}." },
-  "map.providerChanged": { "zh-Hans": "已切换在线地图来源：{provider}。", en: "Online map source changed to {provider}." },
-  "map.nativeDarkAutoSwitch": { "zh-Hans": "当前地图不支持原生暗色模式，已自动切换到 ArcGIS 原生暗色地图。", en: "The current map has no native dark mode, so SimNav switched to the native ArcGIS dark map." },
-  "map.zoomOffsetChanged": { "zh-Hans": "在线地图清晰度 Offset 已设为 {value}。", en: "Online map clarity offset set to {value}." },
-  "map.vector.label": { "zh-Hans": "地形矢量", en: "Topo Vector" },
-  "map.vector.title": { "zh-Hans": "山影与等高线", en: "Hillshade and contours" },
-  "map.aero.label": { "zh-Hans": "航空图", en: "Aero" },
-  "map.aero.title": { "zh-Hans": "简洁航空矢量底图", en: "Clean aviation vector base map" },
-  "map.offline.label": { "zh-Hans": "离线地形", en: "Offline Terrain" },
-  "map.offline.title": { "zh-Hans": "本地 map_offline 资源", en: "Local map_offline resources" },
-  "map.overlay.base": { "zh-Hans": "地图层", en: "Base map layer" },
-  "map.overlay.route": { "zh-Hans": "航路绘制", en: "Route drawing" },
-  "map.overlay.manualRoute": { "zh-Hans": "人工绘制航路", en: "Manual route drawing" },
-  "map.overlay.procedure": { "zh-Hans": "SID / STAR / APPROACH 绘制", en: "SID / STAR / APPROACH drawing" },
-  "map.overlay.fr24": { "zh-Hans": "FR24 航路", en: "FR24 track" },
-  "map.overlay.terminal": { "zh-Hans": "terminal waypoints", en: "terminal waypoints" },
-  "map.overlay.points": { "zh-Hans": "其他航点和导航台", en: "Other waypoints and navaids" },
-  "map.vectorRuntimeError": { "zh-Hans": "矢量地图运行库加载失败。", en: "Vector map runtime failed to load." },
-  "map.contourRuntimeError": { "zh-Hans": "矢量地形等高线运行库加载失败。", en: "Vector contour runtime failed to load." },
-  "map.pmtilesRuntimeError": { "zh-Hans": "PMTiles 运行库加载失败。", en: "PMTiles runtime failed to load." },
-  "map.vectorBaseError": { "zh-Hans": "矢量地形底图加载失败，普通地形底图仍可使用。", en: "Vector terrain base map failed to load; regular terrain remains available." },
-  "selection.chooseProcedure": { "zh-Hans": "选择一个程序以预览路径。", en: "Choose a procedure to preview its path." },
-  "selection.noSelectedProcedure": { "zh-Hans": "尚未选择 SID / STAR / APPROACH。", en: "No SID / STAR / APPROACH selected." },
-  "selection.noLegs": { "zh-Hans": "数据库中没有该程序的航段。", en: "This procedure has no legs in the database." },
-  "selection.legCount": { "zh-Hans": "{airport} · {count} 个航段", en: "{airport} · {count} legs" },
-  "selection.phase.main": { "zh-Hans": "主段", en: "Main" },
-  "selection.phase.final": { "zh-Hans": "最后进近", en: "Final" },
-  "selection.phase.runway": { "zh-Hans": "跑道", en: "Runway" },
-  "selection.phase.missed": { "zh-Hans": "复飞", en: "Missed" },
-  "procedure.noDrawable": { "zh-Hans": "程序 {procedure}/{transition} 在数据库中没有可绘制坐标。", en: "Procedure {procedure}/{transition} has no drawable coordinates in the database." },
-  "procedure.loadFailed": { "zh-Hans": "{type} {procedure}/{transition} 加载失败。", en: "{type} {procedure}/{transition} failed to load." },
-  "procedure.autoLoaded": { "zh-Hans": "已加载自动选择的 SID / STAR / APPROACH，可手动替换任意项目。", en: "Auto-selected SID / STAR / APPROACH loaded. You can manually replace any item." },
-  "procedure.noAvailable": { "zh-Hans": "无可用程序。", en: "No procedures available." },
-  "procedure.group.count": { "zh-Hans": "{count} 个程序", en: "{count} procedures" },
-  "procedure.group.other": { "zh-Hans": "其他程序", en: "Other procedures" },
-  "procedure.overview.open": { "zh-Hans": "预览 {runway} 的全部 {type}", en: "Preview all {type} procedures for {runway}" },
-  "procedure.overview.close": { "zh-Hans": "关闭 {type} 全量预览", en: "Close the {type} overview" },
-  "procedure.overview.selectRunway": { "zh-Hans": "请先选择一个具体跑道，再点击 {type} 标题预览。", en: "Select a specific runway before opening the {type} overview." },
-  "procedure.overview.loading": { "zh-Hans": "正在加载 {airport} {runway} 的 {type} 航点和轨迹…", en: "Loading {type} waypoints and paths for {airport} {runway}…" },
-  "procedure.overview.ready": { "zh-Hans": "已高亮 {airport} {runway} 的 {count} 条 {type} 轨迹。", en: "Highlighted {count} {type} paths for {airport} {runway}." },
-  "procedure.overview.groupReady": { "zh-Hans": "已缩窄到航点 {group}：{count} 条 {type} 轨迹。", en: "Narrowed to waypoint {group}: {count} {type} paths." },
-  "procedure.overview.empty": { "zh-Hans": "当前跑道没有可绘制的 {type} 轨迹。", en: "No drawable {type} paths are available for this runway." },
-  "procedure.overview.failed": { "zh-Hans": "{type} 全量预览加载失败。", en: "The {type} overview failed to load." },
-  "procedure.feature.left": { "zh-Hans": "左转", en: "Left turn" },
-  "procedure.feature.right": { "zh-Hans": "右转", en: "Right turn" },
-  "procedure.feature.turn": { "zh-Hans": "转弯 {turn}", en: "Turn {turn}" },
-  "procedure.feature.arc": { "zh-Hans": "弧线", en: "Arc" },
-  "procedure.feature.arcVia": { "zh-Hans": "弧线 经 {waypoint}", en: "Arc via {waypoint}" },
-  "procedure.feature.hold": { "zh-Hans": "等待", en: "Hold" },
-  "popup.airport": { "zh-Hans": "机场", en: "Airport" },
-  "popup.airway": { "zh-Hans": "航路", en: "Airway" },
-  "popup.direct": { "zh-Hans": "直飞航段", en: "Direct Leg" },
-  "popup.terminalWaypoint": { "zh-Hans": "终端航点", en: "Terminal Waypoint" },
-  "popup.waypoint": { "zh-Hans": "航点", en: "Waypoint" },
-  "popup.actionsAria": { "zh-Hans": "机场操作", en: "Airport actions" },
-  "popup.setDeparture": { "zh-Hans": "设为起飞", en: "Set Departure" },
-  "popup.setArrival": { "zh-Hans": "设为到达", en: "Set Arrival" },
-  "popup.setManual": { "zh-Hans": "设为手动", en: "Set Manual" },
-  "popup.region": { "zh-Hans": "区域", en: "Region" },
-  "popup.frequency": { "zh-Hans": "频率", en: "Frequency" },
-  "popup.coordinates": { "zh-Hans": "坐标", en: "Coordinates" },
-  "popup.directionRestriction": { "zh-Hans": "方向限制", en: "Direction restriction" },
-  "popup.associatedRoutes": { "zh-Hans": "关联航路（{count}）", en: "Associated airways ({count})" },
-  "popup.direction.forward": { "zh-Hans": "仅正向", en: "Forward only" },
-  "popup.direction.backward": { "zh-Hans": "仅反向", en: "Backward only" },
-  "popup.direction.both": { "zh-Hans": "双向", en: "Both directions" },
-  "route.noIntermediateLegs": { "zh-Hans": "无中间航段。", en: "No intermediate legs." },
-  "route.needAirports": { "zh-Hans": "需要填写起飞和到达机场。", en: "Departure and arrival airports are required." },
-  "route.currentTask": { "zh-Hans": "当前任务", en: "current task" },
-  "route.operation.resolve": { "zh-Hans": "航路解析", en: "route resolve" },
-  "route.parsing": { "zh-Hans": "正在解析航路...", en: "Resolving route..." },
-  "route.generatedFallback": { "zh-Hans": "已自动生成航路。", en: "Route generated." },
-  "route.generatedStatus": { "zh-Hans": "{message} 已选择 {distance}nm。", en: "{message} Selected {distance}nm." },
-  "route.resolvedStatus": { "zh-Hans": "航路解析完成，共 {count} 个绘制点。", en: "Route resolved with {count} drawable points." },
-  "route.resolveStopped": { "zh-Hans": "航路解析已停止。", en: "Route resolve stopped." },
-  "route.operationStopped": { "zh-Hans": "{label}已停止。", en: "{label} stopped." },
-  "track.operation": { "zh-Hans": "轨迹匹配", en: "track match" },
-  "track.importMatchedFallback": { "zh-Hans": "导入轨迹已匹配。", en: "Imported track matched." },
-  "track.stopped": { "zh-Hans": "轨迹匹配已停止。", en: "Track match stopped." },
-  "query.title": { "zh-Hans": "FR24 航班查询", en: "FR24 Flight Query" },
-  "query.search": { "zh-Hans": "查询", en: "Search" },
-  "query.importGPX": { "zh-Hans": "手动导入", en: "Import Track" },
-  "query.importGPXOpening": { "zh-Hans": "请选择 GPX、FR24 CSV 或 KML 轨迹文件。", en: "Choose a GPX, FR24 CSV, or KML track file." },
-  "query.importGPXCancelled": { "zh-Hans": "已取消选择轨迹文件。", en: "Track file selection cancelled." },
-  "query.importGPXDrawn": { "zh-Hans": "已导入并绘制 {filename}，共 {count} 个点。", en: "Imported and drawn {filename} with {count} points." },
-  "query.matchImported": { "zh-Hans": "拟合当前轨迹", en: "Match Current Track" },
-  "query.statusInitial": { "zh-Hans": "填好起飞和到达机场后，可查询该航线的最新 FR24 航班。", en: "Enter departure and arrival first, then search recent FR24 flights on this route." },
-  "query.manualHistoryTitle": { "zh-Hans": "手动航班历史", en: "Manual Flight History" },
-  "query.manualHistoryHint": { "zh-Hans": "可输入航班号查询 FR24 历史页，或输入 flightId 直接生成可下载 / 匹配的单条历史记录。", en: "Enter a flight number to query its FR24 history page, or a flightId to create a downloadable/matchable single history record." },
-  "query.manualHistoryPlaceholder": { "zh-Hans": "航班号或 flightId，例如 CA1519", en: "Flight number or flightId, e.g. CA1519" },
-  "query.manualHistorySearch": { "zh-Hans": "查历史", en: "Search History" },
-  "query.manualHistoryMissing": { "zh-Hans": "请输入航班号或 flightId。", en: "Enter a flight number or flightId." },
-  "query.manualHistoryLoading": { "zh-Hans": "正在查询手动航班历史...", en: "Searching manual flight history..." },
-  "query.manualHistoryLoaded": { "zh-Hans": "已加载 {count} 条手动航班历史。", en: "Loaded {count} manual history records." },
-  "query.empty": { "zh-Hans": "暂无查询结果。", en: "No query results yet." },
-  "query.loading": { "zh-Hans": "正在查询 FR24 航班...", en: "Searching FR24 flights..." },
-  "query.loaded": { "zh-Hans": "已找到 {count} 个 FR24 航班。", en: "Found {count} FR24 flights." },
-  "query.noFlights": { "zh-Hans": "没有找到该航线的 FR24 航班。", en: "No FR24 flights found for this route." },
-  "query.history": { "zh-Hans": "航班历史", en: "Flight History" },
-  "query.loadHistory": { "zh-Hans": "加载历史", en: "Load History" },
-  "query.historyLoading": { "zh-Hans": "正在读取航班历史...", en: "Loading flight history..." },
-  "query.historyLoaded": { "zh-Hans": "已加载 {count} 条航班历史。", en: "Loaded {count} history records." },
-  "query.noHistory": { "zh-Hans": "暂无可用航班历史。", en: "No flight history available." },
-  "query.downloadDraw": { "zh-Hans": "下载并绘制轨迹", en: "Download & Draw Track" },
-  "query.drawPlanned": { "zh-Hans": "绘制计划航路（虚线）", en: "Draw Planned Route (Dashed)" },
-  "query.plannedBadge": { "zh-Hans": "未起飞 · 计划航班", en: "Not Departed · Scheduled" },
-  "query.plannedHint": { "zh-Hans": "尚未起飞，FR24 暂无实际轨迹；可用本地自动规划航路进行虚线预览。", en: "This flight has not departed and has no FR24 track yet. A local auto-planned route can be previewed as a dashed line." },
-  "query.planning": { "zh-Hans": "正在生成计划航班的本地虚线航路...", en: "Building a local dashed route for the scheduled flight..." },
-  "query.phasePlanning": { "zh-Hans": "正在计算计划航路", en: "Calculating planned route" },
-  "query.plannedDrawn": { "zh-Hans": "已用本地自动规划绘制计划航路，共 {count} 个点；该虚线不是实际飞行轨迹。", en: "Drew a locally auto-planned route with {count} points. The dashed line is not an actual flight track." },
-  "query.plannedMatchUnavailable": { "zh-Hans": "航班尚未起飞，暂无实际轨迹可拟合。", en: "The flight has not departed, so no actual track is available to match." },
-  "query.plannedRouteUnavailable": { "zh-Hans": "无法为该计划航班生成可绘制的本地航路。", en: "No drawable local route could be generated for this scheduled flight." },
-  "query.matchTrack": { "zh-Hans": "匹配轨迹", en: "Match Track" },
-  "query.downloading": { "zh-Hans": "正在下载 FR24 GPX 轨迹...", en: "Downloading FR24 GPX track..." },
-  "query.phaseDownloading": { "zh-Hans": "正在下载与解析轨迹", en: "Downloading and parsing track" },
-  "query.phaseMatching": { "zh-Hans": "正在拟合本地航路", en: "Matching local airway route" },
-  "query.phaseCancelling": { "zh-Hans": "正在停止任务", en: "Stopping task" },
-  "query.phaseElapsed": { "zh-Hans": "{phase} · {seconds}s", en: "{phase} · {seconds}s" },
-  "query.cancelAction": { "zh-Hans": "停止", en: "Stop" },
-  "query.cancelled": { "zh-Hans": "FR24 操作已停止。", en: "FR24 operation stopped." },
-  "query.drawn": { "zh-Hans": "已绘制 FR24 GPX 轨迹，共 {count} 个点。", en: "FR24 GPX track drawn with {count} points." },
-  "query.airportsSynced": { "zh-Hans": "已按航班实际航线同步计划机场：{departure} → {arrival}。", en: "Plan airports synced to the flight's actual route: {departure} → {arrival}." },
-  "query.plannedAirportsSynced": { "zh-Hans": "已按计划航班同步计划机场：{departure} → {arrival}。", en: "Plan airports synced to the scheduled flight: {departure} → {arrival}." },
-  "query.matching": { "zh-Hans": "正在使用本地 airway 图匹配 FR24 轨迹...", en: "Matching FR24 track with the local airway graph..." },
-  "query.matched": { "zh-Hans": "{message} 已匹配 {distance}nm。", en: "{message} Matched {distance}nm." },
-  "query.profileTitle": { "zh-Hans": "FR24 高度剖面", en: "FR24 Altitude Profile" },
-  "query.profileAria": { "zh-Hans": "FR24 轨迹高度和速度剖面", en: "FR24 track altitude and speed profile" },
-  "query.profileSlider": { "zh-Hans": "轨迹时间位置", en: "Track time position" },
-  "query.profileReadout": { "zh-Hans": "{time} / 高度 {altitude} / 速度 {speed}", en: "{time} / Alt {altitude} / Speed {speed}" },
-  "query.profileNoData": { "zh-Hans": "该轨迹暂无高度或速度数据。", en: "No altitude or speed data in this track." },
-  "calculate.basicParams": { "zh-Hans": "基本参数", en: "Basic Parameters" },
-  "calculate.manufacturer": { "zh-Hans": "飞机公司", en: "Manufacturer" },
-  "calculate.aircraftType": { "zh-Hans": "具体机型", en: "Aircraft Type" },
-  "calculate.aircraftLimits": { "zh-Hans": "限制 MTOW {mtow} / MLW {mlw} / MZFW {mzfw} / OEW {oew} / 最大燃油 {fuel} / 升限 {ceiling}", en: "Limits MTOW {mtow} / MLW {mlw} / MZFW {mzfw} / OEW {oew} / max fuel {fuel} / ceiling {ceiling}" },
-  "calculate.weight": { "zh-Hans": "重量", en: "Weight" },
-  "calculate.zfw": { "zh-Hans": "ZFW", en: "ZFW" },
-  "calculate.fuelOnBoard": { "zh-Hans": "携带燃油", en: "Fuel On Board" },
-  "calculate.weightSummary": { "zh-Hans": "TOW {tow} / LDW {ldw} / 航程 {range} NM", en: "TOW {tow} / LDW {ldw} / Range {range} NM" },
-  "calculate.weightOverLimit": { "zh-Hans": "超过限制", en: "Over limit" },
-  "calculate.cruiseAltitude": { "zh-Hans": "目标巡航高度", en: "Target Cruise Altitude" },
-  "calculate.cruiseMach": { "zh-Hans": "目标巡航速度", en: "Target Cruise Speed" },
-  "calculate.descentRate": { "zh-Hans": "下高目标下降率", en: "Target Descent Rate" },
-  "calculate.weatherSource": { "zh-Hans": "气象数据", en: "Weather Data" },
-  "calculate.statusInitial": { "zh-Hans": "计算并绘制航路后，计算页会读取计划页航路、Procedure 和本地剖面数据。", en: "Calculate and draw a route first. Calc reads the Plan route, procedures, and local profile data." },
-  "calculate.statusReady": { "zh-Hans": "已根据计划页航路生成 {count} 个剖面采样点；气象 {source} {mode}。", en: "Generated {count} profile samples from the Plan route; weather {source} {mode}." },
-  "calculate.weatherModeOnline": { "zh-Hans": "在线时次 {time} / 更新 {updated}", en: "online run {time} / updated {updated}" },
-  "calculate.weatherModePending": { "zh-Hans": "所选数据源加载中", en: "selected source loading" },
-  "calculate.weatherModeFallback": { "zh-Hans": "本地估算层", en: "local fallback layer" },
-  "calculate.statusNoRoute": { "zh-Hans": "请先在计划页计算并绘制航路。", en: "Calculate and draw a route in Plan first." },
-  "calculate.weatherProfileTitle": { "zh-Hans": "航路剖面", en: "Route Profile" },
-  "calculate.weatherPressureSummary": { "zh-Hans": "QNH {departure} / {arrival}", en: "QNH {departure} / {arrival}" },
-  "calculate.weatherProfileAria": { "zh-Hans": "航路风向风速、云量、降雨量、地面海拔和计划高度剖面", en: "Route-relative wind, cloud, precipitation, terrain, and planned altitude profile" },
-  "calculate.weatherReadout": { "zh-Hans": "{distance}nm / FL{flightLevel} / 总风 {wind}kt / {component} / 侧风 {crosswind}kt / 云量 {cloud}% / 雨 {rain}mm/h", en: "{distance}nm / FL{flightLevel} / wind {wind}kt / {component} / crosswind {crosswind}kt / cloud {cloud}% / rain {rain}mm/h" },
-  "calculate.weatherReadoutPending": { "zh-Hans": "正在加载所选气象数据源。", en: "Loading the selected weather source." },
-  "calculate.weatherLoading": { "zh-Hans": "正在加载所选气象数据源...", en: "Loading selected weather source..." },
-  "calculate.weatherReadoutEmpty": { "zh-Hans": "等待航路剖面。", en: "Waiting for route profile." },
-  "calculate.componentTail": { "zh-Hans": "顺风 {value}kt", en: "tailwind {value}kt" },
-  "calculate.componentHead": { "zh-Hans": "逆风 {value}kt", en: "headwind {value}kt" },
-  "calculate.layerToolbar": { "zh-Hans": "剖面图层", en: "Profile layers" },
-  "calculate.layerWind": { "zh-Hans": "风向风速", en: "Wind" },
-  "calculate.layerCloud": { "zh-Hans": "云量", en: "Cloud" },
-  "calculate.layerRain": { "zh-Hans": "降雨量", en: "Rain" },
-  "calculate.layerWindShort": { "zh-Hans": "风", en: "W" },
-  "calculate.layerCloudShort": { "zh-Hans": "云", en: "C" },
-  "calculate.layerRainShort": { "zh-Hans": "雨", en: "R" },
-  "calculate.profileZoom": { "zh-Hans": "缩放", en: "Zoom" },
-  "calculate.profilePan": { "zh-Hans": "平移", en: "Pan" },
-  "calculate.resetProfile": { "zh-Hans": "重置剖面", en: "Reset Profile" },
-  "calculate.speedProfileTitle": { "zh-Hans": "地速与垂直速度", en: "Ground Speed & Vertical Speed" },
-  "calculate.speedProfileAria": { "zh-Hans": "飞行地速和垂直速度剖面", en: "Ground speed and vertical speed profile" },
-  "calculate.speedReadout": { "zh-Hans": "{distance}nm / GS {groundSpeed}kt / VS {verticalSpeed}fpm / {phase}", en: "{distance}nm / GS {groundSpeed}kt / VS {verticalSpeed}fpm / {phase}" },
-  "calculate.phaseClimb": { "zh-Hans": "爬升", en: "Climb" },
-  "calculate.phaseCruise": { "zh-Hans": "巡航", en: "Cruise" },
-  "calculate.phaseDescent": { "zh-Hans": "下降", en: "Descent" },
-  "calculate.fuelTitle": { "zh-Hans": "燃油消耗", en: "Fuel Burn" },
-  "calculate.fuelSummaryInitial": { "zh-Hans": "等待航路与参数。", en: "Waiting for route and parameters." },
-  "calculate.fuelSummary": { "zh-Hans": "预计航程 {distance}nm，总时间 {time}，最低 T/OFF FUEL {fuel}。", en: "Estimated {distance}nm, total time {time}, minimum T/OFF FUEL {fuel}." },
-  "calculate.noFuel": { "zh-Hans": "等待计划页航路。", en: "Waiting for Plan route." },
-  "calculate.tod": { "zh-Hans": "下高点", en: "TOD" },
-  "query.cache": { "zh-Hans": "FR24 轨迹缓存", en: "FR24 Track Cache" },
-  "query.cacheStatus": { "zh-Hans": "正在读取缓存...", en: "Reading cache..." },
-  "query.cacheInitial": { "zh-Hans": "GPX、playback JSON 和 meta JSON 缓存在 App Caches 中。", en: "GPX, playback JSON, and meta JSON are stored in App Caches." },
-  "query.cacheInitialLocalWeb": { "zh-Hans": "Local Web 缓存在独立数据根中；可从下方缓存航班列表安全下载 GPX。", en: "Local Web cache is isolated under its data root; download GPX safely from the cached-flight list below." },
-  "query.cacheSummary": { "zh-Hans": "FR24 缓存：{size}，{count} 个文件。", en: "FR24 cache: {size}, {count} files." },
-  "query.cacheSearchTitle": { "zh-Hans": "检索已下载轨迹", en: "Search Downloaded Tracks" },
-  "query.cacheSearchPlaceholder": { "zh-Hans": "航班号 / flightId / 机场 / 机型", en: "Flight / flightId / airport / aircraft" },
-  "query.cacheSearch": { "zh-Hans": "检索缓存", en: "Search Cache" },
-  "query.cacheSearchHint": { "zh-Hans": "只检索本机已下载的 FR24 GPX / playback 缓存；收藏文件不会被一键删除缓存清掉。", en: "Search only locally downloaded FR24 GPX / playback cache. Favorited files are protected from one-click cache clearing." },
-  "query.cacheLoading": { "zh-Hans": "正在检索 FR24 下载缓存...", en: "Searching FR24 download cache..." },
-  "query.cacheLoaded": { "zh-Hans": "已找到 {count} 条已下载轨迹。", en: "Found {count} downloaded tracks." },
-  "query.cacheEmpty": { "zh-Hans": "没有匹配的已下载轨迹。", en: "No matching downloaded tracks." },
-  "query.cacheDraw": { "zh-Hans": "绘制路径", en: "Draw Track" },
-  "query.cacheShare": { "zh-Hans": "分享", en: "Share" },
-  "query.cacheSharing": { "zh-Hans": "正在准备 FR24 GPX 分享文件...", en: "Preparing FR24 GPX share file..." },
-  "query.cacheShareReady": { "zh-Hans": "已打开 FR24 GPX 分享面板。", en: "FR24 GPX share sheet opened." },
-  "query.cacheDelete": { "zh-Hans": "删除文件", en: "Delete File" },
-  "query.cacheFavorite": { "zh-Hans": "收藏", en: "Favorite" },
-  "query.cacheUnfavorite": { "zh-Hans": "取消收藏", en: "Unfavorite" },
-  "query.cacheFavoriteBadge": { "zh-Hans": "已收藏", en: "Favorited" },
-  "query.currentDrawn": { "zh-Hans": "当前绘制", en: "Currently Drawn" },
-  "query.cacheDownloaded": { "zh-Hans": "缓存 {time} / {count} 点", en: "Cached {time} / {count} pts" },
-  "query.cacheDeleteConfirm": { "zh-Hans": "确认删除 {flight} 的 FR24 缓存文件？", en: "Delete FR24 cached files for {flight}?" },
-  "query.cacheDeleted": { "zh-Hans": "已删除 FR24 缓存文件。", en: "FR24 cached files deleted." },
-  "query.cacheFavorited": { "zh-Hans": "已收藏 FR24 缓存文件。", en: "FR24 cached files favorited." },
-  "query.cacheUnfavorited": { "zh-Hans": "已取消收藏 FR24 缓存文件。", en: "FR24 cached files unfavorited." },
-  "query.cacheClearedWithFavorites": { "zh-Hans": "已删除未收藏的 FR24 缓存，保留 {count} 个收藏。", en: "Deleted non-favorited FR24 cache and kept {count} favorites." },
-  "query.openCacheDirectory": { "zh-Hans": "打开目录", en: "Open Folder" },
-  "query.openCacheDownloads": { "zh-Hans": "查看下载入口", en: "Show Downloads" },
-  "query.cacheDirectoryOpening": { "zh-Hans": "正在打开 FR24 缓存目录...", en: "Opening FR24 cache folder..." },
-  "query.cacheDirectoryOpened": { "zh-Hans": "已打开 FR24 缓存目录。", en: "FR24 cache folder opened." },
-  "query.cacheBrowserList": { "zh-Hans": "Local Web 缓存文件可从下方缓存航班列表直接下载。", en: "Local Web cache files can be downloaded from the cached-flight list below." },
-  "query.cacheDirectoryFailed": { "zh-Hans": "无法打开 FR24 缓存目录。", en: "Could not open the FR24 cache folder." },
-  "query.access": { "zh-Hans": "FR24 网络访问", en: "FR24 Network Access" },
-  "query.accessInitial": { "zh-Hans": "航班查询与轨迹下载使用 App 共用 FR24 后端；仅验证页会在手动打开时显示。", en: "Flight queries and track downloads use the shared App FR24 backend; only manually opened verification is shown." },
-  "query.accessSummary": { "zh-Hans": "FR24：{method} · {state}。", en: "FR24: {method} · {state}." },
-  "query.accessMethodManagedBrowser": { "zh-Hans": "SimNav 内置验证会话", en: "built-in SimNav verification session" },
-  "query.accessMethodWeb": { "zh-Hans": "App 内 Web 会话", en: "in-app Web session" },
-  "query.accessMethodNone": { "zh-Hans": "未配置访问方式", en: "no access method configured" },
-  "query.accessStateAvailable": { "zh-Hans": "最近访问成功", en: "recently available" },
-  "query.accessStateChallenge": { "zh-Hans": "需要验证，查询会自动重试", en: "verification required; queries retry automatically" },
-  "query.accessStateExpired": { "zh-Hans": "成功记录已过期，等待重新探测", en: "success record expired; awaiting a new probe" },
-  "query.accessStateConfigured": { "zh-Hans": "凭据已配置，等待验证", en: "credentials configured; awaiting verification" },
-  "query.accessStateVerifying": { "zh-Hans": "正在验证凭据", en: "verifying credentials" },
-  "query.accessStateUnknown": { "zh-Hans": "尚未配置或探测", en: "not configured or probed" },
-  "query.accessWarmup": { "zh-Hans": "会话正在生效，{seconds}s 后自动查询...", en: "Session is warming up; querying automatically in {seconds}s..." },
-  "query.accessOpenBrowser": { "zh-Hans": "打开 FR24 验证页", en: "Open FR24 Verification" },
-  "query.accessSyncBrowser": { "zh-Hans": "同步浏览器会话", en: "Sync Browser Session" },
-  "query.accessProbe": { "zh-Hans": "验证 / 重试", en: "Verify / Retry" },
-  "query.accessVerifying": { "zh-Hans": "正在验证 FR24 浏览器会话...", en: "Verifying the FR24 browser session..." },
-  "query.accessVerified": { "zh-Hans": "FR24 在线访问已验证，可执行查询与轨迹下载。", en: "FR24 online access verified; queries and track downloads are available." },
-  "query.accessProbeFailed": { "zh-Hans": "FR24 尚未接受当前浏览器会话；旧结果已保留，请在验证窗口完成验证后重新同步。", en: "FR24 has not accepted the current browser session. Previous results were kept; complete verification in the browser window and sync again." },
-  "query.accessOpening": { "zh-Hans": "已打开 FR24 验证页；正常完成验证后点“同步浏览器会话”。", en: "FR24 verification opened. Complete it normally, then select Sync Browser Session." },
-  "query.accessOpeningAuto": { "zh-Hans": "已打开 FR24 验证页；完成验证后会自动同步并关闭。", en: "FR24 verification opened; it will sync and close automatically after verification." },
-  "query.accessAutoSyncing": { "zh-Hans": "正在等待验证完成；会话将自动同步并关闭验证页...", en: "Waiting for verification; the session will sync and close the page automatically..." },
-  "query.accessAutoSynced": { "zh-Hans": "FR24 会话已自动同步，验证页已关闭。", en: "The FR24 session synced automatically and the verification page was closed." },
-  "query.accessAutoSyncTimeout": { "zh-Hans": "验证页仍保持打开；完成验证后可再次点击“打开 FR24 验证页”继续自动同步。", en: "Verification remains open. Complete it, then select Open FR24 Verification again to resume automatic sync." },
-  "query.accessSyncing": { "zh-Hans": "正在同步并验证 FR24 浏览器会话...", en: "Syncing and verifying the FR24 browser session..." },
-  "query.accessSynced": { "zh-Hans": "FR24 浏览器会话已同步。", en: "The FR24 browser session was synced." },
-  "query.accessSyncMissing": { "zh-Hans": "浏览器中还没有可用的 FR24 会话。请先正常完成 FR24 / Cloudflare 验证。", en: "No usable FR24 session is available in the browser yet. Complete FR24 / Cloudflare verification normally first." },
-  "query.accessManual": { "zh-Hans": "兼容模式：FR24 Web 会话（Apple App）", en: "Compatibility: FR24 Web Session (Apple App)" },
-  "query.accessCookie": { "zh-Hans": "FR24 Web Cookie", en: "FR24 Web Cookie" },
-  "query.accessFrPl": { "zh-Hans": "_frPl", en: "_frPl" },
-  "query.accessSave": { "zh-Hans": "保存手动配置", en: "Save Manual Session" },
-  "query.accessClear": { "zh-Hans": "清除访问配置", en: "Clear Access" },
-  "query.accessSaved": { "zh-Hans": "已保存 FR24 Web 会话配置。", en: "FR24 Web session saved." },
-  "query.accessCleared": { "zh-Hans": "已清除 FR24 浏览器会话与兼容配置。", en: "FR24 browser-session and compatibility settings cleared." },
-  "query.accessHint": { "zh-Hans": "App 会先在后台尝试 FR24 查询；只有实际遇到验证时，才需手动打开验证页、正常完成验证并同步会话。", en: "The app tries FR24 in the background first. Open verification, complete it normally, and sync only if a challenge is actually returned." },
-  "query.accessHintLocalWeb": { "zh-Hans": "Local Web 的查询、历史与轨迹下载直接复用 App 的 FR24 后端，不创建浏览器查询页；手动打开验证页后会自动同步并关闭。", en: "Local Web reuses the App FR24 backend directly for queries, history, and playback without browser data pages. A manually opened verification page syncs and closes automatically." },
-  "query.undoTrack": { "zh-Hans": "撤销上一步绘制", en: "Undo Last Drawing" },
-  "query.redoTrack": { "zh-Hans": "重做上次撤销", en: "Redo Last Undo" },
-  "query.clearTrack": { "zh-Hans": "清除绘制", en: "Clear Drawing" },
-  "query.clearAllTrack": { "zh-Hans": "清除全部绘制", en: "Clear All Drawings" },
-  "query.restoreMatch": { "zh-Hans": "还原\n轨迹匹配", en: "Restore\nMatch" },
-  "query.clearCache": { "zh-Hans": "删除下载缓存", en: "Delete Download Cache" },
-  "query.clearCacheConfirm": { "zh-Hans": "确认删除未收藏的 FR24 下载缓存？已收藏的 GPX、playback JSON 和 meta JSON 会保留。", en: "Delete non-favorited FR24 download cache? Favorited GPX, playback JSON, and meta JSON files will be kept." },
-  "query.cacheCleared": { "zh-Hans": "已删除未收藏的 FR24 下载缓存。", en: "Non-favorited FR24 download cache deleted." },
-  "query.fr24TrackCleared": { "zh-Hans": "已清除 FR24 轨迹绘制。", en: "FR24 track drawing cleared." },
-  "query.noFR24Track": { "zh-Hans": "当前没有已绘制的 FR24 轨迹。", en: "No FR24 track is currently drawn." },
-  "query.trackCleared": { "zh-Hans": "已清除全部绘制。", en: "All drawings cleared." },
-  "query.trackUndoRestored": { "zh-Hans": "已撤销上一步绘制。", en: "Undid the last drawing." },
-  "query.trackUndoCleared": { "zh-Hans": "已撤销到无绘制状态。", en: "Undid to no drawing." },
-  "query.trackRedoRestored": { "zh-Hans": "已重做绘制。", en: "Redid the drawing." },
-  "query.noTrackUndo": { "zh-Hans": "没有可撤销的绘制。", en: "No drawing to undo." },
-  "query.noTrackRedo": { "zh-Hans": "没有可重做的绘制。", en: "No drawing to redo." },
-  "query.noTrack": { "zh-Hans": "当前没有可清除的绘制。", en: "No drawing is currently visible." },
-  "query.noRestore": { "zh-Hans": "没有可还原的轨迹匹配航路。", en: "No matched route to restore." },
-  "query.restored": { "zh-Hans": "已还原轨迹匹配前的航路。", en: "Restored the route from before track matching." },
-  "query.flightUnknown": { "zh-Hans": "未知航班", en: "Unknown Flight" },
-  "query.airlineUnknown": { "zh-Hans": "未知航司", en: "Unknown airline" },
-  "query.aircraftUnknown": { "zh-Hans": "未知机型", en: "Unknown aircraft" },
-  "query.scheduleActual": { "zh-Hans": "计划 {scheduled} / 实际 {actual}", en: "Scheduled {scheduled} / Actual {actual}" },
-  "query.duration": { "zh-Hans": "时长 {duration}", en: "Duration {duration}" },
-  "query.cacheHit": { "zh-Hans": "使用缓存", en: "Cache hit" },
-  "query.actualRoute": { "zh-Hans": "实际起降 {route}", en: "Actual route {route}" },
-  "error.requestFailed": { "zh-Hans": "请求失败。", en: "Request failed." },
-  "error.invalidJson": { "zh-Hans": "响应不是有效的 JSON。", en: "Response is not valid JSON." },
-  "error.http": { "zh-Hans": "请求失败：HTTP {code}。", en: "Request failed: HTTP {code}." },
-  "error.fetch": { "zh-Hans": "网络请求失败，请检查网络连接或本地服务状态。", en: "Network request failed. Check the network connection or local service state." },
-  "error.offline": { "zh-Hans": "当前网络不可用，在线增强内容暂时无法加载。", en: "The network is offline. Online enhancements are temporarily unavailable." },
-  "error.unknownHost": { "zh-Hans": "无法识别的 NavPlanner 本地地址。", en: "Unknown NavPlanner local address." },
-  "error.webNotFound": { "zh-Hans": "本地 Web 资源未找到。", en: "Local Web resource not found." },
-  "error.apiNotFound": { "zh-Hans": "本地 API 不存在。", en: "Local API not found." },
-  "error.airportNotFound": { "zh-Hans": "机场未找到。", en: "Airport not found." },
-  "error.offlineApi": { "zh-Hans": "离线地图 API 不存在。", en: "Offline maps API not found." },
-  "error.pmtilesNotFound": { "zh-Hans": "PMTiles 资源未找到。", en: "PMTiles resource not found." },
-  "error.tilePath": { "zh-Hans": "地图瓦片路径无效。", en: "Invalid map tile path." },
-  "error.tileCoord": { "zh-Hans": "地图瓦片坐标无效。", en: "Invalid map tile coordinate." },
-  "error.trackPost": { "zh-Hans": "轨迹匹配需要使用 POST 请求。", en: "Track match requires POST." },
-  "error.airportsUnresolved": { "zh-Hans": "无法解析起飞或到达机场。", en: "Departure or arrival could not be resolved." },
-  "error.dctSource": { "zh-Hans": "DCT 前必须是已知航点或机场。", en: "DCT must follow a known fix or airport." },
-  "error.dctMissing": { "zh-Hans": "DCT 缺少目标航点。", en: "DCT is missing the target fix." },
-  "error.dctTarget": { "zh-Hans": "DCT 目标 {fix} 未找到。", en: "DCT target {fix} not found." },
-  "error.starsBetween": { "zh-Hans": "*** 必须位于两个航点之间。", en: "*** must be between two fixes." },
-  "error.starsMissing": { "zh-Hans": "*** 缺少目标航点。", en: "*** is missing the target fix." },
-  "error.starsSource": { "zh-Hans": "*** 起点 {fix} 未找到。", en: "*** source {fix} not found." },
-  "error.starsTarget": { "zh-Hans": "*** 目标 {fix} 未找到。", en: "*** target {fix} not found." },
-  "error.airwaySource": { "zh-Hans": "航路 {airway} 前必须是航点。", en: "Airway {airway} must follow a fix." },
-  "error.airwayExit": { "zh-Hans": "航路 {airway} 缺少退出点。", en: "Airway {airway} is missing an exit fix." },
-  "error.exitFix": { "zh-Hans": "退出点 {fix} 未找到。", en: "Exit fix {fix} not found." },
-  "error.airwayConnect": { "zh-Hans": "航路 {airway} 不连接 {from} 到 {to}。", en: "Airway {airway} does not connect {from} to {to}." },
-  "error.waypoint": { "zh-Hans": "航点 {fix} 未找到。", en: "Waypoint {fix} not found." },
-  "error.trackNoPath": { "zh-Hans": "无法从导入轨迹构建合法航路。", en: "No legal airway path could be built from the imported trajectory." },
-  "error.trackNoPoints": { "zh-Hans": "无法从导入轨迹构建可绘制航路点。", en: "No drawable route points could be built from the imported trajectory." },
-  "error.fr24Session": { "zh-Hans": "FR24 Web 会话不可用。请在查询页打开 FR24 验证页，完成验证后同步会话。", en: "FR24 Web session is unavailable. Open FR24 verification in Query, complete verification, then sync the session." },
-  "error.fr24Cloudflare": { "zh-Hans": "FR24 返回 Cloudflare 验证页。请在查询页打开 FR24 验证页，完成验证后同步会话。", en: "FR24 returned a Cloudflare verification page. Open FR24 verification in Query, complete verification, then sync the session." },
-  "error.fr24BadRequest": { "zh-Hans": "FR24 拒绝了本次查询参数（HTTP 400），请检查机场或航班条件。", en: "FR24 rejected the query parameters (HTTP 400). Check the airport or flight criteria." },
-  "error.fr24RateLimited": { "zh-Hans": "FR24 请求频率受限（HTTP 429），系统将在下一次查询时继续退避。", en: "FR24 rate-limited the request (HTTP 429). The next query will continue with backoff." },
-  "error.fr24NotEnough": { "zh-Hans": "FR24 Web 未返回足够轨迹点，可选择其他历史航班或稍后重试。", en: "FR24 web did not return enough track points. Try another history entry or retry later." },
-  "error.fr24MissingId": { "zh-Hans": "FR24 flightId 缺失。", en: "FR24 flightId missing." },
-};
 
 function readLocalStorageValue(key) {
   try {
@@ -809,7 +183,7 @@ const state = {
     manual: 0,
     point: 0,
   },
-  labelMarkers: [],
+  labelMarkers: new Map(),
   routeLabelCandidates: [],
   routeLabelRenderFrame: 0,
   routeLabelRenderVersion: 0,
@@ -856,13 +230,14 @@ const state = {
   procedureChips: new Map(),
   airwaySegmentLayers: new Map(),
   airwayLegChips: new Map(),
-  navAirwayLayers: new Map(),
-  navAirwayLabels: new Map(),
-  navAirwayPaths: new Map(),
   hoveredAirwayKey: null,
   selectedNavAirway: null,
   lastRouteWasGenerated: false,
   lastGeneratedRouteDisplay: "",
+  databaseGeneration: 0,
+  airportRequests: new Map(),
+  searchRequests: new Map(),
+  selectedProcedurePayloads: {},
   navOverlayVersion: 0,
   navOverlayDrawVersion: 0,
   navOverlayAbortController: null,
@@ -873,8 +248,6 @@ const state = {
   navOverlayZoom: null,
   navOverlayDrawZoom: null,
   navOverlayRetryTimer: 0,
-  navOverlayDeferredUntil: 0,
-  navLabelCollisionLayout: null,
   navOverlayLabelStats: null,
   navOverlayBuildMetrics: null,
   onlineTileTransitionStats: null,
@@ -1037,7 +410,6 @@ const MAP_ZOOM = {
   doubleClickPopupDelay: 280,
   doubleClickPopupGuard: 420,
   wheelSpeed: 0.0065,
-  wheelMaxFrameDelta: 1.2,
   trackpadGestureSpeed: 1.15,
   wheelIdleDelay: 140,
 };
@@ -1047,14 +419,12 @@ const MOBILE_KEYBOARD_MARGIN_PX = 14;
 const MOBILE_PANEL_DEFAULT_MAP_RATIO = 66;
 const MOBILE_PANEL_MIN_MAP_RATIO = 30;
 const MOBILE_PANEL_RATIO_STEP = 0.2;
-const NAV_OVERLAY_REFRESH_DELAY_MS = 110;
+const NAV_OVERLAY_REFRESH_DELAY_MS = 40;
 const NAV_OVERLAY_FRAME_BUDGET_MS = 7;
-const NAV_OVERLAY_FETCH_PADDING_RATIO = 0.16;
-const NAV_OVERLAY_DRAW_PADDING_RATIO = 0.12;
-const NAV_AIRWAY_INTERACTIVE_MIN_ZOOM = 6;
 const NAV_TERMINAL_DETAIL_MIN_ZOOM = 9;
+const NAV_ILS_MIN_ZOOM = 10;
 const NAV_RUNWAY_LABEL_MIN_ZOOM = 11;
-const ROUTE_LABEL_COLLISION_CELL = Object.freeze({ width: 48, height: 24 });
+const NAV_ILS_LABEL_MIN_ZOOM = 12;
 const ROUTE_LABEL_VIEWPORT_PADDING_PX = 34;
 const ROUTE_LABEL_MAX_WAYPOINTS_BY_ZOOM = Object.freeze([
   { maxZoom: 4.99, count: 4 },
@@ -1089,6 +459,10 @@ function normalizeMapSourceMode(mode) {
 
 function normalizeOnlineMapProvider(provider) {
   return ONLINE_MAP_PROVIDER_KEYS.has(provider) ? provider : "arcgis";
+}
+
+function onlineBaseType() {
+  return VECTOR_BASE_MAP_TYPES.has(state.onlineMapProvider) ? state.onlineMapProvider : "terrain";
 }
 
 function normalizeMapTileZoomOffset(value) {
@@ -1127,8 +501,9 @@ function nativeDarkMapRequested() {
 }
 
 function effectiveOnlineMapDescriptor(provider = state.onlineMapProvider) {
-  const providerKey = normalizeOnlineMapProvider(provider);
-  const config = ONLINE_MAP_PROVIDERS[providerKey] || ONLINE_MAP_PROVIDERS.arcgis;
+  // The bounds picker and raster fallback always need a real raster provider.
+  const providerKey = VECTOR_BASE_MAP_TYPES.has(provider) ? "arcgis" : normalizeOnlineMapProvider(provider);
+  const config = ONLINE_MAP_PROVIDERS[providerKey];
   if (nativeDarkMapRequested() && config.nativeDark) {
     return Object.freeze({
       providerKey: config.nativeDark.providerKey,
@@ -1149,7 +524,8 @@ function syncMapThemeAttributes() {
   const descriptor = effectiveOnlineMapDescriptor();
   document.documentElement.dataset.mapSource = currentMapSourceMode();
   document.documentElement.dataset.onlineMapProvider = normalizeOnlineMapProvider(state.onlineMapProvider);
-  document.documentElement.dataset.onlineMapEffectiveProvider = descriptor.providerKey;
+  document.documentElement.dataset.onlineMapEffectiveProvider = VECTOR_BASE_MAP_TYPES.has(state.baseMap)
+    ? state.baseMap : descriptor.providerKey;
   document.documentElement.dataset.darkMapEnabled = String(state.darkMapEnabled);
   document.documentElement.dataset.darkMapActive = String(
     descriptor.nativeDark
@@ -1167,7 +543,7 @@ function setMapSourceMode(mode, { persist = true } = {}) {
 }
 
 function currentOnlineMapProviderConfig(provider = state.onlineMapProvider) {
-  return ONLINE_MAP_PROVIDERS[normalizeOnlineMapProvider(provider)] || ONLINE_MAP_PROVIDERS.arcgis;
+  return VECTOR_BASE_MAP_TYPES.has(provider) ? BASE_MAPS[provider] : ONLINE_MAP_PROVIDERS[normalizeOnlineMapProvider(provider)];
 }
 
 function onlineMapTileUrl(provider = state.onlineMapProvider) {
@@ -1175,61 +551,30 @@ function onlineMapTileUrl(provider = state.onlineMapProvider) {
   return apiResourceUrl(`/api/map-cache/${descriptor.providerKey}/${versionPathSegment(state.mapCacheTileVersion)}/{z}/{x}/{y}.${descriptor.format}`);
 }
 
-let onlineTileDemandGeneration = Math.max(1, Date.now());
-
-/**
- * 功能：切换在线瓦片“当前视野代次”，让原生下载器淘汰旧区域任务。
- * 输入：无。
- * 输出：新的单调递增代次。
- */
-function advanceOnlineTileDemandGeneration() {
-  onlineTileDemandGeneration += 1;
-  return onlineTileDemandGeneration;
-}
-
-/**
- * 功能：把当前视野代次附加到瓦片路径，避免依赖自定义请求头在 WKURLScheme 中透传。
- * 输入：tileUrl 为 Leaflet 生成的实际瓦片地址。
- * 输出：带 `/demand/<generation>` 后缀的地址；瓦片坐标和缓存键不变。
- */
-function onlineTileDemandUrl(tileUrl, generation = onlineTileDemandGeneration) {
-  return `${tileUrl}/demand/${generation}`;
-}
 
 function onlineMapTileLayerOptions() {
   const descriptor = effectiveOnlineMapDescriptor();
   const maxProviderZoom = descriptor.maxZoom || 20;
-  const zoomOffset = state.mapTileZoomOffset;
+  // Level zero is adaptive. Keep explicit offsets independent of the device
+  // and use the ordinary grid on a metered connection with Data Saver on.
+  const progressive = state.mapTileZoomOffset === 0 && window.devicePixelRatio >= 1.5
+    && !navigator.connection?.saveData;
+  const zoomOffset = progressive ? 1 : state.mapTileZoomOffset;
   return {
     maxZoom: 20,
+    minNativeZoom: Math.max(0, -zoomOffset),
     maxNativeZoom: Math.max(0, maxProviderZoom - zoomOffset),
     tileSize: Math.round(ONLINE_TILE_BASE_SIZE / Math.pow(2, zoomOffset)),
     zoomOffset,
+    progressive,
+    readinessURL: apiResourceUrl(`/api/map-cache/ready?provider=${descriptor.providerKey}`),
   };
 }
 
 function onlineMapTileLayerSignature() {
-  return `${effectiveOnlineMapDescriptor().providerKey}|${state.mapTileZoomOffset}`;
+  return `${effectiveOnlineMapDescriptor().providerKey}|${state.mapTileZoomOffset}|${onlineMapTileLayerOptions().zoomOffset}`;
 }
 
-/**
- * 功能：为正清晰度 Offset 保留源瓦片中实际可供当前屏幕使用的像素。
- * 输入：layer 为当前在线瓦片层。
- * 输出：Canvas backing store 相对 Leaflet CSS tileSize 的倍率。
- *
- * Leaflet 的 zoomOffset=+1 会把 256px 源瓦片显示为 128 CSS px。旧实现同时把
- * Canvas backing store 缩到 128px，导致源图先损失一半像素，再由 Retina 屏放大。
- * 这里最多保留源瓦片所含的像素密度，同时不超过设备 DPR；不改变瓦片坐标或请求。
- */
-function asyncCachedTileCanvasPixelRatio(layer) {
-  const zoomOffset = normalizeMapTileZoomOffset(layer?.options?.zoomOffset);
-  if (zoomOffset <= 0) {
-    return 1;
-  }
-  const sourcePixelRatio = Math.pow(2, zoomOffset);
-  const devicePixelRatio = Math.max(1, Number(window.devicePixelRatio) || 1);
-  return Math.max(1, Math.min(sourcePixelRatio, devicePixelRatio));
-}
 
 /**
  * 功能：判断当前是否运行在 iPhone 紧凑工作台。
@@ -1381,17 +726,8 @@ const VECTOR_MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty";
 const VECTOR_ATTRIBUTION = 'Map data: &copy; <a href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a>';
 const OFFLINE_VECTOR_ATTRIBUTION = "离线矢量地形来自 map_offline";
 const VECTOR_TERRAIN_DEM_TILE_URL = apiResourceUrl("/api/terrain/terrarium/{z}/{x}/{y}.png");
-const VECTOR_BASE_MAP_TYPES = new Set(["vector", "aero"]);
-const MAPLIBRE_ZOOM_OFFSET = 1;
-const VECTOR_PAN_BUFFER_MIN_PX = 520;
-const VECTOR_PAN_BUFFER_MAX_PX = 1120;
-const NAV_LABEL_SNAPSHOT_BUFFER_PX = 320;
-const NAV_LABEL_SNAPSHOT_SPRITE_PADDING_PX = 6;
-const NAV_LABEL_SNAPSHOT_ATLAS_MAX_WIDTH_PX = 2048;
 const LABEL_COLLISION_HIDE_OVERLAP_RATIO = 0.6;
-const ASYNC_CACHED_TILE_REQUEST_TIMEOUT_MS = 6500;
-const ASYNC_CACHED_TILE_RETRY_DELAYS_MS = [120, 260, 520, 1000, 1800, 3200, 5200, 8000];
-const ROUTE_WORLD_COPY_OFFSETS = [-720, -360, 0, 360, 720];
+
 const FR24_TRACK_GAP_NM = 10;
 const FR24_TRACK_CURVE_MIN_NM = 4;
 const FR24_TRACK_CURVE_TURN_DEG = 38;
@@ -1497,8 +833,8 @@ const elements = {
   appIconStyleButtons: document.querySelectorAll("[data-app-icon-style]"),
   appIconVariantButtons: document.querySelectorAll("[data-app-icon-variant]"),
   appIconPreviewImages: document.querySelectorAll("[data-app-icon-preview]"),
-  mapSourceChoiceButtons: document.querySelectorAll("[data-map-source-choice]"),
-  onlineMapProviderButtons: document.querySelectorAll("[data-online-map-provider]"),
+  mapSourceChoiceButtons: document.querySelectorAll("button[data-map-source-choice]"),
+  onlineMapProviderButtons: document.querySelectorAll("button[data-online-map-provider]"),
   mapTileZoomOffsetSliderFrame: document.querySelector("#mapTileZoomOffsetSliderFrame"),
   mapTileZoomOffsetInput: document.querySelector("#mapTileZoomOffsetInput"),
   mapTileZoomOffsetValue: document.querySelector("#mapTileZoomOffsetValue"),
@@ -1606,11 +942,11 @@ const map = L.map("map", {
   doubleClickZoom: false,
   zoomAnimation: true,
   markerZoomAnimation: true,
-  preferCanvas: true,
+  // Leaflet's Canvas renderer is fixed at 2×. Use resolution-independent
+  // paths for the small set of plan, procedure and track polylines at 3×.
+  preferCanvas: window.devicePixelRatio <= 2,
   worldCopyJump: true,
 }).setView([28.6, 104.0], 4);
-
-map.on("movestart", advanceOnlineTileDemandGeneration);
 
 map.getContainer().dataset.baseMap = state.baseMap;
 map.getPane("popupPane").classList.add("planner-popup-pane");
@@ -1619,20 +955,12 @@ map.getPane("terrainPane").classList.add("terrain-pane");
 map.createPane("navPane");
 map.getPane("navPane").style.zIndex = 360;
 map.getPane("navPane").classList.add("nav-pane");
-map.createPane("navSymbolSnapshotPane");
-map.getPane("navSymbolSnapshotPane").style.zIndex = 360;
-map.getPane("navSymbolSnapshotPane").style.visibility = "hidden";
-map.getPane("navSymbolSnapshotPane").classList.add("nav-symbol-snapshot-pane");
 map.createPane("pointPane");
 map.getPane("pointPane").style.zIndex = 365;
 map.getPane("pointPane").classList.add("point-pane");
 map.createPane("navLabelPane");
 map.getPane("navLabelPane").style.zIndex = 370;
 map.getPane("navLabelPane").classList.add("nav-label-pane");
-map.createPane("navLabelSnapshotPane");
-map.getPane("navLabelSnapshotPane").style.zIndex = 370;
-map.getPane("navLabelSnapshotPane").style.visibility = "hidden";
-map.getPane("navLabelSnapshotPane").classList.add("nav-label-snapshot-pane");
 map.createPane("routeHitPane");
 map.getPane("routeHitPane").style.zIndex = 355;
 map.getPane("routeHitPane").classList.add("route-hit-pane");
@@ -1647,7 +975,7 @@ const baseLayers = {
   terrain: null,
   offline: L.tileLayer(apiResourceUrl(`/api/offline-maps/tile/${versionPathSegment(state.offlineMapTileVersion)}/{z}/{x}/{y}.png`), {
     maxZoom: 19,
-    updateWhenZooming: true,
+    updateWhenZooming: false,
     updateWhenIdle: false,
     updateInterval: 80,
     keepBuffer: isPhoneWorkbench() ? 2 : 5,
@@ -1657,46 +985,18 @@ const baseLayers = {
 };
 
 let onlineBaseLayerSwap = null;
-let onlineTileViewportTransition = null;
 let vectorMap = null;
 let vectorMapContainer = null;
-let vectorMapSyncFrame = 0;
 let vectorMapResizeFrame = 0;
-let vectorMapPanMirrorFrame = 0;
-let vectorMapPanMirrorActive = false;
-let vectorMapZoomMirrorFrame = 0;
-let vectorMapZoomMirrorActive = false;
+let updateVectorCamera = null;
 let vectorMapResizeObserver = null;
-let vectorMapErrorShown = false;
 let vectorMapStyleReady = false;
 let vectorMapStyleMode = "";
-let vectorMapLastSyncKey = "";
+const restoreVectorProperties = [];
+let pendingVectorLoad = null;
+let vectorHasTiles = false;
 let vectorMapLastSizeKey = "";
-let vectorMapPanStartPoint = null;
-let vectorMapPanStartZoom = 0;
-let vectorMapZoomStartPoint = null;
-let vectorMapZoomStartZoom = 0;
-let vectorMapPanBufferPx = 0;
-let navLabelSnapshotCanvas = null;
-let navLabelSnapshotFrame = 0;
-let navLabelSnapshotDirty = true;
-let navLabelSnapshotReady = false;
-let navLabelSnapshotItems = [];
-let navLabelSnapshotMode = "";
-let navLabelSnapshotZoomFrame = 0;
-let navLabelSnapshotPixelRatio = 1;
-let navLabelSnapshotAtlasCanvas = null;
-let navLabelSnapshotCssWidth = 1;
-let navLabelSnapshotCssHeight = 1;
-let detachedNavLabelPaneParent = null;
-let detachedNavLabelPaneNextSibling = null;
-let navSymbolSnapshotCanvas = null;
-let navSymbolSnapshotAtlasCanvas = null;
-let navSymbolSnapshotItems = [];
-let navSymbolSnapshotReady = false;
-const navSymbolSnapshotImages = new Map();
 let terrainDemSource = null;
-let pmtilesProtocol = null;
 let mapOverlayControlContainer = null;
 let trackHistoryControlContainer = null;
 let offlineMapModalElement = null;
@@ -1705,26 +1005,14 @@ let offlineBoundsMiniMapContainer = null;
 let offlineBoundsRectangle = null;
 let offlineBoundsDraftRectangle = null;
 
-/**
- * 功能：创建一个只在真实缓存瓦片可用时才完成加载的异步瓦片图层。
- * 输入：urlTemplate 为瓦片 URL 模板，options 为 Leaflet 瓦片图层配置。
- * 输出：支持后台缓存排队和轮询补齐的 Leaflet 瓦片图层。
- */
-function createAsyncCachedTileLayer(urlTemplate, options = {}) {
-  const layer = new AsyncCachedTileLayer(urlTemplate, options);
-  layer.on("tileunload", ({ tile }) => {
-    cancelAsyncCachedTile(tile);
-  });
-  return layer;
-}
-
 function createOnlineBaseLayer() {
   const layer = createAsyncCachedTileLayer(onlineMapTileUrl(), {
     ...onlineMapTileLayerOptions(),
-    updateWhenZooming: true,
+    worldPreview: true,
+    updateWhenZooming: false,
     updateWhenIdle: false,
     updateInterval: 80,
-    keepBuffer: 5,
+    keepBuffer: 2,
     pane: "terrainPane",
     attribution: "Map data: cached terrain",
   });
@@ -1739,7 +1027,7 @@ function clearOnlineBaseLayerSwap({ removePrevious = false } = {}) {
   const swap = onlineBaseLayerSwap;
   onlineBaseLayerSwap = null;
   swap.timers.forEach((timer) => window.clearTimeout(timer));
-  swap.layer.off("tileload", swap.onTileLoad);
+  swap.layer.off("tileload tilepreview", swap.onTileLoad);
   swap.layer.off("tileerror", swap.onTileError);
   swap.layer.off("load", swap.onLoad);
   if (removePrevious && swap.previousLayer && map.hasLayer(swap.previousLayer)) {
@@ -1754,7 +1042,7 @@ function warmSwapOnlineBaseLayer(nextLayer, previousLayer) {
   }
 
   const timers = new Set();
-  let loadedTiles = 0;
+  let pendingCheck = false;
   let committed = false;
   const schedule = (delay, callback) => {
     const timer = window.setTimeout(() => {
@@ -1773,16 +1061,26 @@ function warmSwapOnlineBaseLayer(nextLayer, previousLayer) {
       map.removeLayer(previousLayer);
     }
   };
+  const check = () => {
+    pendingCheck = false;
+    const coverage = tileCoverage(nextLayer);
+    state.onlineTileTransitionStats = coverage;
+    if (coverage.readyRatio >= 0.98) commit();
+  };
   const onTileLoad = () => {
-    loadedTiles += 1;
-    schedule(loadedTiles >= 4 ? 90 : 900, commit);
+    if (pendingCheck || committed) return;
+    pendingCheck = true;
+    schedule(100, check);
   };
-  const onTileError = () => {
-    if (loadedTiles > 0) {
-      schedule(1200, commit);
+  const onTileError = onTileLoad;
+  const onLoad = onTileLoad;
+  schedule(8500, () => {
+    check();
+    if (!committed) {
+      setStatus(t("map.tileLoadDelayed"), true);
+      commit();
     }
-  };
-  const onLoad = () => schedule(80, commit);
+  });
 
   onlineBaseLayerSwap = {
     layer: nextLayer,
@@ -1792,623 +1090,19 @@ function warmSwapOnlineBaseLayer(nextLayer, previousLayer) {
     onTileError,
     onLoad,
   };
-  nextLayer.on("tileload", onTileLoad);
+  nextLayer.on("tileload tilepreview", onTileLoad);
   nextLayer.on("tileerror", onTileError);
   nextLayer.on("load", onLoad);
 }
 
-/**
- * 功能：取消一个异步缓存瓦片的后续轮询和解码绘制。
- * 输入：tile 为 createTile 创建的 Canvas 元素。
- * 输出：无返回值；仅清理前端资源。
- */
-function cancelAsyncCachedTile(tile) {
-  if (!tile) {
-    return;
-  }
-  tile._plannerCancelled = true;
-  if (tile._plannerRetryTimer) {
-    window.clearTimeout(tile._plannerRetryTimer);
-    tile._plannerRetryTimer = 0;
-  }
-  if (tile._plannerAbortController) {
-    tile._plannerAbortController.abort();
-    tile._plannerAbortController = null;
-  }
-  tile._plannerRequestSerial = (tile._plannerRequestSerial || 0) + 1;
-  tile._plannerRequestTile = null;
-  releaseAsyncCachedTileFallback(tile);
-  if (tile._plannerContext) {
-    tile._plannerContext.clearRect(0, 0, tile.width, tile.height);
-    tile._plannerContext = null;
-  }
-  tile.width = 1;
-  tile.height = 1;
-}
-
-/**
- * 功能：释放单个瓦片正在显示的父级模糊兜底图。
- * 输入：tile 为异步在线瓦片 Canvas 元素。
- * 输出：无返回值；清理兜底状态标记。
- */
-function releaseAsyncCachedTileFallback(tile) {
-  if (!tile) {
-    return;
-  }
-  tile.classList.remove("planner-parent-fallback");
-  delete tile.dataset.plannerCacheState;
-  delete tile.dataset.plannerFallbackLevels;
-}
-
-function removeOnlineTileViewportTransition({ immediate = false } = {}) {
-  const transition = onlineTileViewportTransition;
-  if (!transition) {
-    return;
-  }
-  onlineTileViewportTransition = null;
-  transition.timers.forEach((timer) => window.clearTimeout(timer));
-  transition.timers.clear();
-  const remove = () => transition.canvas.remove();
-  if (immediate) {
-    remove();
-    return;
-  }
-  transition.canvas.style.opacity = "0";
-  window.setTimeout(remove, 240);
-}
-
-/**
- * 功能：把当前可见的在线瓦片合成为固定在地图容器下方的短期快照。
- * 用途：从全航路视图切换到 STAR 等局部视图时，新瓦片可逐块覆盖快照，
- * 避免缓存下载期间露出大面积灰色底图；航路、Procedure 和标签始终绘制在其上方。
- */
-function beginOnlineTileViewportTransition() {
-  removeOnlineTileViewportTransition({ immediate: true });
-  const layer = baseLayers.terrain;
-  if (state.baseMap !== "terrain" || !layer || !map.hasLayer(layer)) {
-    return false;
-  }
-  const container = map.getContainer();
-  const containerRect = container.getBoundingClientRect();
-  if (containerRect.width < 2 || containerRect.height < 2) {
-    return false;
-  }
-  const pixelRatio = Math.min(2, Math.max(1, Number(window.devicePixelRatio) || 1));
-  const canvas = document.createElement("canvas");
-  canvas.className = "online-tile-viewport-transition";
-  canvas.width = Math.max(1, Math.round(containerRect.width * pixelRatio));
-  canvas.height = Math.max(1, Math.round(containerRect.height * pixelRatio));
-  canvas.style.width = `${containerRect.width}px`;
-  canvas.style.height = `${containerRect.height}px`;
-  const terrainStyle = window.getComputedStyle(map.getPane("terrainPane"));
-  canvas.style.filter = terrainStyle.filter;
-  canvas.style.opacity = terrainStyle.opacity;
-  const context = canvas.getContext("2d");
-  context.scale(pixelRatio, pixelRatio);
-  let capturedTiles = 0;
-  Object.values(layer._tiles || {}).forEach((entry) => {
-    const tile = entry?.el;
-    if (!tile || tile._plannerCancelled || tile.width <= 1 || tile.height <= 1) {
-      return;
-    }
-    const rect = tile.getBoundingClientRect();
-    const left = rect.left - containerRect.left;
-    const top = rect.top - containerRect.top;
-    if (left >= containerRect.width || top >= containerRect.height
-      || left + rect.width <= 0 || top + rect.height <= 0) {
-      return;
-    }
-    try {
-      context.drawImage(tile, left, top, rect.width, rect.height);
-      capturedTiles += 1;
-    } catch (_error) {
-      // 单个 Canvas 无法复制时保留其它已就绪瓦片，过渡本身不阻塞地图操作。
-    }
-  });
-  if (!capturedTiles) {
-    return false;
-  }
-  container.appendChild(canvas);
-  onlineTileViewportTransition = {
-    canvas,
-    timers: new Set(),
-    startedAt: performance.now(),
-    capturedTiles,
-  };
-  state.onlineTileTransitionStats = {
-    capturedTiles,
-    visibleTiles: 0,
-    visualReadyTiles: 0,
-    readyRatio: 0,
-    durationMs: 0,
-    reason: "running",
-  };
-  return true;
-}
-
-function onlineTileViewportReadiness() {
-  const containerRect = map.getContainer().getBoundingClientRect();
-  let visibleTiles = 0;
-  let visualReadyTiles = 0;
-  Object.values(baseLayers.terrain?._tiles || {}).forEach((entry) => {
-    const tile = entry?.el;
-    if (!tile || tile._plannerCancelled
-      || tile._plannerDemandGeneration !== onlineTileDemandGeneration) {
-      return;
-    }
-    const rect = tile.getBoundingClientRect();
-    if (rect.left >= containerRect.right || rect.top >= containerRect.bottom
-      || rect.right <= containerRect.left || rect.bottom <= containerRect.top) {
-      return;
-    }
-    visibleTiles += 1;
-    if (tile._plannerDone || tile.dataset.plannerCacheState === "fallback") {
-      visualReadyTiles += 1;
-    }
-  });
-  return {
-    visibleTiles,
-    visualReadyTiles,
-    readyRatio: visibleTiles ? visualReadyTiles / visibleTiles : 0,
-  };
-}
-
-function monitorOnlineTileViewportTransition() {
-  const transition = onlineTileViewportTransition;
-  if (!transition) {
-    return;
-  }
-  const elapsed = performance.now() - transition.startedAt;
-  const readiness = onlineTileViewportReadiness();
-  const enoughTiles = readiness.visibleTiles >= (isPhoneWorkbench() ? 3 : 5);
-  const ready = enoughTiles && readiness.readyRatio >= 0.68;
-  const timedOut = elapsed >= 2600;
-  state.onlineTileTransitionStats = {
-    capturedTiles: transition.capturedTiles,
-    ...readiness,
-    readyRatio: Number(readiness.readyRatio.toFixed(3)),
-    durationMs: Math.round(elapsed),
-    reason: ready ? "visual-ready" : timedOut ? "timeout" : "running",
-  };
-  if (ready || timedOut) {
-    removeOnlineTileViewportTransition();
-    return;
-  }
-  const timer = window.setTimeout(() => {
-    transition.timers.delete(timer);
-    monitorOnlineTileViewportTransition();
-  }, 90);
-  transition.timers.add(timer);
-}
-
-/**
- * 功能：把 Procedure 目标视口最靠近中心的少量瓦片提前送入原生缓存队列。
- * 请求不等待完成、不影响本地 Procedure 绘制，且与 Leaflet 使用同一需求代次。
- */
-function prefetchOnlineTilesForCurrentViewport() {
-  const layer = baseLayers.terrain;
-  if (!onlineTileViewportTransition || !layer || !map.hasLayer(layer)) {
-    return;
-  }
-  const zoom = Number.isFinite(layer._tileZoom) ? layer._tileZoom : Math.round(map.getZoom());
-  const tileSize = layer.getTileSize();
-  const pixelBounds = map.getPixelBounds(map.getCenter(), zoom);
-  const min = pixelBounds.min.unscaleBy(tileSize).floor();
-  const max = pixelBounds.max.unscaleBy(tileSize).floor();
-  const center = min.add(max).divideBy(2);
-  const candidates = [];
-  for (let y = min.y; y <= max.y; y += 1) {
-    for (let x = min.x; x <= max.x; x += 1) {
-      candidates.push({ x, y, z: zoom });
-    }
-  }
-  const limit = isPhoneWorkbench() ? 9 : 12;
-  candidates
-    .sort((left, right) => (
-      L.point(left.x, left.y).distanceTo(center) - L.point(right.x, right.y).distanceTo(center)
-    ))
-    .slice(0, limit)
-    .forEach((coords) => {
-      const url = onlineTileDemandUrl(layer.getTileUrl(coords), onlineTileDemandGeneration);
-      fetch(url, { cache: "no-store" })
-        .then((response) => response.arrayBuffer())
-        .catch(() => {});
-    });
-}
-
-/**
- * 功能：判断后端是否只返回了“已排队/下载中”的透明占位瓦片。
- * 输入：response 为 fetch 返回的 HTTP 响应。
- * 输出：排队或下载中返回 true，其它响应返回 false。
- */
-function isQueuedTileResponse(response) {
-  return ["QUEUED", "PENDING", "MISS"].includes(response.headers.get("X-Map-Cache"));
-}
-
-function isParentFallbackTileResponse(response) {
-  return response.headers.get("X-Map-Cache") === "FALLBACK";
-}
-
-/**
- * 功能：识别后端用于表示“尚未准备好”的 1×1 PNG 占位瓦片。
- * 输入：buffer 为瓦片响应的 ArrayBuffer。
- * 输出：仅在响应是 1×1 PNG 时返回 true；在线底图真实瓦片始终大于该尺寸。
- */
-function isAsyncCachedTilePlaceholderBuffer(buffer) {
-  const bytes = new Uint8Array(buffer || []);
-  if (bytes.length < 24
-    || bytes[0] !== 0x89 || bytes[1] !== 0x50 || bytes[2] !== 0x4e || bytes[3] !== 0x47
-    || bytes[4] !== 0x0d || bytes[5] !== 0x0a || bytes[6] !== 0x1a || bytes[7] !== 0x0a) {
-    return false;
-  }
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  return view.getUint32(16) === 1 && view.getUint32(20) === 1;
-}
-
-/**
- * 功能：按指数退避轮询缺失瓦片，直到真实缓存瓦片可用。
- * 输入：tile 为 Canvas 元素，attempt 为当前重试次数，requestTile 为实际请求函数。
- * 输出：无返回值；通过定时器触发后续请求。
- */
-function scheduleAsyncCachedTileRetry(tile, attempt, requestTile) {
-  if (tile._plannerCancelled
-    || tile._plannerDone
-    || tile._plannerDemandGeneration !== onlineTileDemandGeneration) {
-    return;
-  }
-  const delay = ASYNC_CACHED_TILE_RETRY_DELAYS_MS[Math.min(attempt, ASYNC_CACHED_TILE_RETRY_DELAYS_MS.length - 1)];
-  tile._plannerRetryTimer = window.setTimeout(() => {
-    tile._plannerRetryTimer = 0;
-    requestTile(attempt + 1);
-  }, delay);
-}
-
-/**
- * 功能：地图视野开始变化时停止未完成瓦片的旧请求和轮询。
- * 输入：layer 为当前异步在线底图层。
- * 输出：无；已绘制完成的 Canvas 保留，避免移动中闪白。
- */
-function pauseObsoleteAsyncCachedTiles(layer) {
-  Object.values(layer?._tiles || {}).forEach((entry) => {
-    const tile = entry?.el;
-    if (!tile || tile._plannerCancelled || tile._plannerDone) {
-      return;
-    }
-    if (tile._plannerRetryTimer) {
-      window.clearTimeout(tile._plannerRetryTimer);
-      tile._plannerRetryTimer = 0;
-    }
-    tile._plannerRequestSerial = (tile._plannerRequestSerial || 0) + 1;
-    if (tile._plannerAbortController) {
-      tile._plannerAbortController.abort();
-      tile._plannerAbortController = null;
-    }
-  });
-}
-
-/**
- * 功能：视野稳定后只恢复仍属于当前可见网格的未完成瓦片。
- * 输入：layer 为当前异步在线底图层。
- * 输出：无；Leaflet 缓冲区中的旧区域瓦片不会重新进入下载队列。
- */
-function resumeCurrentAsyncCachedTiles(layer) {
-  Object.values(layer?._tiles || {}).forEach((entry) => {
-    const tile = entry?.el;
-    if (!entry?.current
-      || !tile
-      || tile._plannerCancelled
-      || tile._plannerDone
-      || tile._plannerAbortController
-      || tile._plannerRetryTimer
-      || typeof tile._plannerRequestTile !== "function") {
-      return;
-    }
-    tile._plannerDemandGeneration = onlineTileDemandGeneration;
-    tile._plannerRequestTile(0);
-  });
-}
-
-function supportedTileImageMimeType(buffer) {
-  const bytes = new Uint8Array(buffer || []);
-  if (bytes.length < 4) {
-    return "";
-  }
-  const isPNG = bytes.length >= 20
-    && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
-    && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a
-    && bytes[bytes.length - 12] === 0x00 && bytes[bytes.length - 11] === 0x00
-    && bytes[bytes.length - 10] === 0x00 && bytes[bytes.length - 9] === 0x00
-    && bytes[bytes.length - 8] === 0x49 && bytes[bytes.length - 7] === 0x45
-    && bytes[bytes.length - 6] === 0x4e && bytes[bytes.length - 5] === 0x44
-    && bytes[bytes.length - 4] === 0xae && bytes[bytes.length - 3] === 0x42
-    && bytes[bytes.length - 2] === 0x60 && bytes[bytes.length - 1] === 0x82;
-  if (isPNG) {
-    return "image/png";
-  }
-  const isJPEG = bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8;
-  if (!isJPEG) {
-    return "";
-  }
-  let tailIndex = bytes.length - 1;
-  while (tailIndex > 2 && (bytes[tailIndex] === 0x00 || bytes[tailIndex] === 0x0a || bytes[tailIndex] === 0x0d || bytes[tailIndex] === 0x20)) {
-    tailIndex -= 1;
-  }
-  return tailIndex >= 3 && bytes[tailIndex - 1] === 0xff && bytes[tailIndex] === 0xd9 ? "image/jpeg" : "";
-}
-
-/**
- * 功能：把瓦片数据转换为旧 WebKit 离屏 Image 可解码的自包含地址。
- * 输入：buffer 为瓦片数据，mimeType 为已校验的 PNG 或 JPEG 类型。
- * 输出：可直接用于离屏 img.src 的 data URL。
- */
-function tileBufferDataUrl(buffer, mimeType) {
-  const bytes = new Uint8Array(buffer || []);
-  const chunkSize = 0x8000;
-  let binary = "";
-  for (let index = 0; index < bytes.length; index += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(index, index + chunkSize));
-  }
-  return `data:${mimeType};base64,${window.btoa(binary)}`;
-}
-
-/**
- * 功能：把已校验的瓦片数据解码为可短期绘制的图片对象。
- * 输入：buffer 为瓦片数据，mimeType 为 PNG 或 JPEG 类型。
- * 输出：Promise，优先解析为 ImageBitmap；旧 WebKit 降级为离屏 Image。
- */
-async function decodeAsyncCachedTileBuffer(buffer, mimeType) {
-  if (typeof window.createImageBitmap === "function") {
-    try {
-      return await window.createImageBitmap(new Blob([buffer], { type: mimeType }));
-    } catch (_error) {
-      // Fall through to the broadly supported off-DOM image decoder.
-    }
-  }
-  return new Promise((resolve, reject) => {
-    const image = new Image();
-    image.onload = () => {
-      image.onload = null;
-      image.onerror = null;
-      resolve(image);
-    };
-    image.onerror = () => {
-      image.onload = null;
-      image.onerror = null;
-      reject(new Error("Tile image decode failed."));
-    };
-    image.src = tileBufferDataUrl(buffer, mimeType);
-  });
-}
-
-/**
- * 功能：解码瓦片并绘制到现有 Canvas，绘制后立即释放临时 ImageBitmap。
- * 输入：tile 为 Canvas，buffer / mimeType 为图片数据。
- * 输出：Promise<boolean>；tile 已取消时返回 false。
- */
-async function drawAsyncCachedTileBuffer(tile, buffer, mimeType) {
-  const image = await decodeAsyncCachedTileBuffer(buffer, mimeType);
-  try {
-    if (tile._plannerCancelled || tile._plannerDone) {
-      return false;
-    }
-    const context = tile._plannerContext;
-    if (!context) {
-      throw new Error("Tile canvas context is unavailable.");
-    }
-    context.clearRect(0, 0, tile.width, tile.height);
-    context.imageSmoothingEnabled = true;
-    context.drawImage(image, 0, 0, tile.width, tile.height);
-    return true;
-  } finally {
-    if (typeof image.close === "function") {
-      image.close();
-    }
-  }
-}
-
-/**
- * 功能：把祖先瓦片裁成当前子瓦片对应区域，作为真瓦片到达前的背景。
- * 输入：tile 为目标 Canvas，buffer 为祖先瓦片数据，coords 为子瓦片坐标，fallbackLevels 为相差层级。
- * 输出：Promise<boolean>；成功安装或已经存在兜底图时返回 true。
- */
-async function applyAsyncCachedTileFallbackBuffer(tile, buffer, mimeType, coords, fallbackLevels = 1) {
-  if (tile._plannerCancelled || tile._plannerDone) {
-    return false;
-  }
-  const normalizedLevels = Math.max(1, Math.min(3, Number.parseInt(fallbackLevels, 10) || 1));
-  const existingLevels = Number.parseInt(tile.dataset.plannerFallbackLevels || "", 10);
-  if (tile.classList.contains("planner-parent-fallback")
-    && Number.isFinite(existingLevels)
-    && existingLevels <= normalizedLevels) {
-    return true;
-  }
-  const image = await decodeAsyncCachedTileBuffer(buffer, mimeType);
-  try {
-    if (tile._plannerCancelled || tile._plannerDone) {
-      return false;
-    }
-    const context = tile._plannerContext;
-    if (!context) {
-      return false;
-    }
-    const imageWidth = Math.max(1, Number(image.width) || tile.width);
-    const imageHeight = Math.max(1, Number(image.height) || tile.height);
-    const divisions = Math.pow(2, normalizedLevels);
-    const sourceWidth = imageWidth / divisions;
-    const sourceHeight = imageHeight / divisions;
-    const quadrantX = ((Number(coords.x) % divisions) + divisions) % divisions;
-    const quadrantY = ((Number(coords.y) % divisions) + divisions) % divisions;
-    context.clearRect(0, 0, tile.width, tile.height);
-    context.imageSmoothingEnabled = true;
-    context.drawImage(
-      image,
-      quadrantX * sourceWidth,
-      quadrantY * sourceHeight,
-      sourceWidth,
-      sourceHeight,
-      0,
-      0,
-      tile.width,
-      tile.height,
-    );
-    tile.classList.add("planner-parent-fallback");
-    tile.dataset.plannerCacheState = "fallback";
-    tile.dataset.plannerFallbackLevels = String(normalizedLevels);
-    return true;
-  } finally {
-    if (typeof image.close === "function") {
-      image.close();
-    }
-  }
-}
-
-/**
- * 功能：把真实瓦片绘制到 Canvas，并在可显示后通知 Leaflet。
- * 输入：tile 为 Canvas，buffer / mimeType 为已校验数据，done 为 Leaflet 回调。
- * 输出：Promise；成功后底图原位替换父级预览。
- */
-async function loadAsyncCachedTileBuffer(tile, buffer, mimeType, done) {
-  try {
-    if (!await drawAsyncCachedTileBuffer(tile, buffer, mimeType)) {
-      return;
-    }
-    releaseAsyncCachedTileFallback(tile);
-    tile.dataset.plannerCacheState = "ready";
-    tile._plannerDone = true;
-    done(null, tile);
-  } catch (_error) {
-    if (!tile._plannerCancelled && !tile._plannerDone) {
-      tile._plannerDone = true;
-      done(new Error("Tile image decode failed."), tile);
-    }
-  }
-}
-
-const AsyncCachedTileLayer = L.TileLayer.extend({
-  /**
-   * 功能：创建单个异步缓存瓦片，避免透明占位图覆盖已有底图。
-   * 输入：coords 为 Leaflet 瓦片坐标，done 为瓦片加载完成回调。
-   * 输出：Canvas 元素；真实瓦片命中前不会调用 done。
-   */
-  createTile(coords, done) {
-    const tile = document.createElement("canvas");
-    const tileSize = this.getTileSize();
-    const canvasPixelRatio = asyncCachedTileCanvasPixelRatio(this);
-    tile.width = Math.max(1, Math.round(tileSize.x * canvasPixelRatio));
-    tile.height = Math.max(1, Math.round(tileSize.y * canvasPixelRatio));
-    // Leaflet positions tiles in CSS pixels; the larger backing store only prevents
-    // Retina compositing from re-enlarging an already downsampled Canvas.
-    tile.style.width = `${tileSize.x}px`;
-    tile.style.height = `${tileSize.y}px`;
-    tile.setAttribute("role", "presentation");
-    tile.dataset.plannerCanvasPixelRatio = String(canvasPixelRatio);
-    tile._plannerCancelled = false;
-    tile._plannerDone = false;
-    tile._plannerRetryTimer = 0;
-    tile._plannerAbortController = null;
-    tile._plannerDemandGeneration = onlineTileDemandGeneration;
-    tile._plannerRequestSerial = 0;
-    tile._plannerContext = tile.getContext("2d");
-
-    const requestTile = async (attempt = 0) => {
-      if (tile._plannerCancelled
-        || tile._plannerDone
-        || tile._plannerDemandGeneration !== onlineTileDemandGeneration) {
-        return;
-      }
-      const requestGeneration = tile._plannerDemandGeneration;
-      const requestSerial = tile._plannerRequestSerial + 1;
-      tile._plannerRequestSerial = requestSerial;
-      const requestIsCurrent = () => (
-        !tile._plannerCancelled
-        && !tile._plannerDone
-        && tile._plannerDemandGeneration === requestGeneration
-        && tile._plannerRequestSerial === requestSerial
-      );
-      const tileUrl = onlineTileDemandUrl(this.getTileUrl(coords), requestGeneration);
-      const controller = new AbortController();
-      const timeoutTimer = ASYNC_CACHED_TILE_REQUEST_TIMEOUT_MS > 0
-        ? window.setTimeout(() => controller.abort(), ASYNC_CACHED_TILE_REQUEST_TIMEOUT_MS)
-        : 0;
-      tile._plannerAbortController = controller;
-      try {
-        const response = await fetch(tileUrl, {
-          cache: "no-store",
-          signal: controller.signal,
-        });
-        if (!requestIsCurrent()) {
-          return;
-        }
-        if (isQueuedTileResponse(response)) {
-          await response.arrayBuffer().catch(() => {});
-          if (requestIsCurrent()) {
-            scheduleAsyncCachedTileRetry(tile, attempt, requestTile);
-          }
-          return;
-        }
-        if (!response.ok) {
-          throw new Error(`Tile request failed: ${response.status}`);
-        }
-        const buffer = await response.arrayBuffer();
-        if (!requestIsCurrent()) {
-          return;
-        }
-        if (isParentFallbackTileResponse(response)) {
-          const fallbackMimeType = supportedTileImageMimeType(buffer);
-          if (fallbackMimeType && !isAsyncCachedTilePlaceholderBuffer(buffer)) {
-            await applyAsyncCachedTileFallbackBuffer(
-              tile,
-              buffer,
-              fallbackMimeType,
-              coords,
-              response.headers.get("X-Map-Fallback-Levels"),
-            );
-          }
-          if (requestIsCurrent()) {
-            scheduleAsyncCachedTileRetry(tile, attempt, requestTile);
-          }
-          return;
-        }
-        if (isAsyncCachedTilePlaceholderBuffer(buffer)) {
-          if (requestIsCurrent()) {
-            scheduleAsyncCachedTileRetry(tile, attempt, requestTile);
-          }
-          return;
-        }
-        const mimeType = supportedTileImageMimeType(buffer);
-        if (!mimeType) {
-          throw new Error("Tile response is not a supported image.");
-        }
-        await loadAsyncCachedTileBuffer(tile, buffer, mimeType, done);
-      } catch (_error) {
-        if (requestIsCurrent()) {
-          scheduleAsyncCachedTileRetry(tile, attempt, requestTile);
-        }
-      } finally {
-        if (timeoutTimer) {
-          window.clearTimeout(timeoutTimer);
-        }
-        if (tile._plannerAbortController === controller) {
-          tile._plannerAbortController = null;
-        }
-      }
-    };
-
-    tile._plannerRequestTile = requestTile;
-    requestTile();
-    return tile;
-  },
-});
 
 baseLayers.terrain = createOnlineBaseLayer();
 
-baseLayers.terrain.addTo(map);
-map.on("movestart", () => pauseObsoleteAsyncCachedTiles(baseLayers.terrain));
-map.on("moveend", () => resumeCurrentAsyncCachedTiles(baseLayers.terrain));
+if (state.baseMap === "terrain" && onlineBaseType() === "terrain") baseLayers.terrain.addTo(map);
 L.control.zoom({ position: "bottomright" }).addTo(map);
 
-installSmoothWheelZoom(map);
-installTrackpadGestureZoom(map);
+installZoomInput(map, MAP_ZOOM, mapContainerPointFromEvent, suppressMapPopupActions);
+installPathBuffer(map);
 installMapDoubleClickZoom(map);
 installPageDoubleTapZoomGuard();
 installMobileViewportLock();
@@ -2422,22 +1116,16 @@ const manualRouteLayerGroup = L.layerGroup().addTo(map);
 let routeLayerGroup = autoRouteLayerGroup;
 const fr24TrackLayerGroup = L.layerGroup().addTo(map);
 let fr24TrackCursorMarker = null;
-let navAirwayLayerGroup = L.layerGroup().addTo(map);
-let navAirwayLabelLayerGroup = L.layerGroup().addTo(map);
-let navLayerGroup = L.layerGroup().addTo(map);
-let navLabelLayerGroup = L.layerGroup().addTo(map);
-let navTerminalLayerGroup = L.layerGroup().addTo(map);
-let navTerminalLabelLayerGroup = L.layerGroup().addTo(map);
-let navPointLayerGroup = L.layerGroup().addTo(map);
-let navPointLabelLayerGroup = L.layerGroup().addTo(map);
-const navRenderer = isPhoneWorkbench()
-  ? L.svg({ pane: "navPane", padding: 0.42 })
-  : L.canvas({ pane: "navPane", padding: 0.35 });
+let visibleProfileTrack = null;
+const navigation = new NavigationLayer(map, MAP_COLORS, item => {
+  if (item.point) showNavPointPopup(item.point, item.latlng);
+  else showAirwayPopupFromEvent(item.airway, { latlng: item.latlng });
+});
 const pointRenderer = isPhoneWorkbench()
   ? L.svg({ pane: "pointPane", padding: 0.42 })
   : L.canvas({ pane: "pointPane", padding: 0.35 });
 const waypointHighlightRenderer = L.svg({ pane: "routePane", padding: 0.48 });
-const procedureOverviewRenderer = L.canvas({ pane: "routePane", padding: 0.48 });
+const procedureOverviewRenderer = (map.options.preferCanvas ? L.canvas : L.svg)({ pane: "routePane", padding: 0.2 });
 const markerLayerGroup = L.layerGroup().addTo(map);
 const selectionHighlightLayerGroup = L.layerGroup().addTo(map);
 const labelLayerGroup = L.layerGroup().addTo(map);
@@ -2467,822 +1155,34 @@ function ensureVectorMapContainer() {
   return vectorMapContainer;
 }
 
-function navLabelSnapshotColorIsVisible(color) {
-  if (!color || color === "transparent") {
-    return false;
+// A late safe-area/layout change can make Leaflet's cached height differ from
+// the DOM for a frame. It is not an anisotropic map zoom. Measure the actual
+// CSS scale independently, including fractional WebKit and Local Web zoom.
+const mapScaleReference = document.createElement("span");
+mapScaleReference.className = "map-scale-reference";
+mapScaleReference.setAttribute("aria-hidden", "true");
+map.getContainer().appendChild(mapScaleReference);
+const mapResizeObserver = new ResizeObserver(() => {
+  const size = map.getSize();
+  const node = map.getContainer();
+  if (node.clientWidth && node.clientHeight && (size.x !== node.clientWidth || size.y !== node.clientHeight)) {
+    map.invalidateSize({ animate: false, pan: false, debounceMoveend: true });
   }
-  const match = color.match(/^rgba?\(([^)]+)\)$/i);
-  if (!match) {
-    return true;
-  }
-  const parts = match[1].split(",").map((value) => value.trim());
-  return parts.length < 4 || Number(parts[3]) > 0;
-}
+});
+mapResizeObserver.observe(map.getContainer());
 
-function navLabelSnapshotNumber(value, fallback = 0) {
-  const number = Number.parseFloat(String(value ?? ""));
-  return Number.isFinite(number) ? number : fallback;
-}
-
-function navLabelSnapshotRoundedRect(context, x, y, width, height, radius) {
-  const boundedRadius = Math.max(0, Math.min(radius, width / 2, height / 2));
-  context.beginPath();
-  context.moveTo(x + boundedRadius, y);
-  context.lineTo(x + width - boundedRadius, y);
-  context.quadraticCurveTo(x + width, y, x + width, y + boundedRadius);
-  context.lineTo(x + width, y + height - boundedRadius);
-  context.quadraticCurveTo(x + width, y + height, x + width - boundedRadius, y + height);
-  context.lineTo(x + boundedRadius, y + height);
-  context.quadraticCurveTo(x, y + height, x, y + height - boundedRadius);
-  context.lineTo(x, y + boundedRadius);
-  context.quadraticCurveTo(x, y, x + boundedRadius, y);
-  context.closePath();
-}
-
-function navLabelSnapshotFont(style) {
-  if (style.font && style.font !== "") {
-    return style.font;
-  }
-  return [style.fontStyle, style.fontVariant, style.fontWeight, style.fontSize, style.fontFamily]
-    .filter((value) => value && value !== "normal")
-    .join(" ");
-}
-
-function navLabelSnapshotText(style, rawText) {
-  const text = String(rawText || "");
-  if (style.textTransform === "uppercase") return text.toUpperCase();
-  if (style.textTransform === "lowercase") return text.toLowerCase();
-  return text;
-}
-
-function navLabelSnapshotTextWidth(context, text, letterSpacing) {
-  const characters = Array.from(text);
-  if (characters.length <= 1 || !letterSpacing) {
-    return context.measureText(text).width;
-  }
-  return characters.reduce((width, character) => width + context.measureText(character).width, 0)
-    + letterSpacing * (characters.length - 1);
-}
-
-function navLabelSnapshotFillText(context, text, centerX, centerY, letterSpacing, color) {
-  context.fillStyle = color;
-  context.textAlign = "left";
-  context.textBaseline = "middle";
-  if ("letterSpacing" in context) {
-    context.letterSpacing = `${letterSpacing || 0}px`;
-    context.textAlign = "center";
-    context.fillText(text, centerX, centerY);
-    context.letterSpacing = "0px";
-    return;
-  }
-  const characters = Array.from(text);
-  if (characters.length <= 1 || !letterSpacing) {
-    context.textAlign = "center";
-    context.fillText(text, centerX, centerY);
-    return;
-  }
-  let x = centerX - navLabelSnapshotTextWidth(context, text, letterSpacing) / 2;
-  characters.forEach((character) => {
-    context.fillText(character, x, centerY);
-    x += context.measureText(character).width + letterSpacing;
-  });
-}
-
-function navLabelSnapshotDrawBox(context, style, x, y, width, height) {
-  const background = style.backgroundColor;
-  const borderWidth = navLabelSnapshotNumber(style.borderTopWidth);
-  const borderColor = style.borderTopColor;
-  if (!navLabelSnapshotColorIsVisible(background) && !(borderWidth > 0 && navLabelSnapshotColorIsVisible(borderColor))) {
-    return;
-  }
-  const radius = navLabelSnapshotNumber(style.borderTopLeftRadius);
-  navLabelSnapshotRoundedRect(context, x, y, width, height, radius);
-  if (navLabelSnapshotColorIsVisible(background)) {
-    context.fillStyle = background;
-    context.fill();
-  }
-  if (borderWidth > 0 && navLabelSnapshotColorIsVisible(borderColor)) {
-    context.lineWidth = borderWidth;
-    context.strokeStyle = borderColor;
-    context.stroke();
-  }
-}
-
-function navLabelSnapshotDrawAirwayDirection(context, element, x, y, width, height) {
-  const centerY = y + height / 2;
-  if (element.classList.contains("dir-f")) {
-    const style = window.getComputedStyle(element, "::after");
-    const color = style.borderLeftColor;
-    const triangleWidth = navLabelSnapshotNumber(style.borderLeftWidth, 4);
-    const triangleHeight = navLabelSnapshotNumber(style.borderTopWidth, 2.5);
-    if (navLabelSnapshotColorIsVisible(color)) {
-      context.beginPath();
-      context.moveTo(x + width, centerY - triangleHeight);
-      context.lineTo(x + width + triangleWidth, centerY);
-      context.lineTo(x + width, centerY + triangleHeight);
-      context.closePath();
-      context.fillStyle = color;
-      context.fill();
-    }
-  }
-  if (element.classList.contains("dir-b")) {
-    const style = window.getComputedStyle(element, "::before");
-    const color = style.borderRightColor;
-    const triangleWidth = navLabelSnapshotNumber(style.borderRightWidth, 4);
-    const triangleHeight = navLabelSnapshotNumber(style.borderTopWidth, 2.5);
-    if (navLabelSnapshotColorIsVisible(color)) {
-      context.beginPath();
-      context.moveTo(x, centerY - triangleHeight);
-      context.lineTo(x - triangleWidth, centerY);
-      context.lineTo(x, centerY + triangleHeight);
-      context.closePath();
-      context.fillStyle = color;
-      context.fill();
-    }
-  }
-}
-
-/**
- * 功能：把 WebKit `body { zoom }` 缩放后的屏幕坐标还原成 Leaflet 使用的逻辑 CSS 像素。
- * 输入：无。
- * 输出：地图视口、逻辑尺寸，以及屏幕像素到逻辑像素的缩放比例。
- */
 function mapViewportMetrics() {
   const mapRect = map.getContainer().getBoundingClientRect();
   const mapSize = map.getSize();
-  const scaleX = mapSize.x > 0 && mapRect.width > 0 ? mapRect.width / mapSize.x : 1;
-  const scaleY = mapSize.y > 0 && mapRect.height > 0 ? mapRect.height / mapSize.y : 1;
+  const reference = mapScaleReference.getBoundingClientRect();
+  const scaleX = reference.width / 256;
+  const scaleY = reference.height / 256;
   return {
     mapRect,
     mapSize,
     scaleX: Number.isFinite(scaleX) && scaleX > 0 ? scaleX : 1,
     scaleY: Number.isFinite(scaleY) && scaleY > 0 ? scaleY : 1,
   };
-}
-
-function navLabelSnapshotItem(label, element, metrics, buffer) {
-  const rect = element.getBoundingClientRect();
-  const { mapRect, mapSize, scaleX, scaleY } = metrics;
-  const left = (rect.left - mapRect.left) / scaleX;
-  const top = (rect.top - mapRect.top) / scaleY;
-  const width = rect.width / scaleX;
-  const height = rect.height / scaleY;
-  if (!width || !height
-    || left + width < -buffer || left > mapSize.x + buffer
-    || top + height < -buffer || top > mapSize.y + buffer) {
-    return null;
-  }
-  const style = window.getComputedStyle(element);
-  if (style.display === "none" || style.visibility === "hidden" || navLabelSnapshotNumber(style.opacity, 1) <= 0) {
-    return null;
-  }
-  const marker = label._plannerNavLabelMarker;
-  if (!marker?.getLatLng) {
-    return null;
-  }
-  const latlng = marker.getLatLng();
-  const markerPoint = map.latLngToContainerPoint(latlng);
-  return {
-    element,
-    style,
-    text: navLabelSnapshotText(style, element.textContent),
-    isAirwayBadge: element.classList.contains("nav-airway-badge"),
-    latlng: L.latLng(latlng.lat, latlng.lng),
-    width,
-    height,
-    initialX: left + buffer,
-    initialY: top + buffer,
-    offsetX: left - markerPoint.x,
-    offsetY: top - markerPoint.y,
-  };
-}
-
-function navLabelSnapshotDrawItem(context, item, x, y) {
-  const { element, style, text, isAirwayBadge, width, height } = item;
-  const centerX = x + width / 2;
-  const centerY = y + height / 2;
-  if (!text) {
-    return false;
-  }
-
-  context.save();
-  context.globalAlpha = navLabelSnapshotNumber(style.opacity, 1);
-  navLabelSnapshotDrawBox(context, style, x, y, width, height);
-  context.font = navLabelSnapshotFont(style);
-  context.fontKerning = "normal";
-  const letterSpacing = style.letterSpacing === "normal" ? 0 : navLabelSnapshotNumber(style.letterSpacing);
-  if (!isAirwayBadge && state.baseMap !== "vector") {
-    navLabelSnapshotFillText(context, text, centerX, centerY + 1, letterSpacing, "rgba(255, 255, 255, 0.72)");
-    navLabelSnapshotFillText(context, text, centerX + 1, centerY, letterSpacing, "rgba(255, 255, 255, 0.52)");
-  }
-  navLabelSnapshotFillText(context, text, centerX, centerY, letterSpacing, style.color);
-  if (isAirwayBadge) {
-    navLabelSnapshotDrawAirwayDirection(context, element, x, y, width, height);
-  }
-  context.restore();
-  return true;
-}
-
-function buildNavLabelSnapshotAtlas(items, pixelRatio) {
-  if (!items.length) {
-    navLabelSnapshotAtlasCanvas = null;
-    return false;
-  }
-  const padding = NAV_LABEL_SNAPSHOT_SPRITE_PADDING_PX;
-  let cursorX = 0;
-  let cursorY = 0;
-  let rowHeight = 0;
-  let atlasWidth = 0;
-  items.forEach((item) => {
-    const spriteWidth = Math.max(1, Math.ceil(item.width + padding * 2));
-    const spriteHeight = Math.max(1, Math.ceil(item.height + padding * 2));
-    if (cursorX > 0 && cursorX + spriteWidth > NAV_LABEL_SNAPSHOT_ATLAS_MAX_WIDTH_PX) {
-      cursorX = 0;
-      cursorY += rowHeight;
-      rowHeight = 0;
-    }
-    item.spriteX = cursorX;
-    item.spriteY = cursorY;
-    item.spriteWidth = spriteWidth;
-    item.spriteHeight = spriteHeight;
-    item.spritePadding = padding;
-    cursorX += spriteWidth;
-    rowHeight = Math.max(rowHeight, spriteHeight);
-    atlasWidth = Math.max(atlasWidth, cursorX);
-  });
-  const atlasHeight = cursorY + rowHeight;
-  const canvas = navLabelSnapshotAtlasCanvas || document.createElement("canvas");
-  navLabelSnapshotAtlasCanvas = canvas;
-  canvas.width = Math.max(1, Math.ceil(atlasWidth * pixelRatio));
-  canvas.height = Math.max(1, Math.ceil(atlasHeight * pixelRatio));
-  const context = canvas.getContext("2d", { alpha: true });
-  if (!context) {
-    navLabelSnapshotAtlasCanvas = null;
-    return false;
-  }
-  context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
-  context.clearRect(0, 0, atlasWidth, atlasHeight);
-  context.imageSmoothingEnabled = true;
-  items.forEach((item) => {
-    navLabelSnapshotDrawItem(
-      context,
-      item,
-      item.spriteX + item.spritePadding,
-      item.spriteY + item.spritePadding,
-    );
-  });
-  return true;
-}
-
-function navLabelSnapshotDrawCachedItem(context, item, x, y) {
-  if (!navLabelSnapshotAtlasCanvas || !item.spriteWidth || !item.spriteHeight) {
-    return navLabelSnapshotDrawItem(context, item, x, y);
-  }
-  context.drawImage(
-    navLabelSnapshotAtlasCanvas,
-    item.spriteX * navLabelSnapshotPixelRatio,
-    item.spriteY * navLabelSnapshotPixelRatio,
-    item.spriteWidth * navLabelSnapshotPixelRatio,
-    item.spriteHeight * navLabelSnapshotPixelRatio,
-    x - item.spritePadding,
-    y - item.spritePadding,
-    item.spriteWidth,
-    item.spriteHeight,
-  );
-  return true;
-}
-
-function navSymbolSnapshotBackgroundUrl(backgroundImage) {
-  const match = String(backgroundImage || "").match(/^url\(["']?(.*?)["']?\)$/i);
-  return match?.[1] || "";
-}
-
-/**
- * 功能：为 Canvas 缩放快照选择与 SVG 导航台图标同款的 PNG 资源。
- * 输入：url 为正常 DOM 图标使用的背景图 URL。
- * 输出：仅把 /nav-icons/*.svg 映射为同路径 PNG，其他资源保持不变。
- */
-function navSymbolSnapshotRasterUrl(url) {
-  const source = String(url || "");
-  if (!source) {
-    return "";
-  }
-  try {
-    const parsed = new URL(source, window.location.href);
-    if (/^\/nav-icons\/[^/]+\.svg$/i.test(parsed.pathname)) {
-      parsed.pathname = parsed.pathname.replace(/\.svg$/i, ".png");
-      return parsed.href;
-    }
-  } catch (_) {
-    // 保留非标准 URL；下方正则仍可处理相对路径。
-  }
-  return source.replace(/(\/nav-icons\/[^/?#]+)\.svg(?=([?#]|$))/i, "$1.png");
-}
-
-function navSymbolSnapshotImage(url) {
-  const snapshotUrl = navSymbolSnapshotRasterUrl(url);
-  if (!snapshotUrl) {
-    return null;
-  }
-  if (navSymbolSnapshotImages.has(snapshotUrl)) {
-    return navSymbolSnapshotImages.get(snapshotUrl);
-  }
-  const image = new Image();
-  image.decoding = "async";
-  image.addEventListener("load", scheduleNavLabelSnapshot, { once: true });
-  navSymbolSnapshotImages.set(snapshotUrl, image);
-  image.src = snapshotUrl;
-  return image;
-}
-
-function navSymbolSnapshotItem(element, metrics, buffer) {
-  const rect = element.getBoundingClientRect();
-  const { mapRect, mapSize, scaleX, scaleY } = metrics;
-  const left = (rect.left - mapRect.left) / scaleX;
-  const top = (rect.top - mapRect.top) / scaleY;
-  const width = rect.width / scaleX;
-  const height = rect.height / scaleY;
-  if (!width || !height
-    || left + width < -buffer || left > mapSize.x + buffer
-    || top + height < -buffer || top > mapSize.y + buffer) {
-    return null;
-  }
-  const marker = element._plannerNavSymbolMarker;
-  if (!marker?.getLatLng) {
-    return null;
-  }
-  const style = window.getComputedStyle(element);
-  if (style.display === "none" || style.visibility === "hidden" || navLabelSnapshotNumber(style.opacity, 1) <= 0) {
-    return null;
-  }
-  let kind = "box";
-  let image = null;
-  if (element.classList.contains("nav-symbol-small-waypoint")) {
-    kind = "small-waypoint";
-  } else if (element.classList.contains("nav-symbol-waypoint")) {
-    // Leaflet owns the marker element's transform for geographic placement,
-    // so the final DOM waypoint is an axis-aligned square. Preserve that exact
-    // final-state geometry in the held-gesture Canvas snapshot.
-    kind = "box";
-  } else {
-    const imageUrl = navSymbolSnapshotBackgroundUrl(style.backgroundImage);
-    if (imageUrl) {
-      image = navSymbolSnapshotImage(imageUrl);
-      if (!image?.complete || !image.naturalWidth) {
-        return null;
-      }
-      kind = "image";
-    }
-  }
-  const latlng = marker.getLatLng();
-  const markerPoint = map.latLngToContainerPoint(latlng);
-  return {
-    element,
-    style,
-    kind,
-    image,
-    latlng: L.latLng(latlng.lat, latlng.lng),
-    width,
-    height,
-    initialX: left + buffer,
-    initialY: top + buffer,
-    offsetX: left - markerPoint.x,
-    offsetY: top - markerPoint.y,
-  };
-}
-
-function navSymbolSnapshotDrawItem(context, item, x, y) {
-  const { style, kind, image, width, height } = item;
-  context.save();
-  context.globalAlpha = navLabelSnapshotNumber(style.opacity, 1);
-  if (kind === "small-waypoint") {
-    context.beginPath();
-    context.moveTo(x + width / 2, y);
-    context.lineTo(x + width, y + height);
-    context.lineTo(x, y + height);
-    context.closePath();
-    context.fillStyle = style.borderBottomColor;
-    context.fill();
-  } else if (kind === "image" && image) {
-    context.drawImage(image, x, y, width, height);
-  } else {
-    navLabelSnapshotDrawBox(context, style, x, y, width, height);
-  }
-  context.restore();
-  return true;
-}
-
-function buildNavSymbolSnapshotAtlas(items, pixelRatio) {
-  if (!items.length) {
-    navSymbolSnapshotAtlasCanvas = null;
-    return false;
-  }
-  const padding = 2;
-  let cursorX = 0;
-  let cursorY = 0;
-  let rowHeight = 0;
-  let atlasWidth = 0;
-  items.forEach((item) => {
-    const spriteWidth = Math.max(1, Math.ceil(item.width + padding * 2));
-    const spriteHeight = Math.max(1, Math.ceil(item.height + padding * 2));
-    if (cursorX > 0 && cursorX + spriteWidth > NAV_LABEL_SNAPSHOT_ATLAS_MAX_WIDTH_PX) {
-      cursorX = 0;
-      cursorY += rowHeight;
-      rowHeight = 0;
-    }
-    item.spriteX = cursorX;
-    item.spriteY = cursorY;
-    item.spriteWidth = spriteWidth;
-    item.spriteHeight = spriteHeight;
-    item.spritePadding = padding;
-    cursorX += spriteWidth;
-    rowHeight = Math.max(rowHeight, spriteHeight);
-    atlasWidth = Math.max(atlasWidth, cursorX);
-  });
-  const atlasHeight = cursorY + rowHeight;
-  const canvas = navSymbolSnapshotAtlasCanvas || document.createElement("canvas");
-  navSymbolSnapshotAtlasCanvas = canvas;
-  canvas.width = Math.max(1, Math.ceil(atlasWidth * pixelRatio));
-  canvas.height = Math.max(1, Math.ceil(atlasHeight * pixelRatio));
-  const context = canvas.getContext("2d", { alpha: true });
-  if (!context) {
-    navSymbolSnapshotAtlasCanvas = null;
-    return false;
-  }
-  context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
-  context.clearRect(0, 0, atlasWidth, atlasHeight);
-  context.imageSmoothingEnabled = true;
-  items.forEach((item) => {
-    navSymbolSnapshotDrawItem(
-      context,
-      item,
-      item.spriteX + item.spritePadding,
-      item.spriteY + item.spritePadding,
-    );
-  });
-  return true;
-}
-
-function navSymbolSnapshotDrawCachedItem(context, item, x, y) {
-  if (!navSymbolSnapshotAtlasCanvas || !item.spriteWidth || !item.spriteHeight) {
-    return navSymbolSnapshotDrawItem(context, item, x, y);
-  }
-  context.drawImage(
-    navSymbolSnapshotAtlasCanvas,
-    item.spriteX * navLabelSnapshotPixelRatio,
-    item.spriteY * navLabelSnapshotPixelRatio,
-    item.spriteWidth * navLabelSnapshotPixelRatio,
-    item.spriteHeight * navLabelSnapshotPixelRatio,
-    x - item.spritePadding,
-    y - item.spritePadding,
-    item.spriteWidth,
-    item.spriteHeight,
-  );
-  return true;
-}
-
-function ensureNavSymbolSnapshotCanvas() {
-  if (navSymbolSnapshotCanvas) {
-    return navSymbolSnapshotCanvas;
-  }
-  const pane = map.getPane("navSymbolSnapshotPane");
-  if (!pane) {
-    return null;
-  }
-  navSymbolSnapshotCanvas = document.createElement("canvas");
-  navSymbolSnapshotCanvas.className = "nav-symbol-snapshot-canvas";
-  navSymbolSnapshotCanvas.setAttribute("aria-hidden", "true");
-  pane.appendChild(navSymbolSnapshotCanvas);
-  return navSymbolSnapshotCanvas;
-}
-
-function renderNavSymbolSnapshot({ metrics, cssWidth, cssHeight, pixelRatio, mapPanePosition }) {
-  navSymbolSnapshotItems.forEach((item) => item.element.classList.remove("is-nav-symbol-snapshotted"));
-  const livePane = map.getPane("navPane");
-  const snapshotPane = map.getPane("navSymbolSnapshotPane");
-  const canvas = ensureNavSymbolSnapshotCanvas();
-  if (!livePane || !snapshotPane || !canvas) {
-    navSymbolSnapshotReady = false;
-    return false;
-  }
-  const pixelWidth = Math.ceil(cssWidth * pixelRatio);
-  const pixelHeight = Math.ceil(cssHeight * pixelRatio);
-  if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
-    canvas.width = pixelWidth;
-    canvas.height = pixelHeight;
-  }
-  canvas.style.width = `${cssWidth}px`;
-  canvas.style.height = `${cssHeight}px`;
-  canvas.style.left = `${-mapPanePosition.x - NAV_LABEL_SNAPSHOT_BUFFER_PX}px`;
-  canvas.style.top = `${-mapPanePosition.y - NAV_LABEL_SNAPSHOT_BUFFER_PX}px`;
-  const context = canvas.getContext("2d", { alpha: true });
-  if (!context) {
-    navSymbolSnapshotReady = false;
-    return false;
-  }
-  context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
-  context.clearRect(0, 0, cssWidth, cssHeight);
-  context.imageSmoothingEnabled = true;
-  const items = [];
-  Array.from(livePane.querySelectorAll(".nav-symbol")).forEach((element) => {
-    const item = navSymbolSnapshotItem(element, metrics, NAV_LABEL_SNAPSHOT_BUFFER_PX);
-    if (item) {
-      items.push(item);
-    }
-  });
-  buildNavSymbolSnapshotAtlas(items, pixelRatio);
-  let drawnCount = 0;
-  items.forEach((item) => {
-    if (navSymbolSnapshotDrawCachedItem(context, item, item.initialX, item.initialY)) {
-      item.element.classList.add("is-nav-symbol-snapshotted");
-      drawnCount += 1;
-    }
-  });
-  navSymbolSnapshotItems = items;
-  navSymbolSnapshotReady = drawnCount > 0;
-  snapshotPane.style.visibility = "hidden";
-  return navSymbolSnapshotReady;
-}
-
-function ensureNavLabelSnapshotCanvas() {
-  if (navLabelSnapshotCanvas) {
-    return navLabelSnapshotCanvas;
-  }
-  const pane = map.getPane("navLabelSnapshotPane");
-  if (!pane) {
-    return null;
-  }
-  navLabelSnapshotCanvas = document.createElement("canvas");
-  navLabelSnapshotCanvas.className = "nav-label-snapshot-canvas";
-  navLabelSnapshotCanvas.setAttribute("aria-hidden", "true");
-  pane.appendChild(navLabelSnapshotCanvas);
-  return navLabelSnapshotCanvas;
-}
-
-function detachNavLabelPane() {
-  const livePane = map.getPane("navLabelPane");
-  if (!livePane?.parentNode || detachedNavLabelPaneParent) {
-    return;
-  }
-  detachedNavLabelPaneParent = livePane.parentNode;
-  detachedNavLabelPaneNextSibling = livePane.nextSibling;
-  livePane.remove();
-}
-
-function restoreNavLabelPane() {
-  const livePane = map.getPane("navLabelPane");
-  const parent = detachedNavLabelPaneParent;
-  if (!livePane || !parent) {
-    detachedNavLabelPaneParent = null;
-    detachedNavLabelPaneNextSibling = null;
-    return;
-  }
-  const nextSibling = detachedNavLabelPaneNextSibling?.parentNode === parent
-    ? detachedNavLabelPaneNextSibling
-    : null;
-  parent.insertBefore(livePane, nextSibling);
-  detachedNavLabelPaneParent = null;
-  detachedNavLabelPaneNextSibling = null;
-}
-
-function renderNavLabelSnapshot({ force = false } = {}) {
-  if (!force && (map.getContainer().classList.contains("is-map-moving") || map.getContainer().classList.contains("is-smooth-zooming"))) {
-    return false;
-  }
-  const livePane = map.getPane("navLabelPane");
-  const snapshotPane = map.getPane("navLabelSnapshotPane");
-  const canvas = ensureNavLabelSnapshotCanvas();
-  if (!livePane || !snapshotPane || !canvas) {
-    navLabelSnapshotReady = false;
-    return false;
-  }
-  const labels = Array.from(livePane.querySelectorAll(".nav-label"));
-  if (!labels.length) {
-    navLabelSnapshotReady = false;
-    navLabelSnapshotDirty = true;
-    navLabelSnapshotItems = [];
-    navLabelSnapshotAtlasCanvas = null;
-    snapshotPane.style.visibility = "hidden";
-    return false;
-  }
-
-  const metrics = mapViewportMetrics();
-  const { mapSize } = metrics;
-  const buffer = NAV_LABEL_SNAPSHOT_BUFFER_PX;
-  const cssWidth = Math.max(1, Math.ceil(mapSize.x + buffer * 2));
-  const cssHeight = Math.max(1, Math.ceil(mapSize.y + buffer * 2));
-  navLabelSnapshotCssWidth = cssWidth;
-  navLabelSnapshotCssHeight = cssHeight;
-  const pixelRatio = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
-  navLabelSnapshotPixelRatio = pixelRatio;
-  const pixelWidth = Math.ceil(cssWidth * pixelRatio);
-  const pixelHeight = Math.ceil(cssHeight * pixelRatio);
-  if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
-    canvas.width = pixelWidth;
-    canvas.height = pixelHeight;
-  }
-  canvas.style.width = `${cssWidth}px`;
-  canvas.style.height = `${cssHeight}px`;
-  const mapPanePosition = map._getMapPanePos?.() || L.point(0, 0);
-  canvas.style.left = `${-mapPanePosition.x - buffer}px`;
-  canvas.style.top = `${-mapPanePosition.y - buffer}px`;
-
-  const context = canvas.getContext("2d", { alpha: true });
-  if (!context) {
-    navLabelSnapshotReady = false;
-    return false;
-  }
-  context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
-  context.clearRect(0, 0, cssWidth, cssHeight);
-  context.imageSmoothingEnabled = true;
-  const items = [];
-  labels.forEach((label) => {
-    const visual = label.querySelector(".nav-airway-badge, span");
-    const item = visual ? navLabelSnapshotItem(label, visual, metrics, buffer) : null;
-    if (item?.text) {
-      items.push(item);
-    }
-  });
-  buildNavLabelSnapshotAtlas(items, pixelRatio);
-  let drawnCount = 0;
-  items.forEach((item) => {
-    if (navLabelSnapshotDrawCachedItem(context, item, item.initialX, item.initialY)) {
-      drawnCount += 1;
-    }
-  });
-  renderNavSymbolSnapshot({
-    metrics,
-    cssWidth,
-    cssHeight,
-    pixelRatio,
-    mapPanePosition,
-  });
-  navLabelSnapshotItems = items;
-  navLabelSnapshotDirty = false;
-  navLabelSnapshotReady = drawnCount > 0;
-  snapshotPane.style.visibility = "hidden";
-  return navLabelSnapshotReady;
-}
-
-function markNavLabelSnapshotDirty() {
-  navLabelSnapshotDirty = true;
-  if (!navLabelSnapshotMode) {
-    navLabelSnapshotReady = false;
-    navSymbolSnapshotReady = false;
-  }
-}
-
-function scheduleNavLabelSnapshot() {
-  markNavLabelSnapshotDirty();
-  if (navLabelSnapshotMode) {
-    return;
-  }
-  if (navLabelSnapshotFrame) {
-    return;
-  }
-  navLabelSnapshotFrame = window.requestAnimationFrame(() => {
-    navLabelSnapshotFrame = 0;
-    renderNavLabelSnapshot();
-  });
-}
-
-function renderNavLabelZoomSnapshot() {
-  navLabelSnapshotZoomFrame = 0;
-  if (navLabelSnapshotMode !== "zoom" || !navLabelSnapshotReady || !navLabelSnapshotCanvas) {
-    return;
-  }
-  const snapshotPane = map.getPane("navLabelSnapshotPane");
-  if (!snapshotPane) {
-    return;
-  }
-  const buffer = NAV_LABEL_SNAPSHOT_BUFFER_PX;
-  const cssWidth = navLabelSnapshotCssWidth;
-  const cssHeight = navLabelSnapshotCssHeight;
-  const mapPanePosition = map._getMapPanePos?.() || L.point(0, 0);
-  navLabelSnapshotCanvas.style.left = `${-mapPanePosition.x - buffer}px`;
-  navLabelSnapshotCanvas.style.top = `${-mapPanePosition.y - buffer}px`;
-  const context = navLabelSnapshotCanvas.getContext("2d", { alpha: true });
-  if (!context) {
-    return;
-  }
-  context.setTransform(navLabelSnapshotPixelRatio, 0, 0, navLabelSnapshotPixelRatio, 0, 0);
-  context.clearRect(0, 0, cssWidth, cssHeight);
-  navLabelSnapshotItems.forEach((item) => {
-    const point = map.latLngToContainerPoint(item.latlng);
-    const x = buffer + point.x + item.offsetX;
-    const y = buffer + point.y + item.offsetY;
-    if (x + item.width < 0 || y + item.height < 0 || x > cssWidth || y > cssHeight) {
-      return;
-    }
-    navLabelSnapshotDrawCachedItem(context, item, x, y);
-  });
-  renderNavSymbolZoomSnapshot();
-}
-
-function renderNavSymbolZoomSnapshot() {
-  if (!navSymbolSnapshotReady || !navSymbolSnapshotCanvas) {
-    return;
-  }
-  const snapshotPane = map.getPane("navSymbolSnapshotPane");
-  if (!snapshotPane) {
-    return;
-  }
-  const buffer = NAV_LABEL_SNAPSHOT_BUFFER_PX;
-  const cssWidth = navLabelSnapshotCssWidth;
-  const cssHeight = navLabelSnapshotCssHeight;
-  const mapPanePosition = map._getMapPanePos?.() || L.point(0, 0);
-  navSymbolSnapshotCanvas.style.left = `${-mapPanePosition.x - buffer}px`;
-  navSymbolSnapshotCanvas.style.top = `${-mapPanePosition.y - buffer}px`;
-  const context = navSymbolSnapshotCanvas.getContext("2d", { alpha: true });
-  if (!context) {
-    return;
-  }
-  context.setTransform(navLabelSnapshotPixelRatio, 0, 0, navLabelSnapshotPixelRatio, 0, 0);
-  context.clearRect(0, 0, cssWidth, cssHeight);
-  navSymbolSnapshotItems.forEach((item) => {
-    const point = map.latLngToContainerPoint(item.latlng);
-    const x = buffer + point.x + item.offsetX;
-    const y = buffer + point.y + item.offsetY;
-    if (x + item.width < 0 || y + item.height < 0 || x > cssWidth || y > cssHeight) {
-      return;
-    }
-    navSymbolSnapshotDrawCachedItem(context, item, x, y);
-  });
-}
-
-function scheduleNavLabelZoomSnapshot() {
-  if (navLabelSnapshotMode !== "zoom" || navLabelSnapshotZoomFrame) {
-    return;
-  }
-  navLabelSnapshotZoomFrame = window.requestAnimationFrame(renderNavLabelZoomSnapshot);
-}
-
-function activateNavLabelSnapshot(mode = "pan") {
-  const modeChanged = Boolean(navLabelSnapshotMode && navLabelSnapshotMode !== mode);
-  if (modeChanged) {
-    // A quick pinch→pan or pan→pinch transition can begin before the previous
-    // idle debounce clears. A zoom snapshot contains reprojected sprites,
-    // while a pan snapshot contains start-frame sprites that move with the
-    // Leaflet pane; reusing one as the other produces a large held-state jump.
-    deactivateNavLabelSnapshot({ rebuild: false });
-    markNavLabelSnapshotDirty();
-  }
-  const canReuseActiveSnapshot = Boolean(
-    navLabelSnapshotMode === mode && navLabelSnapshotReady
-  );
-  if (!canReuseActiveSnapshot
-    && (modeChanged || navLabelSnapshotDirty || !navLabelSnapshotReady)
-    && !renderNavLabelSnapshot({ force: true })) {
-    return false;
-  }
-  const snapshotPane = map.getPane("navLabelSnapshotPane");
-  if (!snapshotPane) {
-    return false;
-  }
-  navLabelSnapshotMode = mode;
-  snapshotPane.style.visibility = "visible";
-  map.getContainer().classList.add("has-nav-label-snapshot");
-  const symbolSnapshotPane = map.getPane("navSymbolSnapshotPane");
-  if (navSymbolSnapshotReady && symbolSnapshotPane) {
-    symbolSnapshotPane.style.visibility = "visible";
-    map.getContainer().classList.add("has-nav-symbol-snapshot");
-  }
-  if (mode === "zoom") {
-    renderNavLabelZoomSnapshot();
-    detachNavLabelPane();
-  }
-  return true;
-}
-
-function deactivateNavLabelSnapshot({ rebuild = true } = {}) {
-  if (navLabelSnapshotZoomFrame) {
-    window.cancelAnimationFrame(navLabelSnapshotZoomFrame);
-    navLabelSnapshotZoomFrame = 0;
-  }
-  navLabelSnapshotMode = "";
-  restoreNavLabelPane();
-  map.getContainer().classList.remove("has-nav-label-snapshot");
-  map.getContainer().classList.remove("has-nav-symbol-snapshot");
-  const snapshotPane = map.getPane("navLabelSnapshotPane");
-  if (snapshotPane) {
-    snapshotPane.style.visibility = "hidden";
-  }
-  const symbolSnapshotPane = map.getPane("navSymbolSnapshotPane");
-  if (symbolSnapshotPane) {
-    symbolSnapshotPane.style.visibility = "hidden";
-  }
-  if (rebuild) {
-    scheduleNavLabelSnapshot();
-  }
-}
-
-/**
- * 功能：执行 `leafletZoomToMapLibreZoom` 对应的业务逻辑。
- * 输入：zoom。
- * 输出：函数处理结果，或对应的界面/地图副作用。
- */
-function leafletZoomToMapLibreZoom(zoom) {
-  return Math.max(0, zoom - MAPLIBRE_ZOOM_OFFSET);
 }
 
 /**
@@ -3294,7 +1194,8 @@ function activeOfflineResource(status = state.offlineMapStatus) {
   if (!status?.active) {
     return null;
   }
-  return (status.resources || []).find((resource) => resource.name === status.active) || null;
+  return (status.resources || []).find(resource => status.active_id
+    ? resource.id === status.active_id : resource.name === status.active) || null;
 }
 
 function hasOfflineResources(status = state.offlineMapStatus) {
@@ -3406,7 +1307,7 @@ function configureOfflineRasterLayer(resource = activeOfflineResource()) {
  * 输出：MapLibre 可使用的瓦片 URL 模板。
  */
 function offlineVectorTileUrl(resource) {
-  const name = encodeURIComponent(resource.name || "");
+  const name = encodeURIComponent(resource.id || resource.name || "");
   const format = resource.format || "pbf";
   return apiResourceUrl(`/api/offline-maps/resource/${name}/${versionPathSegment(state.offlineMapTileVersion)}/{z}/{x}/{y}.${format}`);
 }
@@ -3417,33 +1318,16 @@ function offlineVectorTileUrl(resource) {
  * 输出：可供 pmtiles:// protocol 读取的 HTTP URL。
  */
 function offlinePmtilesUrl(resource) {
-  const name = encodeURIComponent(resource.name || "");
+  const name = encodeURIComponent(resource.id || resource.name || "");
   return apiResourceUrl(`/api/offline-maps/pmtiles/${versionPathSegment(state.offlineMapTileVersion)}/${name}.pmtiles`);
 }
 
 /**
- * 功能：确保 MapLibre 已注册 PMTiles protocol。
- * 输入：无。
- * 输出：注册成功返回 true，否则返回 false。
- */
-function ensurePmtilesProtocol() {
-  if (pmtilesProtocol) {
-    return true;
-  }
-  if (!window.pmtiles || !window.maplibregl) {
-    return false;
-  }
-  pmtilesProtocol = new window.pmtiles.Protocol();
-  window.maplibregl.addProtocol("pmtiles", pmtilesProtocol.tile);
-  return true;
-}
-
-/**
  * 功能：为离线矢量瓦片构造轻量地形底图样式。
- * 输入：resource 为活动离线矢量资源。
+ * 输入：resource 为活动离线矢量资源；layerNames 为可选的 PMTiles 图层目录。
  * 输出：MapLibre style object。
  */
-function buildOfflineVectorStyle(resource) {
+function buildOfflineVectorStyle(resource, layerNames) {
   const source = "offline-vector";
   return {
     version: 8,
@@ -3475,21 +1359,8 @@ function buildOfflineVectorStyle(resource) {
         paint: { "line-color": "rgba(158, 122, 76, 0.34)", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 0.25, 10, 0.85, 14, 1.8] },
       },
       { id: "offline-aeroway", type: "line", source, "source-layer": "aeroway", minzoom: 7, paint: { "line-color": "#24384a", "line-width": ["interpolate", ["linear"], ["zoom"], 7, 1.2, 12, 3.2, 14, 5] } },
-    ],
+    ].filter(layer => !layer.source || !layerNames || layerNames.has(layer["source-layer"])),
   };
-}
-
-/**
- * 功能：获取当前 MapLibre 应使用的样式。
- * 输入：无。
- * 输出：在线矢量样式 URL 或离线矢量 style object。
- */
-function currentVectorMapStyle() {
-  const resource = activeOfflineResource();
-  if (state.baseMap === "offline" && resource?.kind === "vector") {
-    return buildOfflineVectorStyle(resource);
-  }
-  return VECTOR_MAP_STYLE;
 }
 
 /**
@@ -3500,7 +1371,7 @@ function currentVectorMapStyle() {
 function currentVectorStyleKey() {
   const resource = activeOfflineResource();
   if (state.baseMap === "offline" && resource?.kind === "vector") {
-    return `offline:${resource.name}:${resource.format}:${offlineResourceSourceMaxZoom(resource)}:${state.offlineMapTileVersion}`;
+    return `offline:${resource.id || resource.name}:${resource.format}:${offlineResourceSourceMaxZoom(resource)}:${state.offlineMapTileVersion}`;
   }
   return state.baseMap;
 }
@@ -3514,15 +1385,7 @@ function ensureTerrainDemSource() {
   if (terrainDemSource || !window.mlcontour || !window.maplibregl) {
     return terrainDemSource;
   }
-  terrainDemSource = new window.mlcontour.DemSource({
-    url: VECTOR_TERRAIN_DEM_TILE_URL,
-    encoding: "terrarium",
-    maxzoom: 13,
-    worker: true,
-    cacheSize: 96,
-    timeoutMs: ASYNC_CACHED_TILE_REQUEST_TIMEOUT_MS,
-  });
-  terrainDemSource.setupMaplibre(window.maplibregl);
+  terrainDemSource = createTerrainSource(VECTOR_TERRAIN_DEM_TILE_URL, ASYNC_CACHED_TILE_REQUEST_TIMEOUT_MS);
   return terrainDemSource;
 }
 
@@ -3532,7 +1395,7 @@ function ensureTerrainDemSource() {
  * 输出：函数处理结果，或对应的界面/地图副作用。
  */
 function installVectorTerrainLayers() {
-  if (!vectorMap || state.baseMap === "offline" || vectorMap.getSource("terrain-dem")) {
+  if (!vectorMap || !terrainDemSource || state.baseMap === "offline" || vectorMap.getSource("terrain-dem")) {
     return;
   }
   const styleLayers = vectorMap.getStyle().layers || [];
@@ -3541,7 +1404,7 @@ function installVectorTerrainLayers() {
   vectorMap.addSource("terrain-dem", {
     type: "raster-dem",
     encoding: "terrarium",
-    tiles: [VECTOR_TERRAIN_DEM_TILE_URL],
+    tiles: [terrainDemSource.sharedDemProtocolUrl],
     maxzoom: 13,
     tileSize: 256,
   });
@@ -3557,9 +1420,6 @@ function installVectorTerrainLayers() {
     },
   }, beforeRoadLayer);
 
-  if (!terrainDemSource) {
-    return;
-  }
   vectorMap.addSource("terrain-contours", {
     type: "vector",
     tiles: [
@@ -3616,6 +1476,14 @@ function installVectorTerrainLayers() {
       "text-halo-width": 1.2,
     },
   }, beforeRoadLabelLayer);
+  updateContourLabelOpacity();
+}
+
+function updateContourLabelOpacity() {
+  if (!vectorMap.getLayer("terrain-contour-labels")) return;
+  const opacity = state.baseMap === "vector"
+    ? ["interpolate", ["linear"], ["zoom"], 7, 0.18, 10, 0.28, 13, 0.34] : 1;
+  vectorMap.setPaintProperty("terrain-contour-labels", "text-opacity", opacity);
 }
 
 /**
@@ -3625,6 +1493,8 @@ function installVectorTerrainLayers() {
  */
 function setVectorPaint(layerId, property, value) {
   if (vectorMap?.getLayer(layerId)) {
+    const original = vectorMap.getPaintProperty(layerId, property);
+    restoreVectorProperties.push(() => vectorMap.setPaintProperty(layerId, property, original ?? null));
     vectorMap.setPaintProperty(layerId, property, value);
   }
 }
@@ -3636,6 +1506,8 @@ function setVectorPaint(layerId, property, value) {
  */
 function setVectorLayout(layerId, property, value) {
   if (vectorMap?.getLayer(layerId)) {
+    const original = vectorMap.getLayoutProperty(layerId, property);
+    restoreVectorProperties.push(() => vectorMap.setLayoutProperty(layerId, property, original ?? null));
     vectorMap.setLayoutProperty(layerId, property, value);
   }
 }
@@ -3646,9 +1518,7 @@ function setVectorLayout(layerId, property, value) {
  * 输出：函数处理结果，或对应的界面/地图副作用。
  */
 function setVectorVisibility(layerId, visible) {
-  if (vectorMap?.getLayer(layerId)) {
-    vectorMap.setLayoutProperty(layerId, "visibility", visible ? "visible" : "none");
-  }
+  setVectorLayout(layerId, "visibility", visible ? "visible" : "none");
 }
 
 /**
@@ -3705,13 +1575,7 @@ function applyTopoVectorStyle() {
   }
   const layers = vectorMap.getStyle()?.layers || [];
   layers.forEach((layer) => {
-    if (!isVectorTextLayer(layer)) {
-      return;
-    }
-    if (layer.id === "terrain-contour-labels") {
-      setVectorPaint(layer.id, "text-opacity", ["interpolate", ["linear"], ["zoom"], 7, 0.18, 10, 0.28, 13, 0.34]);
-      return;
-    }
+    if (!isVectorTextLayer(layer) || layer.id === "terrain-contour-labels") return;
     if (shouldHideTopoVectorLabel(layer.id)) {
       setVectorVisibility(layer.id, false);
       return;
@@ -3815,289 +1679,65 @@ function applyAeroVectorStyle() {
  * 输出：函数处理结果，或对应的界面/地图副作用。
  */
 function markVectorStyleReady() {
+  if (vectorMapStyleReady || !isVectorBaseMap() || currentVectorStyleKey() !== vectorMapStyleMode) return;
   vectorMapStyleReady = true;
-  vectorMapErrorShown = false;
-  installVectorTerrainLayers();
   applyTopoVectorStyle();
   applyAeroVectorStyle();
-  vectorMap.resize();
-  syncVectorMap();
+  updateContourLabelOpacity();
+  resizeAndSyncVectorMap();
 }
 
-/**
- * 功能：清理 MapLibre 容器上的临时位移。
- * 输入：无。
- * 输出：无返回值；用于从旧的拖拽镜像逻辑安全过渡，避免残留 transform 造成错位。
- */
-function clearVectorMapTransform() {
-  if (!vectorMapContainer) {
-    return;
+// Keep the already visible map until GL has painted real source data, not
+// just a style background. Optional relief must not delay this transition.
+function revealVectorMap() {
+  if (!pendingVectorLoad || !vectorHasTiles || !vectorMapStyleReady
+      || !isVectorBaseMap() || vectorMapStyleMode !== currentVectorStyleKey()) return;
+  // A hidden map may have painted a completely different region. On
+  // re-entry, distinguish a cached view from an empty first repaint.
+  if (pendingVectorLoad.checkCachedView) {
+    pendingVectorLoad.checkCachedView = false;
+    pendingVectorLoad.waitForTile = !vectorMap.areTilesLoaded() && !vectorMap.queryRenderedFeatures().length;
   }
-  vectorMapContainer.style.transform = "";
-  vectorMapContainer.style.transformOrigin = "";
+  if (pendingVectorLoad.waitForTile && !vectorMap.areTilesLoaded()) return;
+  clearTimeout(pendingVectorLoad.timer);
+  pendingVectorLoad = null;
+  vectorMapContainer.classList.add("is-visible");
+  setRasterBaseLayer("");
+  if (state.baseMap === "offline" || vectorMap.getSource("terrain-dem")) return;
+  try {
+    if (!ensureTerrainDemSource()) throw new Error("Terrain renderer unavailable");
+    installVectorTerrainLayers();
+  } catch {
+    setStatus(t("map.contourRuntimeError"), true);
+  }
 }
 
-/**
- * 功能：按 Leaflet 投影坐标计算本次拖动的屏幕位移。
- * 输入：无。
- * 输出：包含 dx/dy 像素偏移的对象；未开始拖动时返回 0/0。
- */
-function vectorMapPanOffsetFromStart() {
-  if (!vectorMapPanStartPoint) {
-    return { dx: 0, dy: 0 };
-  }
-  return vectorMapOffsetFromStart(vectorMapPanStartPoint, vectorMapPanStartZoom);
-}
-
-/**
- * 功能：按指定起点和起始缩放计算 Leaflet 视口的屏幕位移。
- * 输入：startPoint/startZoom 为开始镜像时的投影位置和缩放。
- * 输出：包含 dx/dy 的像素偏移，已处理日期变更线世界宽度。
- */
-function vectorMapOffsetFromStart(startPoint, startZoom) {
-  if (!startPoint) {
-    return { dx: 0, dy: 0 };
-  }
-  const currentPoint = map.project(map.getCenter(), startZoom);
-  let dx = startPoint.x - currentPoint.x;
-  const dy = startPoint.y - currentPoint.y;
-  const worldBounds = map.getPixelWorldBounds(startZoom);
-  const worldWidth = worldBounds?.getSize?.().x || 0;
-  if (worldWidth > 0 && Math.abs(dx) > worldWidth / 2) {
-    dx += dx > 0 ? -worldWidth : worldWidth;
-  }
-  return { dx, dy };
-}
-
-/**
- * 功能：根据地图视口尺寸计算矢量底图拖动缓冲。
- * 输入：无。
- * 输出：应设置在 MapLibre 容器四周的缓冲像素。
- */
-function desiredVectorMapPanBuffer() {
-  const rect = map.getContainer().getBoundingClientRect();
-  const viewportSize = Math.max(rect.width || 0, rect.height || 0);
-  return Math.round(Math.min(
-    VECTOR_PAN_BUFFER_MAX_PX,
-    Math.max(VECTOR_PAN_BUFFER_MIN_PX, viewportSize),
-  ));
-}
-
-/**
- * 功能：更新 MapLibre 容器四周隐藏缓冲尺寸。
- * 输入：无。
- * 输出：缓冲尺寸发生变化时返回 true，否则返回 false。
- */
-function updateVectorMapPanBuffer() {
-  if (!vectorMapContainer) {
-    return false;
-  }
-  const nextBuffer = desiredVectorMapPanBuffer();
-  if (Math.abs(nextBuffer - vectorMapPanBufferPx) < 1) {
-    return false;
-  }
-  vectorMapPanBufferPx = nextBuffer;
-  vectorMapContainer.style.setProperty("--vector-pan-buffer", `${nextBuffer}px`);
-  vectorMapLastSizeKey = "";
-  return true;
-}
-
-/**
- * 功能：把离线/矢量底图按 Leaflet 拖动增量做同帧 CSS 平移。
- * 输入：无。
- * 输出：无返回值；拖动时底图和 Leaflet 航路层使用同一位移，避免动画半拍不同步。
- */
-function applyVectorMapPanMirror() {
-  vectorMapPanMirrorFrame = 0;
-  if (!vectorMapPanMirrorActive || !vectorMapContainer || !isVectorBaseMap()) {
-    return;
-  }
-  const { dx, dy } = vectorMapPanOffsetFromStart();
-  if (Math.abs(dx) < 0.1 && Math.abs(dy) < 0.1) {
-    clearVectorMapTransform();
-    return;
-  }
-  vectorMapContainer.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
-  vectorMapContainer.style.transformOrigin = "0 0";
-}
-
-/**
- * 功能：把拖动镜像安排到下一帧。
- * 输入：无。
- * 输出：无返回值；合并高频 drag/move 事件。
- */
-function scheduleVectorMapPanMirror() {
-  if (!vectorMapPanMirrorActive) {
-    return;
-  }
-  if (vectorMapPanMirrorFrame) {
-    window.cancelAnimationFrame(vectorMapPanMirrorFrame);
-    vectorMapPanMirrorFrame = 0;
-  }
-  // Leaflet 已在 drag/move 事件触发前提交当前 mapPane 位移；同一事件内更新
-  // MapLibre 的 CSS 镜像，避免 Mac/iPad 合成器把底图落后一帧。
-  applyVectorMapPanMirror();
-}
-
-/**
- * 功能：按 Leaflet 缩放动画镜像 MapLibre 容器。
- * 输入：无。
- * 输出：无返回值；缩放期间只做 CSS transform，结束后再同步真实 MapLibre 相机。
- */
-function applyVectorMapZoomMirror() {
-  vectorMapZoomMirrorFrame = 0;
-  if (!vectorMapZoomMirrorActive || !vectorMapContainer || !isVectorBaseMap()) {
-    return;
-  }
-  const zoom = map.getZoom();
-  const scale = map.getZoomScale(zoom, vectorMapZoomStartZoom || zoom);
-  const { dx, dy } = vectorMapOffsetFromStart(vectorMapZoomStartPoint, vectorMapZoomStartZoom || zoom);
-  const size = map.getSize();
-  const originX = vectorMapPanBufferPx + size.x / 2;
-  const originY = vectorMapPanBufferPx + size.y / 2;
-  vectorMapContainer.style.transformOrigin = `${originX}px ${originY}px`;
-  // CSS 的 translate 在 scale 之后应用；围绕非中心锚点缩放时，中心变化量
-  // 也必须乘以 scale，才能与 Leaflet 的覆盖物保持同一屏幕投影。
-  vectorMapContainer.style.transform = `translate3d(${dx * scale}px, ${dy * scale}px, 0) scale(${scale})`;
-}
-
-/**
- * 功能：把缩放镜像安排到下一帧。
- * 输入：无。
- * 输出：无返回值；合并高频 zoom/move 事件。
- */
-function scheduleVectorMapZoomMirror() {
-  if (!vectorMapZoomMirrorActive) {
-    return;
-  }
-  if (vectorMapZoomMirrorFrame) {
-    window.cancelAnimationFrame(vectorMapZoomMirrorFrame);
-    vectorMapZoomMirrorFrame = 0;
-  }
-  applyVectorMapZoomMirror();
-}
-
-/**
- * 功能：开始矢量底图缩放镜像模式。
- * 输入：无。
- * 输出：无返回值；避免缩放期间反复 jumpTo 造成 MapLibre 与航路层半拍不同步。
- */
-function beginVectorMapZoomMirror() {
-  if (!vectorMap || !vectorMapContainer || !isVectorBaseMap()) {
-    return;
-  }
-  updateVectorMapPanBuffer();
-  if (vectorMapSyncFrame) {
-    window.cancelAnimationFrame(vectorMapSyncFrame);
-    vectorMapSyncFrame = 0;
-  }
-  vectorMapZoomMirrorActive = true;
-  vectorMapZoomStartZoom = map.getZoom();
-  vectorMapZoomStartPoint = map.project(map.getCenter(), vectorMapZoomStartZoom);
-  vectorMapContainer.classList.add("is-viewport-mirroring");
-  scheduleVectorMapZoomMirror();
-}
-
-/**
- * 功能：结束矢量底图缩放镜像并同步真实相机。
- * 输入：无。
- * 输出：无返回值；缩放结束后恢复无 transform 的精确 MapLibre 状态。
- */
-function finishVectorMapZoomMirror() {
-  if (vectorMapZoomMirrorFrame) {
-    window.cancelAnimationFrame(vectorMapZoomMirrorFrame);
-    vectorMapZoomMirrorFrame = 0;
-  }
-  const wasMirroring = vectorMapZoomMirrorActive;
-  vectorMapZoomMirrorActive = false;
-  vectorMapZoomStartPoint = null;
-  vectorMapContainer?.classList.remove("is-viewport-mirroring");
-  if (wasMirroring) {
-    syncVectorMap();
+function vectorLoadFailed(load, message) {
+  if (load !== pendingVectorLoad || !isVectorBaseMap()) return;
+  // Offline selection must not silently enable online access. A failed
+  // online source can use the existing terrain layer and can be retried.
+  if (state.baseMap === "offline") {
+    hideVectorMap();
   } else {
-    clearVectorMapTransform();
+    state.onlineMapProvider = "arcgis";
+    refreshOnlineBaseLayer();
+    setBaseMap("terrain");
   }
+  setStatus(t(message), true);
 }
 
-/**
- * 功能：开始拖动镜像模式。
- * 输入：无。
- * 输出：无返回值；记录拖动起点的 Leaflet mapPane 位移。
- */
-function beginVectorMapPanMirror() {
-  if (!vectorMap || !vectorMapContainer || !isVectorBaseMap()) {
-    return;
-  }
-  updateVectorMapPanBuffer();
-  if (vectorMapSyncFrame) {
-    window.cancelAnimationFrame(vectorMapSyncFrame);
-    vectorMapSyncFrame = 0;
-  }
-  vectorMapPanMirrorActive = true;
-  vectorMapPanStartZoom = map.getZoom();
-  vectorMapPanStartPoint = map.project(map.getCenter(), vectorMapPanStartZoom);
-  vectorMapContainer.classList.add("is-pan-mirroring");
-  scheduleVectorMapPanMirror();
+function syncVectorMap() {
+  if (updateVectorCamera && isVectorBaseMap()) updateVectorCamera();
 }
 
-/**
- * 功能：结束拖动镜像模式并同步 MapLibre 真实相机。
- * 输入：无。
- * 输出：无返回值；拖动结束后恢复无 transform 的精确相机状态。
- */
-function finishVectorMapPanMirror() {
-  if (vectorMapPanMirrorFrame) {
-    window.cancelAnimationFrame(vectorMapPanMirrorFrame);
-    vectorMapPanMirrorFrame = 0;
-  }
-  const wasMirroring = vectorMapPanMirrorActive;
-  vectorMapPanMirrorActive = false;
-  vectorMapPanStartPoint = null;
-  vectorMapContainer?.classList.remove("is-pan-mirroring");
-  if (wasMirroring) {
-    syncVectorMap();
-  } else {
-    clearVectorMapTransform();
-  }
-}
-
-/**
- * 功能：读取 MapLibre 容器当前尺寸标识。
- * 输入：无。
- * 输出：`宽x高` 字符串；容器不存在时返回空字符串。
- */
-function vectorMapSizeKey() {
-  if (!vectorMapContainer) {
-    return "";
-  }
-  const rect = vectorMapContainer.getBoundingClientRect();
-  return `${Math.round(rect.width)}x${Math.round(rect.height)}`;
-}
-
-/**
- * 功能：在地图容器尺寸变化后刷新 MapLibre 画布并同步相机。
- * 输入：无。
- * 输出：无返回值；避免侧栏伸缩或窗口变化后底图画布尺寸滞后。
- */
 function resizeAndSyncVectorMap() {
   vectorMapResizeFrame = 0;
-  if (!vectorMap || !isVectorBaseMap()) {
-    return;
-  }
-  updateVectorMapPanBuffer();
-  const sizeKey = vectorMapSizeKey();
-  if (sizeKey && sizeKey !== vectorMapLastSizeKey) {
+  if (!vectorMap || !isVectorBaseMap()) return;
+  // A residual gesture transform must never feed back into the canvas size.
+  const sizeKey = `${vectorMapContainer.clientWidth}:${vectorMapContainer.clientHeight}:${window.devicePixelRatio}`;
+  if (sizeKey !== vectorMapLastSizeKey) {
     vectorMapLastSizeKey = sizeKey;
     vectorMap.resize();
-    vectorMapLastSyncKey = "";
-  }
-  if (vectorMapPanMirrorActive) {
-    scheduleVectorMapPanMirror();
-    return;
-  }
-  if (vectorMapZoomMirrorActive) {
-    scheduleVectorMapZoomMirror();
-    return;
   }
   syncVectorMap();
 }
@@ -4143,119 +1783,76 @@ function ensureVectorMapResizeObserver() {
   vectorMapResizeObserver.observe(vectorMapContainer);
 }
 
-/**
- * 功能：按 Leaflet 当前相机实时同步 MapLibre 底图。
- * 输入：无。
- * 输出：无返回值；避免离线矢量底图和 Leaflet 叠加层在拖拽时使用两套平移状态。
- */
-function applyVectorMapScheduledSync() {
-  vectorMapSyncFrame = 0;
-  applyVectorMapSync();
+async function showVectorMap() {
+  clearTimeout(pendingVectorLoad?.timer);
+  const load = { timer: 0 };
+  pendingVectorLoad = load;
+  const resource = state.baseMap === "offline" ? activeOfflineResource() : null;
+  // There is no Leaflet tile layer to supply a maximum once GL takes over.
+  map.setMaxZoom(20);
+  // A local archive may only cover a small region or start at high zoom.
+  // Keep listening for the first tile even if the user enters it much later.
+  if (!resource) {
+    load.timer = setTimeout(() => vectorLoadFailed(load, "map.vectorBaseError"), 18000);
+  }
+  try {
+    // Both online variants share all sources. Change only the properties
+    // we overrode, retaining the already drawn tiles, glyphs and relief.
+    if (!resource && VECTOR_BASE_MAP_TYPES.has(vectorMapStyleMode) && vectorMapStyleReady) {
+      ensureVectorMapResizeObserver();
+      load.checkCachedView = !vectorMapContainer.classList.contains("is-visible");
+      if (vectorMapStyleMode !== state.baseMap) {
+        for (const restore of restoreVectorProperties) restore();
+        restoreVectorProperties.length = 0;
+        vectorMapStyleReady = false;
+        vectorMapStyleMode = state.baseMap;
+        markVectorStyleReady();
+      } else {
+        resizeAndSyncVectorMap();
+      }
+      vectorMap.triggerRepaint();
+      return;
+    }
+    const archive = resource?.storage_layout === "pmtiles_v1" ? offlinePmtilesUrl(resource) : null;
+    const [names, onlineStyle] = await Promise.all([
+      loadVectorRuntime(resource, archive),
+      resource ? null : loadOnlineStyle(VECTOR_MAP_STYLE),
+    ]);
+    if (load !== pendingVectorLoad || !isVectorBaseMap()) return;
+    const style = resource ? buildOfflineVectorStyle(resource, names) : onlineStyle;
+    if (names && !style.layers.some(layer => layer.source)) {
+      vectorLoadFailed(load, "map.noCompatibleLayers");
+      return;
+    }
+    displayVectorStyle(style);
+  } catch {
+    vectorLoadFailed(load, resource ? "map.pmtilesRuntimeError" : "map.vectorBaseError");
+  }
 }
 
-/**
- * 功能：把 MapLibre 相机同步安排到下一帧，避免同一帧内重复 jumpTo。
- * 输入：无。
- * 输出：函数处理结果，或对应的界面/地图副作用。
- */
-function scheduleVectorMapSync() {
-  if (!vectorMap || !isVectorBaseMap() || vectorMapSyncFrame) {
-    return;
-  }
-  vectorMapSyncFrame = window.requestAnimationFrame(applyVectorMapScheduledSync);
-}
-
-/**
- * 功能：应用 `applyVectorMapSync` 对应的业务逻辑。
- * 输入：无。
- * 输出：函数处理结果，或对应的界面/地图副作用。
- */
-function applyVectorMapSync() {
-  if (!vectorMap || !isVectorBaseMap()) {
-    return;
-  }
-  const center = map.getCenter();
-  const mapLibreZoom = leafletZoomToMapLibreZoom(map.getZoom());
-  const syncKey = [
-    center.lng.toFixed(7),
-    center.lat.toFixed(7),
-    mapLibreZoom.toFixed(4),
-    state.baseMap,
-    currentVectorStyleKey(),
-  ].join(":");
-  if (syncKey === vectorMapLastSyncKey) {
-    clearVectorMapTransform();
-    return;
-  }
-  vectorMapLastSyncKey = syncKey;
-  vectorMap.jumpTo({
-    center: [center.lng, center.lat],
-    zoom: mapLibreZoom,
-    bearing: 0,
-    pitch: 0,
-  });
-  clearVectorMapTransform();
-}
-
-/**
- * 功能：同步 `syncVectorMap` 对应的业务逻辑。
- * 输入：无。
- * 输出：函数处理结果，或对应的界面/地图副作用。
- */
-function syncVectorMap() {
-  if (vectorMapPanMirrorActive) {
-    scheduleVectorMapPanMirror();
-    return;
-  }
-  if (vectorMapZoomMirrorActive) {
-    scheduleVectorMapZoomMirror();
-    return;
-  }
-  if (vectorMapSyncFrame) {
-    window.cancelAnimationFrame(vectorMapSyncFrame);
-    vectorMapSyncFrame = 0;
-  }
-  vectorMapLastSyncKey = "";
-  applyVectorMapSync();
-}
-
-/**
- * 功能：显示 `showVectorMap` 对应的业务逻辑。
- * 输入：无。
- * 输出：函数处理结果，或对应的界面/地图副作用。
- */
-function showVectorMap() {
+function displayVectorStyle(style) {
   const container = ensureVectorMapContainer();
-  container.classList.add("is-visible");
   ensureVectorMapResizeObserver();
-  updateVectorMapPanBuffer();
-  if (!window.maplibregl) {
-    container.classList.add("has-error");
-    container.textContent = t("map.vectorRuntimeError");
-    setStatus(t("map.vectorRuntimeError"), true);
-    return;
-  }
-  if (!window.mlcontour) {
-    setStatus(t("map.contourRuntimeError"), true);
-  }
-  if (state.baseMap === "offline" && activeOfflineResource()?.storage_layout === "pmtiles_v1" && !ensurePmtilesProtocol()) {
-    container.classList.add("has-error");
-    container.textContent = t("map.pmtilesRuntimeError");
-    setStatus(t("map.pmtilesRuntimeError"), true);
-    return;
-  }
-  ensureTerrainDemSource();
-  container.classList.remove("has-error");
-  if (!vectorMap) {
-    container.textContent = "";
-    const center = map.getCenter();
+  const nextStyle = currentVectorStyleKey();
+  const changed = vectorMapStyleMode !== nextStyle;
+  pendingVectorLoad.checkCachedView = !changed && !container.classList.contains("is-visible");
+  if (changed) {
+    restoreVectorProperties.length = 0;
     vectorMapStyleReady = false;
-    vectorMapStyleMode = currentVectorStyleKey();
+    vectorHasTiles = false;
+    vectorMapStyleMode = nextStyle;
+  }
+  if (!vectorMap) {
+    const view = vectorView(map);
     vectorMap = new window.maplibregl.Map({
       container,
-      style: currentVectorMapStyle(),
-      center: [center.lng, center.lat],
-      zoom: leafletZoomToMapLibreZoom(map.getZoom()),
+      style,
+      center: view.center,
+      zoom: view.zoom,
+      // The outer map owns min/max zoom. In particular, do not auto-fit one
+      // world to the padded GL canvas on tall phones or at the date line.
+      minZoom: -1,
+      transformConstrain: (center, zoom) => ({ center, zoom }),
       attributionControl: false,
       antialias: false,
       preserveDrawingBuffer: false,
@@ -4264,34 +1861,26 @@ function showVectorMap() {
       pitchWithRotate: false,
       refreshExpiredTiles: false,
       cancelPendingTileRequestsWhileZooming: true,
-      maxTileCacheSize: 512,
+      maxTileCacheSize: window.devicePixelRatio > 1 ? 192 : 384,
       trackResize: false,
     });
+    updateVectorCamera = connectVectorCamera(map, vectorMap, container);
     vectorMap.on("style.load", markVectorStyleReady);
-    vectorMap.on("load", markVectorStyleReady);
-    vectorMap.on("error", (event) => {
-      console.warn("Vector map failed", event?.error || event);
-      if (!vectorMapErrorShown && !vectorMapStyleReady) {
-        vectorMapErrorShown = true;
-        window.setTimeout(() => {
-          if (!vectorMapStyleReady) {
-            setStatus(t("map.vectorBaseError"), true);
-          }
-        }, 2200);
-      }
+    vectorMap.on("sourcedata", event => {
+      if (!event.tile || event.source?.type !== "vector" || event.sourceId === "terrain-contours") return;
+      vectorHasTiles = true;
+      if (pendingVectorLoad) pendingVectorLoad.waitForTile = false;
+    });
+    vectorMap.on("render", revealVectorMap);
+    vectorMap.on("error", event => {
+      if (!pendingVectorLoad || !isVectorBaseMap() || currentVectorStyleKey() !== vectorMapStyleMode) return;
+      if (!vectorMapStyleReady) vectorLoadFailed(pendingVectorLoad, "map.vectorBaseError");
+      else console.warn("Vector tile unavailable", event.error);
     });
   } else {
-    const nextStyleKey = currentVectorStyleKey();
-    if (vectorMapStyleMode !== nextStyleKey) {
-      vectorMapStyleReady = false;
-      vectorMapStyleMode = nextStyleKey;
-      vectorMap.setStyle(currentVectorMapStyle());
-    } else {
-      installVectorTerrainLayers();
-      applyTopoVectorStyle();
-      applyAeroVectorStyle();
-      scheduleVectorMapResizeSync();
-    }
+    if (changed) vectorMap.setStyle(style, { diff: false });
+    resizeAndSyncVectorMap();
+    vectorMap.triggerRepaint();
   }
 }
 
@@ -4301,6 +1890,21 @@ function showVectorMap() {
  * 输出：函数处理结果，或对应的界面/地图副作用。
  */
 function hideVectorMap() {
+  clearTimeout(pendingVectorLoad?.timer);
+  pendingVectorLoad = null;
+  if (map.options.maxZoom !== undefined) map.setMaxZoom(undefined);
+  if (vectorMap && (!vectorHasTiles || !vectorMapStyleReady || state.baseMap === "offline")) {
+    vectorMapStyleMode = "";
+    vectorMapStyleReady = false;
+    vectorHasTiles = false;
+    restoreVectorProperties.length = 0;
+    // Keep a valid projection for a repaint already queued by MapLibre,
+    // while detaching the old online sources and cancelling their tile jobs.
+    vectorMap.setStyle({ version: 8, sources: {}, layers: [] }, { diff: false });
+  }
+  vectorMap?.stop();
+  vectorMapResizeObserver?.disconnect();
+  vectorMapResizeObserver = null;
   vectorMapContainer?.classList.remove("is-visible");
 }
 
@@ -4333,16 +1937,11 @@ function setRasterBaseLayer(type) {
  * 输出：无返回值；更新离线图层 URL 并重绘。
  */
 function refreshOfflineBaseLayer() {
+  // Only the offline style key includes this version. Don't invalidate a
+  // loading online style when the initial offline catalogue arrives.
   state.offlineMapTileVersion = Date.now();
   configureOfflineRasterLayer();
   baseLayers.offline.setUrl(apiResourceUrl(`/api/offline-maps/tile/${versionPathSegment(state.offlineMapTileVersion)}/{z}/{x}/{y}.png`));
-  if (map.hasLayer(baseLayers.offline)) {
-    baseLayers.offline.redraw();
-  }
-  if (state.baseMap === "offline" && activeOfflineResource()?.kind === "vector" && vectorMap) {
-    vectorMapStyleMode = "";
-    showVectorMap();
-  }
 }
 
 /**
@@ -4351,7 +1950,6 @@ function refreshOfflineBaseLayer() {
  * 输出：无返回值；仅影响在线底图层。
  */
 function refreshOnlineBaseLayer({ bumpVersion = false } = {}) {
-  advanceOnlineTileDemandGeneration();
   if (bumpVersion) {
     state.mapCacheTileVersion = Date.now();
   }
@@ -4370,9 +1968,6 @@ function refreshOnlineBaseLayer({ bumpVersion = false } = {}) {
   }
   Object.assign(baseLayers.terrain.options, onlineMapTileLayerOptions());
   baseLayers.terrain.setUrl(onlineMapTileUrl());
-  if (wasShown) {
-    baseLayers.terrain.redraw();
-  }
 }
 
 function uiZoomLevelLabel(value = state.uiZoomLevel) {
@@ -4524,6 +2119,7 @@ function updateMapTypeOptionState() {
   });
   elements.onlineMapSettingsPanel?.classList.toggle("hidden", currentMapSourceMode() !== "online");
   elements.offlineMapSettingsPanel?.classList.toggle("hidden", currentMapSourceMode() !== "offline");
+  elements.mapTileZoomOffsetInput.closest(".map-zoom-offset-control").classList.toggle("hidden", onlineBaseType() !== "terrain");
 }
 
 function updateMapTypeOptionLabels() {
@@ -4549,7 +2145,7 @@ function updateMapTypeOptionLabels() {
     `;
   });
   elements.onlineMapProviderButtons.forEach((button) => {
-    const config = ONLINE_MAP_PROVIDERS[button.dataset.onlineMapProvider];
+    const config = currentOnlineMapProviderConfig(button.dataset.onlineMapProvider);
     if (!config) {
       return;
     }
@@ -4596,7 +2192,7 @@ function handleOfflineTerrainUnavailable({ openManager = false, preserveSettings
     setRasterBaseLayer("terrain");
     updateMapTypeOptionState();
     map.invalidateSize({ pan: false });
-    scheduleNavLabelSnapshot();
+    invalidateNavLayout();
   }
   setStatus(t(messageKey), true);
   if (openManager) {
@@ -4635,7 +2231,7 @@ function ensureNativeDarkMapSelection({ persist = true } = {}) {
     removeMapAttribution(OFFLINE_VECTOR_ATTRIBUTION);
     setRasterBaseLayer("terrain");
     map.invalidateSize({ pan: false });
-    scheduleNavLabelSnapshot();
+    invalidateNavLayout();
     switched = true;
   }
 
@@ -4681,8 +2277,9 @@ function setBaseMap(type, { preserveSettingsMode = false, openManagerWhenUnavail
   setMapSourceMode(mapSourceModeForBaseMap(type));
   map.getContainer().dataset.baseMap = type;
   if (isVectorBaseMap(type)) {
-    setRasterBaseLayer("");
     if (type === "offline") {
+      if (VECTOR_BASE_MAP_TYPES.has(vectorMapStyleMode)) hideVectorMap();
+      setRasterBaseLayer("");
       removeMapAttribution(VECTOR_ATTRIBUTION);
       addMapAttribution(OFFLINE_VECTOR_ATTRIBUTION);
     } else {
@@ -4701,7 +2298,7 @@ function setBaseMap(type, { preserveSettingsMode = false, openManagerWhenUnavail
   }
   updateMapTypeOptionState();
   map.invalidateSize({ pan: false });
-  scheduleNavLabelSnapshot();
+  invalidateNavLayout();
   return true;
 }
 
@@ -4710,7 +2307,7 @@ function applyMapSourceChoice(mode) {
   setMapSourceMode(normalized);
   updateMapTypeOptionState();
   const didSwitch = setBaseMap(
-    normalized === "offline" ? "offline" : "terrain",
+    normalized === "offline" ? "offline" : onlineBaseType(),
     { preserveSettingsMode: normalized === "offline" },
   );
   updateMapTypeOptionState();
@@ -4723,7 +2320,7 @@ function applyMapSourceChoice(mode) {
 
 function applyOnlineMapProvider(provider) {
   const normalized = normalizeOnlineMapProvider(provider);
-  if (state.onlineMapProvider === normalized && currentMapSourceMode() === "online") {
+  if (state.onlineMapProvider === normalized && currentMapSourceMode() === "online" && state.baseMap === onlineBaseType()) {
     return;
   }
   state.onlineMapProvider = normalized;
@@ -4734,8 +2331,8 @@ function applyOnlineMapProvider(provider) {
   }
   syncMapThemeAttributes();
   writeLocalStorageValue("navplannerOnlineMapProvider", state.onlineMapProvider);
-  refreshOnlineBaseLayer({ bumpVersion: true });
-  setBaseMap("terrain");
+  if (onlineBaseType() === "terrain") refreshOnlineBaseLayer();
+  setBaseMap(onlineBaseType());
   updateMapTypeOptionState();
   setStatus(switchedForNativeDark
     ? t("map.nativeDarkAutoSwitch")
@@ -4907,21 +2504,14 @@ function updateMapOverlayControlLabels() {
 function applyMapOverlayVisibility() {
   map.getContainer().dataset.overlayBaseMap = isMapOverlayVisible("baseMap") ? "visible" : "hidden";
   setLayerGroupVisible(autoRouteLayerGroup, isMapOverlayVisible("route"));
-  setLayerGroupVisible(navAirwayLayerGroup, isMapOverlayVisible("route"));
-  setLayerGroupVisible(navAirwayLabelLayerGroup, isMapOverlayVisible("route"));
+  navigation.setVisibility(state.mapOverlayVisibility);
   setLayerGroupVisible(manualRouteLayerGroup, isMapOverlayVisible("manualRoute"));
   Object.values(procedureLayerGroups).forEach((group) => {
     setLayerGroupVisible(group, isMapOverlayVisible("procedures"));
   });
   setLayerGroupVisible(procedureOverviewLayerGroup, isMapOverlayVisible("procedures"));
   setLayerGroupVisible(fr24TrackLayerGroup, isMapOverlayVisible("fr24"));
-  updateFR24ProfilePanel();
-  setLayerGroupVisible(navTerminalLayerGroup, isMapOverlayVisible("terminalWaypoints"));
-  setLayerGroupVisible(navTerminalLabelLayerGroup, isMapOverlayVisible("terminalWaypoints"));
-  setLayerGroupVisible(navPointLayerGroup, isMapOverlayVisible("otherWaypoints"));
-  setLayerGroupVisible(navPointLabelLayerGroup, isMapOverlayVisible("otherWaypoints"));
-  setLayerGroupVisible(navLayerGroup, true);
-  setLayerGroupVisible(navLabelLayerGroup, true);
+  if (visibleProfileTrack !== (shouldShowFR24ProfilePanel() ? state.fr24TrackPayload : null)) updateFR24ProfilePanel();
   setLayerGroupVisible(markerLayerGroup, true);
   setLayerGroupVisible(
     labelLayerGroup,
@@ -4929,7 +2519,6 @@ function applyMapOverlayVisibility() {
   );
   setLayerGroupVisible(selectionHighlightLayerGroup, true);
   updateMapOverlayControlState();
-  scheduleNavLabelSnapshot();
 }
 
 function toggleMapOverlay(key) {
@@ -4938,6 +2527,12 @@ function toggleMapOverlay(key) {
   }
   state.mapOverlayVisibility[key] = !isMapOverlayVisible(key);
   applyMapOverlayVisibility();
+  const toggledPlan = state.currentRoutePayload && key === normalizeRouteLayerKind(state.currentRouteLayerKind);
+  if (toggledPlan || (state.procedureOverview && key === "procedures")) {
+    // Leaflet recreates the marker children when re-adding their group.
+    scheduleRouteLabelRender();
+    invalidateNavLayout();
+  }
 }
 
 function createMapOverlayControl() {
@@ -5035,12 +2630,8 @@ function normalizeDrawingSnapshot(snapshot) {
   };
 }
 
-function cloneDrawingSnapshot(snapshot) {
-  return cloneJSON(normalizeDrawingSnapshot(snapshot));
-}
-
 function cloneRouteDrawingSnapshot() {
-  const payload = cloneJSON(state.currentRoutePayload);
+  const payload = state.currentRoutePayload;
   if (!payload || !Array.isArray(payload.points) || payload.points.length < 2) {
     return null;
   }
@@ -5059,13 +2650,13 @@ function cloneProcedureDrawingSnapshot(type) {
   if (!selected) {
     return null;
   }
-  const payload = state.procedureCache.get(procedureCacheKey(type, selected.airport, selected.procedure, selected.transition));
+  const payload = state.selectedProcedurePayloads[type] || state.procedureCache.get(procedureCacheKey(type, selected.airport, selected.procedure, selected.transition));
   if (!payload) {
     return null;
   }
   return {
     selected: cloneJSON(selected),
-    payload: cloneJSON(payload),
+    payload,
   };
 }
 
@@ -5077,7 +2668,7 @@ function currentDrawingSnapshot() {
       star: cloneProcedureDrawingSnapshot("star"),
       approach: cloneProcedureDrawingSnapshot("approach"),
     },
-    fr24Track: cloneFR24TrackPayload(),
+    fr24Track: state.fr24TrackPayload,
     fr24CurrentDrawnKey: state.fr24CurrentDrawnKey,
   };
 }
@@ -5102,7 +2693,13 @@ function hasCurrentDrawingState() {
 }
 
 function drawingSnapshotsEqual(left, right) {
-  return JSON.stringify(normalizeDrawingSnapshot(left)) === JSON.stringify(normalizeDrawingSnapshot(right));
+  // Drawing payloads are replaced, never edited, after they enter history.
+  const a = normalizeDrawingSnapshot(left);
+  const b = normalizeDrawingSnapshot(right);
+  return a.route?.payload === b.route?.payload && a.fr24Track === b.fr24Track
+    && a.route?.routeInputValue === b.route?.routeInputValue && a.route?.routeLayerKind === b.route?.routeLayerKind
+    && a.fr24CurrentDrawnKey === b.fr24CurrentDrawnKey
+    && Object.keys(a.procedures).every(type => a.procedures[type]?.payload === b.procedures[type]?.payload);
 }
 
 function trimDrawingHistoryStack(stack) {
@@ -5121,9 +2718,8 @@ function pushDrawingUndoState() {
     updateTrackHistoryControlState();
     return false;
   }
-  // currentDrawingSnapshot() already returns detached route, procedure, and
-  // FR24 payloads. Re-cloning it made every procedure click copy the complete
-  // matched track twice before the new line could paint.
+  // The snapshot shares immutable route and track payloads. Restoring clones
+  // only what is needed by the live drawing.
   state.drawingUndoStack.push(snapshot);
   trimDrawingHistoryStack(state.drawingUndoStack);
   state.drawingRedoStack = [];
@@ -5132,7 +2728,7 @@ function pushDrawingUndoState() {
 }
 
 function pushDrawingRedoState(snapshot) {
-  state.drawingRedoStack.push(cloneDrawingSnapshot(snapshot));
+  state.drawingRedoStack.push(snapshot);
   trimDrawingHistoryStack(state.drawingRedoStack);
 }
 
@@ -5144,6 +2740,8 @@ function clearRouteDrawingState() {
   clearLabels();
   routeLayerGroup = autoRouteLayerGroup;
   state.currentRoutePayload = null;
+  routeExtent = null;
+  invalidateNavLayout();
   state.currentRouteAirports = null;
   state.currentRouteLayerKind = "route";
   state.routeViewportIntent = "none";
@@ -5157,7 +2755,8 @@ function clearRouteDrawingState() {
   state.airwayLegChips.clear();
   state.hoveredAirwayKey = null;
   renderLegs([]);
-  state.calculateRouteSignature = "";
+  calculatePage.cancelRoute();
+  clearMatchRestore();
   state.calculateAltitudeOverrides.clear();
   scheduleCalculateRender();
 }
@@ -5166,6 +2765,7 @@ function clearProcedureDrawingState(type) {
   state.procedureRequestVersion[type] += 1;
   procedureLayerGroups[type].clearLayers();
   state.procedureVisualLayers[type] = null;
+  state.selectedProcedurePayloads[type] = null;
   state.selectedProcedures[type] = null;
 }
 
@@ -5194,6 +2794,7 @@ function restoreRouteDrawingSnapshot(routeSnapshot) {
   const routeLayerKind = normalizeRouteLayerKind(routeSnapshot.routeLayerKind || inferRouteLayerKind(payload));
   drawRoute(payload, { routeLayerKind, fitBounds: false });
   state.currentRoutePayload = payload;
+  invalidateNavLayout();
   state.currentRouteAirports = cloneJSON(routeSnapshot.airports);
   state.currentRouteLayerKind = routeLayerKind;
   state.lastRouteWasGenerated = Boolean(routeSnapshot.lastRouteWasGenerated);
@@ -5214,16 +2815,19 @@ function restoreProcedureDrawingSnapshot(type, procedureSnapshot) {
   if (!points.length) {
     return;
   }
-  rememberProcedurePayload(procedureCacheKey(type, selected.airport, selected.procedure, selected.transition), payload);
+  // A restored selection owns its geometry, not the current database cache.
   if (type === "approach") {
     drawApproach(payload.primary_path, payload.missed_path, points, { skipFitBounds: true });
   } else {
     drawProcedure(type, payload.path, points, type === "sid" ? MAP_COLORS.sid : MAP_COLORS.star, { skipFitBounds: true });
   }
+  state.selectedProcedurePayloads[type] = payload;
   state.selectedProcedures[type] = selected;
 }
 
 function restoreDrawingSnapshot(snapshot) {
+  stopActiveRouteOperation();
+  invalidateFlightOperations();
   const normalized = normalizeDrawingSnapshot(snapshot);
   state.restoringDrawingSnapshot = true;
   try {
@@ -5261,8 +2865,7 @@ function setDrawingHistoryStatus(message, isError = false) {
 function clearAllMapDrawings(options = {}) {
   const eventLike = options && typeof options === "object" && "target" in options;
   const recordHistory = eventLike ? true : options.recordHistory !== false;
-  const snapshot = currentDrawingSnapshot();
-  if (!drawingSnapshotHasContent(snapshot)) {
+  if (!drawingSnapshotHasContent(currentDrawingSnapshot())) {
     if (state.procedureOverview) {
       clearProcedureOverview({ announce: false });
       setDrawingHistoryStatus(t("query.trackCleared"));
@@ -5300,7 +2903,7 @@ function redoMapDrawing() {
   }
   const current = currentDrawingSnapshot();
   const next = state.drawingRedoStack.pop();
-  state.drawingUndoStack.push(cloneDrawingSnapshot(current));
+  state.drawingUndoStack.push(current);
   trimDrawingHistoryStack(state.drawingUndoStack);
   restoreDrawingSnapshot(next);
   setDrawingHistoryStatus(drawingSnapshotHasContent(next) ? t("query.trackRedoRestored") : t("query.trackCleared"));
@@ -6252,9 +3855,10 @@ function offlineResourceCardHtml(resource) {
   const isVector = resource.kind === "vector";
   const isDisplayable = resource.kind === "raster" || isVector;
   const canSelect = isDisplayable && !resource.active;
-  const canCompact = resource.storage_layout !== "sqlite_v1";
+  const canCompact = resource.can_compact === true;
   const activeText = resource.active ? `<span class="offline-badge active">${escapeHtml(t("offline.current"))}</span>` : "";
-  const kindText = isVector ? t("offline.kind.vectorDesc") : t("offline.kind.rasterDesc");
+  const kindText = !isDisplayable ? t("offline.unsupported")
+    : isVector ? t("offline.kind.vectorDesc") : t("offline.kind.rasterDesc");
   const storageText = resource.storage_layout === "sqlite_v1"
     ? t("offline.storageSQLite")
     : (resource.storage_layout === "pmtiles_v1"
@@ -6269,7 +3873,7 @@ function offlineResourceCardHtml(resource) {
     <article class="offline-resource-card">
       <div class="offline-resource-head">
         <div>
-          <strong>${escapeHtml(resource.name)}</strong>
+          <strong>${escapeHtml(resource.label || resource.name)}</strong>
           <span>${escapeHtml(offlineProviderLabel(resource))}</span>
         </div>
         ${activeText || `<span class="offline-badge">${escapeHtml(offlineKindLabel(resource.kind))}</span>`}
@@ -6284,11 +3888,11 @@ function offlineResourceCardHtml(resource) {
         <span>${escapeHtml(t("offline.field.bounds"))}</span><strong>${escapeHtml(formatOfflineBounds(resource.bounds))}</strong>
       </div>
       <div class="offline-resource-actions">
-        <button type="button" class="offline-action-button primary" data-offline-action="select" data-name="${escapeHtml(resource.name)}" ${canSelect ? "" : "disabled"}>
+        <button type="button" class="offline-action-button primary" data-offline-action="select" data-name="${escapeHtml(resource.label || resource.name)}" data-resource-id="${escapeHtml(resource.id || resource.name)}" ${canSelect ? "" : "disabled"}>
           ${escapeHtml(resource.active ? t("offline.action.enabled") : (isDisplayable ? t("offline.action.setBase") : t("offline.action.unavailable")))}
         </button>
-        ${canCompact ? `<button type="button" class="offline-action-button" data-offline-action="compact" data-name="${escapeHtml(resource.name)}">${escapeHtml(t("offline.action.compact"))}</button>` : ""}
-        <button type="button" class="offline-action-button danger" data-offline-action="delete" data-name="${escapeHtml(resource.name)}">${escapeHtml(t("offline.action.delete"))}</button>
+        ${canCompact ? `<button type="button" class="offline-action-button" data-offline-action="compact" data-name="${escapeHtml(resource.label || resource.name)}" data-resource-id="${escapeHtml(resource.id || resource.name)}">${escapeHtml(t("offline.action.compact"))}</button>` : ""}
+        <button type="button" class="offline-action-button danger" data-offline-action="delete" data-name="${escapeHtml(resource.label || resource.name)}" data-resource-id="${escapeHtml(resource.id || resource.name)}">${escapeHtml(t("offline.action.delete"))}</button>
       </div>
     </article>
   `;
@@ -6566,6 +4170,7 @@ function handleOfflineDownloadFormChange(event) {
  */
 async function handleOfflineResourceAction(button) {
   const action = button.dataset.offlineAction;
+  const id = button.dataset.resourceId;
   const name = button.dataset.name || "";
   if (action === "import") {
     button.disabled = true;
@@ -6610,14 +4215,12 @@ async function handleOfflineResourceAction(button) {
     return;
   }
   if (action === "select") {
-    state.offlineMapStatus = await fetchJson("/api/offline-maps/select", {
+    const result = await fetchJson("/api/offline-maps/select", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name }),
+      body: JSON.stringify({ id, name }),
     });
-    refreshOfflineBaseLayer();
-    setBaseMap("offline");
-    renderOfflineMapModal();
+    applyOfflineCatalog(result, true);
     setStatus(t("offline.selectedResource", { name }));
     return;
   }
@@ -6625,27 +4228,25 @@ async function handleOfflineResourceAction(button) {
     if (!window.confirm(t("offline.deleteConfirm", { name }))) {
       return;
     }
-    state.offlineMapStatus = await fetchJson("/api/offline-maps/delete", {
+    const result = await fetchJson("/api/offline-maps/delete", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name }),
+      body: JSON.stringify({ id, name }),
     });
-    refreshOfflineBaseLayer();
-    renderOfflineMapModal();
+    applyOfflineCatalog(result);
     setStatus(t("offline.deletedResource", { name }));
     return;
   }
   if (action === "compact") {
     button.disabled = true;
     button.textContent = t("offline.compacting");
-    state.offlineMapStatus = await fetchJson("/api/offline-maps/compact", {
+    const result = await fetchJson("/api/offline-maps/compact", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name }),
+      body: JSON.stringify({ id, name }),
     });
-    refreshOfflineBaseLayer();
-    renderOfflineMapModal();
-    setStatus(t("offline.compactedResource", { name }));
+    applyOfflineCatalog(result);
+    setStatus(result.message || t("offline.compactedResource", { name }), !result.supported);
   }
 }
 
@@ -6667,6 +4268,9 @@ function handleOfflineDownloadSubmit(event) {
     body: JSON.stringify(payload),
   })
     .then((response) => {
+      if (!response.download_job?.running || response.download_job.aborted) {
+        throw new Error(response.download_job?.message || t("offline.unavailable"));
+      }
       state.offlineMapStatus = {
         ...(state.offlineMapStatus || {}),
         download_job: response.download_job,
@@ -6705,8 +4309,19 @@ function handleOfflineDownloadSubmit(event) {
  * 输出：Promise，解析为最新离线地图状态。
  */
 async function refreshOfflineMapStatus() {
+  const before = state.offlineMapStatus;
   const payload = await fetchJson("/api/offline-maps");
+  if (before !== state.offlineMapStatus) return state.offlineMapStatus;
+  return applyOfflineCatalog(payload);
+}
+
+function applyOfflineCatalog(payload, activate = false) {
   const previousJob = state.offlineMapStatus?.download_job;
+  const previous = activeOfflineResource();
+  const current = activeOfflineResource(payload);
+  const changed = (previous?.id || previous?.name) !== (current?.id || current?.name)
+    || previous?.kind !== current?.kind || previous?.revision !== current?.revision
+    || (previousJob?.running && !payload.download_job?.running);
   state.offlineMapStatus = payload;
   updateOfflineMapSettingsSummary(payload);
   renderOfflineMapModal();
@@ -6722,12 +4337,12 @@ async function refreshOfflineMapStatus() {
     scheduleOfflineMapPoll();
     return payload;
   }
-  if (state.baseMap === "offline") {
-    setBaseMap("offline");
-  }
+  if (changed) refreshOfflineBaseLayer();
+  if (activate || (changed && state.baseMap === "offline")) setBaseMap("offline");
   state.offlineSelectionRequested = false;
   if (previousJob?.running && payload.download_job && !payload.download_job.running) {
-    setStatus(currentLanguage() === "zh-Hans" && payload.download_job.message ? payload.download_job.message : t("offline.downloadEnded"));
+    const failed = Boolean(payload.download_job.aborted || payload.download_job.partial);
+    setStatus(failed || currentLanguage() === "zh-Hans" ? payload.download_job.message : t("offline.downloadEnded"), failed);
   }
   scheduleOfflineMapPoll();
   return payload;
@@ -6758,9 +4373,12 @@ function scheduleOfflineMapPoll() {
  */
 async function fetchJson(path, options = {}) {
   const { superseded, ...rawFetchOptions } = options;
+  const generation = state.databaseGeneration;
+  const databaseBound = /^\/api\/(header|airport|search|nav-overlay|procedure|route|airway|databases\/list)/.test(path);
   const fetchOptions = runtime.authorizeFetchOptions(rawFetchOptions);
   const requestWasCancelled = () => (
-    Boolean(fetchOptions.signal?.aborted)
+    (databaseBound && generation !== state.databaseGeneration)
+    || Boolean(fetchOptions.signal?.aborted)
     || (typeof superseded === "function" && Boolean(superseded()))
   );
   const abortError = () => new DOMException("Operation was aborted.", "AbortError");
@@ -6768,6 +4386,12 @@ async function fetchJson(path, options = {}) {
     throw abortError();
   }
   const response = await fetch(path, fetchOptions);
+  if (response.ok && path.startsWith("/api/nav-overlay?")) {
+    const packed = response.headers.get("Content-Type")?.startsWith("application/octet-stream");
+    const data = packed ? await response.arrayBuffer() : await response.json();
+    if (requestWasCancelled()) throw abortError();
+    return packed ? decodeAirways(data) : data;
+  }
   let rawBody = "";
   try {
     rawBody = await response.text();
@@ -6830,15 +4454,11 @@ function clampZoom(mapInstance, zoom) {
 
 /**
  * 功能：获取地图容器内的事件坐标。
- * 输入：mapInstance、event。
+ * 输入：主地图上的浏览器事件。
  * 输出：Leaflet point。
  */
-function mapContainerPointFromEvent(mapInstance, event) {
-  const container = mapInstance.getContainer();
-  const bounds = container.getBoundingClientRect();
-  const mapSize = mapInstance.getSize();
-  const scaleX = mapSize.x > 0 && bounds.width > 0 ? bounds.width / mapSize.x : 1;
-  const scaleY = mapSize.y > 0 && bounds.height > 0 ? bounds.height / mapSize.y : 1;
+function mapContainerPointFromEvent(event) {
+  const { mapRect: bounds, scaleX, scaleY } = mapViewportMetrics();
   return L.point(
     (event.clientX - bounds.left) / scaleX,
     (event.clientY - bounds.top) / scaleY,
@@ -6948,118 +4568,6 @@ function scheduleMapPopupAction(event, action) {
   return true;
 }
 
-/**
- * 功能：规范化 `normalizeWheelDelta` 对应的业务逻辑。
- * 输入：event。
- * 输出：函数处理结果，或对应的界面/地图副作用。
- */
-function normalizeWheelDelta(event) {
-  let modeMultiplier = 1;
-  if (typeof WheelEvent !== "undefined" && event.deltaMode === WheelEvent.DOM_DELTA_LINE) {
-    modeMultiplier = 18;
-  } else if (typeof WheelEvent !== "undefined" && event.deltaMode === WheelEvent.DOM_DELTA_PAGE) {
-    modeMultiplier = 320;
-  }
-  return -event.deltaY * modeMultiplier * MAP_ZOOM.wheelSpeed;
-}
-
-/**
- * 功能：处理地图缩放手势结束后的视觉状态。
- * 输入：container、delay。
- * 输出：延迟移除缩放中的 class。
- */
-function finishMapInputZoom(container, delay = MAP_ZOOM.wheelIdleDelay) {
-  window.clearTimeout(container._plannerZoomIdleTimer || 0);
-  container._plannerZoomIdleTimer = window.setTimeout(() => {
-    container.classList.remove("is-smooth-zooming");
-    container._plannerZoomIdleTimer = 0;
-  }, delay);
-}
-
-/**
- * 功能：安装 `installSmoothWheelZoom` 对应的业务逻辑。
- * 输入：mapInstance。
- * 输出：函数处理结果，或对应的界面/地图副作用。
- */
-function installSmoothWheelZoom(mapInstance) {
-  const container = mapInstance.getContainer();
-  let queuedDelta = 0;
-  let anchorPoint = null;
-  let frameId = 0;
-
-  const applyZoom = () => {
-    frameId = 0;
-    if (!queuedDelta || !anchorPoint) {
-      return;
-    }
-    const frameDelta = Math.max(-MAP_ZOOM.wheelMaxFrameDelta, Math.min(MAP_ZOOM.wheelMaxFrameDelta, queuedDelta));
-    queuedDelta = 0;
-    zoomAroundContainerPoint(mapInstance, anchorPoint, mapInstance.getZoom() + frameDelta, { animate: false });
-  };
-
-  container.addEventListener(
-    "wheel",
-    (event) => {
-      if (event.defaultPrevented) {
-        return;
-      }
-      event.preventDefault();
-      anchorPoint = mapContainerPointFromEvent(mapInstance, event);
-      queuedDelta += normalizeWheelDelta(event);
-      container.classList.add("is-smooth-zooming");
-      finishMapInputZoom(container);
-      if (!frameId) {
-        frameId = window.requestAnimationFrame(applyZoom);
-      }
-    },
-    { passive: false },
-  );
-}
-
-/**
- * 功能：安装 WebKit 触控板捏合缩放。
- * 输入：mapInstance。
- * 输出：监听 gesturestart / gesturechange / gestureend。
- */
-function installTrackpadGestureZoom(mapInstance) {
-  const container = mapInstance.getContainer();
-  let startZoom = mapInstance.getZoom();
-  let anchorPoint = null;
-
-  const resetGesture = () => {
-    finishMapInputZoom(container);
-    anchorPoint = null;
-  };
-
-  container.addEventListener(
-    "gesturestart",
-    (event) => {
-      event.preventDefault();
-      suppressMapPopupActions();
-      startZoom = mapInstance.getZoom();
-      anchorPoint = mapContainerPointFromEvent(mapInstance, event);
-      container.classList.add("is-smooth-zooming");
-    },
-    { passive: false },
-  );
-  container.addEventListener(
-    "gesturechange",
-    (event) => {
-      if (!anchorPoint) {
-        anchorPoint = mapContainerPointFromEvent(mapInstance, event);
-      }
-      event.preventDefault();
-      suppressMapPopupActions();
-      const scale = Math.max(0.05, Number(event.scale) || 1);
-      const delta = Math.log2(scale) * MAP_ZOOM.trackpadGestureSpeed;
-      container.classList.add("is-smooth-zooming");
-      zoomAroundContainerPoint(mapInstance, anchorPoint, startZoom + delta, { animate: false });
-    },
-    { passive: false },
-  );
-  container.addEventListener("gestureend", resetGesture, { passive: true });
-  container.addEventListener("gesturecancel", resetGesture, { passive: true });
-}
 
 /**
  * 功能：安装主地图双击缩放，并阻止双击落到弹窗点击逻辑。
@@ -7095,7 +4603,7 @@ function installMapDoubleClickZoom(mapInstance) {
       event.stopPropagation();
       event.stopImmediatePropagation?.();
       const direction = event.shiftKey ? -1 : 1;
-      const anchorPoint = mapContainerPointFromEvent(mapInstance, event);
+      const anchorPoint = mapContainerPointFromEvent(event);
       zoomAroundContainerPoint(
         mapInstance,
         anchorPoint,
@@ -7970,6 +5478,12 @@ function updateDatabaseStatus(payload = {}) {
     const revisionText = payload.revision ? t("database.revision", { revision: payload.revision }) : "";
     const fallback = [airacText, revisionText].filter(Boolean).join(" / ") || (ready ? t("database.ready") : t("database.unavailable"));
     elements.databaseStatusText.textContent = currentLanguage() === "zh-Hans" && payload.message ? payload.message : fallback;
+    if (payload.missing_optional_tables?.length) {
+      elements.databaseStatusText.textContent += ` · ${t("database.limited")}`;
+      elements.databaseStatusText.title = payload.missing_optional_tables.join(", ");
+    } else {
+      elements.databaseStatusText.title = "";
+    }
     elements.databaseStatusText.classList.toggle("settings-status-error", !ready);
   }
 }
@@ -8076,6 +5590,7 @@ async function refreshDatabaseList({ announce = false } = {}) {
   const query = elements.databaseSearchInput?.value.trim() || "";
   const params = new URLSearchParams({ query, limit: "200" });
   const payload = await fetchJson(`/api/databases/list?${params.toString()}`);
+  if (query !== (elements.databaseSearchInput?.value.trim() || "")) return payload;
   updateDatabaseStorageSummary(payload);
   if (payload.database) {
     updateDatabaseStatus(payload.database);
@@ -8088,19 +5603,19 @@ async function refreshDatabaseList({ announce = false } = {}) {
 }
 
 async function applyDatabaseManagementPayload(payload = {}, { invalidate = false, statusKey = "database.switched" } = {}) {
+  if (invalidate) resetDatabaseDependentCaches();
   if (payload.database) {
     updateDatabaseStatus(payload.database);
   } else {
     updateDatabaseStatus(payload);
   }
-  if (payload.databases) {
+  if (payload.databases && !payload.databases.refresh_required) {
     updateDatabaseStorageSummary(payload.databases);
     renderDatabaseList(payload.databases.items || []);
   } else {
     await refreshDatabaseList({ announce: false });
   }
   if (invalidate) {
-    resetDatabaseDependentCaches();
     try {
       await refreshHeaderStatus({ announce: false });
       await refreshNavOverlay();
@@ -8179,16 +5694,47 @@ async function refreshHeaderStatus({ announce = true } = {}) {
  * 输入：无。
  * 输出：无返回值；下一次刷新会重新读取本地数据库。
  */
+function clearAirportDetails(slot, endpoint = null) {
+  state.airportRequests.get(slot)?.abort();
+  state[`${slot}Airport`] = null;
+  state.airportPayloads[slot] = null;
+  state.airportProcedureData[slot] = null;
+  state.selectedRunways[slot] = "ALL";
+  clearAirportSlotMarker(slot);
+  elements[`${slot}AirportIdent`].textContent = endpoint?.ident || "—";
+  elements[`${slot}AirportName`].textContent = endpoint?.name || endpoint?.kind || "";
+  elements[`${slot}AirportMeta`].textContent = endpoint
+    ? `${formatCoord(endpoint.lat, ["N", "S"])} • ${formatCoord(endpoint.lon, ["E", "W"])}` : "";
+  for (const list of ["RunwayList", "CommList", "SidList", "StarList", "ApproachList"]) {
+    elements[`${slot}${list}`]?.replaceChildren();
+  }
+  populateRunwayFilter(slot, []);
+}
+
 function resetDatabaseDependentCaches() {
+  state.databaseGeneration++;
+  stopActiveRouteOperation();
+  invalidateFlightOperations();
+  clearMatchRestore();
+  hideSearchResults();
+  cancelAllPendingPointFocus();
+  state.navOverlayVersion++;
+  state.navOverlayAbortController?.abort();
+  for (const slot of AIRPORT_SLOTS) {
+    const previous = state[`${slot}Airport`]?.airport_identifier;
+    clearAirportDetails(slot);
+    if (previous && elements[`${slot}Input`].value.trim().toUpperCase() === previous) {
+      loadAirportIntoPanel(previous, slot, { activate: false }).catch(() => {});
+    }
+  }
+  for (const type of Object.keys(state.procedureRequestVersion)) state.procedureRequestVersion[type]++;
+  clearNavigationScene();
   state.procedureCache.clear();
   state.procedureOverviewCache.clear();
   clearProcedureOverview({ announce: false });
   state.airportPopupCache.clear();
   state.navOverlayPayload = null;
-  state.navOverlayDrawVersion += 1;
-  state.navOverlayDrawPayload = null;
   state.navOverlayFetchBounds = null;
-  state.navOverlayDrawBounds = null;
   state.navOverlayZoom = null;
   state.navOverlayDrawZoom = null;
 }
@@ -8240,7 +5786,7 @@ async function handleNativeDatabaseSelected(payload = {}) {
   resetDatabaseDependentCaches();
   setStatus(currentLanguage() === "zh-Hans" && payload.message ? payload.message : t("database.switched"));
   try {
-    if (payload.databases) {
+    if (payload.databases && !payload.databases.refresh_required) {
       updateDatabaseStorageSummary(payload.databases);
       renderDatabaseList(payload.databases.items || []);
     } else {
@@ -8269,12 +5815,7 @@ async function handleNativeOfflineMapImported(payload = {}) {
     setStatus(localizedErrorMessage(payload.message || t("offline.importFailed")), true);
     return;
   }
-  state.offlineMapStatus = payload;
-  refreshOfflineBaseLayer();
-  renderOfflineMapModal();
-  if (hasActiveOfflineDisplayResource(payload)) {
-    setBaseMap("offline");
-  }
+  applyOfflineCatalog(payload, hasActiveOfflineDisplayResource(payload));
   const name = payload.imported?.name || payload.active || t("offline.defaultName");
   setStatus(t("offline.importedResource", { name }));
 }
@@ -8440,6 +5981,7 @@ function applyDarkMapEnabled(enabled, { persist = true, announce = true } = {}) 
   updateMapTypeOptionState();
   if (previousSignature !== onlineMapTileLayerSignature()) {
     refreshOnlineBaseLayer();
+    invalidateNavLayout();
   }
   if (announce) {
     setStatus(switchedForNativeDark
@@ -8475,6 +6017,7 @@ function applyThemeMode(mode, { persist = true } = {}) {
   }
   if (previousMapSignature !== onlineMapTileLayerSignature()) {
     refreshOnlineBaseLayer();
+    invalidateNavLayout();
   }
   if (switchedForNativeDark) {
     setStatus(t("map.nativeDarkAutoSwitch"));
@@ -8728,6 +6271,7 @@ function setDetailTab(tab) {
     rememberDetailScrollPosition(state.activeDetailTab);
   }
   state.activeDetailTab = normalized;
+  if (normalized === "calculate") calculatePage.retryWeather();
   state.detailTabInitialized = true;
   document.body.dataset.detailTab = normalized;
   elements.detailModeTabButtons.forEach((button) => {
@@ -8803,9 +6347,9 @@ function setRouteControlsBusy(isBusy) {
  */
 function beginRouteOperation(label) {
   state.activeRouteAbortController?.abort();
-  deferNavOverlayWork(2400);
   state.navOverlayVersion += 1;
   state.navOverlayDrawVersion += 1;
+  pendingOverlay = null;
   state.navOverlayAbortController?.abort();
   state.navOverlayAbortController = null;
   const controller = new AbortController();
@@ -8827,8 +6371,8 @@ function endRouteOperation(controller) {
   state.activeRouteAbortController = null;
   state.activeRouteOperation = "";
   setRouteControlsBusy(false);
-  deferNavOverlayWork(480);
-  scheduleNavOverlayRetry(520);
+  invalidateNavLayout();
+  scheduleNavOverlayRetry(32);
 }
 
 /**
@@ -8846,8 +6390,7 @@ function stopActiveRouteOperation() {
   state.activeRouteAbortController = null;
   state.activeRouteOperation = "";
   setRouteControlsBusy(false);
-  deferNavOverlayWork(320);
-  scheduleNavOverlayRetry(360);
+  scheduleNavOverlayRetry(32);
   setStatus(t("route.operationStopped", { label }));
 }
 
@@ -8944,6 +6487,7 @@ function localizedErrorMessage(message) {
  * 输出：无返回值；状态栏显示错误。
  */
 function setErrorStatus(error) {
+  if (isAbortError(error)) return;
   setStatus(localizedErrorMessage(error?.message ?? error), true);
 }
 
@@ -8998,6 +6542,8 @@ function renderSearchResults(container, items, onSelect, query = "") {
  * 输出：函数处理结果，或对应的界面/地图副作用。
  */
 function hideSearchResults() {
+  for (const controller of state.searchRequests.values()) controller.abort();
+  state.searchRequests.clear();
   state.searchSuppressedUntil = performance.now() + 350;
   elements.departureResults.classList.add("hidden");
   elements.arrivalResults.classList.add("hidden");
@@ -9025,6 +6571,8 @@ function airportSlotForInput(target) {
  * 输出：Promise，解析为函数处理结果。
  */
 async function searchEntities(target, container) {
+  state.searchRequests.get(target)?.abort();
+  state.searchRequests.delete(target);
   if (performance.now() < state.searchSuppressedUntil) {
     container.classList.add("hidden");
     return [];
@@ -9039,18 +6587,22 @@ async function searchEntities(target, container) {
     container.innerHTML = "";
     return [];
   }
-  // 首次机场/航点检索优先于大批量 nav-overlay 缓存构建，避免两者在
-  // 冷启动窗口争用本地 SQLite 串行读取队列。
-  deferNavOverlayWork(900);
-  const payload = await fetchJson(`/api/search?q=${encodeURIComponent(query)}`);
-  if (
-    performance.now() < state.searchSuppressedUntil
-    || document.activeElement !== target
-    || target.value.trim() !== query
-  ) {
-    container.classList.add("hidden");
+  const controller = new AbortController();
+  state.searchRequests.set(target, controller);
+  let payload;
+  try {
+    payload = await fetchJson(`/api/search?q=${encodeURIComponent(query)}`, { signal: controller.signal });
+  } catch (error) {
+    if (!isAbortError(error) && state.searchRequests.get(target) === controller && target.value.trim() === query) {
+      container.classList.add("hidden");
+      setErrorStatus(error);
+    }
     return [];
+  } finally {
+    if (state.searchRequests.get(target) === controller) state.searchRequests.delete(target);
   }
+  if (controller.signal.aborted || performance.now() < state.searchSuppressedUntil
+      || document.activeElement !== target || target.value.trim() !== query) return [];
   const items = payload.results || [];
   renderSearchResults(container, items, (item) => {
     target.value = item.ident;
@@ -9058,7 +6610,7 @@ async function searchEntities(target, container) {
     if (item.kind === "airport") {
       const slot = airportSlotForInput(target);
       loadAirportIntoPanel(item.ident, slot, { focusMap: true }).catch((error) => {
-        setErrorStatus(error);
+        if (!isAbortError(error)) setErrorStatus(error);
       });
       return;
     }
@@ -9887,17 +7439,9 @@ function currentMapBounds(paddingDeg = 0, paddingRatio = 0) {
  * 输出：函数处理结果，或对应的界面/地图副作用。
  */
 function worldCopyOffsetsForBounds(bounds, extraCopies = 0) {
-  const offsets = ROUTE_WORLD_COPY_OFFSETS.filter((offset) => (
-    bounds.east >= -180 + offset && bounds.west <= 180 + offset
-  ));
-  const expanded = new Set(offsets.length ? offsets : [0]);
-  for (const offset of [...expanded]) {
-    for (let index = 1; index <= extraCopies; index += 1) {
-      expanded.add(offset - 360 * index);
-      expanded.add(offset + 360 * index);
-    }
-  }
-  return ROUTE_WORLD_COPY_OFFSETS.filter((offset) => expanded.has(offset));
+  const first = Math.ceil((bounds.west - 180) / 360) - extraCopies;
+  const last = Math.floor((bounds.east + 180) / 360) + extraCopies;
+  return Array.from({ length: last - first + 1 }, (_, i) => (first + i) * 360);
 }
 
 /**
@@ -9971,26 +7515,6 @@ function latLngPathIntersectsBounds(latlngs, bounds) {
 }
 
 /**
- * 功能：执行 `navPointIntersectsBounds` 对应的业务逻辑。
- * 输入：point、bounds。
- * 输出：函数处理结果，或对应的界面/地图副作用。
- */
-function navPointIntersectsBounds(point, bounds) {
-  const lat = Number(point.lat);
-  const lon = Number(point.lon);
-  return lat >= bounds.south && lat <= bounds.north && lon >= bounds.west && lon <= bounds.east;
-}
-
-/**
- * 功能：执行 `latLngForWorld` 对应的业务逻辑。
- * 输入：item、longitudeOffset。
- * 输出：函数处理结果，或对应的界面/地图副作用。
- */
-function latLngForWorld(item, longitudeOffset = 0) {
-  return [Number(item[0]), Number(item[1]) + longitudeOffset];
-}
-
-/**
  * 功能：执行 `smoothLatLngs` 对应的业务逻辑。
  * 输入：points、iterations。
  * 输出：函数处理结果，或对应的界面/地图副作用。
@@ -10041,7 +7565,7 @@ function clearLabels() {
     state.routeLabelRenderFrame = 0;
   }
   labelLayerGroup.clearLayers();
-  state.labelMarkers = [];
+  state.labelMarkers.clear();
   state.routeLabelCandidates = [];
   state.selectedRouteLabelKey = "";
   state.routeLabelStats = null;
@@ -10137,32 +7661,28 @@ function routeLabelPriority(candidate) {
   return 1000;
 }
 
-function estimatedRouteLabelRect(candidate, point) {
-  const compact = isCompactPhoneMap();
-  const characterWidth = compact ? 5.1 : 6.8;
-  const width = clampNumber(String(candidate.text || "").length * characterWidth + (compact ? 10 : 14), compact ? 24 : 30, compact ? 76 : 104);
-  const height = compact ? 14 : 19;
-  const offsetY = candidate.kind === "airway" ? (compact ? 9 : 14) : (compact ? -11 : -16);
+const routeTextMeasure = document.createElement("canvas").getContext("2d");
+
+function routeLabelMetrics() {
+  const style = getComputedStyle(map.getContainer());
+  const size = parseFloat(style.getPropertyValue("--route-label-size"));
+  const font = `700 ${size}px ${style.fontFamily}`;
+  routeTextMeasure.font = font;
   return {
-    left: point.x - width / 2,
-    right: point.x + width / 2,
-    top: point.y + offsetY - height / 2,
-    bottom: point.y + offsetY + height / 2,
+    font, size,
+    height: parseFloat(style.getPropertyValue("--route-label-height")),
+    gap: parseFloat(style.getPropertyValue("--route-label-gap")),
   };
 }
 
-function routeLabelRectCells(rect) {
-  const cells = [];
-  const minX = Math.floor(rect.left / ROUTE_LABEL_COLLISION_CELL.width);
-  const maxX = Math.floor(rect.right / ROUTE_LABEL_COLLISION_CELL.width);
-  const minY = Math.floor(rect.top / ROUTE_LABEL_COLLISION_CELL.height);
-  const maxY = Math.floor(rect.bottom / ROUTE_LABEL_COLLISION_CELL.height);
-  for (let x = minX; x <= maxX; x += 1) {
-    for (let y = minY; y <= maxY; y += 1) {
-      cells.push(`${x}:${y}`);
-    }
+function routeLabelWidth(candidate, metrics) {
+  if (candidate.font !== metrics.font) {
+    candidate.font = metrics.font;
+    const text = String(candidate.text || "");
+    // Letter spacing, 5px horizontal padding and a 1px border on each side.
+    candidate.width = routeTextMeasure.measureText(text).width + text.length * metrics.size * 0.02 + 12;
   }
-  return cells;
+  return candidate.width;
 }
 
 function labelRectArea(rect) {
@@ -10189,19 +7709,45 @@ function labelRectOverlapRatio(left, right, { relativeTo = "smaller" } = {}) {
   return denominator > 0 ? intersection / denominator : 0;
 }
 
-function labelRectsOverlapBeyondThreshold(left, right, options = {}) {
-  return labelRectOverlapRatio(left, right, options) > LABEL_COLLISION_HIDE_OVERLAP_RATIO;
+// DOM rectangles include the workbench UI zoom; label coordinates do not.
+function reserveMapObstacles(index, selector) {
+  const { mapRect, scaleX, scaleY } = mapViewportMetrics();
+  for (const node of map.getContainer().querySelectorAll(selector)) {
+    const rect = node.getBoundingClientRect();
+    if (rect.width && rect.height) index.reserve({
+      left: (rect.left - mapRect.left) / scaleX, top: (rect.top - mapRect.top) / scaleY,
+      right: (rect.right - mapRect.left) / scaleX, bottom: (rect.bottom - mapRect.top) / scaleY,
+    }, 'obstacle');
+  }
 }
 
-function routeLabelRectsOverlap(left, right) {
-  return labelRectsOverlapBeyondThreshold(left, right);
+function placeProcedureCards(index) {
+  // Batch DOM measurements before writing any transforms. Leaflet owns
+  // the outer marker transform; only its child moves to a different side.
+  const cards = [];
+  for (const marker of state.procedureOverview?.cards || []) {
+    const node = marker.getElement()?.firstElementChild;
+    if (!node) continue;
+    const point = map.latLngToContainerPoint(marker.getLatLng());
+    cards.push({ point, node, width: node.offsetWidth, height: node.offsetHeight });
+  }
+  for (const { point, node, width, height } of cards) {
+    node.style.transform = placeCallout(index, point, width, height, 8, false, true);
+  }
 }
 
 function renderRouteLabels() {
   state.routeLabelRenderFrame = 0;
-  labelLayerGroup.clearLayers();
-  state.labelMarkers = [];
+  const retained = new Set();
+  const size = map.getSize();
+  const index = new LabelIndex(size.x, size.y, LABEL_COLLISION_HIDE_OVERLAP_RATIO);
+  if (state.routeLabelCandidates.length || state.procedureOverview) {
+    reserveMapObstacles(index, ".leaflet-control");
+  }
+  if (state.procedureOverview && isMapOverlayVisible("procedures")) placeProcedureCards(index);
   if (!state.currentRoutePayload || !state.routeLabelCandidates.length) {
+    labelLayerGroup.clearLayers();
+    state.labelMarkers.clear();
     state.routeLabelStats = {
       candidates: state.routeLabelCandidates.length,
       tierEligible: 0,
@@ -10215,8 +7761,6 @@ function renderRouteLabels() {
   }
 
   const zoom = map.getZoom();
-  const size = map.getSize();
-  const collisionGrid = new Map();
   const eligible = state.routeLabelCandidates
     .filter((candidate) => routeLabelTierAllows(candidate, zoom))
     .map((candidate) => ({
@@ -10234,44 +7778,39 @@ function renderRouteLabels() {
   let collisionRejected = 0;
   let waypointVisible = 0;
   let airwayVisible = 0;
+  const metrics = routeLabelMetrics();
   eligible.forEach(({ candidate, point }) => {
-    const rect = estimatedRouteLabelRect(candidate, point);
-    const cells = routeLabelRectCells(rect);
-    const collisions = new Set();
-    cells.forEach((cell) => {
-      (collisionGrid.get(cell) || []).forEach((entry) => collisions.add(entry));
-    });
-    if (Array.from(collisions).some((entry) => routeLabelRectsOverlap(rect, entry.rect))) {
+    const airway = candidate.kind === "airway";
+    const width = routeLabelWidth(candidate, metrics);
+    const transform = placeCallout(index, point, width, metrics.height, metrics.gap, airway);
+    if (!transform) {
       collisionRejected += 1;
       return;
     }
-    const entry = { rect, candidateKey: candidate.candidateKey };
-    cells.forEach((cell) => {
-      const entries = collisionGrid.get(cell) || [];
-      entries.push(entry);
-      collisionGrid.set(cell, entries);
-    });
-    if (candidate.kind === "airway") {
-      airwayVisible += 1;
-      addTextLabel(candidate.lat, candidate.lon, candidate.text, "airway-label route-smart-label", {
-        interactive: true,
-        onClick: (latlng) => {
-          selectRouteLabel(candidate.labelKey);
+    retained.add(candidate);
+    if (airway) airwayVisible++;
+    else waypointVisible++;
+    let marker = state.labelMarkers.get(candidate);
+    if (!marker) {
+      marker = addRouteLabel(candidate, (latlng) => {
+        selectRouteLabel(candidate.labelKey);
+        if (airway) {
           setAirwayHighlight(airwayKeyForLeg(candidate.leg), true);
           showRouteLegPopup(candidate.leg, latlng);
-        },
+        } else {
+          showNavPointPopup(candidate.popupPoint, latlng);
+        }
       });
-      return;
+      state.labelMarkers.set(candidate, marker);
     }
-    waypointVisible += 1;
-    addTextLabel(candidate.lat, candidate.lon, candidate.text, "waypoint-label route-smart-label", {
-      interactive: true,
-      onClick: (latlng) => {
-        selectRouteLabel(candidate.labelKey);
-        showNavPointPopup(candidate.popupPoint, latlng);
-      },
-    });
+    const node = marker.getElement()?.firstElementChild;
+    if (node) node.style.transform = transform;
   });
+  for (const [candidate, marker] of state.labelMarkers) {
+    if (retained.has(candidate)) continue;
+    labelLayerGroup.removeLayer(marker);
+    state.labelMarkers.delete(candidate);
+  }
   state.routeLabelStats = {
     candidates: state.routeLabelCandidates.length,
     tierEligible: eligible.length,
@@ -10345,143 +7884,81 @@ function normalizePopupPoint(point, fallbackKind = "waypoint") {
   };
 }
 
-/**
- * 功能：添加 `addTextLabel` 对应的业务逻辑。
- * 输入：lat、lon、text、className、options。
- * 输出：函数处理结果，或对应的界面/地图副作用。
- */
-function addTextLabel(lat, lon, text, className, options = {}) {
+function addRouteLabel({ lat, lon, text, kind }, onClick) {
   const marker = L.marker([lat, lon], {
     pane: "labelPane",
-    interactive: Boolean(options.interactive),
+    interactive: true,
     bubblingMouseEvents: false,
     icon: L.divIcon({
-      className: `map-label ${className} ${options.interactive ? "is-interactive" : ""}`,
+      className: `map-label ${kind}-label route-smart-label is-interactive`,
       html: `<span>${escapeHtml(text)}</span>`,
       iconSize: [0, 0],
       iconAnchor: [0, 0],
     }),
-  }).addTo(options.group || labelLayerGroup);
-  if (options.onClick) {
-    marker.on("click", (event) => {
-      scheduleMapPopupAction(event, () => options.onClick(event.latlng, event));
-    });
-  }
-  state.labelMarkers.push(marker);
+  }).addTo(labelLayerGroup);
+  marker.on("click", (event) => {
+    scheduleMapPopupAction(event, () => onClick(event.latlng));
+  });
   return marker;
 }
 
-function navLabelCategory(className) {
-  if (className === "nav-airway-label") return "airway";
-  if (className === "nav-airport-label") return "airport";
-  if (className === "nav-runway-label") return "runway";
-  if (className === "nav-ils-label") return "ils";
-  if (className === "nav-waypoint-label") return "waypoint";
-  return "navaid";
+function airwayBadgeHeight() {
+  const value = getComputedStyle(map.getContainer()).getPropertyValue("--airway-badge-height");
+  return parseFloat(value) || 12;
 }
 
-function navLabelGridKeysForRect(layout, rect) {
-  const left = Math.max(0, Math.floor(rect.left / layout.cellWidth));
-  const right = Math.min(layout.columns - 1, Math.floor(rect.right / layout.cellWidth));
-  const top = Math.max(0, Math.floor(rect.top / layout.cellHeight));
-  const bottom = Math.min(layout.rows - 1, Math.floor(rect.bottom / layout.cellHeight));
-  const keys = [];
-  for (let row = top; row <= bottom; row += 1) {
-    for (let column = left; column <= right; column += 1) {
-      keys.push(`${column}:${row}`);
-    }
-  }
-  return keys;
-}
-
-function reserveNavLabelRect(layout, rect, kind = "label") {
-  const entry = { rect, kind };
-  navLabelGridKeysForRect(layout, rect).forEach((key) => {
-    const entries = layout.collisionGrid.get(key) || [];
-    entries.push(entry);
-    layout.collisionGrid.set(key, entries);
-  });
-}
-
-function navLabelRectHasBlockingOverlap(layout, rect) {
-  const candidates = new Set();
-  navLabelGridKeysForRect(layout, rect).forEach((key) => {
-    (layout.collisionGrid.get(key) || []).forEach((entry) => candidates.add(entry));
-  });
-  return Array.from(candidates).some((entry) => labelRectsOverlapBeyondThreshold(
-    rect,
-    entry.rect,
-    // 航路走廊不是标签；只有覆盖候选标签自身 60% 以上时才保留其优先级。
-    { relativeTo: entry.kind === "route" ? "left" : "smaller" },
-  ));
-}
-
-/**
- * 功能：为 nav-overlay 标签建立当前视口的屏幕网格预算。
- * 规则：主航路及已有主航路标签先占位；网格只负责快速定位候选，
- * 两个标签实际重合超过 60% 时才隐藏低优先级者。
- */
-function createNavLabelCollisionLayout(zoom) {
+function createNavLabelCollisionLayout(bounds, zoom, roundedZoom) {
   const mapSize = map.getSize();
   const compact = isCompactPhoneMap();
-  const cellWidth = compact ? 42 : 52;
-  const cellHeight = compact ? 23 : 28;
-  const columns = Math.max(1, Math.ceil(mapSize.x / cellWidth));
-  const rows = Math.max(1, Math.ceil(mapSize.y / cellHeight));
-  const capacity = Math.round(clampNumber(
-    columns * rows * (zoom >= 9 ? 0.5 : zoom >= 8 ? 0.4 : 0.3),
-    compact ? 14 : 20,
-    zoom >= 9 ? (compact ? 88 : 150) : (compact ? 58 : 96),
-  ));
-  const routePoints = withDisplayLongitudes(state.currentRoutePayload?.points || [])
+  // A build may span several display frames. Freeze the projection once:
+  // candidates from different batches must collide in the same coordinates.
+  const origin = map.getPixelOrigin().subtract(L.DomUtil.getPosition(map.getPane("mapPane")));
+  const plan = isMapOverlayVisible(normalizeRouteLayerKind(state.currentRouteLayerKind)) ? state.currentRoutePayload : null;
+  const routePoints = withDisplayLongitudes(plan?.points || [])
     .filter((point) => Number.isFinite(Number(point?.lat)) && Number.isFinite(Number(point?.lon)));
   const routeIdentifiers = new Set(routePoints
     .map((point) => String(point.ident || point.identifier || "").trim().toUpperCase())
     .filter(Boolean));
-  const routeAirways = new Set((state.currentRoutePayload?.legs || [])
+  const routeAirways = new Set((plan?.legs || [])
     .filter((leg) => leg?.type === "airway")
     .map((leg) => String(leg.name || leg.airway || "").trim().toUpperCase())
     .filter(Boolean));
   const layout = {
+    compact,
+    airwayHeight: airwayBadgeHeight(),
     width: mapSize.x,
     height: mapSize.y,
-    cellWidth,
-    cellHeight,
-    columns,
-    rows,
-    collisionGrid: new Map(),
+    origin,
+    scale: 2 ** zoom,
+    ...chartDetail(roundedZoom, mapSize),
     routeIdentifiers,
     routeAirways,
-    total: 0,
     accepted: 0,
     rejected: 0,
-    maxTotal: capacity,
     counts: { airway: 0, airport: 0, runway: 0, ils: 0, waypoint: 0, navaid: 0 },
-    limits: {
-      airway: Math.max(4, Math.round(capacity * 0.22)),
-      airport: Math.max(5, Math.round(capacity * 0.28)),
-      runway: Math.max(8, Math.round(capacity * 0.3)),
-      ils: Math.max(5, Math.round(capacity * 0.2)),
-      waypoint: Math.max(6, Math.round(capacity * 0.34)),
-      navaid: Math.max(5, Math.round(capacity * 0.28)),
-    },
   };
 
   // 按屏幕线段采样预留主航路走廊，避免叠加层标签盖住黄色/青色主线、
   // 航路点和它们自己的标签。视口外点不会占用预算。
-  for (let index = 1; index < routePoints.length; index += 1) {
-    const start = map.latLngToContainerPoint(latLngForPoint(routePoints[index - 1]));
-    const end = map.latLngToContainerPoint(latLngForPoint(routePoints[index]));
+  const screen = L.bounds(
+    map.project([bounds.north, bounds.west], zoom).subtract(origin).subtract([24, 24]),
+    map.project([bounds.south, bounds.east], zoom).subtract(origin).add([24, 24]),
+  );
+  const projected = routePoints.map(point => map.latLngToContainerPoint(latLngForPoint(point)));
+  for (let index = 1; index < projected.length; index += 1) {
+    const start = projected[index - 1];
+    const end = projected[index];
+    const clipped = L.LineUtil.clipSegment(start, end, screen);
+    if (!clipped) continue;
     const distance = start.distanceTo(end);
     const steps = Math.max(1, Math.ceil(distance / 20));
-    for (let step = 0; step <= steps; step += 1) {
+    const first = distance ? Math.floor(start.distanceTo(clipped[0]) / distance * steps) : 0;
+    const last = distance ? Math.ceil(start.distanceTo(clipped[1]) / distance * steps) : steps;
+    for (let step = first; step <= Math.min(steps, last); step += 1) {
       const ratio = step / steps;
       const x = start.x + (end.x - start.x) * ratio;
       const y = start.y + (end.y - start.y) * ratio;
-      if (x < -24 || y < -24 || x > mapSize.x + 24 || y > mapSize.y + 24) {
-        continue;
-      }
-      reserveNavLabelRect(layout, {
+      layout.index.reserve({
         left: x - 16,
         right: x + 16,
         top: y - 13,
@@ -10489,100 +7966,8 @@ function createNavLabelCollisionLayout(zoom) {
       }, "route");
     }
   }
+  reserveMapObstacles(layout.index, ".leaflet-control, .route-smart-label span, .procedure-overview-map-label");
   return layout;
-}
-
-function navLabelFitsCollisionLayout(layout, lat, lon, text, className) {
-  if (!layout) {
-    return true;
-  }
-  const normalizedText = String(text || "").trim().toUpperCase();
-  const category = navLabelCategory(className);
-  if (
-    (category === "airway" && layout.routeAirways.has(normalizedText))
-    || (category !== "airway" && layout.routeIdentifiers.has(normalizedText))
-  ) {
-    layout.rejected += 1;
-    return false;
-  }
-  const point = map.latLngToContainerPoint([lat, lon]);
-  if (point.x < 4 || point.y < 4 || point.x > layout.width - 4 || point.y > layout.height - 4) {
-    layout.rejected += 1;
-    return false;
-  }
-  const compact = isCompactPhoneMap();
-  const width = category === "airway"
-    ? clampNumber(normalizedText.length * (compact ? 4.2 : 5.5) + 10, compact ? 24 : 30, compact ? 42 : 58)
-    : clampNumber(normalizedText.length * (compact ? 4.8 : 6.1) + 10, compact ? 24 : 30, compact ? 62 : 84);
-  const height = category === "airway" ? (compact ? 12 : 19) : (compact ? 14 : 20);
-  const rect = {
-    left: point.x - width / 2 - 3,
-    right: point.x + width / 2 + 3,
-    top: point.y - height / 2 - 3,
-    bottom: point.y + height / 2 + 3,
-  };
-  const keys = navLabelGridKeysForRect(layout, rect);
-  if (!keys.length || navLabelRectHasBlockingOverlap(layout, rect)) {
-    layout.rejected += 1;
-    return false;
-  }
-  reserveNavLabelRect(layout, rect);
-  layout.counts[category] += 1;
-  layout.total += 1;
-  layout.accepted += 1;
-  return true;
-}
-
-/**
- * 功能：添加 `addNavLabel` 对应的业务逻辑。
- * 输入：lat、lon、text、className、options。
- * 输出：函数处理结果，或对应的界面/地图副作用。
- */
-function addNavLabel(lat, lon, text, className, options = {}) {
-  const collisionLayout = options.collisionLayout || state.navLabelCollisionLayout;
-  if (!navLabelFitsCollisionLayout(collisionLayout, lat, lon, text, className)) {
-    return null;
-  }
-  const isAirwayLabel = className === "nav-airway-label";
-  const compact = isCompactPhoneMap();
-  const airwayWidth = isAirwayLabel
-    ? Math.max(compact ? 20 : 28, Math.min(compact ? 36 : 50, String(text).length * (compact ? 4.1 : 5.4) + (compact ? 5 : 8)))
-    : null;
-  // Keep the Leaflet icon box identical to the visible badge box. The old
-  // 18px/12px desktop mismatch anchored every airway badge 3px too high.
-  const airwayHeight = compact ? 9 : 12;
-  const marker = L.marker([lat, lon], {
-    pane: "navLabelPane",
-    interactive: Boolean(options.interactive),
-    bubblingMouseEvents: false,
-    icon: L.divIcon({
-      className: `map-label nav-label ${className} ${options.interactive ? "is-interactive" : ""}`,
-      html: isAirwayLabel
-        ? `<div class="nav-airway-badge ${options.directionClass || ""}" style="width:${airwayWidth}px">${text}</div>`
-        : `<span style="--label-angle:${options.angleDeg || 0}deg">${text}</span>`,
-      iconSize: isAirwayLabel ? [airwayWidth, airwayHeight] : undefined,
-      iconAnchor: isAirwayLabel ? [airwayWidth / 2, airwayHeight / 2] : undefined,
-    }),
-  }).addTo(options.group || navLabelLayerGroup);
-  const linkMarkerElement = () => {
-    const markerElement = marker.getElement();
-    if (markerElement) {
-      markerElement._plannerNavLabelMarker = marker;
-    }
-  };
-  marker.on("add", linkMarkerElement);
-  linkMarkerElement();
-  if (options.onClick) {
-    marker.on("click", (event) => {
-      scheduleMapPopupAction(event, () => options.onClick(event.latlng, event));
-    });
-  }
-  if (options.airwayName) {
-    const list = state.navAirwayLabels.get(options.airwayName) || [];
-    list.push(marker);
-    state.navAirwayLabels.set(options.airwayName, list);
-  }
-  return marker;
 }
 
 /**
@@ -10607,32 +7992,6 @@ function offsetSegmentLabel(path, offsetNm = 0.18) {
   return [
     midLat + ny * offsetDeg,
     midLon + (nx * offsetDeg) / cosLat,
-  ];
-}
-
-/**
- * 功能：执行 `thresholdLabelPosition` 对应的业务逻辑。
- * 输入：path、offsetNm、alongNm。
- * 输出：函数处理结果，或对应的界面/地图副作用。
- */
-function thresholdLabelPosition(path, offsetNm = 0.1, alongNm = 0.03) {
-  if (!Array.isArray(path) || path.length < 2) {
-    return null;
-  }
-  const [a, b] = [path[0], path[1]];
-  const cosLat = Math.max(0.2, Math.cos((a[0] * Math.PI) / 180));
-  const dx = (b[1] - a[1]) * cosLat;
-  const dy = b[0] - a[0];
-  const length = Math.hypot(dx, dy) || 1;
-  const ux = dx / length;
-  const uy = dy / length;
-  const nx = -uy;
-  const ny = ux;
-  const offsetDeg = offsetNm / 60;
-  const alongDeg = alongNm / 60;
-  return [
-    a[0] + ny * offsetDeg - uy * alongDeg,
-    a[1] + (nx * offsetDeg - ux * alongDeg) / cosLat,
   ];
 }
 
@@ -11045,291 +8404,13 @@ function showAirwayPopupFromEvent(airway, event) {
   });
 }
 
-/**
- * 功能：计算 `pointSegmentDistanceSq` 对应的业务逻辑。
- * 输入：point、start、end。
- * 输出：函数处理结果，或对应的界面/地图副作用。
- */
-function pointSegmentDistanceSq(point, start, end) {
-  const dx = end.x - start.x;
-  const dy = end.y - start.y;
-  if (!dx && !dy) {
-    return point.distanceTo(start) ** 2;
-  }
-  const t = Math.max(0, Math.min(1, ((point.x - start.x) * dx + (point.y - start.y) * dy) / (dx * dx + dy * dy)));
-  const projection = L.point(start.x + t * dx, start.y + t * dy);
-  return point.distanceTo(projection) ** 2;
-}
-
-/**
- * 功能：执行 `nearestAirwayForLatLng` 对应的业务逻辑。
- * 输入：latlng、candidates、maxDistancePx。
- * 输出：函数处理结果，或对应的界面/地图副作用。
- */
-function nearestAirwayForLatLng(latlng, candidates, maxDistancePx = 18) {
-  const target = map.latLngToLayerPoint(latlng);
-  let best = null;
-  let bestDistanceSq = maxDistancePx * maxDistancePx;
-  candidates.forEach((candidate) => {
-    const path = candidate.path || [];
-    for (let index = 1; index < path.length; index += 1) {
-      const start = map.latLngToLayerPoint(path[index - 1]);
-      const end = map.latLngToLayerPoint(path[index]);
-      const distanceSq = pointSegmentDistanceSq(target, start, end);
-      if (distanceSq < bestDistanceSq) {
-        bestDistanceSq = distanceSq;
-        best = candidate.airway;
-      }
-    }
-  });
-  return best;
-}
-
-/**
- * 功能：设置 `setNavAirwayHighlight` 对应的业务逻辑。
- * 输入：name、active。
- * 输出：函数处理结果，或对应的界面/地图副作用。
- */
-function setNavAirwayHighlight(name, active) {
-  let layers = state.navAirwayLayers.get(name) || [];
-  const labels = state.navAirwayLabels.get(name) || [];
-  const zoom = map.getZoom();
-  const vectorDeclutter = state.baseMap === "vector";
-  const baseWeight = zoom >= 8 ? 1.8 : zoom >= 6 ? 1.25 : 0.95;
-  const baseOpacity = vectorDeclutter
-    ? (zoom >= 8 ? 0.78 : zoom >= 6 ? 0.56 : 0.4)
-    : (zoom >= 8 ? 0.55 : zoom >= 6 ? 0.36 : 0.24);
-  const baseColor = vectorDeclutter ? "#176d9f" : MAP_COLORS.airway;
-  if (active && !layers.length) {
-    const paths = state.navAirwayPaths.get(name) || [];
-    if (paths.length) {
-      const highlightLayer = L.polyline(paths, {
-        pane: "navPane",
-        color: MAP_COLORS.airwayActive,
-        weight: 3.3,
-        opacity: 0.92,
-        renderer: navRenderer,
-        interactive: false,
-        bubblingMouseEvents: false,
-      }).addTo(navAirwayLayerGroup);
-      highlightLayer._plannerNavAirwayHighlight = true;
-      layers = [highlightLayer];
-      state.navAirwayLayers.set(name, layers);
-    }
-  }
-  layers.forEach((layer) => {
-    layer.setStyle({
-      weight: active ? 3.3 : baseWeight,
-      opacity: active ? 0.92 : baseOpacity,
-      color: active ? MAP_COLORS.airwayActive : baseColor,
-    });
-    if (active) {
-      layer.bringToFront();
-    }
-  });
-  if (!active && layers.some((layer) => layer._plannerNavAirwayHighlight)) {
-    layers.forEach((layer) => navAirwayLayerGroup.removeLayer(layer));
-    state.navAirwayLayers.delete(name);
-  }
-  labels.forEach((marker) => {
-    marker.getElement()?.classList.toggle("active", active);
-  });
-  scheduleNavLabelSnapshot();
-}
-
-/**
- * 功能：切换 `toggleSelectedNavAirway` 对应的业务逻辑。
- * 输入：name。
- * 输出：函数处理结果，或对应的界面/地图副作用。
- */
 function toggleSelectedNavAirway(name) {
-  if (state.selectedNavAirway && state.selectedNavAirway !== name) {
-    setNavAirwayHighlight(state.selectedNavAirway, false);
-  }
-  if (state.selectedNavAirway === name) {
-    setNavAirwayHighlight(name, false);
-    state.selectedNavAirway = null;
-    return;
-  }
-  state.selectedNavAirway = name;
-  setNavAirwayHighlight(name, true);
-}
-
-/**
- * 功能：添加 `addPopupHitCircle` 对应的业务逻辑。
- * 输入：point、latlng、options。
- * 输出：函数处理结果，或对应的界面/地图副作用。
- */
-function addPopupHitCircle(point, latlng, options = {}) {
-  return L.circleMarker(latlng || [point.lat, point.lon], {
-    pane: options.pane || "navPane",
-    radius: options.radius ?? 14,
-    color: "#ffffff",
-    weight: 0,
-    opacity: 0,
-    fillOpacity: 0,
-    renderer: options.renderer || navRenderer,
-    interactive: true,
-    bubblingMouseEvents: false,
-  })
-    .addTo(options.group || navLayerGroup)
-    .on("click", (event) => {
-      scheduleMapPopupAction(event, () => options.onClick?.(event.latlng, event));
-    });
-}
-
-/**
- * 功能：绘制 `drawNavSymbol` 对应的业务逻辑。
- * 输入：point、className、options。
- * 输出：函数处理结果，或对应的界面/地图副作用。
- */
-function drawNavSymbol(point, className, options = {}) {
-  const group = options.group || navLayerGroup;
-  const labelGroup = options.labelGroup || navLabelLayerGroup;
-  const marker = L.circleMarker([point.lat, point.lon], {
-    pane: "navPane",
-    radius: compactPhoneValue(options.radius ?? 2.5, 0.72, 1.8),
-    color: options.color ?? "#4b83b7",
-    weight: compactPhoneValue(options.weight ?? 1, 0.78, 0.7),
-    opacity: options.opacity ?? 0.78,
-    fillColor: options.fillColor ?? "#e8f2fb",
-    fillOpacity: options.fillOpacity ?? 0.72,
-    renderer: navRenderer,
-    interactive: Boolean(options.interactive),
-    bubblingMouseEvents: false,
-  }).addTo(group);
-  if (options.interactive) {
-    marker.on("click", (event) => {
-      scheduleMapPopupAction(event, () => showNavPointPopup(point, event.latlng));
-    });
-    addPopupHitCircle(point, [point.lat, point.lon], {
-      group,
-      radius: options.hitRadius ?? 14,
-      onClick: (latlng) => showNavPointPopup(point, latlng),
-    });
-  }
-  if (options.label !== false) {
-    addNavLabel(point.lat, point.lon, point.ident, className, {
-      interactive: true,
-      group: labelGroup,
-      onClick: (latlng) => showNavPointPopup(point, latlng),
-    });
-  }
-  return marker;
-}
-
-/**
- * 功能：绘制 `drawNavIcon` 对应的业务逻辑。
- * 输入：point、className、symbolClass、options。
- * 输出：函数处理结果，或对应的界面/地图副作用。
- */
-function drawNavIcon(point, className, symbolClass, options = {}) {
-  const group = options.group || navLayerGroup;
-  const labelGroup = options.labelGroup || navLabelLayerGroup;
-  const symbolSize = options.iconSize ? compactPhoneSize(options.iconSize) : navSymbolSize(symbolClass);
-  const symbolAnchor = options.iconAnchor || [symbolSize[0] / 2, symbolSize[1] / 2];
-  addPopupHitCircle(point, [point.lat, point.lon], {
-    group,
-    radius: options.hitRadius ?? 12,
-    onClick: (latlng) => showNavPointPopup(point, latlng),
-  });
-  const marker = L.marker([point.lat, point.lon], {
-    pane: "navPane",
-    interactive: true,
-    bubblingMouseEvents: false,
-    icon: L.divIcon({
-      className: `nav-symbol ${symbolClass}`,
-      html: "",
-      iconSize: symbolSize,
-      iconAnchor: symbolAnchor,
-    }),
-  }).addTo(group);
-  const linkSymbolElement = () => {
-    const markerElement = marker.getElement();
-    if (markerElement) {
-      markerElement._plannerNavSymbolMarker = marker;
-    }
-  };
-  marker.on("add", linkSymbolElement);
-  linkSymbolElement();
-  marker.on("click", (event) => {
-    scheduleMapPopupAction(event, () => showNavPointPopup(point, event.latlng));
-  });
-  if (options.label !== false) {
-    addNavLabel(point.lat, point.lon, point.ident, className, {
-      interactive: true,
-      group: labelGroup,
-      onClick: (latlng) => showNavPointPopup(point, latlng),
-    });
-  }
-}
-
-/**
- * 功能：执行 `navSymbolSize` 对应的业务逻辑。
- * 输入：symbolClass。
- * 输出：函数处理结果，或对应的界面/地图副作用。
- */
-function navSymbolSize(symbolClass) {
-  let size;
-  switch (symbolClass) {
-    case "nav-symbol-small-waypoint":
-      size = [8, 8];
-      break;
-    case "nav-symbol-vordme":
-    case "nav-symbol-vortac":
-    case "nav-symbol-ndb":
-      size = [19, 19];
-      break;
-    case "nav-symbol-vor":
-    case "nav-symbol-dme":
-    case "nav-symbol-tacan":
-      size = [18, 18];
-      break;
-    default:
-      size = [7, 7];
-  }
-  return compactPhoneSize(size);
+  state.selectedNavAirway = state.selectedNavAirway === name ? null : name;
+  navigation.select(state.selectedNavAirway);
 }
 
 function isTerminalWaypoint(point) {
   return point?.kind === "terminal_waypoint" || /^[A-Z]{2}\d{3}$/i.test(String(point?.ident || ""));
-}
-
-/**
- * 功能：执行 `airwayLabelText` 对应的业务逻辑。
- * 输入：airway。
- * 输出：函数处理结果，或对应的界面/地图副作用。
- */
-function airwayLabelText(airway) {
-  return airway.name;
-}
-
-/**
- * 功能：执行 `airwayRawAngle` 对应的业务逻辑。
- * 输入：path。
- * 输出：函数处理结果，或对应的界面/地图副作用。
- */
-function airwayRawAngle(path) {
-  if (!Array.isArray(path) || path.length < 2) {
-    return 0;
-  }
-  const [a, b] = [path[0], path[path.length - 1]];
-  const meanLat = ((a[0] + b[0]) / 2) * Math.PI / 180;
-  const dx = (b[1] - a[1]) * Math.cos(meanLat);
-  const dy = b[0] - a[0];
-  return Math.atan2(dy, dx) * 180 / Math.PI;
-}
-
-/**
- * 功能：执行 `airwayLabelAngle` 对应的业务逻辑。
- * 输入：path。
- * 输出：函数处理结果，或对应的界面/地图副作用。
- */
-function airwayLabelAngle(path) {
-  let angle = airwayRawAngle(path);
-  if (angle > 90) angle -= 180;
-  if (angle < -90) angle += 180;
-  return angle;
 }
 
 /**
@@ -11339,7 +8420,7 @@ function airwayLabelAngle(path) {
  */
 function classifyNavaidSymbol(navaid) {
   if (navaid.kind === "ndb") {
-    return "nav-symbol-ndb";
+    return "ndb";
   }
   const cls = String(navaid.point_type || "").replace(/\s+/g, "").toUpperCase();
   const hasV = cls.includes("V");
@@ -11347,555 +8428,536 @@ function classifyNavaidSymbol(navaid) {
   const hasT = cls.includes("T");
   const hasI = cls.includes("I") || cls.includes("L");
   if (hasI && !hasV) {
-    return "nav-symbol-localizer";
+    return "localizer";
   }
   if (hasV && hasT) {
-    return "nav-symbol-vortac";
+    return "vortac";
   }
   if (hasT) {
-    return "nav-symbol-tacan";
+    return "tacan";
   }
   if (hasV && hasD) {
-    return "nav-symbol-vordme";
+    return "vordme";
   }
   if (hasD && !hasV) {
-    return "nav-symbol-dme";
+    return "dme";
   }
   if (hasI && !hasV && !hasT) {
-    return "nav-symbol-localizer";
+    return "localizer";
   }
-  return "nav-symbol-vor";
+  return "vor";
 }
 
-/**
- * 功能：在新叠加层完成一次浏览器绘制后再移除旧层，降低 iPhone 缩放结束时的闪烁。
- * 输入：layer 为旧 Leaflet 图层组。
- * 输出：无返回值；iPhone 延后一帧移除，iPad/桌面立即移除。
- */
-function removeNavOverlayLayerAfterPaint(layer) {
-  if (!layer || !map.hasLayer(layer)) {
-    return;
-  }
-  if (!isPhoneWorkbench()) {
-    map.removeLayer(layer);
-    return;
-  }
-  window.requestAnimationFrame(() => {
-    window.requestAnimationFrame(() => {
-      if (map.hasLayer(layer)) {
-        map.removeLayer(layer);
-        scheduleNavLabelSnapshot();
-      }
-    });
-  });
-}
-
-class NavOverlaySupersededError extends Error {
-  constructor() {
-    super("nav overlay build superseded");
-    this.name = "NavOverlaySupersededError";
-  }
-}
+// All staging state belongs to one build. A newer viewport can supersede it
+// at a frame boundary without ever having to put the old scene back.
+class NavOverlaySupersededError extends Error {}
 
 let navOverlayDrawChain = Promise.resolve();
+let pendingOverlay = null;
+let previousOverlay = null;
+
+function invalidateNavLayout() {
+  state.navOverlayDrawVersion++;
+  state.navOverlayDrawBounds = null;
+  if (pendingOverlay?.drawing) pendingOverlay = null;
+  previousOverlay = null;
+  scheduleNavOverlayRetry(20);
+}
+
+function clearNavigationScene() {
+  state.navOverlayAbortController?.abort();
+  state.navOverlayAbortController = null;
+  state.navOverlayDrawVersion++;
+  state.navOverlayDrawPayload = null;
+  state.navOverlayDrawBounds = null;
+  state.navOverlayLabelStats = null;
+  state.navOverlayBuildMetrics = null;
+  state.selectedNavAirway = null;
+  pendingOverlay = null;
+  previousOverlay = null;
+  navigation.clear();
+}
 
 function assertNavOverlayDrawCurrent(drawVersion) {
-  if (drawVersion !== state.navOverlayDrawVersion) {
-    throw new NavOverlaySupersededError();
-  }
+  if (drawVersion !== state.navOverlayDrawVersion) throw new NavOverlaySupersededError();
 }
 
-async function buildNavOverlayChunked(items, drawVersion, callback) {
-  let frameStartedAt = performance.now();
-  for (let index = 0; index < items.length; index += 1) {
-    assertNavOverlayDrawCurrent(drawVersion);
-    callback(items[index], index);
-    if (performance.now() - frameStartedAt >= NAV_OVERLAY_FRAME_BUDGET_MS && index + 1 < items.length) {
-      await new Promise((resolve) => window.requestAnimationFrame(resolve));
-      assertNavOverlayDrawCurrent(drawVersion);
-      frameStartedAt = performance.now();
+async function buildNavOverlayChunked(count, budget, callback) {
+  for (let index = 0; index < count; index++) {
+    if (index % 32 === 0 && performance.now() >= budget.deadline) {
+      await new Promise(resolve => window.requestAnimationFrame(resolve));
+      assertNavOverlayDrawCurrent(budget.version);
+      budget.deadline = performance.now() + budget.ms;
     }
+    callback(index);
   }
 }
 
-function drawNavOverlay(payload) {
-  const roundedZoom = Math.round(map.getZoom());
-  const visibleBounds = currentMapBounds();
-  if (state.navOverlayDrawPayload === payload
-      && state.navOverlayDrawZoom === roundedZoom
-      && boundsContainBounds(state.navOverlayDrawBounds, visibleBounds)) {
-    return Promise.resolve(true);
-  }
-  const drawVersion = (state.navOverlayDrawVersion += 1);
-  const queuedBuild = navOverlayDrawChain
-    .catch(() => false)
-    .then(() => buildNavOverlay(payload, drawVersion));
+function drawNavOverlay(payload, bounds, zoom) {
+  const drawVersion = ++state.navOverlayDrawVersion;
+  const queuedBuild = navOverlayDrawChain.catch(() => false).then(async () => {
+    try {
+      return await buildNavOverlay(payload, bounds, zoom, drawVersion);
+    } catch (error) {
+      if (error instanceof NavOverlaySupersededError) return false;
+      throw error;
+    }
+  });
   navOverlayDrawChain = queuedBuild;
   return queuedBuild;
 }
 
-/**
- * 功能：绘制 `drawNavOverlay` 对应的业务逻辑。
- * 输入：payload。
- * 输出：函数处理结果，或对应的界面/地图副作用。
- */
-async function buildNavOverlay(payload, drawVersion) {
-  const buildStartedAt = performance.now();
-  const phaseTimings = {};
-  const runPhase = async (name, work) => {
-    const startedAt = performance.now();
-    await work();
-    phaseTimings[name] = performance.now() - startedAt;
-  };
-  assertNavOverlayDrawCurrent(drawVersion);
-  // 缩放或移动后重绘导航数据时，先在离屏图层组里完成新内容，再替换旧图层。
-  // 这样旧航路不会在 fetch / draw 间隙先消失，避免 iPhone 上明显闪烁。
-  const previousNavLayerGroup = navLayerGroup;
-  const previousNavLabelLayerGroup = navLabelLayerGroup;
-  const previousNavAirwayLayerGroup = navAirwayLayerGroup;
-  const previousNavAirwayLabelLayerGroup = navAirwayLabelLayerGroup;
-  const previousNavTerminalLayerGroup = navTerminalLayerGroup;
-  const previousNavTerminalLabelLayerGroup = navTerminalLabelLayerGroup;
-  const previousNavPointLayerGroup = navPointLayerGroup;
-  const previousNavPointLabelLayerGroup = navPointLabelLayerGroup;
-  const previousNavAirwayLayers = state.navAirwayLayers;
-  const previousNavAirwayLabels = state.navAirwayLabels;
-  const previousNavAirwayPaths = state.navAirwayPaths;
-  navAirwayLayerGroup = L.layerGroup();
-  navAirwayLabelLayerGroup = L.layerGroup();
-  navLayerGroup = L.layerGroup();
-  navLabelLayerGroup = L.layerGroup();
-  navTerminalLayerGroup = L.layerGroup();
-  navTerminalLabelLayerGroup = L.layerGroup();
-  navPointLayerGroup = L.layerGroup();
-  navPointLabelLayerGroup = L.layerGroup();
-  const selectedAirway = state.selectedNavAirway;
-  state.navAirwayLayers = new Map();
-  state.navAirwayLabels = new Map();
-  state.navAirwayPaths = new Map();
-
-  try {
-  const zoom = map.getZoom();
-  const roundedZoom = Math.round(zoom);
-  const vectorDeclutter = state.baseMap === "vector";
-  const airwayWeight = zoom >= 8 ? 1.8 : zoom >= 6 ? 1.25 : 0.95;
-  const airwayOpacity = vectorDeclutter
-    ? (zoom >= 8 ? 0.78 : zoom >= 6 ? 0.56 : 0.4)
-    : (zoom >= 8 ? 0.55 : zoom >= 6 ? 0.36 : 0.24);
-  const airwayColor = vectorDeclutter ? "#176d9f" : MAP_COLORS.airway;
-  const viewBounds = currentMapBounds(0, NAV_OVERLAY_DRAW_PADDING_RATIO);
-  const worldOffsets = worldCopyOffsetsForBounds(viewBounds, 1);
-  // 同一帧绘制复用空列表，避免缺省字段在多轮循环里反复创建临时数组。
-  const airways = payload.airways || EMPTY_LIST;
-  const runways = payload.runways || EMPTY_LIST;
-  const ilsList = payload.ils || EMPTY_LIST;
-  const airports = payload.airports || EMPTY_LIST;
-  const navaids = payload.navaids || EMPTY_LIST;
-  const waypoints = payload.waypoints || EMPTY_LIST;
-  const navaidIdents = new Set();
-  await runPhase("indexes", async () => {
-    await buildNavOverlayChunked(navaids, drawVersion, (item) => {
-      navaidIdents.add(String(item.ident || "").toUpperCase());
-    });
-  });
-  state.navLabelCollisionLayout = createNavLabelCollisionLayout(zoom);
-
-  await runPhase("airways", async () => {
-  const batchedAirwayPaths = [];
-  const batchedAirwayCandidates = [];
-  await buildNavOverlayChunked(airways, drawVersion, (airway) => {
-    if (!airway.path || airway.path.length < 2) {
-      return;
-    }
-    worldOffsets.forEach((longitudeOffset) => {
-      const rawAirwayPath = pathLatLngsForWorld(airway.path, longitudeOffset);
-      if (!latLngPathIntersectsBounds(rawAirwayPath, viewBounds)) {
-        return;
-      }
-      // Convert each tiny segment while the frame-budget scheduler is active.
-      // The final Leaflet layer then receives pre-normalized LatLng instances
-      // instead of converting tens of thousands of points in one constructor.
-      batchedAirwayPaths.push(rawAirwayPath.map(([lat, lon]) => L.latLng(lat, lon)));
-      batchedAirwayCandidates.push({ airway, path: rawAirwayPath });
-      const pathsForName = state.navAirwayPaths.get(airway.name) || [];
-      pathsForName.push(rawAirwayPath);
-      state.navAirwayPaths.set(airway.name, pathsForName);
-      if (roundedZoom >= NAV_AIRWAY_INTERACTIVE_MIN_ZOOM && airway.label) {
-        const labelAt = airway.label_at
-          ? latLngForWorld(airway.label_at, longitudeOffset)
-          : [
-              (rawAirwayPath[0][0] + rawAirwayPath.at(-1)[0]) / 2,
-              (rawAirwayPath[0][1] + rawAirwayPath.at(-1)[1]) / 2,
-            ];
-        if (!latLngPathIntersectsBounds([labelAt], viewBounds)) {
-          return;
-        }
-        addNavLabel(labelAt[0], labelAt[1], airwayLabelText(airway), "nav-airway-label", {
-          directionClass: airway.direction === "F" ? "dir-f" : airway.direction === "B" ? "dir-b" : "",
-          interactive: true,
-          group: navAirwayLabelLayerGroup,
-          airwayName: airway.name,
-          onClick: (_latlng, event) => showAirwayPopupFromEvent(airway, event),
-        });
-      }
-    });
-  });
-  if (batchedAirwayPaths.length) {
-    L.polyline(batchedAirwayPaths, {
-      pane: "navPane",
-      color: airwayColor,
-      weight: airwayWeight,
-      opacity: airwayOpacity,
-      renderer: navRenderer,
-      interactive: false,
-      bubblingMouseEvents: false,
-    }).addTo(navAirwayLayerGroup);
-    const batchedAirwayHitLayer = L.polyline(batchedAirwayPaths, {
-      pane: "navPane",
-      color: "#ffffff",
-      weight: zoom < NAV_AIRWAY_INTERACTIVE_MIN_ZOOM
-        ? Math.max(14, airwayWeight + 11)
-        : Math.max(12, airwayWeight + 9),
-      opacity: 0,
-      renderer: navRenderer,
-      interactive: true,
-      bubblingMouseEvents: false,
-    }).addTo(navAirwayLayerGroup);
-    batchedAirwayHitLayer.on("click", (event) => {
-      const airway = nearestAirwayForLatLng(event.latlng, batchedAirwayCandidates);
-      if (airway) {
-        showAirwayPopupFromEvent(airway, event);
-      }
-    });
-  }
-  });
-
-  await runPhase("runways_ils", async () => {
-  await buildNavOverlayChunked(runways, drawVersion, (runway) => {
-    worldOffsets.forEach((longitudeOffset) => {
-      const runwayPath = pathLatLngsForWorld(runway.path, longitudeOffset);
-      if (!latLngPathIntersectsBounds(runwayPath, viewBounds)) {
-        return;
-      }
-      L.polyline(runwayPath, {
-        pane: "navPane",
-        color: MAP_COLORS.runway,
-        weight: 3.6,
-        opacity: 0.82,
-        renderer: navRenderer,
-        interactive: false,
-      }).addTo(navLayerGroup);
-      if (roundedZoom >= NAV_RUNWAY_LABEL_MIN_ZOOM) {
-        const labelAt = thresholdLabelPosition(runwayPath, 0.12, 0.035) || [runway.lat, Number(runway.lon) + longitudeOffset];
-        addNavLabel(labelAt[0], labelAt[1], (runway.ident || "").replace(/^RW/, ""), "nav-runway-label");
-      }
-    });
-  });
-
-  await buildNavOverlayChunked(ilsList, drawVersion, (ils) => {
-    worldOffsets.forEach((longitudeOffset) => {
-      const ilsPath = pathLatLngsForWorld(ils.path, longitudeOffset);
-      if (!latLngPathIntersectsBounds(ilsPath, viewBounds)) {
-        return;
-      }
-      L.polyline(ilsPath, {
-        pane: "navPane",
-        color: MAP_COLORS.ils,
-        weight: 1.4,
-        opacity: 0.78,
-        dashArray: "6 6",
-        renderer: navRenderer,
-        interactive: false,
-      }).addTo(navLayerGroup);
-      if (roundedZoom >= NAV_RUNWAY_LABEL_MIN_ZOOM) {
-        addNavLabel(ils.lat, Number(ils.lon) + longitudeOffset, ils.ident || "ILS", "nav-ils-label");
-      }
-    });
-  });
-  });
-
-  await runPhase("airports", async () => {
-  await buildNavOverlayChunked(airports, drawVersion, (airport) => {
-    worldOffsets.forEach((longitudeOffset) => {
-      const airportCopy = navPointWorldCopy({ ...airport, kind: "airport" }, longitudeOffset);
-      if (!navPointIntersectsBounds(airportCopy, viewBounds)) {
-        return;
-      }
-      drawNavSymbol(airportCopy, "nav-airport-label", {
-        radius: zoom >= 6 ? 3.8 : 3,
-        color: "#25394b",
-        fillColor: "#ffffff",
-        fillOpacity: 0.9,
-        label: roundedZoom >= 5,
-        interactive: true,
-      });
-    });
-  });
-  });
-
-  if (roundedZoom >= 6) {
-    await runPhase("navaids", async () => {
-    await buildNavOverlayChunked(navaids, drawVersion, (navaid) => {
-      const className = navaid.kind === "ndb" ? "nav-ndb-label" : "nav-vor-label";
-      const symbolClass = classifyNavaidSymbol(navaid);
-      if (symbolClass === "nav-symbol-localizer") {
-        return;
-      }
-      worldOffsets.forEach((longitudeOffset) => {
-        const navaidCopy = navPointWorldCopy(navaid, longitudeOffset);
-        if (!navPointIntersectsBounds(navaidCopy, viewBounds)) {
-          return;
-        }
-        drawNavIcon(navaidCopy, className, symbolClass, {
-          group: navPointLayerGroup,
-          labelGroup: navPointLabelLayerGroup,
-          label: roundedZoom >= 7,
-        });
-      });
-    });
-    });
-  }
-
-  if (roundedZoom >= 8) {
-    await runPhase("waypoints_labels", async () => {
-    await buildNavOverlayChunked(waypoints, drawVersion, (waypoint) => {
-      if (navaidIdents.has(String(waypoint.ident || "").toUpperCase())) {
-        return;
-      }
-      const isSmall = isTerminalWaypoint(waypoint);
-      if (isSmall && roundedZoom < NAV_TERMINAL_DETAIL_MIN_ZOOM) {
-        return;
-      }
-      worldOffsets.forEach((longitudeOffset) => {
-        const waypointCopy = navPointWorldCopy(waypoint, longitudeOffset);
-        if (!navPointIntersectsBounds(waypointCopy, viewBounds)) {
-          return;
-        }
-        const group = isSmall ? navTerminalLayerGroup : navPointLayerGroup;
-        const labelGroup = isSmall ? navTerminalLabelLayerGroup : navPointLabelLayerGroup;
-        drawNavIcon(waypointCopy, "nav-waypoint-label", isSmall ? "nav-symbol-small-waypoint" : "nav-symbol-waypoint", {
-          group,
-          labelGroup,
-          label: true,
-        });
-      });
-    });
-    });
-  }
-
-  await runPhase("swap", async () => {
-  assertNavOverlayDrawCurrent(drawVersion);
-  if (selectedAirway) {
-    setNavAirwayHighlight(selectedAirway, true);
-  }
-  state.navOverlayLabelStats = {
-    accepted: state.navLabelCollisionLayout?.accepted || 0,
-    rejected: state.navLabelCollisionLayout?.rejected || 0,
-    capacity: state.navLabelCollisionLayout?.maxTotal || 0,
-    counts: { ...(state.navLabelCollisionLayout?.counts || {}) },
-    zoom,
-  };
-  state.navLabelCollisionLayout = null;
-  state.navOverlayDrawZoom = roundedZoom;
-  applyMapOverlayVisibility();
-  [
-    previousNavLayerGroup,
-    previousNavLabelLayerGroup,
-    previousNavAirwayLayerGroup,
-    previousNavAirwayLabelLayerGroup,
-    previousNavTerminalLayerGroup,
-    previousNavTerminalLabelLayerGroup,
-    previousNavPointLayerGroup,
-    previousNavPointLabelLayerGroup,
-  ].forEach(removeNavOverlayLayerAfterPaint);
-  scheduleNavLabelSnapshot();
-  });
-  state.navOverlayDrawPayload = payload;
-  state.navOverlayBuildMetrics = {
-    generation: drawVersion,
-    cancelled: false,
-    phases: phaseTimings,
-    totalMs: performance.now() - buildStartedAt,
-    frameBudgetMs: NAV_OVERLAY_FRAME_BUDGET_MS,
-    counts: {
-      airways: navAirwayLayerGroup.getLayers().length,
-      airwayLabels: navAirwayLabelLayerGroup.getLayers().length,
-      main: navLayerGroup.getLayers().length,
-      mainLabels: navLabelLayerGroup.getLayers().length,
-      terminal: navTerminalLayerGroup.getLayers().length,
-      terminalLabels: navTerminalLabelLayerGroup.getLayers().length,
-      points: navPointLayerGroup.getLayers().length,
-      pointLabels: navPointLabelLayerGroup.getLayers().length,
-    },
-  };
-  return true;
-  } catch (error) {
-    navLayerGroup.clearLayers();
-    navLabelLayerGroup.clearLayers();
-    navAirwayLayerGroup.clearLayers();
-    navAirwayLabelLayerGroup.clearLayers();
-    navTerminalLayerGroup.clearLayers();
-    navTerminalLabelLayerGroup.clearLayers();
-    navPointLayerGroup.clearLayers();
-    navPointLabelLayerGroup.clearLayers();
-    navLayerGroup = previousNavLayerGroup;
-    navLabelLayerGroup = previousNavLabelLayerGroup;
-    navAirwayLayerGroup = previousNavAirwayLayerGroup;
-    navAirwayLabelLayerGroup = previousNavAirwayLabelLayerGroup;
-    navTerminalLayerGroup = previousNavTerminalLayerGroup;
-    navTerminalLabelLayerGroup = previousNavTerminalLabelLayerGroup;
-    navPointLayerGroup = previousNavPointLayerGroup;
-    navPointLabelLayerGroup = previousNavPointLabelLayerGroup;
-    state.navAirwayLayers = previousNavAirwayLayers;
-    state.navAirwayLabels = previousNavAirwayLabels;
-    state.navAirwayPaths = previousNavAirwayPaths;
-    state.navLabelCollisionLayout = null;
-    state.navOverlayBuildMetrics = {
-      generation: drawVersion,
-      cancelled: error instanceof NavOverlaySupersededError,
-      phases: phaseTimings,
-      totalMs: performance.now() - buildStartedAt,
-      frameBudgetMs: NAV_OVERLAY_FRAME_BUDGET_MS,
+function publishNavOverlay(entry) {
+  const { payload, fetchBounds, drawBounds, zoom, scene, stats, metrics } = entry;
+  const current = navigation.scene;
+  if (current && state.navOverlayDrawBounds && state.navOverlayDrawZoom !== zoom) {
+    previousOverlay = {
+      payload: state.navOverlayDrawPayload, fetchBounds: state.navOverlayFetchBounds,
+      drawBounds: state.navOverlayDrawBounds, zoom: state.navOverlayDrawZoom,
+      scene: current, stats: state.navOverlayLabelStats, metrics: state.navOverlayBuildMetrics,
     };
-    if (error instanceof NavOverlaySupersededError) {
-      return false;
-    }
-    throw error;
   }
+  navigation.commit(scene);
+  state.navOverlayPayload = payload;
+  state.navOverlayDrawPayload = payload;
+  state.navOverlayFetchBounds = fetchBounds;
+  state.navOverlayDrawBounds = drawBounds;
+  state.navOverlayZoom = zoom;
+  state.navOverlayDrawZoom = zoom;
+  state.navOverlayLabelStats = stats;
+  state.navOverlayBuildMetrics = metrics;
 }
 
-/**
- * 功能：安排导航叠加层短延迟重试，避免缩放中断或瞬时网络失败后停留在低细节状态。
- * 输入：delayMs 为重试等待毫秒数。
- * 输出：无返回值；设置一次性定时器。
- */
+async function buildNavOverlay(payload, fetchBounds, roundedZoom, drawVersion) {
+  assertNavOverlayDrawCurrent(drawVersion);
+  const start = performance.now();
+  const ms = navigation.mode ? 5 : NAV_OVERLAY_FRAME_BUDGET_MS;
+  const budget = { version: drawVersion, ms, deadline: start + ms };
+  const phases = {};
+  const runPhase = async (name, work) => {
+    const t = performance.now();
+    await work();
+    phases[name] = performance.now() - t;
+  };
+  const zoom = map.getZoom();
+  const viewBounds = fetchBounds;
+  const worldOffsets = worldCopyOffsetsForBounds(viewBounds, 1);
+  const { airports = [], navaids = [], waypoints = [], runways = [], ils = [] } = payload;
+  const vector = isVectorBaseMap();
+  const layout = roundedZoom >= 6 ? createNavLabelCollisionLayout(viewBounds, zoom, roundedZoom) : null;
+  const dark = document.documentElement.dataset.darkMapActive === 'true';
+  const sprites = layout ? navigation.prepareSprites(layout.compact, layout.airwayHeight, dark) : null;
+  const airways = new AirwayLines(payload, zoom, viewBounds);
+  const scene = { vector, dark, airways, sprites, labels: [], symbols: [], runways: [], ils: [] };
+  // A wider query changes the database's per-region point selection and
+  // airway repeat phase. A pan must not evict a fix under the user's finger.
+  // Retain the overlapping on-screen items only, never the old scene itself.
+  const prior = layout && state.navOverlayDrawBounds && state.navOverlayDrawZoom === roundedZoom
+    && navigation.scene?.sprites === sprites && Math.abs(state.navOverlayLabelStats.zoom - zoom) < 0.001
+    ? navigation.scene : null;
+  const retainedPoints = new Set();
+  const retainedLabels = new Set();
+  const pointKey = (type, point, lng) => `${type}:${point.ident}:${point.lat}:${lng}`;
+  const labelKey = (type, text, lat, lng) => `${type}:${text}:${lat}:${lng}`;
+  const counts = { airways: 0, airwayLabels: 0, main: 0, mainLabels: 0, terminal: 0, terminalLabels: 0, points: 0, pointLabels: 0 };
+  const stations = new Map();
+  await runPhase('indexes', async () => {
+    for (const item of navaids) {
+      const ident = String(item.ident || '').toUpperCase();
+      if (!stations.has(ident)) stations.set(ident, []);
+      stations.get(ident).push(item);
+    }
+  });
+
+  const visibleLabels = [];
+  const fringe = [];
+  const placements = [];
+  function placeLabel(item, refine = false) {
+    const { type, text, group } = item;
+    const category = type === 'vor' || type === 'ndb' ? 'navaid' : type;
+    const reserved = type === 'airway' ? layout.routeAirways : layout.routeIdentifiers;
+    if (reserved.has(text.trim().toUpperCase())) {
+      layout.rejected++;
+      return;
+    }
+    item.sprite = sprites.label(group === 'terminalWaypoints' ? 'terminal' : type, text);
+    const entry = placeNavLabel(layout, item);
+    if (!entry) {
+      layout.rejected++;
+      return;
+    }
+    if (refine) placements.push(entry);
+    else finishNavLabel(layout, item);
+    layout.counts[category]++;
+    layout.accepted++;
+    // Populate large-display pages within the cancellable build budget,
+    // not all at once in the synchronous scene swap.
+    if (sprites.canvasInk?.cache && item.screen.x >= -192 && item.screen.y >= -192
+        && item.screen.x <= layout.width + 192 && item.screen.y <= layout.height + 192) {
+      item.active = type === 'airway' && text === navigation.selected;
+      sprites.canvasInk.prepare(item);
+    }
+    scene.labels.push(item);
+    if (group === 'route') counts.airwayLabels++;
+    else if (group === 'terminalWaypoints') counts.terminalLabels++;
+    else if (group === 'otherWaypoints') counts.pointLabels++;
+    else counts.mainLabels++;
+  }
+
+  function label(lat, lng, text, type, group, point, airway, symbolType, preferred) {
+    if (!text || !layout) return;
+    if (prior && retainedLabels.has(labelKey(type, text, lat, lng))) return;
+    const nominal = L.latLng(lat, lng);
+    let world = map.project(nominal, 0);
+    const item = { type, text: String(text), group, point, airway, symbolType, preferred };
+    if (airway) {
+      // Arithmetic latitude midpoints drift off the drawn segment at high
+      // latitudes. Use its projected midpoint in the nearest world copy.
+      const a = map.project(airway.path[0], 0);
+      const b = map.project(airway.path[1], 0);
+      const midpoint = a.add(b).divideBy(2);
+      midpoint.x += 256 * Math.round((world.x - midpoint.x) / 256);
+      world = midpoint;
+      item.nominal = nominal;
+      const limit = Math.min(layout.scale, 160 / (a.distanceTo(b) || 1));
+      item.segmentX = (b.x - a.x) * limit;
+      item.segmentY = (b.y - a.y) * limit;
+      if (airway.direction === 'F' || airway.direction === 'B') {
+        const sign = airway.direction === 'F' ? 1 : -1;
+        item.arrow = Math.abs(item.segmentX) > Math.abs(item.segmentY)
+          ? (item.segmentX * sign > 0 ? 'right' : 'left')
+          : (item.segmentY * sign > 0 ? 'down' : 'up');
+      }
+    }
+    const x = Math.round(world.x * layout.scale) - layout.origin.x;
+    const y = Math.round(world.y * layout.scale) - layout.origin.y;
+    item.world = world;
+    item.latlng = airway ? map.unproject(world, 0) : nominal;
+    item.screen = { x, y };
+    item.rank = chartLabelRank(item);
+    // Leave room for both the symbol halo and the 1px text collision pad.
+    // Otherwise even an isolated fix penalizes its own left/right anchors.
+    item.clearance = symbolType ? sprites.symbol(symbolType).width / 2 + 2 : 3;
+    // Reserve all symbols before choosing text anchors. Labels in the
+    // look-ahead buffer never displace a visible label.
+    if (x < 0 || y < 0 || x >= layout.width || y >= layout.height) fringe.push(item);
+    else visibleLabels.push(item);
+  }
+
+  if (prior) {
+    const overlap = currentMapBounds(0, 0.06);
+    const inside = ({ lat, lng }) => lat >= overlap.south && lat <= overlap.north
+      && lng >= overlap.west && lng <= overlap.east && lat >= viewBounds.south && lat <= viewBounds.north
+      && lng >= viewBounds.west && lng <= viewBounds.east;
+    // For z6/7 where even line selection can be capped, retain a badge
+    // only when its underlying segment still exists in the incoming data.
+    const segmentKey = row => `${row.name}:${row.from}:${row.to}:${row.path[0][0]}:${row.path[0][1]}`;
+    const segments = new Set();
+    await runPhase('overlap', async () => {
+      await buildNavOverlayChunked(airways.rows.length, budget, i => segments.add(segmentKey(airways.rows[i])));
+      await buildNavOverlayChunked(prior.symbols.length, budget, i => {
+        const item = prior.symbols[i];
+        if (!inside(item.latlng)) return;
+        const { type, group, point, latlng, world, radius } = item;
+        retainedPoints.add(pointKey(type, point, latlng.lng));
+        reserveChartPoint(layout, type, point, world, true);
+        scene.symbols.push({ type, group, point, latlng, world, radius });
+        if (group === 'terminalWaypoints') counts.terminal++;
+        else if (group === 'otherWaypoints') counts.points++;
+        else counts.main++;
+      });
+      await buildNavOverlayChunked(prior.labels.length, budget, i => {
+        const { type, text, group, point, airway, latlng, nominal, symbolType, placement } = prior.labels[i];
+        if (!inside(latlng) || (airway && !segments.has(segmentKey(airway)))) return;
+        const source = nominal || latlng;
+        label(source.lat, source.lng, text, type, group, point, airway, symbolType, placement);
+        retainedLabels.add(labelKey(type, text, source.lat, source.lng));
+      });
+    });
+  }
+
+  function addAirwayLabel(airway, lat, lon) {
+    label(lat, lon, airway.name, 'airway', 'route', null, airway);
+  }
+  await runPhase('airways', () => buildNavOverlayChunked(airways.length, budget, i => airways.add(i, addAirwayLabel)));
+  counts.airways = airways.indices.length;
+
+  await runPhase('runways_ils', async () => {
+    const approachCount = roundedZoom >= NAV_ILS_MIN_ZOOM ? ils.length : 0;
+    await buildNavOverlayChunked(runways.length + approachCount, budget, index => {
+      const runway = index < runways.length;
+      const item = runway ? runways[index] : ils[index - runways.length];
+      for (const offset of worldOffsets) {
+        const path = pathLatLngsForWorld(item.path, offset);
+        if (path.length < 2 || !latLngPathIntersectsBounds(path, viewBounds)) continue;
+        const line = path.map(ll => map.project(ll, 0));
+        // At the regional scale short strips otherwise look like point marks.
+        if (roundedZoom === NAV_TERMINAL_DETAIL_MIN_ZOOM && line[0].distanceTo(line[1]) * layout.scale < 7) continue;
+        const lines = runway ? scene.runways : scene.ils;
+        lines.push(line);
+        counts.main++;
+        if (roundedZoom < (runway ? NAV_RUNWAY_LABEL_MIN_ZOOM : NAV_ILS_LABEL_MIN_ZOOM)) continue;
+        if (runway) {
+          label(path[0][0], path[0][1], (item.ident || '').replace(/^RW/, ''), 'runway');
+        } else {
+          label(item.lat, Number(item.lon) + offset, item.ident || 'ILS', 'ils');
+        }
+      }
+    });
+  });
+
+  function addPoint(item, type, category, group) {
+    if (item.lat < viewBounds.south || item.lat > viewBounds.north) return;
+    for (const offset of worldOffsets) {
+      const lng = Number(item.lon) + offset;
+      if (lng < viewBounds.west || lng > viewBounds.east) continue;
+      if (prior && retainedPoints.has(pointKey(type, item, lng))) continue;
+      const point = navPointWorldCopy(item, offset);
+      if (type === 'airport') point.kind = 'airport';
+      const latlng = L.latLng(point.lat, lng);
+      const world = map.project(latlng, 0);
+      if (!reserveChartPoint(layout, type, point, world)) continue;
+      const radius = type === 'airport' ? 14 : 12;
+      scene.symbols.push({ type, group, point, latlng, world, radius });
+      if (group === 'terminalWaypoints') counts.terminal++;
+      else if (group === 'otherWaypoints') counts.points++;
+      else counts.main++;
+      if (roundedZoom >= 7) label(point.lat, lng, point.ident, category, group, point, null, type);
+    }
+  }
+  await runPhase('airports', () => buildNavOverlayChunked(airports.length, budget, i => {
+    addPoint(airports[i], 'airport', 'airport');
+  }));
+  if (roundedZoom >= 6) {
+    await runPhase('navaids', () => buildNavOverlayChunked(navaids.length, budget, i => {
+      const item = navaids[i];
+      const type = classifyNavaidSymbol(item);
+      if (type !== 'localizer') addPoint(item, type, item.kind === 'ndb' ? 'ndb' : 'vor', 'otherWaypoints');
+    }));
+  }
+  if (roundedZoom >= 8) {
+    await runPhase('runway_clearance', () => buildNavOverlayChunked(scene.runways.length, budget, i => {
+      reserveRunway(layout, scene.runways[i]);
+    }));
+    await runPhase('waypoints_labels', () => buildNavOverlayChunked(waypoints.length, budget, i => {
+      const point = waypoints[i];
+      // The same identifier can refer to a distinct fix in another region.
+      const matches = stations.get(String(point.ident || '').toUpperCase());
+      if (matches?.some(station => Math.abs(station.lat - point.lat) < 1e-5 && Math.abs(station.lon - point.lon) < 1e-5)) return;
+      const terminal = isTerminalWaypoint(point);
+      if (terminal && roundedZoom < NAV_TERMINAL_DETAIL_MIN_ZOOM) return;
+      addPoint(point, terminal ? 'small-waypoint' : 'waypoint', 'waypoint', terminal ? 'terminalWaypoints' : 'otherWaypoints');
+    }));
+  }
+  await runPhase('obstacles', () => buildNavOverlayChunked(scene.symbols.length, budget, i => {
+    const { type, world } = scene.symbols[i];
+    const radius = sprites.symbol(type).width / 2 + 0.75;
+    const x = Math.round(world.x * layout.scale) - layout.origin.x;
+    const y = Math.round(world.y * layout.scale) - layout.origin.y;
+    layout.index.reserve({ left: x - radius, right: x + radius, top: y - radius, bottom: y + radius }, 'symbol');
+  }));
+  await runPhase('placement', async () => {
+    visibleLabels.sort((a, b) => a.rank - b.rank);
+    await buildNavOverlayChunked(visibleLabels.length, budget, i => placeLabel(visibleLabels[i], sprites.nativeText));
+    await buildNavOverlayChunked(placements.length, budget, i => finishNavLabel(layout, scene.labels[i], placements[i]));
+  });
+  const stats = { accepted: layout?.accepted || 0, rejected: layout?.rejected || 0, counts: { ...layout?.counts }, zoom };
+  await runPhase('fringe', () => {
+    fringe.sort((a, b) => a.rank - b.rank);
+    return buildNavOverlayChunked(fringe.length, budget, i => placeLabel(fringe[i]));
+  });
+  stats.buffered = scene.labels.length - stats.accepted;
+  const metrics = { generation: drawVersion, cancelled: false, frameBudgetMs: budget.ms, phases, counts };
+  await runPhase('swap', () => {
+    assertNavOverlayDrawCurrent(drawVersion);
+    const visible = currentMapBounds();
+    if (Math.round(map.getZoom()) !== roundedZoom || !boundsContainBounds(viewBounds, visible)
+        || !boundsContainBounds(fetchBounds, visible)) {
+      scheduleNavOverlayRetry(32);
+      throw new NavOverlaySupersededError();
+    }
+    publishNavOverlay({ payload, fetchBounds, drawBounds: viewBounds, zoom: roundedZoom, scene, stats, metrics });
+  });
+  metrics.totalMs = performance.now() - start;
+  return true;
+}
+
 function scheduleNavOverlayRetry(delayMs = 650) {
-  window.clearTimeout(state.navOverlayRetryTimer);
-  state.navOverlayRetryTimer = window.setTimeout(() => {
+  clearTimeout(state.navOverlayRetryTimer);
+  state.navOverlayRetryTimer = setTimeout(() => {
     state.navOverlayRetryTimer = 0;
-    refreshNavOverlay().catch((error) => console.warn("Nav overlay retry failed", error));
+    refreshNavOverlay().catch(error => console.warn('Nav overlay retry failed', error));
   }, delayMs);
 }
 
-function deferNavOverlayWork(delayMs = 900) {
-  state.navOverlayDeferredUntil = Math.max(
-    state.navOverlayDeferredUntil,
-    performance.now() + Math.max(0, delayMs),
-  );
+// Project the buffer in screen pixels, not degrees. A degree of latitude at
+// high latitudes is a very different lead distance from one at the equator.
+function movingOverlayBounds({ dx, dy, level }, lookAhead) {
+  const size = map.getSize();
+  // On a zoom reversal, size the fetch for the wider end of this detail
+  // level. A request sized for the current fractional frame can already be
+  // too narrow by the time it reaches the screen.
+  const zoom = map.getZoom();
+  const scale = level != null && zoom > level ? map.getZoomScale(zoom, level) : 1;
+  const pad = (lookAhead ? 0.87 : 0.66) * scale - 0.5;
+  const lead = 0.1;
+  const west = size.x * (-pad + lead * dx);
+  const north = size.y * (-pad + lead * dy);
+  const topLeft = map.containerPointToLatLng([west, north]);
+  const bottomRight = map.containerPointToLatLng([west + size.x * (1 + pad * 2), north + size.y * (1 + pad * 2)]);
+  return { south: bottomRight.lat, west: topLeft.lng, north: topLeft.lat, east: bottomRight.lng };
 }
 
-/**
- * 功能：执行 `refreshNavOverlay` 对应的业务逻辑。
- * 输入：无。
- * 输出：Promise，解析为函数处理结果。
- */
-async function refreshNavOverlay() {
-  const zoom = Math.round(map.getZoom());
-  window.clearTimeout(state.navOverlayRetryTimer);
+async function refreshNavOverlay(motion = null) {
+  clearTimeout(state.navOverlayRetryTimer);
   state.navOverlayRetryTimer = 0;
   if (state.simulatorDebugHideNavOverlay) {
+    clearNavigationScene();
+    return;
+  }
+  if (state.activeRouteAbortController || (!motion && navigation.mode === 'zoom')) return;
+  const zoom = motion?.level ?? Math.round(map.getZoom());
+  const visible = currentMapBounds();
+  const covers = (candidateZoom, bounds) => zoom === candidateZoom && boundsContainBounds(bounds, visible);
+  if (pendingOverlay && covers(pendingOverlay.zoom, pendingOverlay.bounds)) return pendingOverlay.promise;
+  const desired = motion ? movingOverlayBounds(motion, false) : visible;
+  if (pendingOverlay) {
     state.navOverlayAbortController?.abort();
-    state.navOverlayAbortController = null;
-    state.navOverlayDrawVersion += 1;
-    state.navOverlayDrawPayload = null;
-    navLayerGroup.clearLayers();
-    navLabelLayerGroup.clearLayers();
-    navAirwayLayerGroup.clearLayers();
-    navAirwayLabelLayerGroup.clearLayers();
-    navTerminalLayerGroup.clearLayers();
-    navTerminalLabelLayerGroup.clearLayers();
-    navPointLayerGroup.clearLayers();
-    navPointLabelLayerGroup.clearLayers();
+    state.navOverlayDrawVersion++;
+    pendingOverlay = null;
+  }
+  if (zoom < 6 && state.navOverlayDrawZoom < 6 && state.navOverlayDrawPayload?.packed
+      && boundsContainBounds(state.navOverlayDrawBounds, desired)) {
+    // Identical geometry and click data at every level below z6.
+    if (zoom === Math.round(map.getZoom())) state.navOverlayZoom = state.navOverlayDrawZoom = zoom;
     return;
   }
-  const deferredFor = Math.max(0, state.navOverlayDeferredUntil - performance.now());
-  if (state.activeRouteAbortController || deferredFor > 0) {
-    const retryDelay = deferredFor > 0 ? deferredFor + 40 : 420;
-    scheduleNavOverlayRetry(Math.max(120, Math.min(1200, retryDelay)));
+  const reused = state.navOverlayPayload && zoom === state.navOverlayZoom && boundsContainBounds(state.navOverlayFetchBounds, desired);
+  if (reused && covers(state.navOverlayDrawZoom, state.navOverlayDrawBounds)
+      && (motion || Math.abs(state.navOverlayLabelStats.zoom - map.getZoom()) < 0.01)) return;
+  if (previousOverlay && zoom === Math.round(map.getZoom()) && covers(previousOverlay.zoom, previousOverlay.fetchBounds)
+      && covers(previousOverlay.zoom, previousOverlay.drawBounds) && Math.abs(previousOverlay.stats.zoom - map.getZoom()) < 0.01) {
+    publishNavOverlay(previousOverlay);
     return;
   }
-  if (
-    map.getContainer().classList.contains("is-map-moving") ||
-    map.getContainer().classList.contains("is-smooth-zooming")
-  ) {
-    scheduleNavOverlayRetry(180);
-    return;
-  }
-  const visibleBounds = currentMapBounds();
-  if (
-    state.navOverlayPayload &&
-    state.navOverlayZoom === zoom &&
-    state.navOverlayDrawZoom === zoom &&
-    boundsContainBounds(state.navOverlayDrawBounds, visibleBounds)
-  ) {
-    return;
-  }
-  if (
-    state.navOverlayPayload &&
-    state.navOverlayZoom === zoom &&
-    boundsContainBounds(state.navOverlayFetchBounds, visibleBounds)
-  ) {
-    const drawn = await drawNavOverlay(state.navOverlayPayload);
-    if (drawn) {
-      state.navOverlayDrawBounds = currentMapBounds(0, NAV_OVERLAY_DRAW_PADDING_RATIO);
+  const version = ++state.navOverlayVersion;
+  let bounds = state.navOverlayFetchBounds;
+  if (!reused) {
+    // The first drag starts before directional prefetch is possible. On a
+    // wide terminal chart allow for both the query and several build frames.
+    const size = map.getSize();
+    // At lower zooms a wider query can displace visible results under
+    // the regional database cap; keep the original coverage there.
+    const largeChart = zoom >= NAV_TERMINAL_DETAIL_MIN_ZOOM && size.x * size.y > 1_000_000;
+    bounds = motion ? movingOverlayBounds(motion, true) : currentMapBounds(0, largeChart ? 0.23 : 0.16);
+    // Below z6 the dataset is just one uncapped line network. A single
+    // background load can serve a long drag, reversal and wrapped worlds.
+    if (zoom < 6 && (motion || bounds.east - bounds.west >= 360)) {
+      const wrap = Math.max(360, 180 + 2 * map.getSize().x);
+      bounds = { south: -90, north: 90, west: Math.min(-wrap, bounds.west), east: Math.max(wrap, bounds.east) };
     }
-    return;
   }
-
-  const version = (state.navOverlayVersion += 1);
-  state.navOverlayAbortController?.abort();
   const controller = new AbortController();
   state.navOverlayAbortController = controller;
-  const bounds = currentMapBounds(0, NAV_OVERLAY_FETCH_PADDING_RATIO);
+  const wholeWorld = zoom < 6 && bounds.east - bounds.west >= 360;
   const params = new URLSearchParams({
-    south: bounds.south.toFixed(4),
-    west: bounds.west.toFixed(4),
-    north: bounds.north.toFixed(4),
-    east: bounds.east.toFixed(4),
-    zoom: String(zoom),
-    generation: String(version),
+    south: bounds.south.toFixed(4), west: wholeWorld ? '-180' : bounds.west.toFixed(4),
+    north: bounds.north.toFixed(4), east: wholeWorld ? '180' : bounds.east.toFixed(4), zoom: String(zoom),
+    ...(zoom < 6 ? { airways: 'packed-v1' } : {}), generation: String(version),
   });
-  try {
-    const payload = await fetchJson(`/api/nav-overlay?${params.toString()}`, {
-      signal: controller.signal,
-      superseded: () => version !== state.navOverlayVersion,
-    });
-    if (version !== state.navOverlayVersion) {
-      return;
+  const request = { zoom, bounds };
+  pendingOverlay = request;
+  const load = async () => {
+    try {
+      const payload = reused ? state.navOverlayPayload : await fetchJson(`/api/nav-overlay?${params}`, {
+        signal: controller.signal,
+        superseded: () => version !== state.navOverlayVersion,
+      });
+      if (pendingOverlay !== request || version !== state.navOverlayVersion) return;
+      if (payload.cancelled || (!reused && Number(payload.generation ?? version) !== version)) {
+        scheduleNavOverlayRetry();
+        return;
+      }
+      if (zoom !== Math.round(map.getZoom()) || !boundsContainBounds(bounds, currentMapBounds())) {
+        scheduleNavOverlayRetry(32);
+        return;
+      }
+      request.drawing = true;
+      await drawNavOverlay(payload, bounds, zoom);
+      // moveend can join a build that is still using a fractional preview
+      // scale. Recheck collisions at the final scale without refetching.
+      if (pendingOverlay === request && !navigation.mode && zoom >= 6
+          && Math.abs(state.navOverlayLabelStats?.zoom - map.getZoom()) >= 0.01) {
+        scheduleNavOverlayRetry(0);
+      }
+    } catch (error) {
+      if (error.name === 'AbortError' || version !== state.navOverlayVersion) return;
+      console.warn('Nav overlay failed', error);
+      scheduleNavOverlayRetry();
+    } finally {
+      if (pendingOverlay === request) pendingOverlay = null;
+      if (state.navOverlayAbortController === controller) state.navOverlayAbortController = null;
     }
-    if (Number(payload.generation || version) !== version) {
-      return;
+  };
+  request.promise = load();
+  return request.promise;
+}
+
+const refreshNavOverlayDebounced = debounce(() => refreshNavOverlay(), NAV_OVERLAY_REFRESH_DELAY_MS);
+let lastPanCenter;
+let lastRouteLayout;
+let lastOverlayCheck = 0;
+let zoomRefreshTimer;
+let zoomRefreshAnchor;
+let lastGestureZoom;
+
+function updateMovingViewport() {
+  const zoom = map.getZoom();
+  const zoomingOut = zoom < lastGestureZoom;
+  lastGestureZoom = zoom;
+  const center = map.project(map.getCenter(), zoom);
+  if ((state.routeLabelCandidates.length || state.procedureOverview) && (!lastRouteLayout || lastRouteLayout.zoom !== zoom
+      || lastRouteLayout.center.distanceTo(center) >= ROUTE_LABEL_VIEWPORT_PADDING_PX * 0.7)) {
+    lastRouteLayout = { center, zoom };
+    if (!state.routeLabelRenderFrame) scheduleRouteLabelRender();
+  }
+  let level = Math.round(zoom);
+  if (navigation.mode === 'zoom') {
+    // A short wheel burst shouldn't queue each intermediate detail level.
+    // A sustained pinch, including two fingers held still, must converge.
+    if (zoomRefreshAnchor == null || Math.abs(zoomRefreshAnchor - zoom) > 0.14) {
+      zoomRefreshAnchor = zoom;
+      clearTimeout(zoomRefreshTimer);
+      zoomRefreshTimer = setTimeout(() => {
+        if (navigation.mode === 'zoom') refreshNavOverlay({ dx: 0, dy: 0 });
+      }, 230);
     }
-    state.navOverlayPayload = payload;
-    state.navOverlayFetchBounds = bounds;
-    state.navOverlayZoom = zoom;
-    const drawn = await drawNavOverlay(payload);
-    if (drawn && version === state.navOverlayVersion) {
-      state.navOverlayDrawBounds = currentMapBounds(0, NAV_OVERLAY_DRAW_PADDING_RATIO);
-    }
-  } catch (error) {
-    if (error.name === "AbortError" || version !== state.navOverlayVersion) {
-      return;
-    }
-    console.warn("Nav overlay failed", error);
-    scheduleNavOverlayRetry();
-  } finally {
-    if (state.navOverlayAbortController === controller) {
-      state.navOverlayAbortController = null;
-    }
+    // Reversing a zoom should keep the wider scene. Start preparing new
+    // detail early for longer gestures, or when approaching an exposed edge.
+    if (zoomingOut && map.dragging.moving() && zoom - Math.floor(zoom) < 0.76) level = Math.floor(zoom);
+    if (level > state.navOverlayDrawZoom && zoom - state.navOverlayDrawZoom < 1.3) return;
+    if (level === state.navOverlayDrawZoom && !map.dragging.moving()
+        && boundsContainBounds(state.navOverlayDrawBounds, currentMapBounds(0, 0.065))) return;
+  }
+  const now = performance.now();
+  if (navigation.mode !== 'zoom' && now - lastOverlayCheck < 45) return;
+  lastOverlayCheck = now;
+  const delta = lastPanCenter ? center.subtract(map.project(lastPanCenter, zoom)) : L.point(0, 0);
+  lastPanCenter = map.getCenter();
+  const distance = Math.max(1, Math.abs(delta.x), Math.abs(delta.y));
+  const dx = delta.x / distance;
+  const dy = delta.y / distance;
+  const motion = { dx, dy, level: zoomingOut ? level : undefined };
+  if (level !== state.navOverlayDrawZoom
+      || !boundsContainBounds(state.navOverlayDrawBounds, movingOverlayBounds(motion, false))) {
+    refreshNavOverlay(motion);
   }
 }
 
-const refreshNavOverlayDebounced = debounce(refreshNavOverlay, NAV_OVERLAY_REFRESH_DELAY_MS);
 let mapZoomInteractionGeneration = 0;
 const clearZoomingClassDebounced = debounce((generation) => {
   if (generation !== mapZoomInteractionGeneration) {
     return;
-  }
-  if (navLabelSnapshotMode === "zoom") {
-    deactivateNavLabelSnapshot();
-  } else {
-    scheduleNavLabelSnapshot();
   }
   map.getContainer().classList.remove("is-smooth-zooming");
 }, MAP_ZOOM.wheelIdleDelay);
@@ -11918,66 +8980,47 @@ map.on("zoomstart", (event) => {
   ) {
     markRouteViewportIntent("manual");
   }
-  activateNavLabelSnapshot("zoom");
+  navigation.mode = "zoom";
+  lastGestureZoom = map.getZoom();
+  lastPanCenter = map.getCenter();
   map.getContainer().classList.add("is-smooth-zooming");
-  finishVectorMapPanMirror();
-  beginVectorMapZoomMirror();
-});
-map.on("zoom", () => {
-  scheduleNavLabelZoomSnapshot();
-  if (vectorMapZoomMirrorActive) {
-    scheduleVectorMapZoomMirror();
-    return;
-  }
-  scheduleVectorMapSync();
 });
 map.on("zoomend", () => {
+  clearTimeout(zoomRefreshTimer);
+  zoomRefreshAnchor = null;
+  navigation.finish();
   clearZoomingClassDebounced(mapZoomInteractionGeneration);
-  finishVectorMapZoomMirror();
+  if (map.dragging.moving() || map._panAnim?._inProgress) {
+    navigation.mode = "pan";
+    lastPanCenter = map.getCenter();
+  }
 });
 map.on("movestart", () => {
   map.getContainer().classList.add("is-map-moving");
 });
 map.on("dragstart", () => {
   markRouteViewportIntent("manual");
-  activateNavLabelSnapshot();
-  beginVectorMapPanMirror();
+  navigation.mode = "pan";
+  lastPanCenter = map.getCenter();
+  lastOverlayCheck = 0;
 });
-map.on("drag", scheduleVectorMapPanMirror);
-map.on("dragend", scheduleVectorMapPanMirror);
-map.on("move", () => {
-  if (vectorMapPanMirrorActive) {
-    scheduleVectorMapPanMirror();
-    return;
-  }
-  if (vectorMapZoomMirrorActive) {
-    scheduleVectorMapZoomMirror();
-    return;
-  }
-  scheduleVectorMapSync();
+map.on("move", event => {
+  if (navigation.mode === "pan" || event.pinch) updateMovingViewport();
+  syncVectorMap();
 });
 map.on("moveend", () => {
+  lastRouteLayout = null;
   map.getContainer().classList.remove("is-map-moving");
-  if (navLabelSnapshotMode !== "zoom") {
-    deactivateNavLabelSnapshot();
-  }
-  if (vectorMapPanMirrorActive) {
-    finishVectorMapPanMirror();
-    return;
-  }
-  if (vectorMapZoomMirrorActive) {
-    finishVectorMapZoomMirror();
-    return;
-  }
+  if (navigation.mode === "pan") navigation.finish();
   syncVectorMap();
 });
 map.on("viewreset", () => {
   syncVectorMap();
-  scheduleNavLabelSnapshot();
 });
 map.on("resize", () => {
+  refreshNavOverlayDebounced();
   scheduleVectorMapResizeSync();
-  scheduleNavLabelSnapshot();
+  invalidateNavLayout();
   scheduleRouteAutoFitAfterLayout(140);
 });
 map.on("moveend zoomend", refreshNavOverlayDebounced);
@@ -11991,9 +9034,18 @@ map.on("click", (event) => {
   if (isHandledMapClick(event)) {
     return;
   }
+  const hit = navigation.pick(event.containerPoint);
+  if (hit?.point) {
+    scheduleMapPopupAction(event, () => showNavPointPopup(hit.point, hit.label?.latlng || event.latlng));
+    return;
+  }
+  if (hit?.airway) {
+    showAirwayPopupFromEvent(hit.airway, event);
+    return;
+  }
   map.closePopup();
   if (state.selectedNavAirway) {
-    setNavAirwayHighlight(state.selectedNavAirway, false);
+    navigation.select(null);
     state.selectedNavAirway = null;
   }
 });
@@ -12087,20 +9139,6 @@ function pointAtHalfLength(path) {
     traversed += segmentLength;
   }
   return path.at(-1);
-}
-
-/**
- * 功能：执行 `midpointForLeg` 对应的业务逻辑。
- * 输入：points、leg。
- * 输出：函数处理结果，或对应的界面/地图副作用。
- */
-function midpointForLeg(points, leg) {
-  const startIndex = points.findIndex((point) => point.ident === leg.entry);
-  const endIndex = points.findIndex((point, index) => index >= startIndex && point.ident === leg.exit);
-  if (startIndex === -1 || endIndex === -1) {
-    return null;
-  }
-  return pointAtHalfLength(points.slice(startIndex, endIndex + 1));
 }
 
 /**
@@ -12388,7 +9426,7 @@ function drawRouteCopy(points, payload, routeAssociations, longitudeOffset) {
         });
         registerAirwaySegmentLayer(airwayKey, visibleLayer, hitLayer);
       }
-      const midpoint = midpointForLeg(points, leg);
+      const midpoint = leg.type === "airway" && legPoints.length ? pointAtHalfLength(legPoints) : null;
       if (midpoint && leg.type === "airway") {
         registerRouteAirwayLabelCandidate(midpoint, leg, legPoints, copyKey);
       }
@@ -12428,11 +9466,44 @@ function drawRouteCopy(points, payload, routeAssociations, longitudeOffset) {
   });
 }
 
-/**
- * 功能：绘制 `drawRoute` 对应的业务逻辑。
- * 输入：payload。
- * 输出：函数处理结果，或对应的界面/地图副作用。
- */
+// Keep the original world for route fitting. Only create extra copies when
+// the unwrapped path itself can enter the buffered viewport across ±180°.
+function longitudeExtent(points) {
+  let west = Infinity;
+  let east = -Infinity;
+  for (const point of points) {
+    west = Math.min(west, point.lon);
+    east = Math.max(east, point.lon);
+  }
+  return { west, east };
+}
+
+function displayWorldOffsets(extent) {
+  const view = currentMapBounds(0, 0.2);
+  const first = Math.ceil((view.west - extent.east) / 360);
+  const last = Math.floor((view.east - extent.west) / 360);
+  const offsets = [0];
+  for (let copy = first; copy <= last; copy++) {
+    if (copy) offsets.push(copy * 360);
+  }
+  return offsets;
+}
+
+let routeExtent = null;
+let routeWorlds = "";
+let trackExtent = null;
+let trackWorlds = "";
+map.on("moveend", () => {
+  if (state.currentRoutePayload && routeExtent && displayWorldOffsets(routeExtent).join() !== routeWorlds) {
+    drawRoute(state.currentRoutePayload, {
+      routeLayerKind: state.currentRouteLayerKind, fitBounds: false, copiesOnly: true,
+    });
+  }
+  if (state.fr24TrackPayload && trackExtent && displayWorldOffsets(trackExtent).join() !== trackWorlds) {
+    drawTrackGeometry(state.fr24TrackPayload);
+  }
+});
+
 function drawRoute(payload, options = {}) {
   const basePoints = withDisplayLongitudes(payload.points || []);
   if (basePoints.length < 2) {
@@ -12440,18 +9511,29 @@ function drawRoute(payload, options = {}) {
   }
   state.currentRouteLayerKind = normalizeRouteLayerKind(options.routeLayerKind || inferRouteLayerKind(payload));
   routeLayerGroup = routeLayerGroupForKind(state.currentRouteLayerKind);
-  cancelAllPendingPointFocus();
+  if (!options.copiesOnly) cancelAllPendingPointFocus();
   autoRouteLayerGroup.clearLayers();
   manualRouteLayerGroup.clearLayers();
-  markerLayerGroup.clearLayers();
+  if (!options.copiesOnly) markerLayerGroup.clearLayers();
+  const selectedLabel = state.selectedRouteLabelKey;
   clearLabels();
-  state.airportMarkers.clear();
-  resetAirportSlotMarkerKeys();
+  if (options.copiesOnly) state.selectedRouteLabelKey = selectedLabel;
+  if (!options.copiesOnly) {
+    state.airportMarkers.clear();
+    resetAirportSlotMarkerKeys();
+  } else {
+    for (const [key, marker] of state.airportMarkers) {
+      if (!markerLayerGroup.hasLayer(marker)) state.airportMarkers.delete(key);
+    }
+  }
   state.airwaySegmentLayers.clear();
   state.hoveredAirwayKey = null;
 
   const routeAssociations = buildRoutePointAssociations(basePoints, payload.legs || []);
-  ROUTE_WORLD_COPY_OFFSETS.forEach((longitudeOffset) => {
+  routeExtent = longitudeExtent(basePoints);
+  const offsets = displayWorldOffsets(routeExtent);
+  routeWorlds = offsets.join();
+  offsets.forEach((longitudeOffset) => {
     drawRouteCopy(
       routeWorldCopy(basePoints, longitudeOffset),
       payload,
@@ -12464,17 +9546,10 @@ function drawRoute(payload, options = {}) {
   // 主干两端之外的 SID / STAR / APPROACH 点，面板尺寸变化后尤为明显。
   const completeRouteBounds = basePoints.map(latLngForPoint);
   rememberRouteAutoFitLatLngs(completeRouteBounds);
-  const boundsPolyline = L.polyline(completeRouteBounds, {
-    pane: "routePane",
-    color: "#000000",
-    weight: 0,
-    opacity: 0,
-    interactive: false,
-  }).addTo(routeLayerGroup);
   if (options.fitBounds !== false) {
     state.routeViewportIntent = "auto";
     state.programmaticMapViewUntil = performance.now() + 1200;
-    map.fitBounds(boundsPolyline.getBounds(), { padding: routeAutoFitPadding() });
+    map.fitBounds(L.latLngBounds(completeRouteBounds), { padding: routeAutoFitPadding() });
   }
   applyMapOverlayVisibility();
   scheduleRouteLabelRender();
@@ -12493,6 +9568,7 @@ function clearProcedure(type, options = {}) {
   procedureLayerGroups[type].clearLayers();
   state.procedureVisualLayers[type] = null;
   const clearedProcedure = state.selectedProcedures[type];
+  state.selectedProcedurePayloads[type] = null;
   state.selectedProcedures[type] = null;
   if (
     clearedProcedure &&
@@ -13183,12 +10259,22 @@ function renderAirportPayload(prefix, payload) {
  * 输出：Promise，解析为函数处理结果。
  */
 async function loadAirportIntoPanel(ident, slot, options = {}) {
-  const payload = await fetchJson(`/api/airport/${encodeURIComponent(ident)}`, {
-    signal: options.signal,
-  });
-  throwIfAborted(options.signal);
-
   const prefix = AIRPORT_SLOTS.includes(slot) ? slot : "departure";
+  state.airportRequests.get(prefix)?.abort();
+  cancelPendingPointFocus(prefix);
+  throwIfAborted(options.signal);
+  const controller = new AbortController();
+  state.airportRequests.set(prefix, controller);
+  const abort = () => controller.abort();
+  options.signal?.addEventListener("abort", abort, { once: true });
+  let payload;
+  try {
+    payload = await fetchJson(`/api/airport/${encodeURIComponent(ident)}`, { signal: controller.signal });
+    throwIfAborted(controller.signal);
+  } finally {
+    options.signal?.removeEventListener("abort", abort);
+    if (state.airportRequests.get(prefix) === controller) state.airportRequests.delete(prefix);
+  }
   if (
     state.procedureOverview?.slot === prefix
     && state.procedureOverview.airport !== payload.airport.airport_identifier
@@ -13321,6 +10407,10 @@ function clearProcedureOverview(options = {}) {
   state.procedureOverviewAbortController = null;
   state.procedureOverview = null;
   procedureOverviewLayerGroup.clearLayers();
+  if (previous) {
+    scheduleRouteLabelRender();
+    invalidateNavLayout();
+  }
   syncProcedureOverviewHeadings();
   syncProcedureOverviewGroupState();
   if (options.announce && previous) {
@@ -13479,7 +10569,7 @@ function addProcedureOverviewLabel(groupIdentifier, labelData, focused) {
   const icon = L.divIcon({
     className: "procedure-overview-label-icon",
     iconSize: [1, 1],
-    iconAnchor: [0, 8],
+    iconAnchor: [0, 0],
     html: `
       <div class="procedure-overview-map-label${focused ? " is-focused" : ""}">
         <strong>${escapeHtml(groupIdentifier)}</strong>
@@ -13487,7 +10577,7 @@ function addProcedureOverviewLabel(groupIdentifier, labelData, focused) {
       </div>
     `,
   });
-  L.marker(labelData.latlng, {
+  return L.marker(labelData.latlng, {
     pane: "labelPane",
     icon,
     interactive: false,
@@ -13501,6 +10591,7 @@ function drawProcedureOverview() {
     return;
   }
   procedureOverviewLayerGroup.clearLayers();
+  overview.cards = [];
   const focused = Boolean(overview.groupIdentifier);
   const procedures = (overview.payload.procedures || []).filter((item) => (
     !focused || String(item.group_identifier || "").toUpperCase() === overview.groupIdentifier
@@ -13561,25 +10652,21 @@ function drawProcedureOverview() {
   });
 
   labels.forEach((labelData, groupIdentifier) => {
-    addProcedureOverviewLabel(groupIdentifier, labelData, focused);
+    const card = addProcedureOverviewLabel(groupIdentifier, labelData, focused);
+    if (card) overview.cards.push(card);
   });
+  scheduleRouteLabelRender();
+  invalidateNavLayout();
   if (bounds.isValid()) {
     markRouteViewportIntent("focused");
     state.programmaticMapViewUntil = performance.now() + 1400;
     const paddedBounds = bounds.pad(focused ? 0.12 : 0.08);
-    const hasTileTransition = beginOnlineTileViewportTransition();
     map.fitBounds(paddedBounds, {
       animate: true,
       duration: 0.42,
       padding: compactPhoneSize(focused ? [30, 30] : [24, 24]),
       maxZoom: focused ? 10 : 9,
     });
-    if (hasTileTransition) {
-      window.requestAnimationFrame(() => {
-        prefetchOnlineTilesForCurrentViewport();
-        monitorOnlineTileViewportTransition();
-      });
-    }
   }
   syncProcedureOverviewHeadings();
   syncProcedureOverviewGroupState();
@@ -13746,6 +10833,7 @@ async function previewProcedure(type, airport, procedure, transition, options = 
     }
     procedureLayerGroups[type].clearLayers();
     state.procedureVisualLayers[type] = null;
+    state.selectedProcedurePayloads[type] = null;
     state.selectedProcedures[type] = null;
     if (type === "approach") {
       drawApproach(payload.primary_path, payload.missed_path, points, {
@@ -13756,6 +10844,7 @@ async function previewProcedure(type, airport, procedure, transition, options = 
         skipFitBounds: options.skipFitBounds,
       });
     }
+    state.selectedProcedurePayloads[type] = payload;
     state.selectedProcedures[type] = {
       airport,
       procedure,
@@ -13850,6 +10939,7 @@ async function applyRoutePayload(payload, departure, arrival, options = {}) {
   if (options.recordHistory !== false) {
     pushDrawingUndoState();
   }
+  if (!options.trackMatch) clearMatchRestore();
   drawRoute(payload, { routeLayerKind });
   renderLegs(payload.legs || []);
   elements.routeInput.value = routeStringFromPayload(payload);
@@ -13860,10 +10950,18 @@ async function applyRoutePayload(payload, departure, arrival, options = {}) {
   state.currentRouteLayerKind = routeLayerKind;
   scheduleCalculateRender();
 
-  await Promise.all([
-    loadAirportIntoPanel(departure, "departure", { signal: options.signal }),
-    loadAirportIntoPanel(arrival, "arrival", { signal: options.signal }),
-  ]);
+  await Promise.all(["departure", "arrival"].map(async slot => {
+    const endpoint = payload[slot];
+    if (endpoint?.kind && endpoint.kind !== "airport") {
+      clearAirportDetails(slot, endpoint);
+      return;
+    }
+    try {
+      await loadAirportIntoPanel(slot === "departure" ? departure : arrival, slot, { signal: options.signal });
+    } catch (error) {
+      if (!isAbortError(error)) clearAirportDetails(slot, endpoint);
+    }
+  }));
   throwIfAborted(options.signal);
   setActiveAirportSlot("departure");
   renderRunwayButtons("departure");
@@ -13946,33 +11044,38 @@ async function resetAndReplan() {
   stopActiveRouteOperation();
 
   // 让仍在返回途中的查询失效，并终止每张 FR24 卡片自己的下载/拟合任务。
-  state.fr24QueryRequestVersion += 1;
+  invalidateFlightOperations();
+  state.fr24HistoryByKey.clear();
+  renderFR24Flights([]);
+
+  clearAllMapDrawings();
+  clearMatchRestore();
+  elements.routeInput.value = "";
+  setFR24QueryStatus(t("query.empty"));
+  setStatus(t("plan.resettingForReplan"), false, "progress");
+  scheduleCalculateRender();
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  return buildRoute({ forceAuto: true, recordHistory: false });
+}
+
+function invalidateFlightOperations() {
+  state.fr24QueryRequestVersion++;
+  for (const controller of state.airportRequests.values()) controller.abort();
   Array.from(state.fr24BusyByKey.entries()).forEach(([key, entry]) => {
     entry.controller?.abort?.();
     finishFR24CardProgress(key);
   });
   setFR24QueryBusy(false);
-  state.fr24HistoryByKey.clear();
-  renderFR24Flights([]);
+}
 
-  // clearAllMapDrawings 会统一清除航路、程序、FR24 绘制和计算剖面的输入；
-  // 机场详情与当前机场输入保留，符合“换机场先保留旧结果、显式点击后才清理”的交互约定。
-  clearAllMapDrawings({ recordHistory: true });
+function clearMatchRestore() {
   state.preTrackMatchRoutePayload = null;
   state.preTrackMatchAirports = null;
   state.preTrackMatchRouteLayerKind = null;
-  elements.routeInput.value = "";
-  setFR24QueryStatus(t("query.empty"));
-  setStatus(t("plan.resettingForReplan"), false, "progress");
-  scheduleCalculateRender();
-
-  await new Promise((resolve) => window.requestAnimationFrame(resolve));
-  // 清理前的完整结果已经作为一个 undo 快照保存；新规划不再插入中间“空白”快照。
-  return buildRoute({ forceAuto: true, recordHistory: false });
 }
 
 function cloneJSON(value) {
-  return value === null || value === undefined ? value : JSON.parse(JSON.stringify(value));
+  return value == null ? value : JSON.parse(JSON.stringify(value));
 }
 
 function setFR24QueryStatus(message, isError = false, requestVersion = null) {
@@ -14011,6 +11114,7 @@ function updateFR24CardProgress(key) {
 
 function beginFR24CardProgress(key, phase, controller) {
   const previous = state.fr24BusyByKey.get(key);
+  previous?.controller?.abort();
   if (previous?.timer) {
     window.clearInterval(previous.timer);
   }
@@ -14035,8 +11139,9 @@ function setFR24CardProgressPhase(key, phase) {
   updateFR24CardProgress(key);
 }
 
-function finishFR24CardProgress(key) {
+function finishFR24CardProgress(key, owner) {
   const entry = state.fr24BusyByKey.get(key);
+  if (owner && entry?.controller !== owner) return;
   if (entry?.timer) {
     window.clearInterval(entry.timer);
   }
@@ -14066,10 +11171,11 @@ function setFR24QueryBusy(isBusy) {
     ...Array.from(elements.fr24FlightList?.querySelectorAll("[data-fr24-action]") || []),
     ...Array.from(elements.fr24CacheList?.querySelectorAll("[data-fr24-action]") || []),
   ].forEach((button) => {
-    const isCancel = button.dataset.fr24Action === "cancel";
-    button.disabled = isCancel
-      ? !state.fr24BusyByKey.has(button.dataset.fr24Key)
-      : Boolean(isBusy);
+    const action = button.dataset.fr24Action;
+    const key = button.getAttribute("data-fr24-key");
+    const entry = state.fr24BusyByKey.get(key);
+    const ineligible = action === "match" && isFR24PlannedFlight(getFR24FlightByKey(key));
+    button.disabled = action === "cancel" ? !entry || entry.cancelling : Boolean(isBusy || ineligible);
   });
   if (elements.fr24ManualHistoryInput) {
     elements.fr24ManualHistoryInput.disabled = Boolean(isBusy);
@@ -14183,6 +11289,7 @@ async function syncPlanAirportsFromFR24Flight(flight, options = {}) {
     loadFR24AirportIntoPlan(flight, "dest", "arrival", options),
   ]);
   throwIfAborted(options.signal);
+  if (options.requestVersion != null && options.requestVersion !== state.fr24QueryRequestVersion) return null;
   if (departureSettled.status === "rejected" && isAbortError(departureSettled.reason)) {
     throw departureSettled.reason;
   }
@@ -14306,7 +11413,9 @@ function isFR24PlannedFlight(flight) {
     return false;
   }
   const status = String(flight.status || "").trim().toLowerCase();
-  if (/(cancel|canceled|cancelled|取消|landed|arrived|departed|diverted|落地|到达|起飞|备降)/i.test(status)) {
+  if (isFR24CancelledFlight(flight) || flight.track_points?.length >= 2) return false;
+  if (/(未起飞|尚未离港|not (?:yet )?departed)/i.test(status)) return true;
+  if (/(landed|arrived|departed|diverted|落地|到达|起飞|备降)/i.test(status)) {
     return false;
   }
   if (/(scheduled|planned|计划|未起飞|not departed)/i.test(status)) {
@@ -14708,27 +11817,32 @@ async function refreshFR24CacheStatus() {
   return payload;
 }
 
-async function searchFR24Cache() {
+async function searchFR24Cache(owner = null) {
   hideSearchResults();
   const query = elements.fr24CacheSearchInput?.value.trim() || "";
+  const requestVersion = owner ?? ++state.fr24QueryRequestVersion;
+  if (requestVersion !== state.fr24QueryRequestVersion) return;
   setFR24QueryBusy(true);
   setFR24QueryStatus(t("query.cacheLoading"));
   try {
     const params = new URLSearchParams({ query, limit: "120" });
     const payload = await fetchJson(`/api/fr24/cache/list?${params.toString()}`);
+    if (requestVersion !== state.fr24QueryRequestVersion) return;
     const items = payload.items || [];
     renderFR24CacheFlights(items);
-    if (items.length === 1) {
-      await syncPlanAirportsFromFR24Flight(items[0]);
+    if (items.length === 1 && owner == null) {
+      await syncPlanAirportsFromFR24Flight(items[0], { requestVersion });
     }
+    if (requestVersion !== state.fr24QueryRequestVersion) return;
     updateFR24CacheSummary(payload.cache || state.fr24CacheStatus || {});
     setFR24QueryStatus(items.length ? t("query.cacheLoaded", { count: items.length }) : t("query.cacheEmpty"), !items.length);
   } catch (error) {
+    if (requestVersion !== state.fr24QueryRequestVersion) return;
     renderFR24CacheFlights([]);
     const message = localizedErrorMessage(error.message);
     setFR24QueryStatus(message, true);
   } finally {
-    setFR24QueryBusy(false);
+    if (requestVersion === state.fr24QueryRequestVersion) setFR24QueryBusy(false);
   }
 }
 
@@ -14865,6 +11979,7 @@ async function searchFR24Flights() {
   const requestVersion = ++state.fr24QueryRequestVersion;
   const route = currentQueryRouteInputs();
   if (!route) {
+    setFR24QueryBusy(false);
     renderFR24Flights([]);
     return;
   }
@@ -14872,6 +11987,7 @@ async function searchFR24Flights() {
   try {
     if (!state.fr24AccessStatus) {
       await refreshFR24AccessStatus();
+      if (requestVersion !== state.fr24QueryRequestVersion) return;
     }
     if (fr24SessionIsConfigured(state.fr24AccessStatus)) {
       await maybeProbeFR24Access({ announce: true });
@@ -14915,7 +12031,7 @@ async function searchFR24Flights() {
       console.warn("FR24 访问状态刷新失败", statusError);
     });
   } finally {
-    setFR24QueryBusy(false);
+    if (requestVersion === state.fr24QueryRequestVersion) setFR24QueryBusy(false);
   }
 }
 
@@ -14926,9 +12042,7 @@ async function searchFR24ManualHistory() {
     setFR24QueryStatus(t("query.manualHistoryMissing"), true);
     return;
   }
-  if (!state.fr24AccessStatus) {
-    await refreshFR24AccessStatus();
-  }
+  const requestVersion = ++state.fr24QueryRequestVersion;
   const route = optionalQueryRouteInputs();
   const params = new URLSearchParams({ query, limit: "0" });
   if (route) {
@@ -14938,22 +12052,27 @@ async function searchFR24ManualHistory() {
   setFR24QueryBusy(true);
   setFR24QueryStatus(t("query.manualHistoryLoading"));
   try {
+    if (!state.fr24AccessStatus) await refreshFR24AccessStatus();
+    if (requestVersion !== state.fr24QueryRequestVersion) return;
     const payload = await fetchJson(`/api/fr24/manual-history?${params.toString()}`);
+    if (requestVersion !== state.fr24QueryRequestVersion) return;
     const flights = payload.flights || [];
     state.fr24HistoryByKey.clear();
     renderFR24Flights(flights, { history: true, prefix: "manual" });
     if (flights.length === 1) {
-      await syncPlanAirportsFromFR24Flight(flights[0]);
+      await syncPlanAirportsFromFR24Flight(flights[0], { requestVersion });
     }
+    if (requestVersion !== state.fr24QueryRequestVersion) return;
     updateFR24CacheSummary(payload.cache || state.fr24CacheStatus || {});
     updateFR24AccessSummary(payload.access || state.fr24AccessStatus || {});
     setFR24QueryStatus(flights.length ? t("query.manualHistoryLoaded", { count: flights.length }) : t("query.noHistory"), !flights.length);
   } catch (error) {
+    if (requestVersion !== state.fr24QueryRequestVersion) return;
     renderFR24Flights([], { history: true, prefix: "manual" });
     const message = localizedErrorMessage(error.message);
     setFR24QueryStatus(message, true);
   } finally {
-    setFR24QueryBusy(false);
+    if (requestVersion === state.fr24QueryRequestVersion) setFR24QueryBusy(false);
   }
 }
 
@@ -14963,22 +12082,25 @@ async function loadFR24History(key) {
   if (!flight || !route) {
     return;
   }
+  const requestVersion = ++state.fr24QueryRequestVersion;
   setFR24QueryBusy(true);
   setFR24QueryStatus(t("query.historyLoading"));
   try {
     const payload = await fetchJson(
       `/api/fr24/history?departure=${encodeURIComponent(route.departure)}&arrival=${encodeURIComponent(route.arrival)}&flight=${encodeURIComponent(flight.flight || "")}&callsign=${encodeURIComponent(flight.callsign || "")}`,
     );
+    if (requestVersion !== state.fr24QueryRequestVersion) return;
     const histories = payload.flights || [];
     state.fr24HistoryByKey.set(key, histories);
     renderFR24Flights(state.fr24SearchFlights, state.fr24SearchRenderOptions);
     updateFR24AccessSummary(payload.access || state.fr24AccessStatus || {});
     setFR24QueryStatus(histories.length ? t("query.historyLoaded", { count: histories.length }) : t("query.noHistory"), !histories.length);
   } catch (error) {
+    if (requestVersion !== state.fr24QueryRequestVersion) return;
     const message = localizedErrorMessage(error.message);
     setFR24QueryStatus(message, true);
   } finally {
-    setFR24QueryBusy(false);
+    if (requestVersion === state.fr24QueryRequestVersion) setFR24QueryBusy(false);
   }
 }
 
@@ -15421,6 +12543,7 @@ function updateFR24ProfilePanel() {
     return;
   }
   const visible = shouldShowFR24ProfilePanel();
+  visibleProfileTrack = visible ? state.fr24TrackPayload : null;
   const points = visible ? fr24ProfileDataPoints() : [];
   state.fr24ProfilePoints = points;
   elements.fr24ProfileCard.classList.toggle("hidden", points.length < 2);
@@ -15503,41 +12626,48 @@ function handleFR24ProfilePointer(event) {
   updateFR24ProfileCursor(fr24ProfileIndexFromEvent(event));
 }
 
+function drawTrackGeometry({ track_points: points, planned }) {
+  const paths = { solid: [], dashed: [] };
+  const offsets = displayWorldOffsets(trackExtent);
+  trackWorlds = offsets.join();
+  const segments = splitFR24TrackSegments(points);
+  for (const offset of offsets) {
+    for (const segment of segments) {
+      const group = planned || segment.dashed ? paths.dashed : paths.solid;
+      group.push(segment.points.map(point => [point.lat, point.lon + offset]));
+    }
+  }
+  fr24TrackLayerGroup.clearLayers();
+  for (const [kind, lines] of Object.entries(paths)) {
+    if (!lines.length) continue;
+    const dashed = kind === "dashed";
+    L.polyline(lines, {
+      pane: "routePane",
+      color: planned ? "#4f5965" : "#050505",
+      weight: routeStrokeWeight(dashed ? 2.8 : 3.4),
+      opacity: dashed ? 0.86 : 0.92,
+      interactive: false,
+      lineCap: "round",
+      lineJoin: "round",
+      dashArray: dashed ? (planned ? "10 9" : "7 8") : null,
+    }).addTo(fr24TrackLayerGroup);
+  }
+}
+
 function renderFR24TrackPayload(payload, { fitBounds = false } = {}) {
   const clonedPayload = cloneFR24TrackPayload(payload);
   const basePoints = clonedPayload?.track_points || [];
-  const planned = clonedPayload?.planned === true;
-  fr24TrackLayerGroup.clearLayers();
   if (basePoints.length < 2) {
+    fr24TrackLayerGroup.clearLayers();
     state.fr24TrackPayload = null;
     state.fr24ProfileCursorIndex = 0;
-    updateFR24ProfilePanel();
     applyMapOverlayVisibility();
     updateTrackHistoryControlState();
     return 0;
   }
-  const segments = splitFR24TrackSegments(basePoints);
-  ROUTE_WORLD_COPY_OFFSETS.forEach((longitudeOffset) => {
-    segments.forEach((segment) => {
-      const latlngs = routeWorldCopy(segment.points, longitudeOffset).map(latLngForPoint);
-      const dashed = planned || segment.dashed;
-      const layer = L.polyline(latlngs, {
-        pane: "routePane",
-        color: planned ? "#4f5965" : "#050505",
-        weight: routeStrokeWeight(dashed ? 2.8 : 3.4),
-        opacity: dashed ? 0.86 : 0.92,
-        interactive: false,
-        lineCap: "round",
-        lineJoin: "round",
-        dashArray: dashed ? (planned ? "10 9" : "7 8") : null,
-      }).addTo(fr24TrackLayerGroup);
-      layer.bringToFront();
-    });
-  });
-  state.fr24TrackPayload = {
-    planned,
-    track_points: cloneFR24TrackPayload({ track_points: basePoints }).track_points,
-  };
+  state.fr24TrackPayload = clonedPayload;
+  trackExtent = longitudeExtent(basePoints);
+  drawTrackGeometry(clonedPayload);
   state.fr24ProfileCursorIndex = clampNumber(state.fr24ProfileCursorIndex, 0, basePoints.length - 1);
   if (fitBounds) {
     // 只用坐标计算视野，不把透明辅助 polyline 留在 FR24 图层中；
@@ -15547,7 +12677,6 @@ function renderFR24TrackPayload(payload, { fitBounds = false } = {}) {
     state.programmaticMapViewUntil = performance.now() + 1200;
     map.fitBounds(bounds, { padding: [36, 36] });
   }
-  updateFR24ProfilePanel();
   applyMapOverlayVisibility();
   updateTrackHistoryControlState();
   return basePoints.length;
@@ -15571,6 +12700,7 @@ async function downloadAndDrawFR24Track(key) {
   const planned = isFR24PlannedFlight(flight);
   const controller = new AbortController();
   beginFR24CardProgress(key, t(planned ? "query.phasePlanning" : "query.phaseDownloading"), controller);
+  const requestVersion = ++state.fr24QueryRequestVersion;
   setFR24QueryBusy(true);
   setFR24QueryStatus(t(planned ? "query.planning" : "query.downloading"));
   try {
@@ -15606,11 +12736,13 @@ async function downloadAndDrawFR24Track(key) {
     }
     const payload = await fetchFR24TrackPayload(flight, { signal: controller.signal });
     throwIfAborted(controller.signal);
+    if (requestVersion !== state.fr24QueryRequestVersion) return;
     const count = drawFR24TrackPoints(payload.track_points || []);
     if (count < 2) {
-      throw new Error(t("error.fr24Track"));
+      throw new Error(t("error.fr24NotEnough"));
     }
     setFR24CurrentDrawnCard(key);
+    if (requestVersion !== state.fr24QueryRequestVersion) return;
     updateFR24CacheSummary(payload.cache || state.fr24CacheStatus || {});
     updateFR24AccessSummary(payload.access || state.fr24AccessStatus || {});
     setFR24QueryStatus(t("query.drawn", { count }));
@@ -15626,6 +12758,7 @@ async function downloadAndDrawFR24Track(key) {
       console.warn("FR24 轨迹已绘制，机场同步未完成", syncError);
     }
   } catch (error) {
+    if (requestVersion !== state.fr24QueryRequestVersion) return;
     if (isAbortError(error)) {
       setFR24QueryStatus(t("query.cancelled"));
     } else {
@@ -15633,8 +12766,8 @@ async function downloadAndDrawFR24Track(key) {
       setFR24QueryStatus(message, true);
     }
   } finally {
-    finishFR24CardProgress(key);
-    setFR24QueryBusy(false);
+    finishFR24CardProgress(key, controller);
+    if (requestVersion === state.fr24QueryRequestVersion) setFR24QueryBusy(false);
   }
 }
 
@@ -15649,6 +12782,7 @@ async function matchFR24FlightTrack(key) {
   }
   const controller = beginRouteOperation(t("track.operation"));
   beginFR24CardProgress(key, t("query.phaseDownloading"), controller);
+  const requestVersion = ++state.fr24QueryRequestVersion;
   setFR24QueryBusy(true);
   setFR24QueryStatus(t("query.matching"));
   try {
@@ -15656,7 +12790,7 @@ async function matchFR24FlightTrack(key) {
     throwIfAborted(controller.signal);
     const drawnCount = drawFR24TrackPoints(download.track_points || [], { fitBounds: false });
     if (drawnCount < 2) {
-      throw new Error(t("error.fr24Track"));
+      throw new Error(t("error.fr24NotEnough"));
     }
     setFR24CurrentDrawnCard(key);
     setFR24CardProgressPhase(key, t("query.phaseMatching"));
@@ -15696,6 +12830,7 @@ async function matchFR24FlightTrack(key) {
     throwIfAborted(controller.signal);
     await applyRoutePayload(payload, route.departure, route.arrival, {
       signal: controller.signal,
+      trackMatch: true,
       routeLayerKind: "route",
     });
     const message = t("query.matched", {
@@ -15705,6 +12840,7 @@ async function matchFR24FlightTrack(key) {
     setFR24QueryStatus(message);
     setStatus(message, false, "success");
   } catch (error) {
+    if (requestVersion !== state.fr24QueryRequestVersion) return;
     if (isAbortError(error)) {
       setFR24QueryStatus(t("query.cancelled"));
       setStatus(t("track.stopped"));
@@ -15713,8 +12849,8 @@ async function matchFR24FlightTrack(key) {
       setFR24QueryStatus(message, true);
     }
   } finally {
-    finishFR24CardProgress(key);
-    setFR24QueryBusy(false);
+    finishFR24CardProgress(key, controller);
+    if (requestVersion === state.fr24QueryRequestVersion) setFR24QueryBusy(false);
     endRouteOperation(controller);
   }
 }
@@ -15730,6 +12866,7 @@ async function matchCurrentFR24Track() {
     return;
   }
   const controller = beginRouteOperation(t("track.operation"));
+  const requestVersion = ++state.fr24QueryRequestVersion;
   setFR24QueryBusy(true);
   setFR24QueryStatus(t("query.matching"));
   try {
@@ -15751,6 +12888,7 @@ async function matchCurrentFR24Track() {
     throwIfAborted(controller.signal);
     await applyRoutePayload(payload, route.departure, route.arrival, {
       signal: controller.signal,
+      trackMatch: true,
       routeLayerKind: "route",
     });
     const message = t("query.matched", {
@@ -15762,6 +12900,7 @@ async function matchCurrentFR24Track() {
     setFR24QueryStatus(message);
     setStatus(message, false, "success");
   } catch (error) {
+    if (requestVersion !== state.fr24QueryRequestVersion) return;
     if (isAbortError(error)) {
       setFR24QueryStatus(t("query.cancelled"));
       setStatus(t("track.stopped"));
@@ -15769,7 +12908,7 @@ async function matchCurrentFR24Track() {
       setFR24QueryStatus(localizedErrorMessage(error.message), true);
     }
   } finally {
-    setFR24QueryBusy(false);
+    if (requestVersion === state.fr24QueryRequestVersion) setFR24QueryBusy(false);
     endRouteOperation(controller);
   }
 }
@@ -15790,7 +12929,6 @@ function clearFR24TrackDrawing(options = {}) {
   state.fr24TrackPayload = null;
   setFR24CurrentDrawnCard(null);
   state.fr24ProfileCursorIndex = 0;
-  updateFR24ProfilePanel();
   applyMapOverlayVisibility();
   updateTrackHistoryControlState();
   setFR24QueryStatus(t("query.fr24TrackCleared"));
@@ -15835,6 +12973,7 @@ async function deleteFR24CachedFlight(key) {
   if (!window.confirm(t("query.cacheDeleteConfirm", { flight: label }))) {
     return;
   }
+  const requestVersion = ++state.fr24QueryRequestVersion;
   setFR24QueryBusy(true);
   setFR24QueryStatus(t("query.cacheLoading"));
   try {
@@ -15843,14 +12982,17 @@ async function deleteFR24CachedFlight(key) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ cache_key: cacheKey }),
     });
+    if (requestVersion !== state.fr24QueryRequestVersion) return;
     updateFR24CacheSummary(payload.cache || state.fr24CacheStatus || {});
-    await searchFR24Cache();
+    await searchFR24Cache(requestVersion);
+    if (requestVersion !== state.fr24QueryRequestVersion) return;
     setFR24QueryStatus(t("query.cacheDeleted"));
   } catch (error) {
+    if (requestVersion !== state.fr24QueryRequestVersion) return;
     const message = localizedErrorMessage(error.message);
     setFR24QueryStatus(message, true);
   } finally {
-    setFR24QueryBusy(false);
+    if (requestVersion === state.fr24QueryRequestVersion) setFR24QueryBusy(false);
   }
 }
 
@@ -15860,6 +13002,7 @@ async function setFR24CacheFavorite(key, favorite) {
   if (!flight || !cacheKey) {
     return;
   }
+  const requestVersion = ++state.fr24QueryRequestVersion;
   setFR24QueryBusy(true);
   setFR24QueryStatus(t("query.cacheLoading"));
   try {
@@ -15868,15 +13011,18 @@ async function setFR24CacheFavorite(key, favorite) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ cache_key: cacheKey, favorite: Boolean(favorite) }),
     });
+    if (requestVersion !== state.fr24QueryRequestVersion) return;
     updateFR24CacheSummary(payload.cache || state.fr24CacheStatus || {});
-    await searchFR24Cache();
+    await searchFR24Cache(requestVersion);
+    if (requestVersion !== state.fr24QueryRequestVersion) return;
     const message = favorite ? t("query.cacheFavorited") : t("query.cacheUnfavorited");
     setFR24QueryStatus(message);
   } catch (error) {
+    if (requestVersion !== state.fr24QueryRequestVersion) return;
     const message = localizedErrorMessage(error.message);
     setFR24QueryStatus(message, true);
   } finally {
-    setFR24QueryBusy(false);
+    if (requestVersion === state.fr24QueryRequestVersion) setFR24QueryBusy(false);
   }
 }
 
@@ -15886,6 +13032,7 @@ async function shareFR24CachedFlight(key) {
   if (!flight || !cacheKey) {
     return;
   }
+  const requestVersion = ++state.fr24QueryRequestVersion;
   setFR24QueryBusy(true);
   setFR24QueryStatus(t("query.cacheSharing"));
   try {
@@ -15894,6 +13041,7 @@ async function shareFR24CachedFlight(key) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ cache_key: cacheKey }),
     });
+    if (requestVersion !== state.fr24QueryRequestVersion) return;
     updateFR24CacheSummary(payload.cache || state.fr24CacheStatus || {});
     if (!payload.share_path && !payload.download_url) {
       throw new Error(t("query.cacheDirectoryFailed"));
@@ -15903,13 +13051,16 @@ async function shareFR24CachedFlight(key) {
       title: payload.filename || flightPrimaryLabel(flight),
       downloadURL: payload.download_url || "",
     });
-    await searchFR24Cache();
+    if (requestVersion !== state.fr24QueryRequestVersion) return;
+    await searchFR24Cache(requestVersion);
+    if (requestVersion !== state.fr24QueryRequestVersion) return;
     setFR24QueryStatus(t("query.cacheShareReady"));
   } catch (error) {
+    if (requestVersion !== state.fr24QueryRequestVersion) return;
     const message = localizedErrorMessage(error.message);
     setFR24QueryStatus(message, true);
   } finally {
-    setFR24QueryBusy(false);
+    if (requestVersion === state.fr24QueryRequestVersion) setFR24QueryBusy(false);
   }
 }
 
@@ -15920,9 +13071,12 @@ async function clearFR24Cache() {
   if (!window.confirm(`${t("query.clearCacheConfirm")}\n\n${t("query.cacheSummary", { size, count })}`)) {
     return;
   }
+  const requestVersion = ++state.fr24QueryRequestVersion;
   const payload = await fetchJson("/api/fr24/cache/clear", { method: "POST" });
+  if (requestVersion !== state.fr24QueryRequestVersion) return;
   updateFR24CacheSummary(payload);
-  await searchFR24Cache();
+  await searchFR24Cache(requestVersion);
+  if (requestVersion !== state.fr24QueryRequestVersion) return;
   const favoriteCount = Number(payload.favorite_count || 0);
   const message = favoriteCount > 0
     ? t("query.cacheClearedWithFavorites", { count: formatCount(favoriteCount) })
@@ -15936,7 +13090,7 @@ function handleFR24FlightAction(event) {
     return;
   }
   event.preventDefault();
-  const key = button.dataset.fr24Key;
+  const key = button.getAttribute("data-fr24-key");
   const action = button.dataset.fr24Action;
   if (action === "cancel") {
     cancelFR24CardProgress(key);
@@ -16121,8 +13275,15 @@ elements.detailModeTabButtons.forEach((button) => {
 elements.mobileBottomTabButtons.forEach((button) => {
   button.addEventListener("click", () => setMobileBottomTab(button.dataset.mobileTab));
 });
+function refreshTileDensity() {
+  if (baseLayers.terrain._plannerLayerSignature !== onlineMapTileLayerSignature()) {
+    refreshOnlineBaseLayer();
+  }
+}
+navigator.connection?.addEventListener?.("change", refreshTileDensity);
 window.addEventListener("resize", () => {
   const mobileLayoutChanged = syncMobileWorkbenchLayout();
+  refreshTileDensity();
   applyUIZoomLevel(state.uiZoomLevel, {
     persist: false,
     announce: false,
@@ -16173,6 +13334,17 @@ window.navplannerNativeFR24SessionUpdated = handleNativeFR24SessionUpdated;
 window.navplannerNativeFR24CacheDirectoryOpened = handleNativeFR24CacheDirectoryOpened;
 window.navplannerNativeFR24GPXImported = handleNativeFR24GPXImported;
 
+for (const slot of AIRPORT_SLOTS) {
+  const input = elements[`${slot}Input`];
+  input.addEventListener("input", () => {
+    state.searchSuppressedUntil = 0;
+    state.searchRequests.get(input)?.abort();
+    state.airportRequests.get(slot)?.abort();
+    cancelPendingPointFocus(slot);
+  });
+  input.addEventListener("blur", () => state.searchRequests.get(input)?.abort());
+}
+
 elements.departureInput.addEventListener(
   "input",
   debounce(() => searchEntities(elements.departureInput, elements.departureResults)),
@@ -16204,1907 +13376,38 @@ document.addEventListener("click", (event) => {
   }
 });
 
-function simulatorDebugLaunchConfig() {
-  const raw = window.__NAVPLANNER_SIM_DEBUG_JSON;
-  if (!raw) {
-    return null;
-  }
-  if (typeof raw === "object") {
-    return raw;
-  }
-  try {
-    const parsed = JSON.parse(String(raw));
-    return parsed && typeof parsed === "object" ? parsed : null;
-  } catch (error) {
-    console.warn("NavPlanner simulator debug JSON 解析失败", error);
-    return null;
-  }
-}
+// Only the optional diagnostics module imports these live bindings. Do not
+// snapshot the camera or pane references at module load: they change on zoom.
+export {
+  writeLocalStorageValue, currentLanguage, t, state, MAP_ZOOM, currentMapSourceMode,
+  setMapSourceMode, navigation, LABEL_COLLISION_HIDE_OVERLAP_RATIO, AIRPORT_SLOTS,
+  elements, map, baseLayers, vectorMap, fr24TrackLayerGroup, mapViewportMetrics,
+  updateMapTypeOptionState, applyMapOverlayVisibility, clampNumber, clampZoom,
+  applyMobilePanelMapRatio, postNativeEvent, applyLanguageMode, applyWeightUnit, applyPressureUnit,
+  applyDarkMapEnabled, applyThemeMode, detailScrollHost, setDetailTab, setMobileBottomTab,
+  searchEntities, withDisplayLongitudes, latLngForPoint, greatCircleDistanceNm,
+  routeWaypointLabelKey, selectRouteLabel, labelRectOverlapRatio, scheduleRouteLabelRender,
+  refreshNavOverlay, updateRunwayChoice, setActiveAirportSlot, loadAirportIntoPanel,
+  collapseProcedureOverviewGroups, drawProcedureOverview, activateProcedureOverview,
+  previewProcedure, buildRoute, cloneJSON, setFR24QueryStatus, setFR24ErrorStatus,
+  syncPlanAirportsFromFR24Flight, flightPrimaryLabel, setFR24CurrentDrawnCard, renderFR24Flights,
+  openFR24VerificationBrowser, searchFR24Cache, searchFR24Flights, scheduleFR24ProfileChartResize,
+  drawFR24TrackPoints, downloadAndDrawFR24Track, matchFR24FlightTrack, matchCurrentFR24Track,
+  syncCalculateControls, scheduleCalculateRender, normalizeCalculateManufacturer,
+  normalizeCalculateAircraft, isCalculateWeatherSource, forEachCalculateLayer,
+};
 
-function simulatorDebugPercentile(values, percentile) {
-  if (!values.length) {
-    return 0;
-  }
-  const sorted = [...values].sort((left, right) => left - right);
-  const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * percentile) - 1));
-  return sorted[index];
-}
-
-function simulatorDebugFrameSummary(frameDeltas) {
-  const measured = frameDeltas.filter((value) => Number.isFinite(value) && value > 0 && value < 250);
-  const total = measured.reduce((sum, value) => sum + value, 0);
-  return {
-    samples: measured.length,
-    meanMs: measured.length ? Number((total / measured.length).toFixed(2)) : 0,
-    p50Ms: Number(simulatorDebugPercentile(measured, 0.50).toFixed(2)),
-    p95Ms: Number(simulatorDebugPercentile(measured, 0.95).toFixed(2)),
-    p99Ms: Number(simulatorDebugPercentile(measured, 0.99).toFixed(2)),
-    maxMs: Number(Math.max(0, ...measured).toFixed(2)),
-    over33ms: measured.filter((value) => value > 33.4).length,
-    over50ms: measured.filter((value) => value > 50).length,
-    effectiveFps: total > 0 ? Number(((measured.length * 1000) / total).toFixed(1)) : 0,
-  };
-}
-
-function simulatorDebugWaitForMapAction(action, timeoutMs = 2400) {
-  return new Promise((resolve) => {
-    let finished = false;
-    let timer = 0;
-    const finish = () => {
-      if (finished) {
-        return;
-      }
-      finished = true;
-      map.off("moveend", finish);
-      if (timer) {
-        window.clearTimeout(timer);
-      }
-      resolve();
-    };
-    map.once("moveend", finish);
-    timer = window.setTimeout(finish, timeoutMs);
-    action();
-  });
-}
-
-async function simulatorDebugNextPaint(count = 2) {
-  for (let index = 0; index < count; index += 1) {
-    await new Promise((resolve) => window.requestAnimationFrame(resolve));
-  }
-}
-
-async function simulatorDebugWaitFor(predicate, timeoutMs = 30000, intervalMs = 80) {
-  const startedAt = performance.now();
-  while (performance.now() - startedAt < timeoutMs) {
-    if (predicate()) {
-      return true;
-    }
-    await new Promise((resolve) => window.setTimeout(resolve, intervalMs));
-  }
-  return Boolean(predicate());
-}
-
-function simulatorDebugScrollTarget(tab, selector, offset = 20) {
-  const fallbackHost = detailScrollHost(tab);
-  const target = typeof selector === "string" ? document.querySelector(selector) : null;
-  if (!fallbackHost || !target) {
-    return false;
-  }
-  // iPad 机场页由 .airport-panels 承担实际滚动，外层 detail section 本身不滚动。
-  // 从目标向上查找最近的可滚动祖先，手机竖屏没有嵌套 scroller 时仍回退到 detailPanel。
-  let host = target.parentElement;
-  while (host && host !== fallbackHost) {
-    const style = window.getComputedStyle(host);
-    if (/(auto|scroll)/.test(style.overflowY) && host.scrollHeight > host.clientHeight + 1) {
-      break;
-    }
-    host = host.parentElement;
-  }
-  if (!host || (host === fallbackHost && host.scrollHeight <= host.clientHeight + 1)) {
-    host = fallbackHost;
-  }
-  const hostRect = host.getBoundingClientRect();
-  const targetRect = target.getBoundingClientRect();
-  host.scrollTop = Math.max(0, host.scrollTop + targetRect.top - hostRect.top - Number(offset || 0));
-  host.dispatchEvent(new Event("scroll"));
-  return true;
-}
-
-function simulatorDebugRouteViewportSnapshot() {
-  const routePoints = withDisplayLongitudes(state.currentRoutePayload?.points || [])
-    .filter((point) => Number.isFinite(Number(point?.lat)) && Number.isFinite(Number(point?.lon)));
-  const size = map.getSize();
-  const mapRect = map.getContainer().getBoundingClientRect();
-  const projected = routePoints.map((point) => map.latLngToContainerPoint(latLngForPoint(point)));
-  const clippedPoints = projected.filter((point) => (
-    point.x < 0 || point.y < 0 || point.x > size.x || point.y > size.y
-  )).length;
-  const visibleLabelRects = Array.from(document.querySelectorAll(".route-smart-label span"))
-    .flatMap((element) => {
-      const markerElement = element.closest(".route-smart-label") || element;
-      const style = window.getComputedStyle(markerElement);
-      const rect = element.getBoundingClientRect();
-      if (
-        rect.width <= 0
-        || rect.height <= 0
-        || style.display === "none"
-        || style.visibility === "hidden"
-        || Number(style.opacity || 1) <= 0
-      ) {
-        return [];
-      }
-      return [{ text: element.textContent?.trim() || "", rect }];
-    });
-  const clippedLabelItems = visibleLabelRects.filter(({ rect }) => (
-    rect.left < mapRect.left
-    || rect.top < mapRect.top
-    || rect.right > mapRect.right
-    || rect.bottom > mapRect.bottom
-  ));
-  const labelEdgeMarginPx = visibleLabelRects.length
-    ? Math.min(...visibleLabelRects.flatMap(({ rect }) => [
-      rect.left - mapRect.left,
-      rect.top - mapRect.top,
-      mapRect.right - rect.right,
-      mapRect.bottom - rect.bottom,
-    ]))
-    : 0;
-  const edgeMarginPx = projected.length
-    ? Math.min(...projected.flatMap((point) => [
-      point.x,
-      point.y,
-      size.x - point.x,
-      size.y - point.y,
-    ]))
-    : 0;
-  return {
-    pointCount: routePoints.length,
-    viewportWidth: size.x,
-    viewportHeight: size.y,
-    clippedPoints,
-    visibleLabels: visibleLabelRects.length,
-    clippedLabels: clippedLabelItems.length,
-    clippedLabelTexts: clippedLabelItems.map((item) => item.text),
-    labelEdgeMarginPx: Number(labelEdgeMarginPx.toFixed(1)),
-    edgeMarginPx: Number(edgeMarginPx.toFixed(1)),
-    zoom: Number(map.getZoom().toFixed(2)),
-  };
-}
-
-function simulatorDebugProcedureOverviewViewportSnapshot() {
-  const overview = state.procedureOverview;
-  const size = map.getSize();
-  if (!overview?.payload) {
-    return {
-      active: false,
-      pointCount: 0,
-      viewportWidth: size.x,
-      viewportHeight: size.y,
-      clippedPoints: 0,
-      edgeMarginPx: 0,
-      zoom: Number(map.getZoom().toFixed(2)),
-    };
-  }
-  const procedures = (overview.payload.procedures || []).filter((item) => (
-    !overview.groupIdentifier
-    || String(item.group_identifier || "").toUpperCase() === overview.groupIdentifier
-  ));
-  const points = procedures.flatMap((item) => [
-    ...(item.path || []),
-    ...(item.primary_path || []),
-    ...(item.missed_path || []),
-    ...(item.waypoints || []),
-  ]).flatMap((point) => {
-    const lat = Number(point?.lat);
-    const lon = Number(point?.lon);
-    return Number.isFinite(lat) && Number.isFinite(lon) ? [{ lat, lon }] : [];
-  });
-  const projected = points.map((point) => map.latLngToContainerPoint(latLngForPoint(point)));
-  const clippedPoints = projected.filter((point) => (
-    point.x < 0 || point.y < 0 || point.x > size.x || point.y > size.y
-  )).length;
-  const edgeMarginPx = projected.length
-    ? Math.min(...projected.flatMap((point) => [
-      point.x,
-      point.y,
-      size.x - point.x,
-      size.y - point.y,
-    ]))
-    : 0;
-  return {
-    active: true,
-    slot: overview.slot,
-    type: overview.type,
-    airport: overview.airport,
-    runway: overview.runway,
-    pointCount: points.length,
-    viewportWidth: size.x,
-    viewportHeight: size.y,
-    clippedPoints,
-    edgeMarginPx: Number(edgeMarginPx.toFixed(1)),
-    zoom: Number(map.getZoom().toFixed(2)),
-  };
-}
-
-function simulatorDebugRouteLabelSnapshot(label = "") {
-  const markers = Array.from(document.querySelectorAll(".route-smart-label span"))
-    .map((element) => {
-      const markerElement = element.closest(".route-smart-label");
-      const rect = element.getBoundingClientRect();
-      const style = window.getComputedStyle(markerElement || element);
-      return {
-        element,
-        text: element.textContent?.trim() || "",
-        airway: markerElement?.classList.contains("airway-label") || false,
-        rect: {
-          left: rect.left,
-          top: rect.top,
-          right: rect.right,
-          bottom: rect.bottom,
-          width: rect.width,
-          height: rect.height,
-        },
-        visible: rect.width > 0
-          && rect.height > 0
-          && style.display !== "none"
-          && style.visibility !== "hidden"
-          && Number(style.opacity || 1) > 0,
-      };
-    })
-    .filter((item) => item.visible);
-  const overlaps = [];
-  const partialOverlaps = [];
-  for (let leftIndex = 0; leftIndex < markers.length; leftIndex += 1) {
-    for (let rightIndex = leftIndex + 1; rightIndex < markers.length; rightIndex += 1) {
-      const overlapRatio = labelRectOverlapRatio(markers[leftIndex].rect, markers[rightIndex].rect);
-      if (overlapRatio > 0) {
-        const overlap = {
-          labels: [markers[leftIndex].text, markers[rightIndex].text],
-          ratio: Number(overlapRatio.toFixed(3)),
-        };
-        partialOverlaps.push(overlap);
-        if (overlapRatio > LABEL_COLLISION_HIDE_OVERLAP_RATIO) {
-          overlaps.push(overlap);
-        }
-      }
-    }
-  }
-  const airwayTexts = markers.filter((item) => item.airway).map((item) => item.text);
-  return {
-    label,
-    center: map.getCenter(),
-    zoom: map.getZoom(),
-    stats: cloneJSON(state.routeLabelStats),
-    visibleCount: markers.length,
-    waypointCount: markers.filter((item) => !item.airway).length,
-    airwayCount: airwayTexts.length,
-    uniqueAirwayCount: new Set(airwayTexts).size,
-    duplicateAirwayLabels: airwayTexts.length - new Set(airwayTexts).size,
-    overlapCount: overlaps.length,
-    overlaps,
-    partialOverlapCount: partialOverlaps.length,
-    partialOverlaps,
-    labels: markers.map((item) => item.text),
-  };
-}
-
-async function runSimulatorRouteLabelStress(sequence) {
-  const views = [];
-  const routePoints = withDisplayLongitudes(state.currentRoutePayload?.points || []);
-  for (const [index, rawView] of sequence.entries()) {
-    const view = rawView && typeof rawView === "object" ? rawView : {};
-    if (view.fitRoute && routePoints.length >= 2) {
-      const bounds = L.latLngBounds(routePoints.map(latLngForPoint));
-      await simulatorDebugWaitForMapAction(() => {
-        map.fitBounds(bounds, { padding: [36, 36], animate: true, duration: 0.34 });
-      });
-    } else {
-      const ratio = clampNumber(Number(view.pointRatio) || 0, 0, 1);
-      const pointIndex = Math.round(Math.max(0, routePoints.length - 1) * ratio);
-      const routePoint = routePoints[pointIndex];
-      const center = Array.isArray(view.center)
-        ? view.center
-        : routePoint
-          ? [routePoint.lat, routePoint.lon]
-          : [map.getCenter().lat, map.getCenter().lng];
-      const zoom = Number.isFinite(Number(view.zoom)) ? Number(view.zoom) : map.getZoom();
-      await simulatorDebugWaitForMapAction(() => {
-        map.flyTo(center, zoom, { duration: clampNumber(Number(view.duration) || 0.34, 0.1, 1) });
-      });
-    }
-    if (Array.isArray(view.panBy)) {
-      await simulatorDebugWaitForMapAction(() => {
-        map.panBy(view.panBy, { animate: true, duration: 0.22 });
-      });
-    }
-    if (Number.isFinite(Number(view.selectPointRatio)) && routePoints.length) {
-      const selectedRatio = clampNumber(Number(view.selectPointRatio), 0, 1);
-      const selectedPoint = routePoints[Math.round((routePoints.length - 1) * selectedRatio)];
-      selectRouteLabel(routeWaypointLabelKey(selectedPoint));
-    }
-    scheduleRouteLabelRender();
-    await simulatorDebugNextPaint(3);
-    // zoomend 的平滑缩放类会在 140ms debounce 后移除；等其结束再量 DOM 可见矩形。
-    await new Promise((resolve) => window.setTimeout(resolve, MAP_ZOOM.wheelIdleDelay + 40));
-    views.push(simulatorDebugRouteLabelSnapshot(view.label || `view-${index + 1}`));
-  }
-  return {
-    routePointCount: routePoints.length,
-    candidateCount: state.routeLabelCandidates.length,
-    views,
-  };
-}
-
-async function runSimulatorAirportMapStress(sequence) {
-  const frameDeltas = [];
-  const markerSamples = [];
-  const regions = [];
-  let previousFrame = 0;
-  let samplingFrame = 0;
-  let active = true;
-  const sampleFrame = (timestamp) => {
-    if (previousFrame) {
-      frameDeltas.push(timestamp - previousFrame);
-    }
-    previousFrame = timestamp;
-    AIRPORT_SLOTS.forEach((slot) => {
-      const key = state.airportSlotMarkerKeys[slot];
-      const marker = key ? state.airportMarkers.get(key) : null;
-      const element = marker?.getElement?.();
-      if (!element) {
-        return;
-      }
-      const rect = element.getBoundingClientRect();
-      const expected = Number(marker._plannerStableRadius || 0) * 2;
-      if (rect.width > 0 && rect.height > 0) {
-        markerSamples.push({
-          slot,
-          width: rect.width,
-          height: rect.height,
-          expected,
-          zoom: map.getZoom(),
-        });
-      }
-    });
-    if (active) {
-      samplingFrame = window.requestAnimationFrame(sampleFrame);
-    }
-  };
-  samplingFrame = window.requestAnimationFrame(sampleFrame);
-
-  for (const [index, rawItem] of sequence.entries()) {
-    const item = typeof rawItem === "string" ? { ident: rawItem } : (rawItem || {});
-    const ident = String(item.ident || "").trim().toUpperCase();
-    const slot = AIRPORT_SLOTS.includes(item.slot) ? item.slot : "departure";
-    if (!ident) {
-      continue;
-    }
-    const startedAt = performance.now();
-    const payload = await loadAirportIntoPanel(ident, slot, {
-      activate: false,
-      focusMap: true,
-      focusZoom: Number(item.zoom) || 8,
-      awaitFocus: true,
-    });
-    if (Array.isArray(item.panBy)) {
-      await simulatorDebugWaitForMapAction(() => {
-        map.panBy(item.panBy, { animate: true, duration: clampNumber(Number(item.panDuration) || 0.22, 0.1, 0.8) });
-      });
-    }
-    if (Number.isFinite(Number(item.afterZoom))) {
-      await simulatorDebugWaitForMapAction(() => {
-        map.flyTo(map.getCenter(), Number(item.afterZoom), { duration: 0.32 });
-      });
-    }
-    await simulatorDebugNextPaint(2);
-    const key = state.airportSlotMarkerKeys[slot];
-    const marker = key ? state.airportMarkers.get(key) : null;
-    const rect = marker?.getElement?.()?.getBoundingClientRect();
-    regions.push({
-      index,
-      ident: payload?.airport?.airport_identifier || ident,
-      slot,
-      zoom: map.getZoom(),
-      elapsedMs: Math.round(performance.now() - startedAt),
-      markerWidth: rect ? Number(rect.width.toFixed(2)) : 0,
-      markerHeight: rect ? Number(rect.height.toFixed(2)) : 0,
-      expectedDiameter: Number(((marker?._plannerStableRadius || 0) * 2).toFixed(2)),
-    });
-  }
-
-  active = false;
-  if (samplingFrame) {
-    window.cancelAnimationFrame(samplingFrame);
-  }
-  const oversizeSamples = markerSamples.filter((sample) => (
-    sample.width > sample.expected + 2 || sample.height > sample.expected + 2
-  ));
-  return {
-    transitions: regions.length,
-    regions,
-    frames: simulatorDebugFrameSummary(frameDeltas),
-    markerSampleCount: markerSamples.length,
-    markerMaxWidth: Number(Math.max(0, ...markerSamples.map((sample) => sample.width)).toFixed(2)),
-    markerMaxHeight: Number(Math.max(0, ...markerSamples.map((sample) => sample.height)).toFixed(2)),
-    markerOversizeSamples: oversizeSamples.length,
-  };
-}
-
-function simulatorDebugAlignmentSummary(errors) {
-  const values = errors
-    .map((value) => Number(value))
-    .filter((value) => Number.isFinite(value));
-  return {
-    samples: values.length,
-    meanPx: values.length
-      ? Number((values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(2))
-      : 0,
-    p95Px: Number(simulatorDebugPercentile(values, 0.95).toFixed(2)),
-    maxPx: Number(Math.max(0, ...values).toFixed(2)),
-  };
-}
-
-/**
- * 功能：量测交互进行中瓦片、live DOM 与导航快照相对同一 Leaflet 投影的像素误差。
- * 输入：label 为量测阶段名称。
- * 输出：各渲染层的误差摘要；仅由 DEBUG 启动配置调用。
- */
-function simulatorDebugMapAlignmentSnapshot(label = "") {
-  const metrics = mapViewportMetrics();
-  const { mapRect, scaleX, scaleY } = metrics;
-  const mapPanePosition = map._getMapPanePos?.() || L.point(0, 0);
-  const tileErrors = [];
-  Object.values(baseLayers.terrain?._tiles || {}).forEach((entry) => {
-    const tile = entry?.el;
-    const coords = entry?.coords;
-    if (!tile || !coords || tile._plannerCancelled) {
-      return;
-    }
-    const rect = tile.getBoundingClientRect();
-    if (!rect.width || !rect.height
-      || rect.left >= mapRect.right || rect.top >= mapRect.bottom
-      || rect.right <= mapRect.left || rect.bottom <= mapRect.top) {
-      return;
-    }
-    const tileSize = baseLayers.terrain.getTileSize();
-    const tileTopLeft = L.point(coords.x * tileSize.x, coords.y * tileSize.y);
-    const latlng = map.unproject(tileTopLeft, coords.z);
-    const expected = map.latLngToContainerPoint(latlng);
-    tileErrors.push(Math.hypot(
-      rect.left - mapRect.left - expected.x * scaleX,
-      rect.top - mapRect.top - expected.y * scaleY,
-    ));
-  });
-
-  const liveLabelErrors = [];
-  const airwayAnchorErrors = [];
-  Array.from(map.getPane("navLabelPane")?.querySelectorAll(".nav-label") || []).forEach((labelElement) => {
-    const marker = labelElement._plannerNavLabelMarker;
-    const visual = labelElement.querySelector(".nav-airway-badge, span");
-    if (!marker?.getLatLng || !visual?.isConnected) {
-      return;
-    }
-    const rect = visual.getBoundingClientRect();
-    if (!rect.width || !rect.height) {
-      return;
-    }
-    const point = map.latLngToContainerPoint(marker.getLatLng());
-    const item = navLabelSnapshotItems.find((candidate) => candidate.element === visual);
-    const localLeft = (rect.left - mapRect.left) / scaleX;
-    const localTop = (rect.top - mapRect.top) / scaleY;
-    const offsetX = item?.offsetX ?? (localLeft - point.x);
-    const offsetY = item?.offsetY ?? (localTop - point.y);
-    liveLabelErrors.push(Math.hypot(
-      (localLeft - point.x - offsetX) * scaleX,
-      (localTop - point.y - offsetY) * scaleY,
-    ));
-    if (labelElement.classList.contains("nav-airway-label")) {
-      airwayAnchorErrors.push(Math.hypot(
-        (localLeft + rect.width / scaleX / 2 - point.x) * scaleX,
-        (localTop + rect.height / scaleY / 2 - point.y) * scaleY,
-      ));
-    }
-  });
-
-  const snapshotLabelErrors = [];
-  const labelCanvasRect = navLabelSnapshotCanvas?.getBoundingClientRect();
-  if (labelCanvasRect?.width && labelCanvasRect?.height) {
-    navLabelSnapshotItems.forEach((item) => {
-      const point = map.latLngToContainerPoint(item.latlng);
-      const actualX = navLabelSnapshotMode === "zoom"
-        ? labelCanvasRect.left + (NAV_LABEL_SNAPSHOT_BUFFER_PX + point.x + item.offsetX) * scaleX
-        : labelCanvasRect.left + item.initialX * scaleX;
-      const actualY = navLabelSnapshotMode === "zoom"
-        ? labelCanvasRect.top + (NAV_LABEL_SNAPSHOT_BUFFER_PX + point.y + item.offsetY) * scaleY
-        : labelCanvasRect.top + item.initialY * scaleY;
-      snapshotLabelErrors.push(Math.hypot(
-        actualX - mapRect.left - (point.x + item.offsetX) * scaleX,
-        actualY - mapRect.top - (point.y + item.offsetY) * scaleY,
-      ));
-      if (item.element.closest(".nav-airway-label")) {
-        airwayAnchorErrors.push(Math.hypot(
-          actualX + item.width * scaleX / 2 - mapRect.left - point.x * scaleX,
-          actualY + item.height * scaleY / 2 - mapRect.top - point.y * scaleY,
-        ));
-      }
-    });
-  }
-
-  const snapshotSymbolErrors = [];
-  const symbolCanvasRect = navSymbolSnapshotCanvas?.getBoundingClientRect();
-  if (symbolCanvasRect?.width && symbolCanvasRect?.height) {
-    navSymbolSnapshotItems.forEach((item) => {
-      const point = map.latLngToContainerPoint(item.latlng);
-      const actualX = navLabelSnapshotMode === "zoom"
-        ? symbolCanvasRect.left + (NAV_LABEL_SNAPSHOT_BUFFER_PX + point.x + item.offsetX) * scaleX
-        : symbolCanvasRect.left + item.initialX * scaleX;
-      const actualY = navLabelSnapshotMode === "zoom"
-        ? symbolCanvasRect.top + (NAV_LABEL_SNAPSHOT_BUFFER_PX + point.y + item.offsetY) * scaleY
-        : symbolCanvasRect.top + item.initialY * scaleY;
-      snapshotSymbolErrors.push(Math.hypot(
-        actualX - mapRect.left - (point.x + item.offsetX) * scaleX,
-        actualY - mapRect.top - (point.y + item.offsetY) * scaleY,
-      ));
-    });
-  }
-
-  return {
-    label,
-    zoom: Number(map.getZoom().toFixed(4)),
-    center: map.getCenter(),
-    screenScale: {
-      x: Number(scaleX.toFixed(4)),
-      y: Number(scaleY.toFixed(4)),
-    },
-    mapPanePosition: { x: mapPanePosition.x, y: mapPanePosition.y },
-    moving: map.getContainer().classList.contains("is-map-moving"),
-    smoothZooming: map.getContainer().classList.contains("is-smooth-zooming"),
-    snapshotMode: navLabelSnapshotMode,
-    tiles: simulatorDebugAlignmentSummary(tileErrors),
-    liveLabels: simulatorDebugAlignmentSummary(liveLabelErrors),
-    snapshotLabels: simulatorDebugAlignmentSummary(snapshotLabelErrors),
-    snapshotSymbols: simulatorDebugAlignmentSummary(snapshotSymbolErrors),
-    airwayAnchors: simulatorDebugAlignmentSummary(airwayAnchorErrors),
-    waypointSnapshotShapeMismatches: navSymbolSnapshotItems.filter((item) => (
-      item.element.classList.contains("nav-symbol-waypoint") && item.kind !== "box"
-    )).length,
-  };
-}
-
-/**
- * 功能：保留 pan / zoom 的中间态，覆盖 flyTo / panBy 无法触发的按住交互阶段。
- * 输入：options.type 为 pan 或 zoom，可指定移动量、缩放倍率和保持时间。
- * 输出：按下前、保持中和释放后的坐标误差摘要。
- */
-async function runSimulatorHeldMapInteractionProbe(options = {}) {
-  const prepareZoom = Number(options.prepareZoom);
-  if (Number.isFinite(prepareZoom)) {
-    await new Promise((resolve) => window.setTimeout(resolve, 600));
-    map.setZoom(clampZoom(map, prepareZoom), { animate: false });
-    await refreshNavOverlay();
-  }
-  await simulatorDebugWaitFor(
-    () => map.getPane("navLabelPane")?.querySelectorAll(".nav-label").length > 0,
-    Math.max(1000, Number(options.waitForLabelsMs) || 12_000),
-    80,
-  );
-  await simulatorDebugNextPaint(4);
-  const before = simulatorDebugMapAlignmentSnapshot("before");
-  const type = options.type === "zoom" ? "zoom" : "pan";
-  let panStartPosition = null;
-  try {
-    if (type === "zoom") {
-      map._moveStart(true, false);
-      const startZoom = map.getZoom();
-      for (const scale of [1.08, 1.16, 1.25, Number(options.scale) || 1.34]) {
-        map._move(
-          map.getCenter(),
-          clampZoom(map, startZoom + Math.log2(Math.max(0.05, scale))),
-          { pinch: true, round: false },
-        );
-        await simulatorDebugNextPaint(1);
-      }
-    } else {
-      map._stop();
-      panStartPosition = map._getMapPanePos?.().clone() || L.point(0, 0);
-      map.fire("movestart").fire("dragstart");
-      const deltaX = Number(options.deltaX) || 180;
-      const deltaY = Number(options.deltaY) || 96;
-      for (const ratio of [0.2, 0.4, 0.6, 0.8, 1]) {
-        L.DomUtil.setPosition(map._mapPane, panStartPosition.add([
-          deltaX * ratio,
-          deltaY * ratio,
-        ]));
-        map.fire("move").fire("drag");
-        await simulatorDebugNextPaint(1);
-      }
-    }
-    await simulatorDebugNextPaint(3);
-    const held = simulatorDebugMapAlignmentSnapshot("held");
-    postNativeEvent("runtimeDiagnostic", {
-      level: "warning",
-      message: `NavPlanner held map interaction ready ${JSON.stringify({ type, held })}`,
-    });
-    await new Promise((resolve) => window.setTimeout(resolve, Math.max(300, Number(options.holdMs) || 2400)));
-    const passed = held.tiles.samples > 0
-      && held.tiles.maxPx <= 2
-      && held.snapshotLabels.samples > 0
-      && held.snapshotLabels.maxPx <= 1
-      && held.snapshotSymbols.samples > 0
-      && held.snapshotSymbols.maxPx <= 1
-      && held.airwayAnchors.maxPx <= 1
-      && held.waypointSnapshotShapeMismatches === 0;
-    return { type, passed, before, held };
-  } finally {
-    if (type === "zoom") {
-      map._moveEnd(true);
-    } else {
-      if (panStartPosition) {
-        L.DomUtil.setPosition(map._mapPane, panStartPosition);
-      }
-      map.fire("dragend").fire("moveend");
-    }
-    await simulatorDebugNextPaint(4);
-    if (type === "zoom") {
-      await new Promise((resolve) => window.setTimeout(resolve, MAP_ZOOM.wheelIdleDelay + 80));
-    }
-  }
-}
-
-/**
- * 功能：为模拟器回归与文档截图生成一条确定性的 FR24 航迹。
- * 输入：options 可指定点数、起始时间、是否缩放地图及是否把图表量测写入调试日志。
- * 输出：航迹点数与 SVG 布局量测；不发起网络请求，也不会进入正式运行路径。
- */
-async function runSimulatorSyntheticFR24Track(options = {}) {
-  const routePoints = withDisplayLongitudes(state.currentRoutePayload?.points || [])
-    .filter((point) => Number.isFinite(Number(point?.lat)) && Number.isFinite(Number(point?.lon)));
-  if (routePoints.length < 2) {
-    return { passed: false, reason: "route missing", pointCount: 0 };
-  }
-
-  const cumulativeDistances = [0];
-  for (let index = 1; index < routePoints.length; index += 1) {
-    cumulativeDistances.push(
-      cumulativeDistances[index - 1] + Math.max(0.001, greatCircleDistanceNm(routePoints[index - 1], routePoints[index])),
-    );
-  }
-  const totalDistanceNm = cumulativeDistances[cumulativeDistances.length - 1];
-  const pointCount = Math.round(clampNumber(Number(options.pointCount) || 480, 120, 1200));
-  const startTimestamp = Math.floor(Number(options.startTimestamp) || 1_775_347_200);
-  const durationSeconds = Math.round(clampNumber(Number(options.durationSeconds) || totalDistanceNm * 7.7, 3600, 14400));
-  let segmentIndex = 0;
-  const trackPoints = Array.from({ length: pointCount }, (_, index) => {
-    const ratio = index / Math.max(1, pointCount - 1);
-    const targetDistance = ratio * totalDistanceNm;
-    while (
-      segmentIndex < routePoints.length - 2
-      && cumulativeDistances[segmentIndex + 1] < targetDistance
-    ) {
-      segmentIndex += 1;
-    }
-    const segmentStart = routePoints[segmentIndex];
-    const segmentEnd = routePoints[segmentIndex + 1];
-    const segmentDistance = Math.max(0.001, cumulativeDistances[segmentIndex + 1] - cumulativeDistances[segmentIndex]);
-    const segmentRatio = clampNumber(
-      (targetDistance - cumulativeDistances[segmentIndex]) / segmentDistance,
-      0,
-      1,
-    );
-    const climbRatio = clampNumber(ratio / 0.19, 0, 1);
-    const descentRatio = clampNumber((1 - ratio) / 0.23, 0, 1);
-    const altitudeRatio = Math.min(
-      climbRatio * climbRatio * (3 - 2 * climbRatio),
-      descentRatio * descentRatio * (3 - 2 * descentRatio),
-    );
-    const speedRatio = Math.min(
-      clampNumber(ratio / 0.13, 0, 1),
-      clampNumber((1 - ratio) / 0.17, 0, 1),
-    );
-    return {
-      lat: Number(segmentStart.lat) + (Number(segmentEnd.lat) - Number(segmentStart.lat)) * segmentRatio,
-      lon: Number(segmentStart.lon) + (Number(segmentEnd.lon) - Number(segmentStart.lon)) * segmentRatio,
-      timestamp: startTimestamp + Math.round(durationSeconds * ratio),
-      altitude_ft: Math.round(650 + altitudeRatio * 36_350),
-      speed_kt: Math.round(170 + speedRatio * 295),
-    };
-  });
-
-  const departure = state.currentRouteAirports?.departure || elements.departureInput?.value || "LGAV";
-  const arrival = state.currentRouteAirports?.arrival || elements.arrivalInput?.value || "EDDM";
-  const syntheticFlight = {
-    fr24_id: "SIM-LGAV-EDDM-A3802",
-    flight: "A3 802",
-    callsign: "AEE802",
-    origin_icao: departure,
-    dest_icao: arrival,
-    airline: "Aegean Airlines",
-    aircraft: "A320-232",
-    aircraft_registration: "SX-DVV",
-    status: currentLanguage() === "zh-Hans" ? "已落地" : "Landed",
-    scheduled_departure: startTimestamp - 240,
-    actual_departure: startTimestamp,
-    scheduled_arrival: startTimestamp + durationSeconds + 180,
-    actual_arrival: startTimestamp + durationSeconds,
-    duration_seconds: durationSeconds,
-  };
-  if (options.verifyPlanSync === true) {
-    elements.departureInput.value = "";
-    elements.arrivalInput.value = "";
-  }
-  renderFR24Flights([syntheticFlight], { prefix: "simulator-screenshot" });
-  const flightKey = state.fr24Flights.keys().next().value;
-  const drawnCount = drawFR24TrackPoints(trackPoints, {
-    fitBounds: options.fitBounds !== false,
-    recordHistory: false,
-  });
-  if (drawnCount >= 2 && flightKey) {
-    setFR24CurrentDrawnCard(flightKey);
-  }
-  let planSync = null;
-  if (options.verifyPlanSync === true) {
-    await syncPlanAirportsFromFR24Flight(syntheticFlight);
-    const synchronizedDeparture = elements.departureInput.value.trim().toUpperCase();
-    const synchronizedArrival = elements.arrivalInput.value.trim().toUpperCase();
-    const trackReady = state.fr24TrackPayload?.planned !== true
-      && (state.fr24TrackPayload?.track_points?.length || 0) >= 2;
-    let matchAccepted = true;
-    if (options.verifyCurrentMatch === true) {
-      await matchCurrentFR24Track();
-      matchAccepted = elements.fr24QueryStatus?.textContent !== t("query.noFR24Track")
-        && Boolean(state.currentRoutePayload?.points?.length);
-    }
-    planSync = {
-      departure: synchronizedDeparture,
-      arrival: synchronizedArrival,
-      trackReady,
-      matchAccepted,
-      passed: synchronizedDeparture === departure
-        && synchronizedArrival === arrival
-        && trackReady
-        && matchAccepted,
-    };
-  }
-  setFR24QueryStatus(t("query.drawn", { count: drawnCount }));
-  await simulatorDebugNextPaint(3);
-  scheduleFR24ProfileChartResize();
-  await simulatorDebugNextPaint(3);
-
-  const svg = elements.fr24ProfileSvg;
-  const rect = svg?.getBoundingClientRect();
-  const viewBox = svg?.viewBox?.baseVal;
-  const scaleX = rect && viewBox?.width ? rect.width / viewBox.width : 0;
-  const scaleY = rect && viewBox?.height ? rect.height / viewBox.height : 0;
-  const chartMetrics = {
-    viewBoxWidth: Number((viewBox?.width || 0).toFixed(2)),
-    viewBoxHeight: Number((viewBox?.height || 0).toFixed(2)),
-    clientWidth: svg?.clientWidth || 0,
-    clientHeight: svg?.clientHeight || 0,
-    renderedWidth: Number((rect?.width || 0).toFixed(2)),
-    renderedHeight: Number((rect?.height || 0).toFixed(2)),
-    scaleX: Number(scaleX.toFixed(4)),
-    scaleY: Number(scaleY.toFixed(4)),
-    axisScaleRatio: scaleX > 0 ? Number((scaleY / scaleX).toFixed(4)) : 0,
-  };
-  const result = {
-    passed: drawnCount === pointCount
-      && chartMetrics.viewBoxWidth === chartMetrics.clientWidth
-      && chartMetrics.viewBoxHeight === chartMetrics.clientHeight
-      && Math.abs(chartMetrics.axisScaleRatio - 1) <= 0.02
-      && (planSync?.passed ?? true),
-    pointCount: drawnCount,
-    totalDistanceNm: Number(totalDistanceNm.toFixed(1)),
-    chartMetrics,
-    planSync,
-  };
-  writeLocalStorageValue("navplannerDebugSyntheticFR24Result", JSON.stringify(result));
-  if (options.reportMetrics === true) {
-    postNativeEvent("runtimeDiagnostic", {
-      level: result.passed ? "warning" : "error",
-      message: `NavPlanner FR24 profile regression ${JSON.stringify(result)}`,
-    });
-  }
-  return result;
-}
-
-async function runSimulatorSyntheticFR24PlannedFlight(options = {}) {
-  const departure = String(options.departure || "LXA").trim().toUpperCase();
-  const arrival = String(options.arrival || "NGQ").trim().toUpperCase();
-  const scheduledDeparture = Math.floor(Date.now() / 1000) + 7 * 24 * 3600;
-  const flight = {
-    flight: String(options.flight || "CA1519"),
-    callsign: String(options.callsign || "TBA9943"),
-    origin_iata: departure,
-    dest_iata: arrival,
-    airline: "Tibet Airlines",
-    aircraft: "",
-    status: "Scheduled",
-    scheduled_departure: scheduledDeparture,
-    scheduled_arrival: scheduledDeparture + 2 * 3600,
-    duration_seconds: 2 * 3600,
-  };
-  setMobileBottomTab("query");
-  setDetailTab("query");
-  renderFR24Flights([flight], { history: true, prefix: "simulator-planned" });
-  const key = state.fr24Flights.keys().next().value;
-  const cardBefore = key
-    ? document.querySelector(`[data-fr24-card-key="${CSS.escape(key)}"]`)
-    : null;
-  const plannedClassBefore = cardBefore?.classList.contains("is-planned") || false;
-  const plannedBadgeBefore = cardBefore?.querySelector(".query-flight-badge-planned")?.textContent?.trim() || "";
-  const matchDisabledBefore = Boolean(cardBefore?.querySelector('[data-fr24-action="match"]')?.disabled);
-  if (key && options.draw !== false) {
-    await downloadAndDrawFR24Track(key);
-  }
-  await simulatorDebugNextPaint(3);
-  let dashedLayerCount = 0;
-  let solidLayerCount = 0;
-  fr24TrackLayerGroup.eachLayer((layer) => {
-    if (!(layer instanceof L.Polyline)) {
-      return;
-    }
-    if (String(layer.options?.dashArray || "").trim()) {
-      dashedLayerCount += 1;
-    } else {
-      solidLayerCount += 1;
-    }
-  });
-  const result = {
-    passed: plannedClassBefore
-      && Boolean(plannedBadgeBefore)
-      && matchDisabledBefore
-      && state.fr24TrackPayload?.planned === true
-      && (state.fr24TrackPayload?.track_points?.length || 0) >= 2
-      && dashedLayerCount > 0
-      && solidLayerCount === 0
-      && Boolean(elements.fr24ProfileCard?.classList.contains("hidden")),
-    flight: flight.flight,
-    departure: elements.departureInput?.value || "",
-    arrival: elements.arrivalInput?.value || "",
-    plannedClass: plannedClassBefore,
-    plannedBadge: plannedBadgeBefore,
-    matchDisabled: matchDisabledBefore,
-    trackPointCount: state.fr24TrackPayload?.track_points?.length || 0,
-    plannedPayload: state.fr24TrackPayload?.planned === true,
-    dashedLayerCount,
-    solidLayerCount,
-    profileHidden: elements.fr24ProfileCard?.classList.contains("hidden") || false,
-    queryStatus: elements.fr24QueryStatus?.textContent || "",
-  };
-  writeLocalStorageValue("navplannerDebugSyntheticFR24PlannedResult", JSON.stringify(result));
-  if (options.reportMetrics === true) {
-    postNativeEvent("runtimeDiagnostic", {
-      level: result.passed ? "warning" : "error",
-      message: `NavPlanner FR24 planned regression ${JSON.stringify(result)}`,
-    });
-  }
-  return result;
-}
-
-function simulatorDebugSvgMetrics(svg) {
-  const rect = svg?.getBoundingClientRect();
-  const viewBox = svg?.viewBox?.baseVal;
-  const scaleX = rect && viewBox?.width ? rect.width / viewBox.width : 0;
-  const scaleY = rect && viewBox?.height ? rect.height / viewBox.height : 0;
-  return {
-    viewBoxWidth: Number((viewBox?.width || 0).toFixed(2)),
-    viewBoxHeight: Number((viewBox?.height || 0).toFixed(2)),
-    clientWidth: svg?.clientWidth || 0,
-    clientHeight: svg?.clientHeight || 0,
-    renderedWidth: Number((rect?.width || 0).toFixed(2)),
-    renderedHeight: Number((rect?.height || 0).toFixed(2)),
-    axisScaleRatio: scaleX > 0 ? Number((scaleY / scaleX).toFixed(4)) : 0,
-  };
-}
-
-async function simulatorDebugSelectAirportFromInput(slot, ident) {
-  const target = elements[`${slot}Input`];
-  const results = elements[`${slot}Results`];
-  if (!target || !results) {
-    return { passed: false, slot, ident, reason: "input missing", elapsedMs: 0 };
-  }
-  const startedAt = performance.now();
-  const suppressedWait = Math.max(0, state.searchSuppressedUntil - performance.now() + 24);
-  if (suppressedWait > 0) {
-    await new Promise((resolve) => window.setTimeout(resolve, suppressedWait));
-  }
-  target.focus({ preventScroll: true });
-  target.value = ident;
-  target.dispatchEvent(new InputEvent("input", { bubbles: true, data: ident, inputType: "insertText" }));
-  const rendered = await simulatorDebugWaitFor(() => (
-    !results.classList.contains("hidden")
-    && Array.from(results.querySelectorAll(".search-item")).some((row) => (
-      row.querySelector(".search-item-title")?.textContent?.trim().toUpperCase() === ident
-    ))
-  ), 5000, 40);
-  const row = Array.from(results.querySelectorAll(".search-item")).find((item) => (
-    item.querySelector(".search-item-title")?.textContent?.trim().toUpperCase() === ident
-  ));
-  row?.click();
-  const loaded = rendered && Boolean(row) && await simulatorDebugWaitFor(() => (
-    state[`${slot}Airport`]?.airport_identifier === ident
-  ), 8000, 60);
-  return {
-    passed: loaded,
-    slot,
-    ident,
-    rendered,
-    selected: Boolean(row),
-    loadedIdent: state[`${slot}Airport`]?.airport_identifier || "",
-    elapsedMs: Math.round(performance.now() - startedAt),
-  };
-}
-
-async function runSimulatorWorkflowStress(options = {}) {
-  const repeatCount = Math.round(clampNumber(Number(options.repeatCount) || 5, 1, 10));
-  const departure = String(options.departure || "LGAV").trim().toUpperCase();
-  const arrival = String(options.arrival || "EDDM").trim().toUpperCase();
-  const cycles = [];
-  const frameDeltas = [];
-  const longTasks = [];
-  let previousFrame = 0;
-  let frameHandle = 0;
-  let sampling = true;
-  const sampleFrame = (timestamp) => {
-    if (previousFrame) {
-      frameDeltas.push(timestamp - previousFrame);
-    }
-    previousFrame = timestamp;
-    if (sampling) {
-      frameHandle = window.requestAnimationFrame(sampleFrame);
-    }
-  };
-  frameHandle = window.requestAnimationFrame(sampleFrame);
-  let longTaskObserver = null;
-  if (typeof PerformanceObserver === "function") {
-    try {
-      longTaskObserver = new PerformanceObserver((list) => {
-        list.getEntries().forEach((entry) => longTasks.push(Number(entry.duration.toFixed(2))));
-      });
-      longTaskObserver.observe({ type: "longtask", buffered: true });
-    } catch (_error) {
-      longTaskObserver = null;
-    }
-  }
-
-  for (let iteration = 0; iteration < repeatCount; iteration += 1) {
-    const cycleStartedAt = performance.now();
-    setMobileBottomTab("plan");
-    const departureSelection = await simulatorDebugSelectAirportFromInput("departure", departure);
-    const arrivalSelection = await simulatorDebugSelectAirportFromInput("arrival", arrival);
-
-    const planStartedAt = performance.now();
-    await buildRoute({ forceAuto: true });
-    const planElapsedMs = Math.round(performance.now() - planStartedAt);
-    const routeAfterPlan = simulatorDebugRouteViewportSnapshot();
-
-    const bannerSamples = [];
-    const ratios = [24, 72, 32, 64, 46];
-    for (const ratio of ratios) {
-      applyMobilePanelMapRatio(ratio);
-      await simulatorDebugNextPaint(2);
-      await new Promise((resolve) => window.setTimeout(resolve, 190));
-      bannerSamples.push({ ratio, routeViewport: simulatorDebugRouteViewportSnapshot() });
-    }
-
-    const tabStartedAt = performance.now();
-    for (const tab of ["airport", "query", "calculate", "settings", "plan", "calculate"]) {
-      setMobileBottomTab(tab);
-      await simulatorDebugNextPaint(2);
-    }
-    const tabElapsedMs = Math.round(performance.now() - tabStartedAt);
-
-    state.calculateZfwKg = 60_500 + iteration * 650;
-    state.calculateFuelKg = 8_100 + iteration * 420;
-    state.calculateCruiseAltitudeFt = 35_000 + iteration * 500;
-    state.calculateCruiseMach = 0.76 + iteration * 0.005;
-    state.calculateDescentRateFpm = 1_500 + iteration * 100;
-    state.calculateProfileZoom = 1 + iteration * 0.18;
-    state.calculateProfilePanRatio = iteration / Math.max(1, repeatCount - 1);
-    syncCalculateControls();
-    const calculateStartedAt = performance.now();
-    scheduleCalculateRender();
-    await new Promise((resolve) => window.setTimeout(resolve, 320));
-    await simulatorDebugNextPaint(4);
-    const calculateElapsedMs = Math.round(performance.now() - calculateStartedAt);
-
-    applyThemeMode(iteration % 2 ? "night" : "day", { persist: false });
-    applyWeightUnit(iteration % 2 ? "lb" : "kg", { persist: false, announce: false });
-    applyPressureUnit(iteration % 2 ? "in" : "hpa", { persist: false, announce: false });
-    setMapSourceMode(iteration % 2 ? "offline" : "online", { persist: false });
-    updateMapTypeOptionState();
-
-    const routePoints = withDisplayLongitudes(state.currentRoutePayload?.points || []);
-    if (routePoints.length >= 2) {
-      const focus = routePoints[Math.round((routePoints.length - 1) * ((iteration + 1) / (repeatCount + 1)))];
-      await simulatorDebugWaitForMapAction(() => {
-        map.flyTo([focus.lat, focus.lon], 5.8 + (iteration % 3) * 0.7, { duration: 0.24 });
-      });
-      await simulatorDebugWaitForMapAction(() => {
-        map.panBy([iteration % 2 ? 120 : -120, iteration % 2 ? -80 : 80], { animate: true, duration: 0.2 });
-      });
-      await simulatorDebugWaitForMapAction(() => {
-        map.fitBounds(L.latLngBounds(routePoints.map(latLngForPoint)), {
-          padding: [32, 32],
-          maxZoom: 6.5,
-          animate: false,
-        });
-      }, 900);
-    }
-    scheduleRouteLabelRender();
-    await simulatorDebugNextPaint(4);
-
-    const root = document.documentElement;
-    const cycleResult = {
-      iteration: iteration + 1,
-      elapsedMs: Math.round(performance.now() - cycleStartedAt),
-      airportSelections: [departureSelection, arrivalSelection],
-      planElapsedMs,
-      routePointCount: state.currentRoutePayload?.points?.length || 0,
-      planStatus: elements.statusText?.textContent || "",
-      routeAfterPlan,
-      bannerSamples,
-      tabElapsedMs,
-      calculateElapsedMs,
-      calculateStatus: elements.calcStatusText?.textContent || "",
-      calculateProfileSampleCount: state.calculateProfileData?.samples?.length || 0,
-      selectedProcedures: cloneJSON(state.selectedProcedures),
-      mapSourceMode: currentMapSourceMode(),
-      weatherChart: simulatorDebugSvgMetrics(elements.calcWeatherProfileSvg),
-      speedChart: simulatorDebugSvgMetrics(elements.calcSpeedProfileSvg),
-      routeLabels: simulatorDebugRouteLabelSnapshot(`workflow-${iteration + 1}`),
-      horizontalOverflowPx: Math.max(0, root.scrollWidth - root.clientWidth),
-      finalRouteViewport: simulatorDebugRouteViewportSnapshot(),
-    };
-    cycles.push(cycleResult);
-    postNativeEvent("runtimeDiagnostic", {
-      level: cycleResult.airportSelections.every((item) => item.passed) ? "warning" : "error",
-      message: `NavPlanner workflow stress cycle ${JSON.stringify({
-        iteration: cycleResult.iteration,
-        elapsedMs: cycleResult.elapsedMs,
-        airportSelections: cycleResult.airportSelections,
-        planElapsedMs: cycleResult.planElapsedMs,
-        routePointCount: cycleResult.routePointCount,
-        routeAfterPlan: cycleResult.routeAfterPlan,
-        bannerClippedPoints: cycleResult.bannerSamples.map((item) => item.routeViewport.clippedPoints),
-        tabElapsedMs: cycleResult.tabElapsedMs,
-        calculateElapsedMs: cycleResult.calculateElapsedMs,
-        weatherAxisScaleRatio: cycleResult.weatherChart.axisScaleRatio,
-        speedAxisScaleRatio: cycleResult.speedChart.axisScaleRatio,
-        routeLabelOverlapCount: cycleResult.routeLabels.overlapCount,
-        horizontalOverflowPx: cycleResult.horizontalOverflowPx,
-        finalRouteViewport: cycleResult.finalRouteViewport,
-      })}`,
-    });
-  }
-
-  sampling = false;
-  if (frameHandle) {
-    window.cancelAnimationFrame(frameHandle);
-  }
-  longTaskObserver?.disconnect();
-  const airportFailures = cycles.flatMap((cycle) => cycle.airportSelections).filter((item) => !item.passed);
-  const chartTolerance = 0.02;
-  const result = {
-    repeatCount,
-    passed: airportFailures.length === 0
-      && cycles.every((cycle) => cycle.routePointCount >= 2)
-      && cycles.every((cycle) => cycle.calculateProfileSampleCount >= 2)
-      && cycles.every((cycle) => Boolean(cycle.selectedProcedures?.star))
-      && cycles.every((cycle) => cycle.horizontalOverflowPx === 0)
-      && cycles.every((cycle) => (
-        cycle.routeAfterPlan.clippedPoints === 0 && cycle.routeAfterPlan.clippedLabels === 0
-      ))
-      && cycles.every((cycle) => cycle.bannerSamples.every((sample) => (
-        sample.routeViewport.clippedPoints === 0 && sample.routeViewport.clippedLabels === 0
-      )))
-      && cycles.every((cycle) => (
-        Math.abs(cycle.weatherChart.axisScaleRatio - 1) <= chartTolerance
-        && Math.abs(cycle.speedChart.axisScaleRatio - 1) <= chartTolerance
-      )),
-    airportFailureCount: airportFailures.length,
-    frames: simulatorDebugFrameSummary(frameDeltas),
-    longTasks: {
-      count: longTasks.length,
-      maxMs: Number(Math.max(0, ...longTasks).toFixed(2)),
-      over100ms: longTasks.filter((value) => value > 100).length,
-    },
-    cycles,
-  };
-  writeLocalStorageValue("navplannerDebugWorkflowStressResult", JSON.stringify(result));
-  postNativeEvent("runtimeDiagnostic", {
-    level: result.passed ? "warning" : "error",
-    message: `NavPlanner workflow stress summary ${JSON.stringify({
-      repeatCount: result.repeatCount,
-      passed: result.passed,
-      airportFailureCount: result.airportFailureCount,
-      frames: result.frames,
-      longTasks: result.longTasks,
-      cycleElapsedMs: result.cycles.map((item) => item.elapsedMs),
-      planElapsedMs: result.cycles.map((item) => item.planElapsedMs),
-      calculateElapsedMs: result.cycles.map((item) => item.calculateElapsedMs),
-      calculateProfileSampleCounts: result.cycles.map((item) => item.calculateProfileSampleCount),
-      selectedProcedureTypes: result.cycles.map((item) => (
-        Object.entries(item.selectedProcedures || {})
-          .filter(([, value]) => Boolean(value))
-          .map(([type]) => type)
-      )),
-      calculateStatuses: result.cycles.map((item) => item.calculateStatus),
-      mapSourceModes: result.cycles.map((item) => item.mapSourceMode),
-      maxBannerClippedPoints: Math.max(0, ...result.cycles.flatMap((item) => (
-        item.bannerSamples.map((sample) => sample.routeViewport.clippedPoints)
-      ))),
-      maxBannerClippedLabels: Math.max(0, ...result.cycles.flatMap((item) => (
-        item.bannerSamples.map((sample) => sample.routeViewport.clippedLabels)
-      ))),
-      weatherAxisScaleRatios: result.cycles.map((item) => item.weatherChart.axisScaleRatio),
-      speedAxisScaleRatios: result.cycles.map((item) => item.speedChart.axisScaleRatio),
-    })}`,
-  });
-  return result;
-}
-
-/**
- * 功能：在 DEBUG 回归中阻断在线天气与 FR24 请求，验证本地规划和剖面降级仍可继续使用。
- * 输入：options 可指定等待超时。
- * 输出：被阻断请求、剖面状态、FR24 错误状态和核心本地数据保留情况。
- */
-async function runSimulatorOnlineFailureFallbackProbe(options = {}) {
-  if (!state.currentRoutePayload?.points?.length) {
-    await buildRoute({ forceAuto: true });
-  }
-  // 自动规划会触发一次真实天气请求；先等它收敛，避免旧请求晚到后覆盖本轮故障注入。
-  setMobileBottomTab("calculate");
-  scheduleCalculateRender();
-  await simulatorDebugWaitFor(() => (
-    Boolean(state.calculateOnlineWeatherSignature) && !state.calculateOnlineWeatherPending
-  ), Math.max(1500, Number(options.timeoutMs) || 8000), 60);
-  const originalFetch = window.fetch;
-  const blockedUrls = [];
-  window.fetch = (input, init) => {
-    const url = String(input?.url || input || "");
-    if (url.includes("/api/weather/open-meteo") || url.includes("/api/fr24/")) {
-      blockedUrls.push(url);
-      return Promise.reject(new TypeError("simulated offline"));
-    }
-    return originalFetch.call(window, input, init);
-  };
-
-  try {
-    state.calculateOnlineWeatherController?.abort();
-    state.calculateOnlineWeatherController = null;
-    state.calculateOnlineWeather = null;
-    state.calculateOnlineWeatherSignature = "";
-    state.calculateOnlineWeatherPending = false;
-    state.calculateOnlineWeatherError = "";
-    scheduleCalculateRender();
-    await simulatorDebugWaitFor(() => (
-      blockedUrls.some((url) => url.includes("/api/weather/open-meteo"))
-      && !state.calculateOnlineWeatherPending
-      && Boolean(state.calculateOnlineWeatherError)
-    ), Math.max(1500, Number(options.timeoutMs) || 8000), 60);
-    await simulatorDebugNextPaint(3);
-
-    setMobileBottomTab("query");
-    await searchFR24Flights();
-    await new Promise((resolve) => window.setTimeout(resolve, 180));
-
-    const routePointCount = state.currentRoutePayload?.points?.length || 0;
-    const profileSampleCount = state.calculateProfileData?.samples?.length || 0;
-    const selectedProcedureTypes = Object.entries(state.selectedProcedures || {})
-      .filter(([, value]) => Boolean(value))
-      .map(([type]) => type);
-    const result = {
-      passed: blockedUrls.some((url) => url.includes("/api/weather/open-meteo"))
-        && blockedUrls.some((url) => url.includes("/api/fr24/"))
-        && routePointCount >= 2
-        && profileSampleCount >= 2
-        && !state.calculateProfileData?.weatherOnline
-        && Boolean(state.calculateOnlineWeatherError),
-      blockedRequestCount: blockedUrls.length,
-      blockedKinds: {
-        weather: blockedUrls.filter((url) => url.includes("/api/weather/open-meteo")).length,
-        fr24: blockedUrls.filter((url) => url.includes("/api/fr24/")).length,
-      },
-      routePointCount,
-      profileSampleCount,
-      selectedProcedureTypes,
-      weatherOnline: Boolean(state.calculateProfileData?.weatherOnline),
-      weatherError: state.calculateOnlineWeatherError,
-      calculateStatus: elements.calcStatusText?.textContent || "",
-      fr24Status: elements.fr24QueryStatus?.textContent || "",
-    };
-    writeLocalStorageValue("navplannerDebugOnlineFailureFallbackResult", JSON.stringify(result));
-    postNativeEvent("runtimeDiagnostic", {
-      level: result.passed ? "warning" : "error",
-      message: `NavPlanner online failure fallback result ${JSON.stringify(result)}`,
-    });
-    return result;
-  } finally {
-    window.fetch = originalFetch;
-  }
-}
-
-async function runSimulatorFR24Stress(options = {}) {
-  const repeatCount = Math.round(clampNumber(Number(options.repeatCount) || 5, 1, 10));
-  const action = options.action === "match" ? "match" : "draw";
-  const searchEach = options.searchEach === true;
-  const queries = [];
-  const actions = [];
-  setMobileBottomTab("query");
-  for (let iteration = 0; iteration < repeatCount; iteration += 1) {
-    if (searchEach || iteration === 0 || !state.fr24Flights.size) {
-      const queryStartedAt = performance.now();
-      await searchFR24Flights();
-      const queryResult = {
-        iteration: iteration + 1,
-        elapsedMs: Math.round(performance.now() - queryStartedAt),
-        flightCount: state.fr24Flights.size,
-        status: elements.fr24QueryStatus?.textContent || "",
-        error: elements.fr24QueryStatus?.classList.contains("settings-status-error") || false,
-      };
-      queries.push(queryResult);
-      postNativeEvent("runtimeDiagnostic", {
-        level: queryResult.error ? "error" : "warning",
-        message: `NavPlanner FR24 stress query ${JSON.stringify(queryResult)}`,
-      });
-    }
-    const keys = Array.from(state.fr24Flights.keys());
-    const key = keys.length ? keys[iteration % keys.length] : "";
-    const flight = key ? state.fr24Flights.get(key) : null;
-    const actionStartedAt = performance.now();
-    if (key && action === "match") {
-      await matchFR24FlightTrack(key);
-    } else if (key) {
-      await downloadAndDrawFR24Track(key);
-    }
-    scheduleFR24ProfileChartResize();
-    await simulatorDebugNextPaint(4);
-    const actionResult = {
-      iteration: iteration + 1,
-      action,
-      key,
-      flight: flightPrimaryLabel(flight || {}),
-      elapsedMs: Math.round(performance.now() - actionStartedAt),
-      status: elements.fr24QueryStatus?.textContent || "",
-      error: elements.fr24QueryStatus?.classList.contains("settings-status-error") || false,
-      trackPointCount: state.fr24TrackPayload?.track_points?.length || 0,
-      currentDrawnKey: state.fr24CurrentDrawnKey || "",
-      routePointCount: state.currentRoutePayload?.points?.length || 0,
-      profileHidden: elements.fr24ProfileCard?.classList.contains("hidden") || false,
-      profileChart: simulatorDebugSvgMetrics(elements.fr24ProfileSvg),
-      routeViewport: simulatorDebugRouteViewportSnapshot(),
-    };
-    actions.push(actionResult);
-    postNativeEvent("runtimeDiagnostic", {
-      level: actionResult.error ? "error" : "warning",
-      message: `NavPlanner FR24 stress action ${JSON.stringify(actionResult)}`,
-    });
-  }
-  const result = {
-    repeatCount,
-    action,
-    searchEach,
-    passed: actions.length === repeatCount
-      && actions.every((item) => !item.error && item.trackPointCount >= 2),
-    queries,
-    actions,
-  };
-  writeLocalStorageValue("navplannerDebugFR24StressResult", JSON.stringify(result));
-  postNativeEvent("runtimeDiagnostic", {
-    level: result.passed ? "warning" : "error",
-    message: `NavPlanner FR24 stress summary ${JSON.stringify({
-      repeatCount: result.repeatCount,
-      action: result.action,
-      searchEach: result.searchEach,
-      passed: result.passed,
-      queryElapsedMs: result.queries.map((item) => item.elapsedMs),
-      queryFlightCounts: result.queries.map((item) => item.flightCount),
-      actionElapsedMs: result.actions.map((item) => item.elapsedMs),
-      actionTrackPointCounts: result.actions.map((item) => item.trackPointCount),
-      actionErrors: result.actions.map((item) => item.error),
-    })}`,
-  });
-  return result;
-}
-
-async function runSimulatorResetReplanProbe(options = {}) {
-  const routePoints = state.currentRoutePayload?.points || [];
-  if (routePoints.length < 2) {
-    return { passed: false, reason: "initial route missing" };
-  }
-  const oldRouteSignature = JSON.stringify(routePoints.map((point) => [point.ident, point.lat, point.lon]));
-  const oldRouteAirports = cloneJSON(state.currentRouteAirports);
-  const syntheticTrack = routePoints.map((point, index) => ({
-    lat: point.lat,
-    lon: point.lon,
-    altitude_ft: Math.round(Math.sin((index / Math.max(1, routePoints.length - 1)) * Math.PI) * 32000),
-    timestamp: 1_760_000_000 + index * 90,
-  }));
-  drawFR24TrackPoints(syntheticTrack, { fitBounds: false });
-  renderFR24Flights([{
-    fr24_id: "SIM-RESET-PROBE",
-    flight: "NP001",
-    callsign: "NP001",
-    origin_icao: oldRouteAirports?.departure,
-    dest_icao: oldRouteAirports?.arrival,
-    airline: "Simulator Probe",
-    aircraft: "A320",
-    status: "landed",
-  }]);
-  scheduleCalculateRender();
-  await simulatorDebugNextPaint(3);
-  const oldProfileSignature = state.calculateRouteSignature;
-  const oldProfileSampleCount = state.calculateProfileData?.samples?.length || 0;
-  const changeSlot = AIRPORT_SLOTS.includes(options.slot) ? options.slot : "departure";
-  const changedIdent = String(options.ident || "ZSSS").trim().toUpperCase();
-  const input = elements[`${changeSlot}Input`];
-  input.value = changedIdent;
-  await loadAirportIntoPanel(changedIdent, changeSlot, { activate: false, focusMap: false });
-  await simulatorDebugNextPaint(2);
-
-  const routeSignatureAfterAirportChange = JSON.stringify(
-    (state.currentRoutePayload?.points || []).map((point) => [point.ident, point.lat, point.lon]),
-  );
-  const buttonStyle = window.getComputedStyle(elements.resetAndReplanButton);
-  const beforeReset = {
-    changedAirport: state[`${changeSlot}Airport`]?.airport_identifier || "",
-    inputValue: input.value,
-    oldRouteAirports,
-    currentRouteAirports: cloneJSON(state.currentRouteAirports),
-    oldRouteRetained: routeSignatureAfterAirportChange === oldRouteSignature,
-    oldProfileRetained: state.calculateRouteSignature === oldProfileSignature
-      && (state.calculateProfileData?.samples?.length || 0) === oldProfileSampleCount,
-    oldFR24TrackRetained: Boolean(state.fr24TrackPayload),
-    oldFR24ResultRetained: state.fr24Flights.size === 1,
-    resetButton: {
-      text: elements.resetAndReplanButton?.textContent?.trim() || "",
-      visible: Boolean(elements.resetAndReplanButton?.offsetParent),
-      className: elements.resetAndReplanButton?.className || "",
-      color: buttonStyle.color,
-      backgroundColor: buttonStyle.backgroundColor,
-      borderColor: buttonStyle.borderColor,
-    },
-  };
-  writeLocalStorageValue("navplannerDebugResetReplanBefore", JSON.stringify(beforeReset));
-  const pauseBeforeClickMs = Math.max(0, Number(options.pauseBeforeClickMs) || 0);
-  if (pauseBeforeClickMs) {
-    await new Promise((resolve) => window.setTimeout(resolve, pauseBeforeClickMs));
-  }
-
-  elements.resetAndReplanButton.click();
-  const replanned = await simulatorDebugWaitFor(() => (
-    !state.activeRouteAbortController
-    && state.currentRouteAirports?.[changeSlot] === changedIdent
-    && Boolean(state.currentRoutePayload)
-  ));
-  await simulatorDebugNextPaint(4);
-  const newRouteSignature = JSON.stringify(
-    (state.currentRoutePayload?.points || []).map((point) => [point.ident, point.lat, point.lon]),
-  );
-  const afterReset = {
-    replanned,
-    currentRouteAirports: cloneJSON(state.currentRouteAirports),
-    routeChanged: newRouteSignature !== oldRouteSignature,
-    routePointCount: state.currentRoutePayload?.points?.length || 0,
-    fr24TrackCleared: !state.fr24TrackPayload,
-    fr24ResultsCleared: state.fr24Flights.size === 0,
-    profileRecomputed: Boolean(state.calculateProfileData)
-      && state.calculateRouteSignature !== oldProfileSignature,
-    planStatus: elements.statusText?.textContent || "",
-    queryStatus: elements.fr24QueryStatus?.textContent || "",
-    resetButtonEnabled: !elements.resetAndReplanButton.disabled,
-  };
-  return {
-    beforeReset,
-    afterReset,
-    passed: beforeReset.oldRouteRetained
-      && beforeReset.oldProfileRetained
-      && beforeReset.oldFR24TrackRetained
-      && beforeReset.oldFR24ResultRetained
-      && afterReset.replanned
-      && afterReset.routeChanged
-      && afterReset.fr24TrackCleared
-      && afterReset.fr24ResultsCleared
-      && afterReset.profileRecomputed,
-  };
-}
-
-async function applySimulatorDebugLaunch() {
-  if (window.__NAVPLANNER_SIM_DEBUG_APPLIED) {
-    return;
-  }
-  const config = simulatorDebugLaunchConfig();
-  if (!config) {
-    return;
-  }
-  window.__NAVPLANNER_SIM_DEBUG_APPLIED = true;
-
-  if (["system", "zh-Hans", "en"].includes(config.languageMode)) {
-    applyLanguageMode(config.languageMode, { persist: false });
-  }
-  if (["system", "day", "night"].includes(config.themeMode)) {
-    applyThemeMode(config.themeMode, { persist: false });
-  }
-  if (typeof config.darkMapEnabled === "boolean") {
-    applyDarkMapEnabled(config.darkMapEnabled, { persist: false, announce: false });
-  }
-  if (["lb", "kg"].includes(config.weightUnit)) {
-    applyWeightUnit(config.weightUnit, { persist: false, announce: false });
-  }
-  if (["in", "hpa"].includes(config.pressureUnit)) {
-    applyPressureUnit(config.pressureUnit, { persist: false, announce: false });
-  }
-  if (typeof config.departure === "string") {
-    elements.departureInput.value = config.departure.trim().toUpperCase();
-  }
-  if (typeof config.arrival === "string") {
-    elements.arrivalInput.value = config.arrival.trim().toUpperCase();
-  }
-  if (typeof config.searchAirportQuery === "string") {
-    const slot = AIRPORT_SLOTS.includes(config.searchAirportSlot) ? config.searchAirportSlot : "departure";
-    const target = elements[`${slot}Input`];
-    const results = elements[`${slot}Results`];
-    setMobileBottomTab("plan");
-    target.value = config.searchAirportQuery.trim();
-    target.focus({ preventScroll: true });
-    const debugSearchResults = await searchEntities(target, results);
-    if (Number.isFinite(Number(config.searchProbeDelayMs))) {
-      await new Promise((resolve) => window.setTimeout(resolve, Math.max(0, Number(config.searchProbeDelayMs))));
-    }
-    const resultsRect = results.getBoundingClientRect();
-    const resultsStyle = window.getComputedStyle(results);
-    writeLocalStorageValue("navplannerDebugSearchResult", JSON.stringify({
-      query: config.searchAirportQuery,
-      ids: debugSearchResults.map((item) => item.ident),
-      renderedIds: Array.from(results.querySelectorAll(".search-item-title")).map((item) => item.textContent),
-      emptyMessage: results.querySelector(".search-empty")?.textContent || "",
-      hidden: results.classList.contains("hidden"),
-      display: resultsStyle.display,
-      visibility: resultsStyle.visibility,
-      opacity: resultsStyle.opacity,
-      rect: {
-        top: Math.round(resultsRect.top),
-        bottom: Math.round(resultsRect.bottom),
-        left: Math.round(resultsRect.left),
-        right: Math.round(resultsRect.right),
-        width: Math.round(resultsRect.width),
-        height: Math.round(resultsRect.height),
-      },
-      activeElement: document.activeElement?.id || document.activeElement?.tagName || "",
-    }));
-  }
-  if (typeof config.route === "string") {
-    elements.routeInput.value = config.route.trim().toUpperCase();
-  }
-  if (typeof config.departureRunway === "string") {
-    state.selectedRunways.departure = config.departureRunway.trim().toUpperCase() || "ALL";
-  }
-  if (typeof config.arrivalRunway === "string") {
-    state.selectedRunways.arrival = config.arrivalRunway.trim().toUpperCase() || "ALL";
-  }
-
-  let shouldSyncCalculateControls = false;
-  if (typeof config.calculateManufacturer === "string") {
-    state.calculateManufacturer = normalizeCalculateManufacturer(config.calculateManufacturer);
-    shouldSyncCalculateControls = true;
-  }
-  if (typeof config.calculateAircraft === "string") {
-    state.calculateAircraft = normalizeCalculateAircraft(config.calculateAircraft, state.calculateManufacturer);
-    shouldSyncCalculateControls = true;
-  }
-  if (Number.isFinite(Number(config.zfwKg))) {
-    state.calculateZfwKg = Number(config.zfwKg);
-    shouldSyncCalculateControls = true;
-  }
-  if (Number.isFinite(Number(config.fuelKg))) {
-    state.calculateFuelKg = Number(config.fuelKg);
-    shouldSyncCalculateControls = true;
-  }
-  if (Number.isFinite(Number(config.cruiseAltitudeFt))) {
-    state.calculateCruiseAltitudeFt = clampNumber(Number(config.cruiseAltitudeFt), 10000, 60000);
-    shouldSyncCalculateControls = true;
-  }
-  if (Number.isFinite(Number(config.cruiseMach))) {
-    state.calculateCruiseMach = Number(config.cruiseMach);
-    shouldSyncCalculateControls = true;
-  }
-  if (Number.isFinite(Number(config.descentRateFpm))) {
-    state.calculateDescentRateFpm = clampNumber(Number(config.descentRateFpm), 0, 4000);
-    shouldSyncCalculateControls = true;
-  }
-  if (Number.isFinite(Number(config.profileZoom))) {
-    state.calculateProfileZoom = clampNumber(Number(config.profileZoom), 1, 4);
-    shouldSyncCalculateControls = true;
-  }
-  if (Number.isFinite(Number(config.profilePan))) {
-    state.calculateProfilePanRatio = clampNumber(Number(config.profilePan), 0, 1);
-    shouldSyncCalculateControls = true;
-  }
-  if (isCalculateWeatherSource(config.weatherSource)) {
-    state.calculateWeatherSource = config.weatherSource;
-    shouldSyncCalculateControls = true;
-  }
-  if (config.calculateLayerVisibility && typeof config.calculateLayerVisibility === "object") {
-    forEachCalculateLayer((key) => {
-      if (typeof config.calculateLayerVisibility[key] === "boolean") {
-        state.calculateLayerVisibility[key] = config.calculateLayerVisibility[key];
-      }
-    });
-    shouldSyncCalculateControls = true;
-  }
-  if (shouldSyncCalculateControls) {
-    syncCalculateControls();
-  }
-
-  if (config.buildRoute) {
-    await buildRoute({ forceAuto: config.forceAuto !== false });
-  }
-  if (config.mapOverlayVisibility && typeof config.mapOverlayVisibility === "object") {
-    Object.keys(state.mapOverlayVisibility).forEach((key) => {
-      if (typeof config.mapOverlayVisibility[key] === "boolean") {
-        state.mapOverlayVisibility[key] = config.mapOverlayVisibility[key];
-      }
-    });
-    applyMapOverlayVisibility();
-  }
-  if (config.hideNavOverlay === true) {
-    state.simulatorDebugHideNavOverlay = true;
-    state.navOverlayVersion += 1;
-    state.navOverlayDrawVersion += 1;
-    await refreshNavOverlay();
-  }
-  if (typeof config.fr24DepartureOverride === "string") {
-    elements.departureInput.value = config.fr24DepartureOverride.trim().toUpperCase();
-  }
-  if (typeof config.fr24ArrivalOverride === "string") {
-    elements.arrivalInput.value = config.fr24ArrivalOverride.trim().toUpperCase();
-  }
-
-  const mobileTab = typeof config.mobileTab === "string" ? config.mobileTab : config.tab;
-  if (typeof mobileTab === "string") {
-    setMobileBottomTab(mobileTab);
-  }
-  if (Array.isArray(config.tabStressSequence)) {
-    const stressStartedAt = performance.now();
-    state.detailRefreshRecords.clear();
-    state.detailResourceExecutionCounts.clear();
-    state.detailLayoutExecutionCount = 0;
-    config.tabStressSequence.forEach((tab) => setMobileBottomTab(tab));
-    await Promise.allSettled(
-      Array.from(state.detailRefreshRecords.values())
-        .map((record) => record.promise)
-        .filter(Boolean),
-    );
-    await new Promise((resolve) => window.setTimeout(resolve, 180));
-    writeLocalStorageValue("navplannerDebugTabStressResult", JSON.stringify({
-      activeMobileTab: state.activeMobileTab,
-      activeDetailTab: state.activeDetailTab,
-      requestedTransitions: config.tabStressSequence.length,
-      elapsedMs: Math.round(performance.now() - stressStartedAt),
-      layoutExecutions: state.detailLayoutExecutionCount,
-      resourceExecutions: Object.fromEntries(state.detailResourceExecutionCounts),
-    }));
-  }
-  if (Number.isFinite(Number(config.mobilePanelMapRatio))) {
-    applyMobilePanelMapRatio(Number(config.mobilePanelMapRatio));
-  }
-  const detailTab = typeof config.detailTab === "string"
-    ? config.detailTab
-    : (mobileTab === "calculate" ? "calculate" : "");
-  if (detailTab) {
-    setDetailTab(detailTab);
-  }
-  if (AIRPORT_SLOTS.includes(config.airportSlot)) {
-    setActiveAirportSlot(config.airportSlot);
-  }
-  if (["sid", "star", "approach"].includes(config.procedurePreviewType)) {
-    const selected = state.selectedProcedures[config.procedurePreviewType];
-    if (selected) {
-      await previewProcedure(
-        config.procedurePreviewType,
-        selected.airport,
-        selected.procedure,
-        selected.transition,
-        {
-          source: "manual",
-          skipFitBounds: config.procedureFitBounds === false,
-          recordHistory: false,
-        },
-      );
-    }
-  }
-  if (["sid", "star", "approach"].includes(config.procedureOverviewType)) {
-    const slot = AIRPORT_SLOTS.includes(config.procedureOverviewSlot)
-      ? config.procedureOverviewSlot
-      : "arrival";
-    if (typeof config.procedureOverviewRunway === "string") {
-      // 文档截图重放真实操作顺序：机场资料加载完成后，先选跑道，再点击程序总览标题。
-      updateRunwayChoice(slot, config.procedureOverviewRunway.trim().toUpperCase());
-    }
-    await activateProcedureOverview(slot, config.procedureOverviewType, { force: true });
-  }
-  if (["online", "offline"].includes(config.settingsMapSource)) {
-    // 截图只切换设置页的选择态与子菜单，不修改真实底图或持久化用户偏好。
-    setMapSourceMode(config.settingsMapSource, { persist: false });
-    updateMapTypeOptionState();
-  }
-  if (config.syntheticFR24Track === true || (config.syntheticFR24Track && typeof config.syntheticFR24Track === "object")) {
-    const result = await runSimulatorSyntheticFR24Track(
-      config.syntheticFR24Track === true ? {} : config.syntheticFR24Track,
-    );
-    writeLocalStorageValue("navplannerDebugSyntheticFR24Result", JSON.stringify(result));
-  }
-  if (config.syntheticFR24PlannedFlight === true || (config.syntheticFR24PlannedFlight && typeof config.syntheticFR24PlannedFlight === "object")) {
-    const result = await runSimulatorSyntheticFR24PlannedFlight(
-      config.syntheticFR24PlannedFlight === true ? {} : config.syntheticFR24PlannedFlight,
-    );
-    writeLocalStorageValue("navplannerDebugSyntheticFR24PlannedResult", JSON.stringify(result));
-  }
-  if (config.resetReplanProbe && typeof config.resetReplanProbe === "object") {
-    const result = await runSimulatorResetReplanProbe(config.resetReplanProbe);
-    writeLocalStorageValue("navplannerDebugResetReplanResult", JSON.stringify(result));
-  }
-  if (Array.isArray(config.routeLabelStressSequence)) {
-    const result = await runSimulatorRouteLabelStress(config.routeLabelStressSequence);
-    writeLocalStorageValue("navplannerDebugRouteLabelStressResult", JSON.stringify(result));
-  }
-  if (Array.isArray(config.airportMapStressSequence)) {
-    const result = await runSimulatorAirportMapStress(config.airportMapStressSequence);
-    writeLocalStorageValue("navplannerDebugAirportMapStressResult", JSON.stringify(result));
-  }
-  if (config.heldMapInteraction && typeof config.heldMapInteraction === "object") {
-    const result = await runSimulatorHeldMapInteractionProbe(config.heldMapInteraction);
-    result.after = simulatorDebugMapAlignmentSnapshot("after");
-    writeLocalStorageValue("navplannerDebugHeldMapInteractionResult", JSON.stringify(result));
-    postNativeEvent("runtimeDiagnostic", {
-      level: "warning",
-      message: `NavPlanner held map interaction result ${JSON.stringify(result)}`,
-    });
-  }
-  if (config.workflowStress && typeof config.workflowStress === "object") {
-    await runSimulatorWorkflowStress(config.workflowStress);
-  }
-  if (config.onlineFailureFallbackProbe && typeof config.onlineFailureFallbackProbe === "object") {
-    await runSimulatorOnlineFailureFallbackProbe(config.onlineFailureFallbackProbe);
-  }
-  if (config.fr24Stress && typeof config.fr24Stress === "object") {
-    await runSimulatorFR24Stress(config.fr24Stress);
-  }
-  if (config.runFR24Search === true) {
-    setMobileBottomTab("query");
-    await searchFR24Flights();
-    const firstFlightKey = state.fr24Flights.keys().next().value;
-    if (firstFlightKey && config.downloadFirstFR24Flight === true) {
-      downloadAndDrawFR24Track(firstFlightKey).catch(setFR24ErrorStatus);
-    } else if (firstFlightKey && config.matchFirstFR24Flight === true) {
-      matchFR24FlightTrack(firstFlightKey).catch(setFR24ErrorStatus);
-    }
-    if (typeof config.postFR24Tab === "string") {
-      setMobileBottomTab(config.postFR24Tab);
-    }
-    writeLocalStorageValue("navplannerDebugFR24Result", JSON.stringify({
-      flightCount: state.fr24Flights.size,
-      queryStatus: elements.fr24QueryStatus?.textContent || "",
-      planStatus: elements.statusText?.textContent || "",
-      accessSummary: elements.fr24AccessSummary?.textContent || "",
-      activeMobileTab: state.activeMobileTab,
-    }));
-  }
-  if (config.loadFR24Cache === true || config.matchFirstFR24CachedFlight === true) {
-    setMobileBottomTab("query");
-    if (elements.fr24CacheSearchInput && typeof config.cachedFlightQuery === "string") {
-      elements.fr24CacheSearchInput.value = config.cachedFlightQuery;
-    }
-    await searchFR24Cache();
-    const firstCachedFlightKey = state.fr24CacheFlights.keys().next().value;
-    if (firstCachedFlightKey && config.matchFirstFR24CachedFlight === true) {
-      matchFR24FlightTrack(firstCachedFlightKey).catch(setFR24ErrorStatus);
-      window.setTimeout(() => {
-        document.querySelector(`[data-fr24-card-key="${CSS.escape(firstCachedFlightKey)}"]`)
-          ?.scrollIntoView({ block: "center" });
-      }, 120);
-    }
-  }
-  if (Array.isArray(config.detailScrollStressSequence)) {
-    const tab = ["airport", "query", "calculate", "settings"].includes(config.detailScrollStressTab)
-      ? config.detailScrollStressTab
-      : state.activeDetailTab;
-    setMobileBottomTab(tab);
-    await new Promise((resolve) => window.requestAnimationFrame(resolve));
-    const host = detailScrollHost(tab);
-    const panel = Array.from(elements.detailTabPanels)
-      .find((item) => item.dataset.detailPanel === tab);
-    const samples = [];
-    let minVisibleCards = Number.POSITIVE_INFINITY;
-    if (host && panel) {
-      for (const rawRatio of config.detailScrollStressSequence) {
-        const ratio = clampNumber(Number(rawRatio), 0, 1);
-        host.scrollTop = (host.scrollHeight - host.clientHeight) * ratio;
-        host.dispatchEvent(new Event("scroll"));
-        await new Promise((resolve) => window.requestAnimationFrame(resolve));
-        const hostRect = host.getBoundingClientRect();
-        const visibleCards = Array.from(panel.querySelectorAll(".query-card, .query-flight-card, .calculate-card, .settings-card"))
-          .filter((item) => {
-            const rect = item.getBoundingClientRect();
-            return rect.bottom > hostRect.top && rect.top < hostRect.bottom;
-          }).length;
-        minVisibleCards = Math.min(minVisibleCards, visibleCards);
-        samples.push({ ratio, scrollTop: host.scrollTop, visibleCards });
-      }
-    }
-    const nestedScrollableOwners = panel
-      ? Array.from(panel.querySelectorAll("*"))
-        .filter((item) => {
-          const overflowY = window.getComputedStyle(item).overflowY;
-          return /(auto|scroll)/.test(overflowY) && item.scrollHeight > item.clientHeight + 1;
-        })
-        .map((item) => item.id || item.className || item.tagName)
-      : [];
-    writeLocalStorageValue("navplannerDebugScrollStressResult", JSON.stringify({
-      tab,
-      hostIsDetailPanel: host === elements.detailPanel,
-      hostOverflowY: host ? window.getComputedStyle(host).overflowY : "",
-      minVisibleCards: Number.isFinite(minVisibleCards) ? minVisibleCards : 0,
-      nestedScrollableOwners,
-      samples,
-    }));
-  }
-  if (config.inputBlurProbe === true) {
-    setMobileBottomTab("plan");
-    elements.departureInput.focus({ preventScroll: true });
-    const activeBefore = document.activeElement?.id || document.activeElement?.tagName || "";
-    elements.planButton.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-    await new Promise((resolve) => window.setTimeout(resolve, 80));
-    document.body.dataset.mobileKeyboard = "open";
-    const actionRow = elements.planButton.closest(".button-row");
-    const actionStyle = actionRow ? window.getComputedStyle(actionRow) : null;
-    writeLocalStorageValue("navplannerDebugInputBlurResult", JSON.stringify({
-      activeBefore,
-      activeAfter: document.activeElement?.id || document.activeElement?.tagName || "",
-      blurred: document.activeElement !== elements.departureInput,
-      actionPosition: actionStyle?.position || "",
-      actionBottom: actionStyle?.bottom || "",
-    }));
-  }
-  if (mobileTab === "calculate" || detailTab === "calculate") {
-    scheduleCalculateRender();
-    scheduleCalculateRender(220);
-  }
-  if (Number.isFinite(Number(config.calculateScrollTop)) && elements.calculateSection) {
-    window.setTimeout(() => {
-      const scrollHost = detailScrollHost("calculate") || elements.calculateSection;
-      scrollHost.scrollTop = Math.max(0, Number(config.calculateScrollTop));
-      scheduleCalculateRender();
-    }, 320);
-  }
-  if (typeof config.detailScrollTarget === "string") {
-    await new Promise((resolve) => window.setTimeout(resolve, 360));
-    simulatorDebugScrollTarget(
-      detailTab || state.activeDetailTab,
-      config.detailScrollTarget,
-      Number(config.detailScrollOffset) || 20,
-    );
-    await simulatorDebugNextPaint(3);
-  } else if (Number.isFinite(Number(config.detailScrollRatio))) {
-    await new Promise((resolve) => window.setTimeout(resolve, 320));
-    const tab = detailTab || state.activeDetailTab;
-    const host = detailScrollHost(tab);
-    if (host) {
-      host.scrollTop = Math.max(0, host.scrollHeight - host.clientHeight)
-        * clampNumber(Number(config.detailScrollRatio), 0, 1);
-      host.dispatchEvent(new Event("scroll"));
-      await simulatorDebugNextPaint(3);
-    }
-  }
-  if (Array.isArray(config.openFR24VerificationDelaysMs)) {
-    config.openFR24VerificationDelaysMs.forEach((rawDelay) => {
-      const delay = Math.max(0, Number(rawDelay) || 0);
-      window.setTimeout(openFR24VerificationBrowser, delay);
-    });
-  } else if (config.openFR24Verification === true) {
-    window.setTimeout(openFR24VerificationBrowser, 120);
-  }
-  if (config.fitRouteAfterLayout === true) {
-    // 放到全部标签切换、banner 调整、图表渲染和详情滚动之后，避免延迟布局再次改变地图视口。
-    await new Promise((resolve) => window.setTimeout(resolve, 180));
-    map.invalidateSize({ animate: false, pan: false });
-    const routePoints = withDisplayLongitudes(state.currentRoutePayload?.points || [])
-      .filter((point) => Number.isFinite(Number(point?.lat)) && Number.isFinite(Number(point?.lon)));
-    if (routePoints.length >= 2) {
-      const padding = Math.round(clampNumber(Number(config.fitRoutePadding) || 32, 16, 72));
-      const maxZoom = clampNumber(Number(config.fitRouteMaxZoom) || 6.5, 4, 10);
-      await simulatorDebugWaitForMapAction(() => {
-        map.fitBounds(L.latLngBounds(routePoints.map(latLngForPoint)), {
-          padding: [padding, padding],
-          maxZoom,
-          animate: false,
-        });
-      }, 900);
-      await simulatorDebugNextPaint(4);
-    }
-  }
-  if (config.fitProcedureOverviewAfterLayout === true && state.procedureOverview?.payload) {
-    // banner、标签页和详情滚动都会改变地图高度；最后再拟合一次总览，确保程序无截断。
-    await new Promise((resolve) => window.setTimeout(resolve, 180));
-    map.invalidateSize({ animate: false, pan: false });
-    // 自动规划选中的 details 分组可能在延迟 toggle 后进入局部聚焦；截图要求保留 STAR 全类总览。
-    state.procedureOverview.groupIdentifier = null;
-    collapseProcedureOverviewGroups(
-      state.procedureOverview.slot,
-      state.procedureOverview.type,
-      state.procedureOverview.airport,
-    );
-    await simulatorDebugWaitForMapAction(() => {
-      drawProcedureOverview();
-    }, 1400);
-    await simulatorDebugNextPaint(4);
-    // 折叠自动选中分组会改变机场详情的总高度；在最终 DOM 稳定后再次滚到 STAR 标题，
-    // 保证 iPad 横屏也能与地图总览同时展示跑道筛选后的 STAR 列表。
-    if (typeof config.detailScrollTarget === "string") {
-      simulatorDebugScrollTarget(
-        detailTab || state.activeDetailTab,
-        config.detailScrollTarget,
-        Number(config.detailScrollOffset) || 20,
-      );
-      await simulatorDebugNextPaint(3);
-    }
-  }
-  if (config.waitForNavOverlay === true) {
-    await simulatorDebugWaitFor(
-      () => Boolean(state.navOverlayLabelStats),
-      Math.max(1000, Number(config.waitForNavOverlayTimeoutMs) || 30_000),
-      100,
-    );
-    await simulatorDebugNextPaint(3);
-  }
-  if (config.reportReady === true) {
-    await new Promise((resolve) => window.setTimeout(resolve, 520));
-    await simulatorDebugNextPaint(4);
-    const calculateWeatherChart = simulatorDebugSvgMetrics(elements.calcWeatherProfileSvg);
-    const calculateSpeedChart = simulatorDebugSvgMetrics(elements.calcSpeedProfileSvg);
-    const fr24ProfileChart = simulatorDebugSvgMetrics(elements.fr24ProfileSvg);
-    const chartAxisPassed = (metrics) => (
-      metrics.clientWidth > 0
-      && metrics.clientHeight > 0
-      && metrics.viewBoxWidth === metrics.clientWidth
-      && metrics.viewBoxHeight === metrics.clientHeight
-      && Math.abs(metrics.axisScaleRatio - 1) <= 0.02
-    );
-    postNativeEvent("runtimeDiagnostic", {
-      level: "warning",
-      message: `NavPlanner screenshot ready ${JSON.stringify({
-        name: config.name || "",
-        mobileTab: state.activeMobileTab,
-        detailTab: state.activeDetailTab,
-        language: currentLanguage(),
-        theme: document.documentElement.dataset.theme || "",
-        orientation: window.innerWidth > window.innerHeight ? "landscape" : "portrait",
-        viewportWidth: window.innerWidth,
-        viewportHeight: window.innerHeight,
-        routePoints: state.currentRoutePayload?.points?.length || 0,
-        routeViewport: simulatorDebugRouteViewportSnapshot(),
-        procedureOverviewViewport: simulatorDebugProcedureOverviewViewportSnapshot(),
-        navOverlayLabelStats: cloneJSON(state.navOverlayLabelStats),
-        onlineTileTransitionStats: cloneJSON(state.onlineTileTransitionStats),
-        profileCharts: {
-          calculateWeather: { ...calculateWeatherChart, passed: chartAxisPassed(calculateWeatherChart) },
-          calculateSpeed: { ...calculateSpeedChart, passed: chartAxisPassed(calculateSpeedChart) },
-          fr24: { ...fr24ProfileChart, passed: chartAxisPassed(fr24ProfileChart) },
-        },
-      })}`,
-    });
-  }
-  console.info("NavPlanner simulator debug launch applied", config.name || "");
+function diagnostics() {
+  return import("./diagnostics/probes.js");
 }
 
 // Read-only/runtime regression surface used by the three platform performance
 // harnesses. It deliberately reuses the same user actions and internal state;
 // no alternate planner, map, weather, terrain, or FR24 implementation exists.
 window.navplannerPerformanceProbe = Object.freeze({
-  runWorkflowStress: (options = {}) => runSimulatorWorkflowStress(options),
-  runFR24Stress: (options = {}) => runSimulatorFR24Stress(options),
-  runHeldMapInteraction: (options = {}) => runSimulatorHeldMapInteractionProbe(options),
+  runWorkflowStress: (options = {}) => diagnostics().then(module => module.runSimulatorWorkflowStress(options)),
+  runFR24Stress: (options = {}) => diagnostics().then(module => module.runSimulatorFR24Stress(options)),
+  runHeldMapInteraction: (options = {}) => diagnostics().then(module => module.runSimulatorHeldMapInteractionProbe(options)),
   snapshot: () => ({
     navOverlay: cloneJSON(state.navOverlayBuildMetrics),
     navOverlayLabels: cloneJSON(state.navOverlayLabelStats),
@@ -18141,6 +13444,10 @@ window.navplannerPerformanceProbe = Object.freeze({
 async function init() {
   applyLanguageMode(state.languageMode, { persist: false, refresh: false });
   applyThemeMode(state.themeMode, { persist: false });
+  if (currentMapSourceMode() === "online") {
+    setRasterBaseLayer("terrain");
+    if (onlineBaseType() !== "terrain") setBaseMap(onlineBaseType());
+  }
   applyUIZoomLevel(state.uiZoomLevel, {
     persist: false,
     announce: false,
@@ -18163,11 +13470,10 @@ async function init() {
     updateAirportPanelVisibility();
     // 先让 header、机场输入和本地规划可交互，再在短暂空闲窗口加载
     // 大体量导航叠加层；在线底图与 nav-overlay 不阻塞本地核心流程。
-    deferNavOverlayWork(1100);
-    scheduleNavOverlayRetry(1140);
+    scheduleNavOverlayRetry(16);
     refreshOfflineMapStatus().catch((error) => console.warn("离线地图状态刷新失败", error));
     refreshMapCacheStatus().catch((error) => console.warn("在线地图缓存状态刷新失败", error));
-    await applySimulatorDebugLaunch();
+    if (window.__NAVPLANNER_SIM_DEBUG_JSON) await (await diagnostics()).applySimulatorDebugLaunch();
   } catch (error) {
     setErrorStatus(error);
   }

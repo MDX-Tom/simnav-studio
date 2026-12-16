@@ -35,6 +35,26 @@ struct LocalWebHTTPServer: Sendable {
         return router
     }
 
+    private static let fileIO: OperationQueue = {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 4
+        return queue
+    }()
+
+    private static func performIO<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try Task.checkCancellation()
+        return try await withCheckedThrowingContinuation { continuation in
+            fileIO.addOperation { continuation.resume(with: Result { try work() }) }
+        }
+    }
+
+    private func perform(_ request: LocalWebTransportRequest) async -> RuntimeResponse {
+        let task = Task.detached(priority: .userInitiated) {
+            processor.response(to: request, shouldCancel: { Task.isCancelled })
+        }
+        return await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
+    }
+
     private func respond(to request: Request) async -> Response {
         var transportRequest = makeTransportRequest(request)
         if let rejection = processor.headRejection(for: transportRequest) {
@@ -67,9 +87,7 @@ struct LocalWebHTTPServer: Sendable {
             ))
         }
 
-        let result = await Task.detached(priority: .userInitiated) {
-            processor.response(to: transportRequest)
-        }.value
+        let result = await perform(transportRequest)
         return makeResponse(result)
     }
 
@@ -100,9 +118,9 @@ struct LocalWebHTTPServer: Sendable {
                         request: transportRequest
                     ))
                 }
-                try file.write(contentsOf: Data(buffer.readableBytesView))
+                try await Self.performIO { try file.write(contentsOf: Data(buffer.readableBytesView)) }
             }
-            try file.synchronize()
+            try await Self.performIO { try file.synchronize() }
             guard receivedBytes > 0 else {
                 return makeResponse(processor.uploadFailure(
                     "\(plan.uploadKind) upload is empty.",
@@ -113,9 +131,7 @@ struct LocalWebHTTPServer: Sendable {
 
             var uploadedRequest = transportRequest
             uploadedRequest.bodyFileURL = plan.fileURL
-            let result = await Task.detached(priority: .userInitiated) {
-                processor.response(to: uploadedRequest)
-            }.value
+            let result = await perform(uploadedRequest)
             return makeResponse(result)
         } catch {
             return makeResponse(processor.uploadFailure(
@@ -150,7 +166,14 @@ struct LocalWebHTTPServer: Sendable {
             guard let fieldName = HTTPField.Name(name) else { continue }
             headers[fieldName] = value
         }
-        let responseBody: ResponseBody = if source.body.isEmpty {
+        let responseBody: ResponseBody = if let stream = source.fileBody {
+            .init(contentLength: stream.length) { writer in
+                while let data = try await Self.performIO({ try stream.nextChunk() }) {
+                    try await writer.write(ByteBuffer(bytes: data))
+                }
+                try await writer.finish(nil)
+            }
+        } else if source.body.isEmpty {
             .init()
         } else {
             .init(byteBuffer: ByteBuffer(bytes: source.body))
