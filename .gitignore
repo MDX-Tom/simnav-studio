@@ -14,9 +14,12 @@ xcuserdata/
 .swiftpm/
 build/
 /releases/
+.navplanner-build-*
 *.dSYM
 *.dSYM.zip
 *.ipa
+*.xcarchive
+*.dmg
 
 # Logs and temporary output
 *.log
@@ -50,6 +53,15 @@ AuthKey_*.p8
 /database/
 NavPlanner/Resources/Database/*
 !NavPlanner/Resources/Database/.gitkeep
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.s3db
+*.s3db-wal
+*.s3db-shm
 
 # Local agent instructions and editable diagrams (kept locally, never committed)
 *.drawio
