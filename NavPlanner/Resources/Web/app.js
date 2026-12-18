@@ -13,6 +13,7 @@ import { registerPlanPage } from "./pages/plan.js";
 import { registerQueryPage } from "./pages/query.js";
 import { registerSettingsPage } from "./pages/settings.js";
 import * as routeExchange from "./shared/route-exchange.js";
+import { resolveAlongRouteProgress } from "./shared/route-exchange.js";
 
 const {
   loadVectorRuntime,
@@ -20,6 +21,9 @@ const {
   vectorView,
   connectVectorCamera,
   createTerrainSource,
+  buildOnlineVectorStyle,
+  getVectorTerrainPaintSpec,
+  resolveVectorTerrainInsertionIds,
 } = vectorRuntime;
 const { createCalculatePage } = calculateModule;
 
@@ -453,10 +457,15 @@ const state = {
   liveTelemetry: null,
   telemetryMode: "off",
   telemetryPanelOpen: false,
+  telemetryHudVisible: false,
   telemetryFollow: true,
+  telemetryLookAhead: true,
+  telemetryShowTrail: true,
+  telemetryShowVector: true,
   telemetryDemoPaused: false,
   telemetryDemoSpeed: 8,
   telemetryDemoProgressNm: 0,
+  telemetryDemoTotalNm: 0,
   telemetryDemoLastTickMs: 0,
   telemetryDemoTrail: [],
   telemetryPollTimer: 0,
@@ -464,13 +473,25 @@ const state = {
   telemetryDemoTimer: 0,
   telemetryLastFollowPanAt: 0,
   telemetryLastCalcSyncAt: 0,
+  telemetryDraftUdpPort: null,
+  telemetryStateSeq: 0,
+  telemetryAppliedStateSeq: 0,
+  telemetryConfigGen: 0,
+  telemetryConfigChain: Promise.resolve(),
+  telemetryLastFreshPollMs: 0,
+  telemetryConsecutivePollFailures: 0,
+  telemetryExpiryTimer: 0,
+  telemetryRouteProgressNm: null,
   telemetryServerState: {
     enabled: false,
     listening: false,
     udp_port: 49003,
     source: "none",
     connected: false,
+    stale: false,
   },
+  suppressPopupAutoPanDepth: 0,
+  suppressPopupAutoPanUntil: 0,
   awaitingRuntimeFlightPlanPick: false,
   mobileFocusedControl: null,
   mobileKeyboardLift: 0,
@@ -485,6 +506,8 @@ const state = {
   mobilePanelPanelFlexValue: "",
   mobilePanelTapGuard: null,
   mobilePanelDeferredVectorResize: false,
+  mobilePanelDisabledMapDragging: false,
+  suppressRouteAutoFitOnResize: false,
   mobilePanelMapRowValue: "",
   mobilePanelPanelRowValue: "",
   mobilePanelResizeFrame: 0,
@@ -1007,10 +1030,10 @@ const elements = {
   focusManualButton: document.querySelector("#focusManualButton"),
   mapExpandButton: document.querySelector("#mapExpandButton"),
   sidebarExpandButton: document.querySelector("#sidebarExpandButton"),
-  detailModeTabButtons: document.querySelectorAll("[data-detail-tab]"),
+  detailModeTabButtons: document.querySelectorAll("button[data-detail-tab]"),
   detailTabPanels: document.querySelectorAll("[data-detail-panel]"),
   detailPanel: document.querySelector(".detail-panel"),
-  mobileBottomTabButtons: document.querySelectorAll("[data-mobile-tab]"),
+  mobileBottomTabButtons: document.querySelectorAll("button[data-mobile-tab]"),
   mobilePanelDragHandle: document.querySelector("#mobilePanelDragHandle"),
   databaseNameText: document.querySelector("#databaseNameText"),
   databaseStatusText: document.querySelector("#databaseStatusText"),
@@ -1105,7 +1128,7 @@ const elements = {
   telemetrySettingsStatus: document.querySelector("#telemetrySettingsStatus"),
   telemetryUdpPortInput: document.querySelector("#telemetryUdpPortInput"),
   telemetryUdpToggleBtn: document.querySelector("#telemetryUdpToggleBtn"),
-  telemetryClearTrailBtn: document.querySelector("#telemetryClearTrailBtn"),
+  telemetrySettingsClearTrailBtn: document.querySelector("#telemetrySettingsClearTrailBtn"),
   telemetryRefreshStateBtn: document.querySelector("#telemetryRefreshStateBtn"),
   fr24FlightList: document.querySelector("#fr24FlightList"),
   fr24CacheSearchInput: document.querySelector("#fr24CacheSearchInput"),
@@ -1218,7 +1241,6 @@ let vectorCameraSync = null;
 let vectorMapResizeObserver = null;
 let vectorMapStyleReady = false;
 let vectorMapStyleMode = "";
-const restoreVectorProperties = [];
 let pendingVectorLoad = null;
 let pendingVectorRasterRemovalFrame = 0;
 let vectorIdleDisposeTimer = 0;
@@ -1231,6 +1253,12 @@ let terrainDemSource = null;
 let mapOverlayControlContainer = null;
 let trackHistoryControlContainer = null;
 let telemetryControlContainer = null;
+let telemetryControlRefs = null;
+let telemetryHudStripElement = null;
+let telemetryHudRefs = null;
+let telemetryUiCache = null;
+let telemetrySettingsRefreshFrame = 0;
+let telemetrySettingsRefreshTimer = 0;
 let offlineMapModalElement = null;
 let offlineMapModalTriggerElement = null;
 let offlineBoundsMiniMap = null;
@@ -1332,7 +1360,6 @@ function warmSwapOnlineBaseLayer(nextLayer, previousLayer) {
 baseLayers.terrain = createOnlineBaseLayer();
 
 if (state.baseMap === "terrain" && onlineBaseType() === "terrain") baseLayers.terrain.addTo(map);
-L.control.zoom({ position: "bottomright" }).addTo(map);
 
 installZoomInput(map, MAP_ZOOM, mapContainerPointFromEvent, suppressMapPopupActions);
 installPathBuffer(map);
@@ -1352,7 +1379,7 @@ const fr24CursorLayerGroup = L.layerGroup().addTo(map);
 let fr24TrackCursorMarkers = [];
 let visibleProfileTrack = null;
 const navigation = new NavigationLayer(map, MAP_COLORS, item => {
-  if (item.point) showNavPointPopup(item.point, item.latlng);
+  if (item.point) showNavPointPopup(normalizeOverlayPointDirections(item.point), item.latlng);
   else showAirwayPopupFromEvent(item.airway, { latlng: item.latlng });
 });
 const pointRenderer = isPhoneWorkbench()
@@ -1363,7 +1390,12 @@ const routeHitRenderer = L.canvas({ pane: "routeHitPane", padding: 0.25 });
 const originalRouteHitUpdate = routeHitRenderer._update;
 if (typeof originalRouteHitUpdate === "function") {
   routeHitRenderer._update = function updateRouteHitWhenIdle() {
-    if (this._postponeUpdatePaths || navigation.mode === "pan" || navigation.mode === "zoom" || map._animatingZoom) {
+    if (
+      this._bounds
+      && this._center
+      && this._zoom !== undefined
+      && (this._postponeUpdatePaths || navigation.mode === "pan" || navigation.mode === "zoom" || map._animatingZoom)
+    ) {
       return;
     }
     return originalRouteHitUpdate.call(this);
@@ -1387,6 +1419,22 @@ const telemetryLayerGroup = L.layerGroup().addTo(map);
 createMapOverlayControl().addTo(map);
 createTrackHistoryControl().addTo(map);
 createTelemetryControl().addTo(map);
+const zoomControl = L.control.zoom({ position: "bottomright" });
+const baseZoomRefocusOnMap = zoomControl._refocusOnMap;
+zoomControl._refocusOnMap = function suppressTouchZoomRefocus(event) {
+  if (
+    document.documentElement.dataset.platform === "ios"
+    || event?.pointerType === "touch"
+    || event?.pointerType === "pen"
+    || event?.sourceCapabilities?.firesTouchEvents
+    || window.matchMedia?.("(pointer: coarse)")?.matches
+    || (L.Browser.touch && !window.matchMedia?.("(pointer: fine)")?.matches)
+  ) {
+    return;
+  }
+  return baseZoomRefocusOnMap?.call(this, event);
+};
+zoomControl.addTo(map);
 applyMapOverlayVisibility();
 
 /**
@@ -1412,14 +1460,77 @@ const mapScaleReference = document.createElement("span");
 mapScaleReference.className = "map-scale-reference";
 mapScaleReference.setAttribute("aria-hidden", "true");
 map.getContainer().appendChild(mapScaleReference);
+function updateMapHeightBand(node = map.getContainer()) {
+  if (!node) {
+    return;
+  }
+  const height = node.clientHeight || 0;
+  if (height > 0) {
+    const heightBand = height < 220 ? "tight" : (height < 310 ? "compact" : "normal");
+    if (node.dataset.mapHeightBand !== heightBand) {
+      node.dataset.mapHeightBand = heightBand;
+    }
+  }
+  const width = node.clientWidth || 0;
+  if (width > 0) {
+    const widthBand = width < 340 ? "narrow" : (width < 480 ? "compact" : "normal");
+    if (node.dataset.mapWidthBand !== widthBand) {
+      node.dataset.mapWidthBand = widthBand;
+    }
+  }
+}
+
+function invalidateMapSizeWithoutDrift(options = {}) {
+  const opts = { animate: false, pan: false, ...options };
+  const openPopup = map?._popup || null;
+  const prevKeepInView = openPopup?.options?.keepInView;
+  const prevAdjustPan = openPopup?._adjustPan;
+  state.suppressPopupAutoPanDepth = (state.suppressPopupAutoPanDepth || 0) + 1;
+  if (opts.debounceMoveend) {
+    state.suppressPopupAutoPanUntil = Math.max(state.suppressPopupAutoPanUntil || 0, performance.now() + 320);
+  }
+  if (openPopup) {
+    if (openPopup.options) {
+      openPopup.options.keepInView = false;
+    }
+    openPopup._adjustPan = () => {};
+  }
+  try {
+    return map.invalidateSize(opts);
+  } finally {
+    state.suppressPopupAutoPanDepth = Math.max(0, (state.suppressPopupAutoPanDepth || 1) - 1);
+    if (openPopup) {
+      const restorePopup = () => {
+        if (openPopup._adjustPan !== prevAdjustPan) {
+          openPopup._adjustPan = prevAdjustPan;
+        }
+        if (openPopup.options && prevKeepInView !== undefined) {
+          openPopup.options.keepInView = prevKeepInView;
+        }
+      };
+      if (opts.debounceMoveend) {
+        window.setTimeout(restorePopup, 260);
+      } else {
+        restorePopup();
+      }
+    }
+  }
+}
+
 const mapResizeObserver = new ResizeObserver(() => {
-  const size = map.getSize();
   const node = map.getContainer();
+  updateMapHeightBand(node);
+  if (shouldDeferVectorMapResizeSync()) {
+    state.mobilePanelDeferredVectorResize = true;
+    return;
+  }
+  const size = map.getSize();
   if (node.clientWidth && node.clientHeight && (size.x !== node.clientWidth || size.y !== node.clientHeight)) {
-    map.invalidateSize({ animate: false, pan: false, debounceMoveend: true });
+    invalidateMapSizeWithoutDrift({ animate: false, pan: false, debounceMoveend: true });
   }
 });
 mapResizeObserver.observe(map.getContainer());
+updateMapHeightBand(map.getContainer());
 
 function mapViewportMetrics() {
   const mapRect = map.getContainer().getBoundingClientRect();
@@ -1611,14 +1722,26 @@ function buildOfflineVectorStyle(resource, layerNames) {
   const vectorSchema = String(resource.vector_schema || "").toLowerCase();
 
   if (typeof vectorRuntime.buildOfflineVectorStyle === "function") {
+    // Strictly enforce offline glyph policy: never pull remote font glyphs
+    // merely because navigator.onLine happens to be true.
+    const rawLocalGlyphs = typeof resource.local_glyphs === "string" ? resource.local_glyphs.trim() : "";
+    const isLocalGlyphUrl = rawLocalGlyphs
+      && (rawLocalGlyphs.startsWith("/") || rawLocalGlyphs.startsWith("navplanner://"))
+      && rawLocalGlyphs.includes("{fontstack}")
+      && rawLocalGlyphs.includes("{range}");
     const built = vectorRuntime.buildOfflineVectorStyle({
       sourceName: source,
       tileSource,
       vectorLayers,
       vectorSchema,
       darkMode,
+      glyphs: isLocalGlyphUrl ? rawLocalGlyphs : false,
+      includeLabels: Boolean(isLocalGlyphUrl),
     });
     if (built && Array.isArray(built.layers)) {
+      if (!isLocalGlyphUrl && built.glyphs) {
+        delete built.glyphs;
+      }
       return built;
     }
   }
@@ -1720,6 +1843,165 @@ function ensureTerrainDemSource() {
   return terrainDemSource;
 }
 
+function resolveVectorTerrainSpec(mode, darkMode) {
+  if (typeof getVectorTerrainPaintSpec === "function") {
+    return getVectorTerrainPaintSpec(mode, darkMode);
+  }
+  const isAero = mode === "aero";
+  if (isAero) {
+    return darkMode
+      ? {
+          hillshade: {
+            paint: {
+              "hillshade-illumination-direction": 315,
+              "hillshade-exaggeration": 0.22,
+              "hillshade-accent-color": "#1B3044",
+              "hillshade-highlight-color": "rgba(148, 190, 224, 0.14)",
+              "hillshade-shadow-color": "rgba(3, 8, 16, 0.56)",
+            },
+          },
+          contourLines: {
+            minzoom: 5,
+            paint: {
+              "line-color": ["match", ["get", "level"], 1, "#3A5570", "#273D52"],
+              "line-width": [
+                "match",
+                ["get", "level"],
+                1,
+                ["interpolate", ["linear"], ["zoom"], 6, 0.55, 10, 0.85, 14, 1.05],
+                ["interpolate", ["linear"], ["zoom"], 6, 0.3, 10, 0.45, 14, 0.55],
+              ],
+              "line-opacity": ["interpolate", ["linear"], ["zoom"], 5, 0, 6, 0.2, 8, 0.32, 12, 0.46],
+            },
+          },
+          contourLabels: {
+            minzoom: 9,
+            filter: [">", ["get", "level"], 0],
+            layout: {
+              "symbol-spacing": 420,
+              "text-size": ["interpolate", ["linear"], ["zoom"], 9, 8.5, 13, 9.5],
+              "text-padding": 6,
+            },
+            paint: {
+              "text-color": "rgba(148, 178, 204, 0.65)",
+              "text-halo-color": "rgba(18, 29, 43, 0.90)",
+              "text-halo-width": 1.4,
+              "text-opacity": ["interpolate", ["linear"], ["zoom"], 9, 0, 9.5, 0.48, 12, 0.62],
+            },
+          },
+        }
+      : {
+          hillshade: {
+            paint: {
+              "hillshade-illumination-direction": 315,
+              "hillshade-exaggeration": 0.18,
+              "hillshade-accent-color": "#B9B0A2",
+              "hillshade-highlight-color": "rgba(255, 253, 247, 0.42)",
+              "hillshade-shadow-color": "rgba(104, 96, 86, 0.22)",
+            },
+          },
+          contourLines: {
+            minzoom: 5,
+            paint: {
+              "line-color": ["match", ["get", "level"], 1, "#B09A7E", "#C9B9A3"],
+              "line-width": [
+                "match",
+                ["get", "level"],
+                1,
+                ["interpolate", ["linear"], ["zoom"], 6, 0.55, 10, 0.85, 14, 1.05],
+                ["interpolate", ["linear"], ["zoom"], 6, 0.3, 10, 0.45, 14, 0.55],
+              ],
+              "line-opacity": ["interpolate", ["linear"], ["zoom"], 5, 0, 6, 0.22, 8, 0.36, 11, 0.48, 14, 0.56],
+            },
+          },
+          contourLabels: {
+            minzoom: 9,
+            filter: [">", ["get", "level"], 0],
+            layout: {
+              "symbol-spacing": 420,
+              "text-size": ["interpolate", ["linear"], ["zoom"], 9, 8.5, 13, 9.5],
+              "text-padding": 6,
+            },
+            paint: {
+              "text-color": "rgba(130, 108, 82, 0.76)",
+              "text-halo-color": "rgba(243, 241, 234, 0.92)",
+              "text-halo-width": 1.4,
+              "text-opacity": ["interpolate", ["linear"], ["zoom"], 9, 0, 9.5, 0.48, 12, 0.62],
+            },
+          },
+        };
+  }
+  return darkMode
+    ? {
+        hillshade: {
+          paint: {
+            "hillshade-illumination-direction": 315,
+            "hillshade-accent-color": "#1e3448",
+            "hillshade-exaggeration": 0.26,
+            "hillshade-highlight-color": "rgba(148, 190, 224, 0.16)",
+            "hillshade-shadow-color": "rgba(3, 8, 16, 0.58)",
+          },
+        },
+        contourLines: {
+          minzoom: 5,
+          paint: {
+            "line-color": ["match", ["get", "level"], 1, "rgba(130, 174, 206, 0.38)", "rgba(110, 152, 186, 0.2)"],
+            "line-opacity": ["interpolate", ["linear"], ["zoom"], 5, 0.28, 8, 0.42, 12, 0.68],
+            "line-width": ["match", ["get", "level"], 1, 0.9, 0.42],
+          },
+        },
+        contourLabels: {
+          minzoom: 7,
+          filter: [">", ["get", "level"], 0],
+          layout: {
+            "symbol-spacing": 350,
+            "text-size": ["interpolate", ["linear"], ["zoom"], 9, 9, 13, 10],
+            "text-padding": 3,
+          },
+          paint: {
+            "text-color": "rgba(182, 206, 228, 0.72)",
+            "text-halo-color": "rgba(11, 20, 32, 0.88)",
+            "text-halo-width": 1.2,
+            "text-opacity": ["interpolate", ["linear"], ["zoom"], 7, 0.18, 10, 0.28, 13, 0.34],
+          },
+        },
+      }
+    : {
+        hillshade: {
+          paint: {
+            "hillshade-illumination-direction": 315,
+            "hillshade-accent-color": "#8fa680",
+            "hillshade-exaggeration": 0.34,
+            "hillshade-highlight-color": "rgba(255, 255, 238, 0.78)",
+            "hillshade-shadow-color": "rgba(64, 54, 45, 0.44)",
+          },
+        },
+        contourLines: {
+          minzoom: 5,
+          paint: {
+            "line-color": ["match", ["get", "level"], 1, "rgba(116, 86, 52, 0.52)", "rgba(116, 86, 52, 0.28)"],
+            "line-opacity": ["interpolate", ["linear"], ["zoom"], 5, 0.28, 8, 0.42, 12, 0.68],
+            "line-width": ["match", ["get", "level"], 1, 0.9, 0.42],
+          },
+        },
+        contourLabels: {
+          minzoom: 7,
+          filter: [">", ["get", "level"], 0],
+          layout: {
+            "symbol-spacing": 350,
+            "text-size": ["interpolate", ["linear"], ["zoom"], 9, 9, 13, 10],
+            "text-padding": 3,
+          },
+          paint: {
+            "text-color": "rgba(90, 67, 44, 0.78)",
+            "text-halo-color": "rgba(250, 248, 235, 0.88)",
+            "text-halo-width": 1.2,
+            "text-opacity": ["interpolate", ["linear"], ["zoom"], 7, 0.18, 10, 0.28, 13, 0.34],
+          },
+        },
+      };
+}
+
 /**
  * 功能：安装 `installVectorTerrainLayers` 对应的业务逻辑。
  * 输入：无。
@@ -1729,9 +2011,31 @@ function installVectorTerrainLayers() {
   if (!vectorMap || !terrainDemSource || state.baseMap === "offline" || vectorMap.getSource("terrain-dem")) {
     return;
   }
-  const styleLayers = vectorMap.getStyle().layers || [];
-  const beforeRoadLayer = styleLayers.find((layer) => layer.id.startsWith("road_"))?.id;
-  const beforeRoadLabelLayer = styleLayers.find((layer) => layer.id.startsWith("highway-name-"))?.id;
+  const styleLayers = vectorMap.getStyle()?.layers || [];
+  let beforeWaterLayer;
+  let beforeContourLabelLayer;
+  if (typeof resolveVectorTerrainInsertionIds === "function") {
+    const slots = resolveVectorTerrainInsertionIds(styleLayers);
+    beforeWaterLayer = slots?.beforeTerrainLayerId;
+    beforeContourLabelLayer = slots?.beforeContourLabelLayerId;
+  } else {
+    beforeWaterLayer = styleLayers.find((layer) => {
+      if (!layer?.id || layer.layout?.visibility === "none" || layer.type === "symbol" || layer.type === "background") {
+        return false;
+      }
+      const id = String(layer.id).toLowerCase();
+      const srcLayer = String(layer["source-layer"] || "").toLowerCase();
+      return srcLayer === "water" || srcLayer === "waterway" || srcLayer === "aeroway"
+        || id === "water" || id.includes("waterway") || id.includes("ocean") || id.includes("river")
+        || id.includes("aeroway") || id.includes("runway") || id.includes("taxiway") || id.includes("apron");
+    })?.id;
+    beforeContourLabelLayer = styleLayers.find((layer) => (
+      layer?.id && layer.layout?.visibility !== "none" && layer.type === "symbol"
+    ))?.id;
+  }
+  const darkMode = nativeDarkMapRequested();
+  const spec = resolveVectorTerrainSpec(state.baseMap, darkMode);
+
   vectorMap.addSource("terrain-dem", {
     type: "raster-dem",
     encoding: "terrarium",
@@ -1739,96 +2043,100 @@ function installVectorTerrainLayers() {
     maxzoom: 13,
     tileSize: 256,
   });
-  const darkMode = nativeDarkMapRequested();
-  vectorMap.addLayer({
-    id: "terrain-hillshade",
-    type: "hillshade",
-    source: "terrain-dem",
-    paint: darkMode
-      ? {
-          "hillshade-accent-color": "#1e3448",
-          "hillshade-exaggeration": 0.26,
-          "hillshade-highlight-color": "rgba(148, 190, 224, 0.16)",
-          "hillshade-shadow-color": "rgba(3, 8, 16, 0.58)",
-        }
-      : {
-          "hillshade-accent-color": "#8fa680",
-          "hillshade-exaggeration": 0.34,
-          "hillshade-highlight-color": "rgba(255, 255, 238, 0.78)",
-          "hillshade-shadow-color": "rgba(64, 54, 45, 0.44)",
-        },
-  }, beforeRoadLayer);
+  if (!vectorMap.getLayer("terrain-hillshade")) {
+    vectorMap.addLayer({
+      id: "terrain-hillshade",
+      type: "hillshade",
+      source: "terrain-dem",
+      paint: { ...(spec.hillshade?.paint || {}) },
+    }, beforeWaterLayer);
+  }
 
-  vectorMap.addSource("terrain-contours", {
-    type: "vector",
-    tiles: [
-      terrainDemSource.contourProtocolUrl({
-        thresholds: {
-          6: [500, 2000],
-          8: [250, 1000],
-          10: [100, 500],
-          12: [50, 250],
-          14: [20, 100],
-        },
-        contourLayer: "contours",
-        elevationKey: "ele",
-        levelKey: "level",
-        extent: 4096,
-        buffer: 1,
-      }),
-    ],
-    maxzoom: 15,
-  });
-  vectorMap.addLayer({
-    id: "terrain-contour-lines",
-    type: "line",
-    source: "terrain-contours",
-    "source-layer": "contours",
-    paint: {
-      "line-color": [
-        "match",
-        ["get", "level"],
-        1,
-        darkMode ? "rgba(130, 174, 206, 0.38)" : "rgba(116, 86, 52, 0.52)",
-        darkMode ? "rgba(110, 152, 186, 0.2)" : "rgba(116, 86, 52, 0.28)",
+  if (!vectorMap.getSource("terrain-contours")) {
+    vectorMap.addSource("terrain-contours", {
+      type: "vector",
+      tiles: [
+        terrainDemSource.contourProtocolUrl({
+          thresholds: {
+            6: [500, 2000],
+            8: [250, 1000],
+            10: [100, 500],
+            12: [50, 250],
+            14: [20, 100],
+          },
+          contourLayer: "contours",
+          elevationKey: "ele",
+          levelKey: "level",
+          extent: 4096,
+          buffer: 1,
+        }),
       ],
-      "line-opacity": ["interpolate", ["linear"], ["zoom"], 5, 0.28, 8, 0.42, 12, 0.68],
-      "line-width": ["match", ["get", "level"], 1, 0.9, 0.42],
-    },
-  }, beforeRoadLayer);
-  vectorMap.addLayer({
-    id: "terrain-contour-labels",
-    type: "symbol",
-    source: "terrain-contours",
-    "source-layer": "contours",
-    filter: [">", ["get", "level"], 0],
-    layout: {
-      "symbol-placement": "line",
-      "text-field": ["concat", ["number-format", ["get", "ele"], {}], " m"],
-      "text-font": ["Noto Sans Regular"],
-      "text-size": ["interpolate", ["linear"], ["zoom"], 9, 9, 13, 10],
-      "text-padding": 3,
-    },
-    paint: darkMode
-      ? {
-          "text-color": "rgba(182, 206, 228, 0.72)",
-          "text-halo-color": "rgba(11, 20, 32, 0.88)",
-          "text-halo-width": 1.2,
-        }
-      : {
-          "text-color": "rgba(90, 67, 44, 0.78)",
-          "text-halo-color": "rgba(250, 248, 235, 0.88)",
-          "text-halo-width": 1.2,
-        },
-  }, beforeRoadLabelLayer);
-  updateContourLabelOpacity();
+      maxzoom: 15,
+    });
+  }
+  if (!vectorMap.getLayer("terrain-contour-lines")) {
+    vectorMap.addLayer({
+      id: "terrain-contour-lines",
+      type: "line",
+      source: "terrain-contours",
+      "source-layer": "contours",
+      minzoom: spec.contourLines?.minzoom ?? 5,
+      paint: { ...(spec.contourLines?.paint || {}) },
+    }, beforeWaterLayer);
+  }
+  if (!vectorMap.getLayer("terrain-contour-labels")) {
+    vectorMap.addLayer({
+      id: "terrain-contour-labels",
+      type: "symbol",
+      source: "terrain-contours",
+      "source-layer": "contours",
+      minzoom: spec.contourLabels?.minzoom ?? (state.baseMap === "aero" ? 9 : 7),
+      filter: spec.contourLabels?.filter || [">", ["get", "level"], 0],
+      layout: {
+        "symbol-placement": "line",
+        "text-field": ["concat", ["number-format", ["get", "ele"], {}], " m"],
+        "text-font": ["Noto Sans Regular"],
+        ...(spec.contourLabels?.layout || {}),
+      },
+      paint: { ...(spec.contourLabels?.paint || {}) },
+    }, beforeContourLabelLayer);
+  }
+  applyVectorTerrainStyle();
 }
 
-function updateContourLabelOpacity() {
-  if (!vectorMap.getLayer("terrain-contour-labels")) return;
-  const opacity = state.baseMap === "vector"
-    ? ["interpolate", ["linear"], ["zoom"], 7, 0.18, 10, 0.28, 13, 0.34] : 1;
-  vectorMap.setPaintProperty("terrain-contour-labels", "text-opacity", opacity);
+function applyVectorTerrainStyle() {
+  if (!vectorMap || state.baseMap === "offline") return;
+  const darkMode = nativeDarkMapRequested();
+  const spec = resolveVectorTerrainSpec(state.baseMap, darkMode);
+  const applyPaintMap = (layerId, paintMap) => {
+    if (!paintMap || !vectorMap.getLayer(layerId)) return;
+    Object.entries(paintMap).forEach(([property, value]) => {
+      vectorMap.setPaintProperty(layerId, property, value);
+    });
+  };
+  const applyLayoutMap = (layerId, layoutMap) => {
+    if (!layoutMap || !vectorMap.getLayer(layerId)) return;
+    Object.entries(layoutMap).forEach(([property, value]) => {
+      vectorMap.setLayoutProperty(layerId, property, value);
+    });
+  };
+  applyPaintMap("terrain-hillshade", spec.hillshade?.paint);
+  if (vectorMap.getLayer("terrain-contour-lines")) {
+    if (typeof vectorMap.setLayerZoomRange === "function" && Number.isFinite(spec.contourLines?.minzoom)) {
+      vectorMap.setLayerZoomRange("terrain-contour-lines", spec.contourLines.minzoom, 24);
+    }
+    applyPaintMap("terrain-contour-lines", spec.contourLines?.paint);
+  }
+  if (vectorMap.getLayer("terrain-contour-labels")) {
+    if (typeof vectorMap.setLayerZoomRange === "function" && Number.isFinite(spec.contourLabels?.minzoom)) {
+      vectorMap.setLayerZoomRange("terrain-contour-labels", spec.contourLabels.minzoom, 24);
+    }
+    if (Array.isArray(spec.contourLabels?.filter)) {
+      vectorMap.setFilter("terrain-contour-labels", spec.contourLabels.filter);
+    }
+    applyLayoutMap("terrain-contour-labels", spec.contourLabels?.layout);
+    applyPaintMap("terrain-contour-labels", spec.contourLabels?.paint);
+  }
 }
 
 /**
@@ -1838,8 +2146,6 @@ function updateContourLabelOpacity() {
  */
 function setVectorPaint(layerId, property, value) {
   if (vectorMap?.getLayer(layerId)) {
-    const original = vectorMap.getPaintProperty(layerId, property);
-    restoreVectorProperties.push(() => vectorMap.setPaintProperty(layerId, property, original ?? null));
     vectorMap.setPaintProperty(layerId, property, value);
   }
 }
@@ -1851,8 +2157,6 @@ function setVectorPaint(layerId, property, value) {
  */
 function setVectorLayout(layerId, property, value) {
   if (vectorMap?.getLayer(layerId)) {
-    const original = vectorMap.getLayoutProperty(layerId, property);
-    restoreVectorProperties.push(() => vectorMap.setLayoutProperty(layerId, property, original ?? null));
     vectorMap.setLayoutProperty(layerId, property, value);
   }
 }
@@ -1918,9 +2222,13 @@ function applyTopoVectorStyle() {
   if (!vectorMap || state.baseMap !== "vector") {
     return;
   }
+  const style = vectorMap.getStyle();
+  if (style?.metadata?.simnavTopoStyled || style?.metadata?.simnavMode === "vector") {
+    return;
+  }
   const darkMode = nativeDarkMapRequested();
-  const layers = vectorMap.getStyle()?.layers || [];
-  if (darkMode && typeof vectorRuntime.buildOnlineVectorStyle !== "function") {
+  const layers = style?.layers || [];
+  if (darkMode && typeof buildOnlineVectorStyle !== "function") {
     setVectorPaint("background", "background-color", "#14202e");
     setVectorPaint("water", "fill-color", "#0c1828");
   }
@@ -1962,97 +2270,6 @@ function applyTopoVectorStyle() {
 }
 
 /**
- * 功能：应用 `applyAeroVectorStyle` 对应的业务逻辑。
- * 输入：无。
- * 输出：函数处理结果，或对应的界面/地图副作用。
- */
-function applyAeroVectorStyle() {
-  if (!vectorMap || state.baseMap !== "aero") {
-    return;
-  }
-  const darkMode = nativeDarkMapRequested();
-  const hasRuntimeOnlineStyler = typeof vectorRuntime.buildOnlineVectorStyle === "function";
-
-  if (!darkMode) {
-    setVectorPaint("background", "background-color", "#e8eee8");
-    setVectorPaint("natural_earth", "raster-opacity", 0.34);
-    setVectorPaint("water", "fill-color", "#a9c6d3");
-    setVectorPaint("water", "fill-opacity", 0.9);
-    setVectorPaint("landcover_wood", "fill-color", "rgba(146, 178, 132, 0.34)");
-    setVectorPaint("landcover_grass", "fill-color", "rgba(180, 199, 143, 0.22)");
-    setVectorPaint("landcover_wetland", "fill-color", "rgba(137, 176, 166, 0.2)");
-    setVectorPaint("park", "fill-color", "rgba(139, 183, 124, 0.24)");
-    setVectorPaint("boundary_2", "line-color", "rgba(62, 75, 86, 0.5)");
-    setVectorPaint("boundary_2", "line-width", ["interpolate", ["linear"], ["zoom"], 3, 0.8, 7, 1.2, 11, 1.7]);
-    setVectorPaint("boundary_3", "line-color", "rgba(82, 97, 109, 0.32)");
-    setVectorPaint("aeroway_runway", "line-color", "#263746");
-    setVectorPaint("aeroway_runway", "line-width", ["interpolate", ["linear"], ["zoom"], 7, 1.4, 12, 4.5]);
-    setVectorPaint("aeroway_taxiway", "line-color", "rgba(38, 55, 70, 0.42)");
-  } else if (!hasRuntimeOnlineStyler) {
-    setVectorPaint("background", "background-color", "#14202e");
-    setVectorPaint("natural_earth", "raster-opacity", 0.14);
-    setVectorPaint("water", "fill-color", "#0b1625");
-    setVectorPaint("water", "fill-opacity", 0.95);
-    setVectorPaint("landcover_wood", "fill-color", "rgba(30, 56, 58, 0.38)");
-    setVectorPaint("landcover_grass", "fill-color", "rgba(34, 58, 54, 0.28)");
-    setVectorPaint("landcover_wetland", "fill-color", "rgba(26, 56, 62, 0.28)");
-    setVectorPaint("park", "fill-color", "rgba(30, 58, 56, 0.3)");
-    setVectorPaint("boundary_2", "line-color", "rgba(148, 180, 212, 0.45)");
-    setVectorPaint("boundary_2", "line-width", ["interpolate", ["linear"], ["zoom"], 3, 0.8, 7, 1.2, 11, 1.7]);
-    setVectorPaint("boundary_3", "line-color", "rgba(128, 160, 192, 0.26)");
-    setVectorPaint("aeroway_runway", "line-color", "#466586");
-    setVectorPaint("aeroway_runway", "line-width", ["interpolate", ["linear"], ["zoom"], 7, 1.4, 12, 4.5]);
-    setVectorPaint("aeroway_taxiway", "line-color", "rgba(92, 126, 162, 0.45)");
-  }
-
-  [
-    "building",
-    "building-3d",
-    "poi_r20",
-    "poi_r7",
-    "poi_r1",
-    "poi_transit",
-    "road_one_way_arrow",
-    "road_one_way_arrow_opposite",
-    "road_shield_us",
-    "highway-shield-non-us",
-    "highway-shield-us-interstate",
-    "highway-name-path",
-    "highway-name-minor",
-    "road_area_pattern",
-    "road_path_pedestrian",
-    "bridge_path_pedestrian",
-    "tunnel_path_pedestrian",
-  ].forEach((layerId) => setVectorVisibility(layerId, false));
-
-  [
-    "road_minor",
-    "road_service_track",
-    "road_link",
-    "road_secondary_tertiary",
-    "road_trunk_primary",
-    "road_motorway",
-    "bridge_street",
-    "bridge_secondary_tertiary",
-    "bridge_trunk_primary",
-    "bridge_motorway",
-    "tunnel_minor",
-    "tunnel_secondary_tertiary",
-    "tunnel_trunk_primary",
-    "tunnel_motorway",
-  ].forEach((layerId) => {
-    setVectorPaint(layerId, "line-color", darkMode ? "rgba(124, 152, 184, 0.36)" : "rgba(178, 139, 82, 0.54)");
-    setVectorPaint(layerId, "line-opacity", ["interpolate", ["linear"], ["zoom"], 4, 0.05, 8, 0.18, 12, 0.34]);
-  });
-
-  ["label_country_1", "label_country_2", "label_country_3", "label_state", "label_city", "label_city_capital", "airport"].forEach((layerId) => {
-    setVectorPaint(layerId, "text-color", darkMode ? "#cbd8e6" : "#172536");
-    setVectorPaint(layerId, "text-halo-color", darkMode ? "rgba(11, 20, 32, 0.9)" : "rgba(242, 246, 238, 0.92)");
-    setVectorPaint(layerId, "text-halo-width", 1.2);
-  });
-}
-
-/**
  * 功能：执行 `markVectorStyleReady` 对应的业务逻辑。
  * 输入：无。
  * 输出：函数处理结果，或对应的界面/地图副作用。
@@ -2061,8 +2278,19 @@ function markVectorStyleReady() {
   if (vectorMapStyleReady || !isVectorBaseMap() || currentVectorStyleKey() !== vectorMapStyleMode) return;
   vectorMapStyleReady = true;
   applyTopoVectorStyle();
-  applyAeroVectorStyle();
-  updateContourLabelOpacity();
+  if (state.baseMap !== "offline") {
+    if (vectorMap.getSource("terrain-dem")) {
+      applyVectorTerrainStyle();
+    } else if (vectorMapContainer?.classList.contains("is-visible")) {
+      try {
+        if (ensureTerrainDemSource()) {
+          installVectorTerrainLayers();
+        }
+      } catch {
+        setStatus(t("map.contourRuntimeError"), true);
+      }
+    }
+  }
   resizeAndSyncVectorMap();
 }
 
@@ -2113,7 +2341,6 @@ function destroyVectorMap() {
   vectorMapStyleReady = false;
   vectorHasTiles = false;
   vectorMapLastSizeKey = "";
-  restoreVectorProperties.length = 0;
   if (vectorMapContainer) {
     vectorMapContainer.classList.remove("is-visible");
     vectorMapContainer.style.transform = "";
@@ -2134,6 +2361,78 @@ function scheduleVectorIdleDestroy() {
   }, VECTOR_IDLE_DISPOSE_MS);
 }
 
+function hasRenderedBaseVectorFeatures(mapInstance = vectorMap) {
+  if (!mapInstance || typeof mapInstance.queryRenderedFeatures !== "function") {
+    return false;
+  }
+  try {
+    const features = mapInstance.queryRenderedFeatures();
+    if (!Array.isArray(features) || !features.length) {
+      return false;
+    }
+    return features.some((feature) => (
+      feature?.source
+      && feature.source !== "terrain-contours"
+      && feature.source !== "terrain-dem"
+    ));
+  } catch (_) {
+    return false;
+  }
+}
+
+function hasLoadedBaseVectorTiles(mapInstance = vectorMap) {
+  if (!mapInstance) {
+    return false;
+  }
+  const sourceCaches = mapInstance.style?.sourceCaches;
+  if (sourceCaches && typeof sourceCaches === "object") {
+    let inspectedBaseSource = false;
+    for (const [sourceId, cache] of Object.entries(sourceCaches)) {
+      if (sourceId === "terrain-contours" || sourceId === "terrain-dem") {
+        continue;
+      }
+      const sourceType = cache?._source?.type || mapInstance.getSource?.(sourceId)?.type;
+      if (sourceType && sourceType !== "vector") {
+        continue;
+      }
+      inspectedBaseSource = true;
+      const tiles = cache?._tiles;
+      if (tiles && typeof tiles === "object") {
+        for (const tile of Object.values(tiles)) {
+          if (tile && tile.state === "loaded") {
+            return true;
+          }
+        }
+      }
+    }
+    if (inspectedBaseSource) {
+      return hasRenderedBaseVectorFeatures(mapInstance);
+    }
+  }
+  return hasRenderedBaseVectorFeatures(mapInstance);
+}
+
+function vectorStylesShareBaseSource(currentStyle, nextStyle) {
+  if (!currentStyle?.sources || !nextStyle?.sources) {
+    return false;
+  }
+  const baseSources = (styleObj) => Object.entries(styleObj.sources || {})
+    .filter(([id, src]) => id !== "terrain-dem" && id !== "terrain-contours" && src?.type === "vector");
+  const currentEntries = baseSources(currentStyle);
+  const nextEntries = baseSources(nextStyle);
+  if (!currentEntries.length || currentEntries.length !== nextEntries.length) {
+    return false;
+  }
+  return currentEntries.every(([id, src]) => {
+    const other = nextStyle.sources[id];
+    if (!other || other.type !== "vector") {
+      return false;
+    }
+    return String(src.url || "") === String(other.url || "")
+      && JSON.stringify(src.tiles || null) === JSON.stringify(other.tiles || null);
+  });
+}
+
 function handleVectorWebGLContextLost(event) {
   event?.originalEvent?.preventDefault?.();
   clearVectorWebGLContextLostTimer();
@@ -2143,16 +2442,32 @@ function handleVectorWebGLContextLost(event) {
       destroyVectorMap();
       return;
     }
-    const wasOffline = state.baseMap === "offline";
+    const wasOffline = state.baseMap === "offline" || currentMapSourceMode() === "offline";
     destroyVectorMap();
     if (wasOffline) {
-      handleOfflineTerrainUnavailable({ openManager: false, preserveSettingsMode: true });
-    } else {
-      state.onlineMapProvider = "arcgis";
+      state.baseMap = "offline";
+      map.getContainer().dataset.baseMap = "offline";
+      setMapSourceMode("offline", { persist: false });
+      clearActiveMapAttribution();
+      const offlineRasterActive = activeOfflineResource()?.kind === "raster";
+      setRasterBaseLayer(offlineRasterActive ? "offline" : "");
       syncMapThemeAttributes();
-      refreshOnlineBaseLayer();
-      setBaseMap("terrain", { persist: false });
+      updateMapTypeOptionState();
+      invalidateMapSizeWithoutDrift({ animate: false, pan: false });
+      invalidateNavLayout();
+      const offlineMsg = tFallback(
+        "map.offlineWebglLostFallback",
+        {},
+        "离线矢量底图 WebGL 上下文丢失，已保持离线模式（未发起在线请求）。请在离线地图管理中选择离线栅格或重新加载。",
+        "Offline vector WebGL context was lost. Staying strictly offline—open Offline Maps to pick an offline raster or reload.",
+      );
+      setStatus(offlineMsg, true, "error", { toast: true });
+      return;
     }
+    state.onlineMapProvider = "arcgis";
+    syncMapThemeAttributes();
+    refreshOnlineBaseLayer();
+    setBaseMap("terrain", { persist: false });
     const message = tFallback(
       "map.webglLostFallback",
       {},
@@ -2172,22 +2487,23 @@ function handleVectorWebGLContextRestored() {
   vectorMap.triggerRepaint();
 }
 
-// Keep the already visible map until GL has painted real source data, not
-// just a style background. Optional relief must not delay this transition.
+// Keep the already visible map until GL has painted real loaded source tiles,
+// not just an empty or error-only tile cache. Optional relief must not delay this.
 function revealVectorMap() {
   if (!pendingVectorLoad || !vectorHasTiles || !vectorMapStyleReady
       || !isVectorBaseMap() || vectorMapStyleMode !== currentVectorStyleKey()) return;
+  const hasRealTiles = hasLoadedBaseVectorTiles(vectorMap);
   // A hidden map may have painted a completely different region. On
-  // re-entry, distinguish a cached view from an empty first repaint.
+  // re-entry, distinguish a cached view with real loaded tiles from an empty repaint.
   if (pendingVectorLoad.checkCachedView) {
     pendingVectorLoad.checkCachedView = false;
-    pendingVectorLoad.waitForTile = !vectorMap.areTilesLoaded() && !vectorMap.queryRenderedFeatures().length;
+    pendingVectorLoad.waitForTile = !hasRealTiles;
     if (pendingVectorLoad.waitForTile && state.baseMap !== "offline" && navigator.onLine === false) {
       vectorLoadFailed(pendingVectorLoad, "map.vectorBaseError");
       return;
     }
   }
-  if (pendingVectorLoad.waitForTile && !vectorMap.areTilesLoaded()) return;
+  if (!hasRealTiles || pendingVectorLoad.waitForTile) return;
   clearTimeout(pendingVectorLoad.timer);
   pendingVectorLoad = null;
   cancelVectorIdleDestroy();
@@ -2199,7 +2515,8 @@ function revealVectorMap() {
   pendingVectorRasterRemovalFrame = window.requestAnimationFrame(() => {
     pendingVectorRasterRemovalFrame = window.requestAnimationFrame(() => {
       pendingVectorRasterRemovalFrame = 0;
-      if (vectorMap && isVectorBaseMap() && vectorMapContainer?.classList.contains("is-visible")) {
+      if (vectorMap && isVectorBaseMap() && vectorMapContainer?.classList.contains("is-visible")
+          && hasLoadedBaseVectorTiles(vectorMap)) {
         syncVectorMap();
         setRasterBaseLayer("");
       }
@@ -2216,21 +2533,32 @@ function revealVectorMap() {
 
 function vectorLoadFailed(load, message) {
   if (load !== pendingVectorLoad || !isVectorBaseMap()) return;
-  // Offline selection must not silently enable online access. A failed
-  // online source can use the existing terrain layer and can be retried.
-  if (state.baseMap === "offline") {
+  // Offline selection must never silently enable online access. Keep offline
+  // selection strictly offline and surface an actionable recovery notice.
+  if (state.baseMap === "offline" || currentMapSourceMode() === "offline") {
+    state.baseMap = "offline";
+    map.getContainer().dataset.baseMap = "offline";
     hideVectorMap();
-  } else {
-    state.onlineMapProvider = "arcgis";
-    syncMapThemeAttributes();
-    refreshOnlineBaseLayer();
-    setBaseMap("terrain", { persist: false });
+    clearActiveMapAttribution();
+    const offlineRasterActive = activeOfflineResource()?.kind === "raster";
+    setRasterBaseLayer(offlineRasterActive ? "offline" : "");
+    updateMapTypeOptionState();
+    setStatus(t(message), true, "error", { toast: true });
+    return;
   }
+  state.onlineMapProvider = "arcgis";
+  syncMapThemeAttributes();
+  refreshOnlineBaseLayer();
+  setBaseMap("terrain", { persist: false });
   setStatus(t(message), true);
 }
 
 function syncVectorMap() {
   if (!vectorCameraSync || !isVectorBaseMap()) return;
+  if (shouldDeferVectorMapResizeSync()) {
+    state.mobilePanelDeferredVectorResize = true;
+    return;
+  }
   if (typeof vectorCameraSync === "function") {
     vectorCameraSync();
   } else {
@@ -2238,9 +2566,13 @@ function syncVectorMap() {
   }
 }
 
-function resizeAndSyncVectorMap() {
+function resizeAndSyncVectorMap(options = {}) {
   vectorMapResizeFrame = 0;
   if (!vectorMap || !isVectorBaseMap()) return;
+  if (!options.force && shouldDeferVectorMapResizeSync()) {
+    state.mobilePanelDeferredVectorResize = true;
+    return;
+  }
   // A residual gesture transform must never feed back into the canvas size.
   const sizeKey = `${vectorMapContainer.clientWidth}:${vectorMapContainer.clientHeight}:${window.devicePixelRatio}`;
   if (sizeKey !== vectorMapLastSizeKey) {
@@ -2270,14 +2602,6 @@ function scheduleVectorMapResizeSync(options = {}) {
   vectorMapResizeFrame = window.requestAnimationFrame(resizeAndSyncVectorMap);
 }
 
-function flushDeferredVectorMapResizeSync() {
-  if (!state.mobilePanelDeferredVectorResize) {
-    return;
-  }
-  state.mobilePanelDeferredVectorResize = false;
-  scheduleVectorMapResizeSync({ force: true });
-}
-
 /**
  * 功能：安装地图容器尺寸监听器。
  * 输入：无。
@@ -2300,44 +2624,34 @@ async function showVectorMap() {
   const resource = state.baseMap === "offline" ? activeOfflineResource() : null;
   const targetStyleKey = currentVectorStyleKey();
   const darkMode = nativeDarkMapRequested();
-  const darkSuffix = darkMode ? ":dark" : ":light";
   const currentOnlineBase = String(vectorMapStyleMode || "").split(":")[0];
   // There is no Leaflet tile layer to supply a maximum once GL takes over.
   map.setMaxZoom(20);
-  const canSwitchOnlineInPlace = !resource
+  const sameStyleAlreadyReady = !resource
+    && Boolean(vectorMap)
+    && vectorMapStyleMode === targetStyleKey
+    && vectorMapStyleReady;
+  const hasLiveOnlineVector = !resource
     && Boolean(vectorMap)
     && VECTOR_BASE_MAP_TYPES.has(currentOnlineBase)
-    && String(vectorMapStyleMode || "").endsWith(darkSuffix)
-    && !darkMode
     && vectorMapStyleReady;
-  const alreadyVisibleInPlace = canSwitchOnlineInPlace && vectorMapContainer?.classList.contains("is-visible");
-  if (!resource && !canSwitchOnlineInPlace && navigator.onLine === false) {
+  const alreadyVisible = sameStyleAlreadyReady && vectorMapContainer?.classList.contains("is-visible");
+  if (!resource && !hasLiveOnlineVector && navigator.onLine === false) {
     vectorLoadFailed(load, "map.vectorBaseError");
     return;
   }
   // A local archive may only cover a small region or start at high zoom.
   // Keep listening for the first tile even if the user enters it much later.
-  // Switching vector <-> aero in place reuses the live online source and
-  // needs no 18s network failure timer.
-  if (!resource && !alreadyVisibleInPlace) {
+  if (!resource && !alreadyVisible) {
     load.timer = setTimeout(() => vectorLoadFailed(load, "map.vectorBaseError"), 18000);
   }
   try {
-    // Both online variants share all sources. Change only the properties
-    // we overrode, retaining the already drawn tiles, glyphs and relief.
-    if (canSwitchOnlineInPlace) {
+    if (sameStyleAlreadyReady) {
       ensureVectorMapResizeObserver();
-      load.checkCachedView = !alreadyVisibleInPlace;
-      if (vectorMapStyleMode !== targetStyleKey) {
-        for (const restore of restoreVectorProperties) restore();
-        restoreVectorProperties.length = 0;
-        vectorMapStyleReady = false;
-        vectorMapStyleMode = targetStyleKey;
-        markVectorStyleReady();
-      } else {
-        resizeAndSyncVectorMap();
-      }
-      if (alreadyVisibleInPlace && vectorHasTiles) {
+      load.checkCachedView = !alreadyVisible;
+      applyVectorTerrainStyle();
+      resizeAndSyncVectorMap();
+      if (alreadyVisible && vectorHasTiles) {
         revealVectorMap();
       } else {
         vectorMap.triggerRepaint();
@@ -2352,8 +2666,8 @@ async function showVectorMap() {
     if (load !== pendingVectorLoad || !isVectorBaseMap()) return;
     const style = resource
       ? buildOfflineVectorStyle(resource, names)
-      : (typeof vectorRuntime.buildOnlineVectorStyle === "function"
-        ? vectorRuntime.buildOnlineVectorStyle(onlineStyle, state.baseMap, { darkMode })
+      : (typeof buildOnlineVectorStyle === "function"
+        ? buildOnlineVectorStyle(onlineStyle, state.baseMap, { darkMode })
         : onlineStyle);
     if (names && !style.layers.some(layer => layer.source)) {
       vectorLoadFailed(load, "map.noCompatibleLayers");
@@ -2370,11 +2684,21 @@ function displayVectorStyle(style) {
   ensureVectorMapResizeObserver();
   const nextStyle = currentVectorStyleKey();
   const changed = vectorMapStyleMode !== nextStyle;
+  const previousStyle = vectorMap ? vectorMap.getStyle?.() : null;
+  const canDiffInPlace = Boolean(
+    vectorMap
+    && changed
+    && state.baseMap !== "offline"
+    && !String(vectorMapStyleMode || "").startsWith("offline:")
+    && vectorStylesShareBaseSource(previousStyle, style)
+    && hasLoadedBaseVectorTiles(vectorMap)
+  );
   pendingVectorLoad.checkCachedView = !changed && !container.classList.contains("is-visible");
   if (changed) {
-    restoreVectorProperties.length = 0;
     vectorMapStyleReady = false;
-    vectorHasTiles = false;
+    if (!canDiffInPlace) {
+      vectorHasTiles = false;
+    }
     vectorMapStyleMode = nextStyle;
   }
   if (!vectorMap) {
@@ -2401,21 +2725,43 @@ function displayVectorStyle(style) {
     });
     vectorCameraSync = connectVectorCamera(map, vectorMap, container);
     vectorMap.on("style.load", markVectorStyleReady);
-    vectorMap.on("sourcedata", event => {
-      if (!event.tile || event.source?.type !== "vector" || event.sourceId === "terrain-contours") return;
-      vectorHasTiles = true;
-      if (pendingVectorLoad) pendingVectorLoad.waitForTile = false;
+    vectorMap.on("sourcedata", (event) => {
+      if (event.source?.type !== "vector" || event.sourceId === "terrain-contours") return;
+      const loadedTileEvent = Boolean(event.tile && event.tile.state === "loaded");
+      if (loadedTileEvent || (event.isSourceLoaded && hasLoadedBaseVectorTiles(vectorMap))) {
+        vectorHasTiles = true;
+        if (pendingVectorLoad) pendingVectorLoad.waitForTile = false;
+      }
     });
     vectorMap.on("render", revealVectorMap);
     vectorMap.on("webglcontextlost", handleVectorWebGLContextLost);
     vectorMap.on("webglcontextrestored", handleVectorWebGLContextRestored);
-    vectorMap.on("error", event => {
+    vectorMap.on("error", (event) => {
       if (!pendingVectorLoad || !isVectorBaseMap() || currentVectorStyleKey() !== vectorMapStyleMode) return;
       if (!vectorMapStyleReady) vectorLoadFailed(pendingVectorLoad, "map.vectorBaseError");
       else console.warn("Vector tile unavailable", event.error);
     });
   } else {
-    if (changed) vectorMap.setStyle(style, { diff: false });
+    if (changed) {
+      if (canDiffInPlace) {
+        vectorMap.setStyle(style, { diff: true });
+        if (vectorMap.style?._loaded || vectorMap.isStyleLoaded?.()) {
+          vectorHasTiles = hasLoadedBaseVectorTiles(vectorMap);
+          markVectorStyleReady();
+          revealVectorMap();
+        }
+      } else {
+        // Keep a usable surface behind GL until the replacement style has genuine loaded tiles.
+        if (state.baseMap !== "offline" && !map.hasLayer(baseLayers.terrain)) {
+          if (baseLayers.terrain?._plannerLayerSignature !== onlineMapTileLayerSignature()) {
+            refreshOnlineBaseLayer();
+          }
+          setRasterBaseLayer("terrain");
+        }
+        container.classList.remove("is-visible");
+        vectorMap.setStyle(style, { diff: false });
+      }
+    }
     resizeAndSyncVectorMap();
     vectorMap.triggerRepaint();
   }
@@ -2437,7 +2783,6 @@ function hideVectorMap() {
     vectorMapStyleMode = "";
     vectorMapStyleReady = false;
     vectorHasTiles = false;
-    restoreVectorProperties.length = 0;
     // Keep a valid projection for a repaint already queued by MapLibre,
     // while detaching the old online/offline sources and cancelling their tile jobs.
     vectorMap.setStyle({ version: 8, sources: {}, layers: [] }, { diff: false });
@@ -2581,7 +2926,7 @@ function scheduleUIZoomLayoutRefresh() {
   }
   state.uiZoomLayoutFrame = window.requestAnimationFrame(() => {
     state.uiZoomLayoutFrame = 0;
-    map.invalidateSize({ animate: false, pan: false });
+    invalidateMapSizeWithoutDrift({ animate: false, pan: false });
     scheduleVectorMapResizeSync();
     scheduleFR24ProfileChartResize();
     scheduleCalculateRender();
@@ -2758,22 +3103,34 @@ function refreshActiveMapAttributionLanguage() {
  */
 function handleOfflineTerrainUnavailable({ openManager = false, preserveSettingsMode = false, messageKey = "offline.unavailable" } = {}) {
   if (state.baseMap === "offline") {
-    state.baseMap = "terrain";
-    if (VECTOR_BASE_MAP_TYPES.has(state.onlineMapProvider)) {
-      state.onlineMapProvider = "arcgis";
-    }
-    map.getContainer().dataset.baseMap = "terrain";
-    if (!preserveSettingsMode) {
+    if (preserveSettingsMode) {
+      // Stay strictly offline when the user selected Offline mode; never
+      // silently mount online ArcGIS tiles while Settings still says Offline.
+      state.baseMap = "offline";
+      map.getContainer().dataset.baseMap = "offline";
+      hideVectorMap();
+      clearActiveMapAttribution();
+      setRasterBaseLayer("");
+      syncMapThemeAttributes();
+      updateMapTypeOptionState();
+      invalidateMapSizeWithoutDrift({ animate: false, pan: false });
+      invalidateNavLayout();
+    } else {
+      state.baseMap = "terrain";
+      if (VECTOR_BASE_MAP_TYPES.has(state.onlineMapProvider)) {
+        state.onlineMapProvider = "arcgis";
+      }
+      map.getContainer().dataset.baseMap = "terrain";
       setMapSourceMode("online");
+      hideVectorMap();
+      clearActiveMapAttribution();
+      setRasterBaseLayer("terrain");
+      updateMapTypeOptionState();
+      invalidateMapSizeWithoutDrift({ animate: false, pan: false });
+      invalidateNavLayout();
     }
-    hideVectorMap();
-    clearActiveMapAttribution();
-    setRasterBaseLayer("terrain");
-    updateMapTypeOptionState();
-    map.invalidateSize({ pan: false });
-    invalidateNavLayout();
   }
-  setStatus(t(messageKey), true);
+  setStatus(t(messageKey), true, "warning", { toast: Boolean(preserveSettingsMode) });
   if (openManager) {
     state.offlineMapManagerTab = "manage";
     openOfflineMapManager();
@@ -3566,6 +3923,7 @@ function clearRouteDrawingState() {
   calculatePage.cancelRoute();
   clearMatchRestore();
   state.calculateAltitudeOverrides.clear();
+  state.telemetryRouteProgressNm = null;
   scheduleCalculateRender();
   renderWaypointEditor();
   renderAlternateLeg();
@@ -3812,76 +4170,277 @@ function createTrackHistoryControl() {
   return control;
 }
 
-function telemetryPlaneIconMarkup(headingDeg = 0) {
-  const rot = Number.isFinite(Number(headingDeg)) ? Number(headingDeg) : 0;
+const TELEMETRY_STALE_EXPIRY_MS = 10_000;
+
+function parseNullableNumber(value) {
+  if (value === null || value === undefined || value === "") {
+    return null;
+  }
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : null;
+}
+
+function parseValidUdpPort(value) {
+  if (value === null || value === undefined || value === "") {
+    return null;
+  }
+  const trimmed = String(value).trim();
+  if (!trimmed) {
+    return null;
+  }
+  const numeric = Number(trimmed);
+  if (!Number.isFinite(numeric)) {
+    return null;
+  }
+  const intPort = Math.trunc(numeric);
+  return intPort >= 1024 && intPort <= 65535 ? intPort : null;
+}
+
+function isHttpTelemetrySource(rawSource) {
+  const normalized = String(rawSource || "").trim().toLowerCase();
+  return normalized === "bridge" || normalized.includes("http");
+}
+
+function formatTelemetrySourceBadgeName(rawSource) {
+  if (isHttpTelemetrySource(rawSource)) {
+    return tFallback("map.telemetry.srcHttp", {}, "HTTP", "HTTP");
+  }
+  const normalized = String(rawSource || "").trim().toLowerCase();
+  if (!normalized || normalized === "none") {
+    return "UDP";
+  }
+  if (normalized.includes("udp") || normalized.includes("xplane") || normalized.includes("msfs")) {
+    return "UDP";
+  }
+  return String(rawSource).trim().toUpperCase();
+}
+
+function isTelemetryDarkMap() {
+  return document.documentElement.dataset.darkMapActive === "true";
+}
+
+function telemetryTriggerIconMarkup() {
   return `
-    <svg viewBox="0 0 24 24" aria-hidden="true" style="transform: rotate(${rot.toFixed(1)}deg);">
-      <path d="M12 2.4 13.8 9l6.7 3.2v1.8l-6.7-1.6-.2 4.8 2.4 1.8v1.4L12 19.3l-4 1.1V19l2.4-1.8-.2-4.8L3.5 14v-1.8L10.2 9 12 2.4Z" />
+    <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M19.8 2.5Q21.9 2.1 21.5 4.2L17.3 9.4L20.4 19.5L18.5 20.9L13 13.5L8.8 17.1L10 21L8.6 21.9L6.6 18.7L4.8 19.2L5.3 17.4L2.1 15.4L3 14L6.9 15.2L10.5 11L3.1 5.5L4.5 3.6L14.6 6.7Z" />
     </svg>
   `;
 }
 
-function estimateTelemetryTodRemainingNm(telemetry) {
+function telemetryPlaneIconMarkup(headingDeg = null, darkMode = false) {
+  const fill = darkMode ? "#FF4DA6" : "#D81B60";
+  const stroke = darkMode ? "#09131F" : "#FFFFFF";
+  const strokeWidth = darkMode ? "2.0" : "1.8";
+  const parsedHeading = parseNullableNumber(headingDeg);
+  if (parsedHeading === null) {
+    return `
+      <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="7.5" fill="${fill}" fill-opacity="0.22" stroke="${fill}" stroke-width="1.6" />
+        <circle cx="12" cy="12" r="4.2" fill="${fill}" stroke="${stroke}" stroke-width="${strokeWidth}" />
+      </svg>
+    `;
+  }
+  const rot = ((parsedHeading % 360) + 360) % 360;
+  return `
+    <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true" style="transform: rotate(${rot.toFixed(1)}deg);">
+      <path d="M14 2.8 16.1 10.6 24 14.3v2.1l-7.9-1.9-.2 5.7 2.8 2.1v1.7L14 22.6 9.3 24v-1.7l2.8-2.1-.2-5.7L4 16.4v-2.1l7.9-3.7L14 2.8Z" fill="${fill}" stroke="${stroke}" stroke-width="${strokeWidth}" stroke-linejoin="round" paint-order="stroke fill" />
+    </svg>
+  `;
+}
+
+function telemetryRecenterIconMarkup() {
+  return `
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="4.2" />
+      <path d="M12 2.5v3.2M12 18.3v3.2M2.5 12h3.2M18.3 12h3.2" />
+    </svg>
+  `;
+}
+
+function telemetryPlayPauseIconMarkup(paused) {
+  return paused
+    ? `<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7.5 5.2 19 12l-11.5 6.8V5.2Z" /></svg>`
+    : `<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6.5" y="5.5" width="4" height="13" rx="1.2" /><rect x="13.5" y="5.5" width="4" height="13" rx="1.2" /></svg>`;
+}
+
+function telemetryExpandIconMarkup(open) {
+  return `
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="${open ? "M6 15l6-6 6 6" : "M6 9l6 6 6-6"}" />
+    </svg>
+  `;
+}
+
+function resolveTelemetryAlongRouteProgress(telemetry) {
   const points = state.currentRoutePayload?.points || [];
-  if (!telemetry || !Number.isFinite(Number(telemetry.lat)) || !Number.isFinite(Number(telemetry.lon)) || points.length < 2) {
+  if (!telemetry || !telemetry.active || telemetry.stale || points.length < 2) {
     return null;
   }
-  const dest = points[points.length - 1];
-  const distToDestNm = greatCircleDistanceNm(
-    { lat: Number(telemetry.lat), lon: Number(telemetry.lon) },
-    { lat: Number(dest.lat), lon: Number(dest.lon) },
-  );
-  const currentAltFt = Number(telemetry.altitude_ft) || 0;
-  const destElevFt = Number(state.arrivalAirport?.elevation) || 0;
-  const profileTodFromEnd = (() => {
-    const profile = state.calculateProfileData;
-    const totalNm = Number(profile?.totalDistanceNm);
-    const todNm = Number(profile?.todDistanceNm ?? profile?.todNm);
-    if (Number.isFinite(totalNm) && Number.isFinite(todNm) && totalNm > todNm) {
-      return totalNm - todNm;
+  const lat = parseNullableNumber(telemetry.lat);
+  const lon = parseNullableNumber(telemetry.lon);
+  const isDemo = telemetry.mode === "demo" || state.telemetryMode === "demo";
+  const demoProgressNm = isDemo
+    ? parseNullableNumber(telemetry.demo_progress_nm ?? state.telemetryDemoProgressNm)
+    : null;
+  if (demoProgressNm === null && (lat === null || lon === null)) {
+    return null;
+  }
+  const headingDeg = parseNullableNumber(telemetry.heading_deg);
+  const prevDistanceNm = isDemo
+    ? demoProgressNm
+    : parseNullableNumber(state.telemetryRouteProgressNm);
+  if (typeof resolveAlongRouteProgress === "function") {
+    const resolved = resolveAlongRouteProgress(
+      points,
+      lat !== null && lon !== null ? { lat, lon } : null,
+      { demoProgressNm, headingDeg, prevDistanceNm },
+    );
+    if (resolved?.valid) {
+      state.telemetryRouteProgressNm = resolved.alongNm;
+      return resolved;
     }
+    return null;
+  }
+  // Defensive fallback matching cumulative route length if helper not yet loaded.
+  const pts = withDisplayLongitudes(points);
+  let totalNm = 0;
+  for (let i = 1; i < pts.length; i += 1) {
+    totalNm += Math.max(0, greatCircleDistanceNm(pts[i - 1], pts[i]));
+  }
+  if (totalNm <= 0) return null;
+  if (demoProgressNm !== null) {
+    const alongNm = clampNumber(demoProgressNm, 0, totalNm);
+    state.telemetryRouteProgressNm = alongNm;
+    return { valid: true, alongNm, totalNm, remainingNm: Math.max(0, totalNm - alongNm), legIndex: 0, crossTrackNm: 0, segmentBearingDeg: headingDeg };
+  }
+  return null;
+}
+
+function estimateTelemetryTodRemainingNm(telemetry) {
+  if (!telemetry || !telemetry.active || telemetry.stale) {
+    return null;
+  }
+  const progress = resolveTelemetryAlongRouteProgress(telemetry);
+  if (!progress || !progress.valid || !Number.isFinite(progress.totalNm) || progress.totalNm <= 0) {
+    return null;
+  }
+  const profile = state.calculateProfileData;
+  const profileTotalNm = parseNullableNumber(profile?.totalDistanceNm);
+  const profileTodNm = parseNullableNumber(profile?.todDistanceNm ?? profile?.todNm);
+  let todNm = null;
+  if (profileTotalNm !== null && profileTotalNm > 0 && profileTodNm !== null && profileTodNm >= 0 && profileTodNm <= profileTotalNm) {
+    if (Math.abs(profileTotalNm - progress.totalNm) <= Math.max(5, progress.totalNm * 0.05)) {
+      todNm = profileTodNm;
+    } else {
+      const todFromEnd = Math.max(0, profileTotalNm - profileTodNm);
+      todNm = Math.max(0, progress.totalNm - todFromEnd);
+    }
+  } else {
+    const currentAltFt = parseNullableNumber(telemetry.altitude_ft);
+    if (currentAltFt === null) {
+      return null;
+    }
+    const destElevFt = Number(state.arrivalAirport?.elevation) || 0;
     const descentHeightFt = Math.max(0, currentAltFt - destElevFt);
-    return (descentHeightFt / 1000) * 3.1;
-  })();
-  return Math.max(0, distToDestNm - profileTodFromEnd);
+    const descentDistNm = Math.min(progress.totalNm * 0.4, (descentHeightFt / 1000) * 3.1);
+    todNm = Math.max(0, progress.totalNm - descentDistNm);
+  }
+  return Math.max(0, todNm - progress.alongNm);
 }
 
 function formatTelemetryAltitude(altFt) {
-  const numeric = Number(altFt);
-  if (!Number.isFinite(numeric)) return "--";
+  const numeric = parseNullableNumber(altFt);
+  if (numeric === null) return "--";
   if (numeric >= 18000) {
     return `FL${String(Math.round(numeric / 100)).padStart(3, "0")}`;
   }
   return `${Math.round(numeric).toLocaleString(currentLanguage())} ft`;
 }
 
+function currentTelemetryStateKey() {
+  const mode = state.telemetryMode;
+  if (mode === "demo") {
+    return state.telemetryDemoPaused ? "paused" : "demo";
+  }
+  if (mode === "live") {
+    return state.liveTelemetry?.active && state.liveTelemetry?.connected && !state.liveTelemetry?.stale
+      ? "connected"
+      : "waiting";
+  }
+  return "idle";
+}
+
+function formatTelemetrySourceText({ compact = false } = {}) {
+  const mode = state.telemetryMode;
+  if (mode === "demo") {
+    if (compact && state.telemetryDemoPaused) {
+      return tFallback("map.telemetry.statusPaused", {}, "已暂停", "PAUSED");
+    }
+    const demoLabel = tFallback("map.telemetry.srcDemo", {}, "演示", "DEMO");
+    return `${demoLabel} ${state.telemetryDemoSpeed}×`;
+  }
+  if (mode === "live") {
+    const srv = state.telemetryServerState || {};
+    const port = parseValidUdpPort(srv.udp_port) ?? 49003;
+    const isFreshLive = Boolean(state.liveTelemetry?.active && state.liveTelemetry?.connected && !state.liveTelemetry?.stale);
+    const isStale = Boolean(state.liveTelemetry?.stale);
+    const rawSource = String((isFreshLive ? state.liveTelemetry?.source : "") || srv.source || "").toLowerCase();
+    if (compact) {
+      if (isStale && !isFreshLive) {
+        return tFallback("map.telemetry.statusStaleShort", {}, "超时", "STALE");
+      }
+      if (!isFreshLive) {
+        return tFallback("map.telemetry.statusWaiting", {}, "等待", "WAIT");
+      }
+      if (isHttpTelemetrySource(rawSource)) {
+        return tFallback("map.telemetry.srcHttp", {}, "HTTP", "HTTP");
+      }
+      return "UDP";
+    }
+    if (isHttpTelemetrySource(rawSource)) {
+      return tFallback("map.telemetry.srcHttp", {}, "HTTP", "HTTP");
+    }
+    return tFallback("map.telemetry.srcUdp", { port }, "UDP :{port}", "UDP :{port}");
+  }
+  return tFallback("map.telemetry.srcOff", {}, "未激活", "OFF");
+}
+
 function renderTelemetryOverlay() {
   telemetryLayerGroup.clearLayers();
   const data = state.liveTelemetry;
-  if (!data?.active || !Number.isFinite(Number(data.lat)) || !Number.isFinite(Number(data.lon))) {
+  const lat = parseNullableNumber(data?.lat);
+  const lon = parseNullableNumber(data?.lon);
+  if (!data?.active || data?.stale || lat === null || lon === null) {
     setLayerGroupVisible(telemetryLayerGroup, false);
     return;
   }
-  const lat = Number(data.lat);
-  const lon = Number(data.lon);
-  const heading = Number.isFinite(Number(data.heading_deg)) ? ((Number(data.heading_deg) % 360) + 360) % 360 : 0;
+  const rawHeading = parseNullableNumber(data.heading_deg);
+  const heading = rawHeading !== null ? ((rawHeading % 360) + 360) % 360 : null;
+  const gs = parseNullableNumber(data.ground_speed_kt);
+  // Strict 3-minute prediction vector: GS (kt) * (3 / 60) = GS / 20 NM.
+  // Suppress completely when stationary (< 15 kt) or when GS/heading is unknown.
+  const canDrawVector = Boolean(state.telemetryShowVector && gs !== null && gs >= 15 && heading !== null);
+  const vectorNm = canDrawVector ? gs / 20 : 0;
   const trail = Array.isArray(data.trail) ? data.trail : [];
-  const projected = geodesicDestinationPoint(lat, lon, heading, 24);
-  const projectedLon = unwrapLongitudeNear(projected.lon, lon);
-  const isDay = document.documentElement.dataset.theme === "day";
-  const trailColor = isDay ? "#0284c7" : "#38bdf8";
-  const vectorColor = isDay ? "#d97706" : "#ffd166";
+  const projected = canDrawVector ? geodesicDestinationPoint(lat, lon, heading, vectorNm) : null;
+  const projectedLon = projected ? unwrapLongitudeNear(projected.lon, lon) : lon;
+  const darkMap = isTelemetryDarkMap();
+  const trailColor = darkMap ? "#FF4DA6" : "#D81B60";
+  const trailCasingColor = darkMap ? "#09131F" : "#FFFFFF";
+  const trailCasingOpacity = darkMap ? 0.62 : 0.68;
+  const vectorColor = darkMap ? "#FF7AC3" : "#D81B60";
+  const vectorOpacity = darkMap ? 0.88 : 0.84;
 
   const worldOffsets = [-360, 0, 360];
   worldOffsets.forEach((offset) => {
-    if (trail.length >= 2) {
+    if (state.telemetryShowTrail && trail.length >= 2) {
       const latlngs = [];
       let prevLon = lon + offset;
       for (let i = 0; i < trail.length; i += 1) {
         const pt = trail[i];
-        const tLat = Number(Array.isArray(pt) ? pt[0] : pt?.lat);
-        const tLon = Number(Array.isArray(pt) ? pt[1] : pt?.lon);
-        if (!Number.isFinite(tLat) || !Number.isFinite(tLon)) continue;
+        const tLat = parseNullableNumber(Array.isArray(pt) ? pt[0] : pt?.lat);
+        const tLon = parseNullableNumber(Array.isArray(pt) ? pt[1] : pt?.lon);
+        if (tLat === null || tLon === null) continue;
         const unwrapped = i === 0 ? unwrapLongitudeNear(tLon + offset, lon + offset) : unwrapLongitudeNear(tLon + offset, prevLon);
         prevLon = unwrapped;
         latlngs.push([tLat, unwrapped]);
@@ -3889,32 +4448,43 @@ function renderTelemetryOverlay() {
       if (latlngs.length >= 2) {
         L.polyline(latlngs, {
           pane: "routePane",
+          color: trailCasingColor,
+          weight: 4.4,
+          opacity: trailCasingOpacity,
+          interactive: false,
+        }).addTo(telemetryLayerGroup);
+        L.polyline(latlngs, {
+          pane: "routePane",
           color: trailColor,
-          weight: 2.6,
-          opacity: 0.85,
+          weight: 2.5,
+          opacity: darkMap ? 0.92 : 0.90,
           interactive: false,
         }).addTo(telemetryLayerGroup);
       }
     }
 
-    L.polyline([[lat, lon + offset], [projected.lat, projectedLon + offset]], {
-      pane: "routePane",
-      color: vectorColor,
-      weight: 1.6,
-      dashArray: "5 5",
-      opacity: 0.86,
-      interactive: false,
-    }).addTo(telemetryLayerGroup);
+    if (canDrawVector && projected) {
+      L.polyline([[lat, lon + offset], [projected.lat, projectedLon + offset]], {
+        pane: "routePane",
+        color: vectorColor,
+        weight: 1.8,
+        dashArray: "5 5",
+        opacity: vectorOpacity,
+        interactive: false,
+      }).addTo(telemetryLayerGroup);
+    }
 
+    const iconDim = heading === null ? 24 : 28;
+    const iconAnchor = iconDim / 2;
     L.marker([lat, lon + offset], {
       pane: "labelPane",
       interactive: false,
       keyboard: false,
       icon: L.divIcon({
-        className: "telemetry-aircraft-icon",
-        html: telemetryPlaneIconMarkup(heading),
-        iconSize: [28, 28],
-        iconAnchor: [14, 14],
+        className: "telemetry-aircraft-icon telemetry-aircraft-marker",
+        html: telemetryPlaneIconMarkup(heading, darkMap),
+        iconSize: [iconDim, iconDim],
+        iconAnchor: [iconAnchor, iconAnchor],
       }),
     }).addTo(telemetryLayerGroup);
   });
@@ -3922,146 +4492,625 @@ function renderTelemetryOverlay() {
   setLayerGroupVisible(telemetryLayerGroup, true);
 }
 
+function cancelDeferredTelemetrySettingsRefresh() {
+  if (telemetrySettingsRefreshFrame) {
+    window.cancelAnimationFrame(telemetrySettingsRefreshFrame);
+    telemetrySettingsRefreshFrame = 0;
+  }
+  if (telemetrySettingsRefreshTimer) {
+    window.clearTimeout(telemetrySettingsRefreshTimer);
+    telemetrySettingsRefreshTimer = 0;
+  }
+}
+
+function scheduleDeferredTelemetrySettingsRefresh() {
+  cancelDeferredTelemetrySettingsRefresh();
+  telemetrySettingsRefreshFrame = window.requestAnimationFrame(() => {
+    telemetrySettingsRefreshFrame = 0;
+    telemetrySettingsRefreshTimer = window.setTimeout(() => {
+      telemetrySettingsRefreshTimer = 0;
+      if (!state.telemetryPanelOpen) return;
+      refreshTelemetrySettingsState().catch(() => {});
+    }, 80);
+  });
+}
+
+function setTelemetryPanelOpen(open, { restoreFocus = false } = {}) {
+  const nextOpen = Boolean(open);
+  const changed = state.telemetryPanelOpen !== nextOpen;
+  state.telemetryPanelOpen = nextOpen;
+  const refs = telemetryControlRefs;
+  const hudRefs = telemetryHudRefs;
+  const cache = telemetryUiCache;
+
+  // Fast-path panel visibility, class, and aria-expanded directly on the click frame.
+  if (refs?.panel) {
+    const nextHidden = !nextOpen;
+    if (!cache || cache.panelHidden !== nextHidden) {
+      refs.panel.hidden = nextHidden;
+      if (cache) cache.panelHidden = nextHidden;
+    }
+    if (!cache || cache.panelOpen !== nextOpen) {
+      refs.panel.classList.toggle("is-open", nextOpen);
+      if (cache) cache.panelOpen = nextOpen;
+    }
+  }
+  if (refs?.toggleBtn) {
+    const expanded = String(nextOpen);
+    if (!cache || cache.toggleExpanded !== expanded) {
+      refs.toggleBtn.setAttribute("aria-expanded", expanded);
+      if (cache) cache.toggleExpanded = expanded;
+    }
+  }
+  if (hudRefs?.hudExpandBtn) {
+    const openState = nextOpen ? "open" : "closed";
+    if (!cache || cache.hudExpandState !== openState) {
+      hudRefs.hudExpandBtn.dataset.panelState = openState;
+      hudRefs.hudExpandBtn.innerHTML = telemetryExpandIconMarkup(nextOpen);
+      hudRefs.hudExpandBtn.classList.toggle("is-active", nextOpen);
+      hudRefs.hudExpandBtn.setAttribute("aria-expanded", String(nextOpen));
+      if (cache) cache.hudExpandState = openState;
+    }
+  }
+
+  if (nextOpen) {
+    updateTelemetryUi();
+    if (changed) {
+      scheduleDeferredTelemetrySettingsRefresh();
+    }
+  } else {
+    cancelDeferredTelemetrySettingsRefresh();
+    if (restoreFocus) {
+      refs?.toggleBtn?.focus();
+    }
+  }
+}
+
+function toggleTelemetryPanelOpen(options = {}) {
+  setTelemetryPanelOpen(!state.telemetryPanelOpen, options);
+}
+
+function toggleDemoPlayback() {
+  if (state.telemetryMode !== "demo") return;
+  const totalNm = state.telemetryDemoTotalNm || buildDemoRouteTrack()?.totalNm || 0;
+  if (totalNm > 0 && state.telemetryDemoProgressNm >= totalNm) {
+    startDemoFlight();
+    return;
+  }
+  state.telemetryDemoPaused = !state.telemetryDemoPaused;
+  state.telemetryDemoLastTickMs = performance.now();
+  updateTelemetryUi();
+}
+
+function recenterTelemetryMap() {
+  state.telemetryFollow = true;
+  const data = state.liveTelemetry;
+  const lat = parseNullableNumber(data?.lat);
+  const lon = parseNullableNumber(data?.lon);
+  if (data?.active && !data?.stale && lat !== null && lon !== null) {
+    maybeFollowTelemetryPosition(lat, lon, parseNullableNumber(data.heading_deg), { force: true });
+  }
+  updateTelemetryUi();
+}
+
+async function clearActiveTelemetryTrail() {
+  if (state.telemetryMode === "demo") {
+    state.telemetryDemoTrail = [];
+    if (state.liveTelemetry) state.liveTelemetry.trail = [];
+    renderTelemetryOverlay();
+    showGlobalToast(
+      tFallback("settings.telemetryTrailCleared", {}, "已清空遥测尾迹。", "Telemetry trail cleared."),
+      "success",
+    );
+    return;
+  }
+  await configureTelemetryUdp({ clearTrail: true });
+}
+
+function renderTelemetrySetupGuideBody(node, port) {
+  if (!node) return;
+  const key = `${currentLanguage()}:${port}`;
+  if (node.dataset.renderKey === key) return;
+  node.dataset.renderKey = key;
+  const bodyText = tFallback(
+    "map.telemetry.setupBody",
+    { port },
+    "X-Plane 数据输出设为 127.0.0.1:{port}（勾选组 3/4/17/20）；MSFS 或脚本可发送 JSON UDP 或 POST /api/telemetry/update。",
+    "Set X-Plane Data Output to 127.0.0.1:{port} (groups 3/4/17/20), or send JSON UDP / POST /api/telemetry/update from MSFS companion bridges.",
+  );
+  const badgeText = tFallback("map.telemetry.liveLoopbackBadge", {}, "仅本机回环 127.0.0.1", "Loopback 127.0.0.1 only");
+  node.innerHTML = `
+    <p>${escapeHtml(bodyText)}</p>
+    <div class="telemetry-setup-meta">
+      <span class="telemetry-loopback-badge">${escapeHtml(badgeText)}</span>
+      <code>127.0.0.1:${escapeHtml(String(port))}</code>
+      <code>POST /api/telemetry/update</code>
+    </div>
+  `;
+}
+
+function ensureTelemetryHudStrip() {
+  if (telemetryHudStripElement) return telemetryHudStripElement;
+  const hud = document.createElement("div");
+  hud.id = "telemetryHudStrip";
+  hud.className = "telemetry-hud-strip";
+  hud.setAttribute("role", "region");
+  hud.setAttribute("aria-label", tFallback("map.telemetry.title", {}, "实时跟飞", "Moving Map"));
+  hud.hidden = true;
+  hud.innerHTML = `
+    <div class="telemetry-hud-status">
+      <span class="telemetry-hud-dot" id="telemetryHudDot" data-telemetry-state="idle" aria-hidden="true"></span>
+      <span id="telemetryHudSource" class="telemetry-hud-source">OFF</span>
+    </div>
+    <div class="telemetry-hud-metrics">
+      <div class="telemetry-hud-item"><span data-telemetry-hud-label="gs">GS</span><strong id="telemetryHudGs">--</strong></div>
+      <div class="telemetry-hud-item"><span data-telemetry-hud-label="alt">ALT</span><strong id="telemetryHudAlt">--</strong></div>
+      <div class="telemetry-hud-item"><span data-telemetry-hud-label="hdg">HDG</span><strong id="telemetryHudHdg">--</strong></div>
+      <div class="telemetry-hud-item telemetry-hud-wide"><span data-telemetry-hud-label="vs">VS</span><strong id="telemetryHudVs">--</strong></div>
+      <div class="telemetry-hud-item telemetry-hud-wide"><span data-telemetry-hud-label="tod">TOD</span><strong id="telemetryHudTod">--</strong></div>
+    </div>
+    <div class="telemetry-hud-actions">
+      <button type="button" id="telemetryRecenterBtn" class="telemetry-hud-btn is-locked" aria-pressed="true">${telemetryRecenterIconMarkup()}</button>
+      <button type="button" id="telemetryHudPlayBtn" class="telemetry-hud-btn telemetry-hud-wide" hidden>${telemetryPlayPauseIconMarkup(false)}</button>
+      <button type="button" id="telemetryHudExpandBtn" class="telemetry-hud-btn" aria-expanded="false" aria-controls="telemetryPanel">${telemetryExpandIconMarkup(false)}</button>
+    </div>
+  `;
+  const recenterBtn = hud.querySelector("#telemetryRecenterBtn");
+  const hudPlayBtn = hud.querySelector("#telemetryHudPlayBtn");
+  const hudExpandBtn = hud.querySelector("#telemetryHudExpandBtn");
+  recenterBtn?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    recenterTelemetryMap();
+  });
+  hudPlayBtn?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    toggleDemoPlayback();
+  });
+  hudExpandBtn?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    toggleTelemetryPanelOpen();
+  });
+  L.DomEvent.disableClickPropagation(hud);
+  L.DomEvent.disableScrollPropagation(hud);
+  map.getContainer().appendChild(hud);
+  telemetryHudStripElement = hud;
+  telemetryHudRefs = {
+    hud,
+    hudDot: hud.querySelector("#telemetryHudDot"),
+    hudSource: hud.querySelector("#telemetryHudSource"),
+    hudGs: hud.querySelector("#telemetryHudGs"),
+    hudAlt: hud.querySelector("#telemetryHudAlt"),
+    hudHdg: hud.querySelector("#telemetryHudHdg"),
+    hudVs: hud.querySelector("#telemetryHudVs"),
+    hudTod: hud.querySelector("#telemetryHudTod"),
+    recenterBtn,
+    hudPlayBtn,
+    hudExpandBtn,
+  };
+  return hud;
+}
+
+function setTelemetryTextIfDirty(node, cache, key, next) {
+  if (!node || cache[key] === next) return;
+  cache[key] = next;
+  node.textContent = next;
+}
+
+function setTelemetryAttrIfDirty(node, cache, key, attr, next) {
+  if (!node || cache[key] === next) return;
+  cache[key] = next;
+  node.setAttribute(attr, next);
+}
+
+function setTelemetryDatasetIfDirty(node, cache, key, prop, next) {
+  if (!node || cache[key] === next) return;
+  cache[key] = next;
+  node.dataset[prop] = next;
+}
+
+function setTelemetryHiddenIfDirty(node, cache, key, next) {
+  if (!node || cache[key] === next) return;
+  cache[key] = next;
+  node.hidden = next;
+}
+
+function setTelemetryClassIfDirty(node, cache, key, className, next) {
+  if (!node || cache[key] === next) return;
+  cache[key] = next;
+  node.classList.toggle(className, next);
+}
+
 function updateTelemetryUi() {
-  if (!telemetryControlContainer) return;
-  const toggleBtn = telemetryControlContainer.querySelector("#telemetryToggleBtn");
-  const panel = telemetryControlContainer.querySelector("#telemetryPanel");
+  const refs = telemetryControlRefs;
+  if (!refs) return;
+  ensureTelemetryHudStrip();
+  const hudRefs = telemetryHudRefs;
+  const cache = telemetryUiCache || (telemetryUiCache = Object.create(null));
+  const lang = currentLanguage();
+  const langChanged = cache.lang !== lang;
   const mode = state.telemetryMode;
   const active = mode !== "off";
-  if (toggleBtn) {
-    const label = tFallback("map.telemetry.toggle", {}, "跟飞", "Track");
-    toggleBtn.classList.toggle("is-active", active);
-    toggleBtn.setAttribute("aria-expanded", String(state.telemetryPanelOpen));
-    toggleBtn.title = tFallback("map.telemetry.toggleTitle", {}, "模拟器实时跟飞 / 演示飞行", "Live Moving Map / Demo Flight");
-    const labelSpan = toggleBtn.querySelector(".telemetry-toggle-label");
-    if (labelSpan) labelSpan.textContent = label;
-  }
-  if (!panel) return;
-  panel.classList.toggle("hidden", !state.telemetryPanelOpen);
-
-  const titleNode = panel.querySelector("[data-telemetry-title]");
-  if (titleNode) {
-    titleNode.textContent = tFallback("map.telemetry.panelTitle", {}, "实时跟飞", "Moving Map");
-  }
-  const badgeNode = panel.querySelector("#telemetryStatusBadge");
-  if (badgeNode) {
-    let badgeText = tFallback("map.telemetry.statusIdle", {}, "待机", "Idle");
-    if (mode === "demo") {
-      badgeText = state.telemetryDemoPaused
-        ? tFallback("map.telemetry.statusPaused", {}, "演示已暂停", "Demo Paused")
-        : tFallback("map.telemetry.statusDemo", {}, "演示飞行", "Demo Flight");
-    } else if (mode === "live") {
-      badgeText = state.liveTelemetry?.connected
-        ? tFallback("map.telemetry.statusConnected", {}, "实时连接", "Live Connected")
-        : tFallback("map.telemetry.statusWaiting", {}, "等待遥测", "Waiting UDP/HTTP");
-    }
-    badgeNode.textContent = badgeText;
-    badgeNode.dataset.telemetryState = mode === "demo"
-      ? (state.telemetryDemoPaused ? "paused" : "demo")
-      : (mode === "live" ? (state.liveTelemetry?.connected ? "connected" : "waiting") : "idle");
-  }
-
-  const liveBtn = panel.querySelector("#telemetryLiveBtn");
-  const demoBtn = panel.querySelector("#telemetryDemoBtn");
-  const stopBtn = panel.querySelector("#telemetryStopBtn");
-  const followToggle = panel.querySelector("#telemetryFollowToggle");
-  const followLabel = panel.querySelector("[data-telemetry-follow-label]");
-  const demoControls = panel.querySelector("#telemetryDemoControls");
-  const demoPauseBtn = panel.querySelector("#telemetryDemoPauseBtn");
-  const demoSpeedBtn = panel.querySelector("#telemetryDemoSpeedBtn");
-
-  if (liveBtn) {
-    liveBtn.textContent = tFallback("map.telemetry.live", {}, "实时遥测", "Live");
-    liveBtn.classList.toggle("active", mode === "live");
-  }
-  if (demoBtn) {
-    demoBtn.textContent = tFallback("map.telemetry.demo", {}, "演示飞行", "Demo");
-    demoBtn.classList.toggle("active", mode === "demo");
-  }
-  if (stopBtn) {
-    stopBtn.textContent = tFallback("map.telemetry.stop", {}, "停止", "Stop");
-    stopBtn.disabled = !active;
-  }
-  if (followToggle) {
-    followToggle.checked = Boolean(state.telemetryFollow);
-  }
-  if (followLabel) {
-    followLabel.textContent = tFallback("map.telemetry.follow", {}, "视角跟随", "Follow");
-  }
-  if (demoControls) {
-    demoControls.classList.toggle("hidden", mode !== "demo");
-  }
-  if (demoPauseBtn) {
-    demoPauseBtn.textContent = state.telemetryDemoPaused
-      ? tFallback("map.telemetry.resume", {}, "继续", "Resume")
-      : tFallback("map.telemetry.pause", {}, "暂停", "Pause");
-  }
-  if (demoSpeedBtn) {
-    demoSpeedBtn.textContent = `${state.telemetryDemoSpeed}×`;
-  }
-
+  const panelOpen = Boolean(state.telemetryPanelOpen);
+  const stateKey = currentTelemetryStateKey();
   const data = state.liveTelemetry;
-  const altNode = panel.querySelector("#telemetryReadoutAlt");
-  const gsNode = panel.querySelector("#telemetryReadoutGs");
-  const hdgNode = panel.querySelector("#telemetryReadoutHdg");
-  const vsNode = panel.querySelector("#telemetryReadoutVs");
-  const todNode = panel.querySelector("#telemetryReadoutTod");
-  if (altNode) altNode.textContent = data?.active ? formatTelemetryAltitude(data.altitude_ft) : "--";
-  if (gsNode) gsNode.textContent = data?.active && Number.isFinite(Number(data.ground_speed_kt)) ? `${Math.round(Number(data.ground_speed_kt))} kt` : "--";
-  if (hdgNode) hdgNode.textContent = data?.active && Number.isFinite(Number(data.heading_deg)) ? `${String(Math.round(((Number(data.heading_deg) % 360) + 360) % 360)).padStart(3, "0")}°` : "--";
-  if (vsNode) {
-    if (data?.active && Number.isFinite(Number(data.vertical_speed_fpm))) {
-      const vs = Math.round(Number(data.vertical_speed_fpm));
-      vsNode.textContent = `${vs > 0 ? "+" : ""}${vs} fpm`;
-    } else {
-      vsNode.textContent = "--";
+  const srv = state.telemetryServerState || {};
+  const port = parseValidUdpPort(srv.udp_port) ?? 49003;
+
+  if (langChanged || !cache.initialized) {
+    const titleText = tFallback("map.telemetry.title", {}, "实时跟飞", "Moving Map");
+    const toggleText = tFallback("map.telemetry.toggle", {}, "跟飞", "Track");
+    const toggleAria = `${toggleText} · ${titleText}`;
+    setTelemetryAttrIfDirty(refs.toggleBtn, cache, "toggleAria", "aria-label", toggleAria);
+    if (refs.toggleBtn && cache.toggleTitle !== titleText) {
+      cache.toggleTitle = titleText;
+      refs.toggleBtn.title = titleText;
     }
+    setTelemetryTextIfDirty(refs.titleNode, cache, "panelTitle", titleText);
+    setTelemetryAttrIfDirty(
+      refs.closeBtn,
+      cache,
+      "closeAria",
+      "aria-label",
+      tFallback("map.telemetry.close", {}, "关闭", "Close"),
+    );
+    const modeLabels = {
+      live: tFallback("map.telemetry.modeLive", {}, "模拟器", "Live Sim"),
+      demo: tFallback("map.telemetry.modeDemo", {}, "演示飞行", "Demo"),
+      off: tFallback("map.telemetry.modeOff", {}, "关闭", "Off"),
+    };
+    refs.modeButtons.forEach(({ el, mode: btnMode }) => {
+      setTelemetryTextIfDirty(el, cache, `modeLabel:${btnMode}`, modeLabels[btnMode] || btnMode);
+    });
+    const metricLabels = {
+      gs: tFallback("map.telemetry.gs", {}, "地速 GS", "GS"),
+      alt: tFallback("map.telemetry.alt", {}, "高度 ALT", "ALT"),
+      hdg: tFallback("map.telemetry.hdg", {}, "航向 HDG", "HDG"),
+      vs: tFallback("map.telemetry.vs", {}, "垂速 VS", "VS"),
+      tod: tFallback("map.telemetry.tod", {}, "距 TOD", "TOD"),
+      src: tFallback("map.telemetry.src", {}, "信号源", "SRC"),
+    };
+    refs.metricLabelNodes.forEach(({ el, key }) => {
+      if (metricLabels[key]) {
+        setTelemetryTextIfDirty(el, cache, `metricLabel:${key}`, metricLabels[key]);
+      }
+    });
+    setTelemetryTextIfDirty(refs.followBtn, cache, "followLabel", tFallback("map.telemetry.follow", {}, "视角跟随", "Follow"));
+    setTelemetryTextIfDirty(refs.lookAheadBtn, cache, "lookAheadLabel", tFallback("map.telemetry.lookAhead", {}, "前视偏置", "Look-Ahead"));
+    setTelemetryTextIfDirty(refs.trailBtn, cache, "trailLabel", tFallback("map.telemetry.trail", {}, "尾迹", "Trail"));
+    setTelemetryTextIfDirty(refs.vectorBtn, cache, "vectorLabel", tFallback("map.telemetry.vector", {}, "预测线", "Vector"));
+    setTelemetryTextIfDirty(refs.clearTrailBtn, cache, "clearTrailLabel", tFallback("map.telemetry.clearTrail", {}, "清空尾迹", "Clear"));
+    setTelemetryTextIfDirty(refs.demoResetBtn, cache, "demoResetLabel", tFallback("map.telemetry.demoRestart", {}, "重播", "Restart"));
+    setTelemetryAttrIfDirty(
+      refs.livePortInput,
+      cache,
+      "livePortAria",
+      "aria-label",
+      tFallback("settings.telemetryPortAria", {}, "UDP 端口", "UDP Port"),
+    );
+    setTelemetryTextIfDirty(
+      refs.setupSummary,
+      cache,
+      "setupSummary",
+      tFallback(
+        "map.telemetry.setupSummary",
+        {},
+        "模拟器接入指引 (X-Plane / MSFS / HTTP)",
+        "Simulator Setup Guide (X-Plane / MSFS / HTTP)",
+      ),
+    );
+    if (hudRefs?.hud) {
+      setTelemetryAttrIfDirty(hudRefs.hud, cache, "hudAria", "aria-label", titleText);
+    }
+    if (hudRefs?.hudExpandBtn) {
+      const expandLabel = tFallback("map.telemetry.hudExpand", {}, "展开跟飞控制面板", "Toggle Moving Map panel");
+      setTelemetryAttrIfDirty(hudRefs.hudExpandBtn, cache, "hudExpandAria", "aria-label", expandLabel);
+      if (cache.hudExpandTitle !== expandLabel) {
+        cache.hudExpandTitle = expandLabel;
+        hudRefs.hudExpandBtn.title = expandLabel;
+      }
+    }
+    cache.lang = lang;
   }
-  if (todNode) {
-    const todRem = data?.active ? estimateTelemetryTodRemainingNm(data) : null;
-    todNode.textContent = todRem === null
+
+  setTelemetryClassIfDirty(refs.toggleBtn, cache, "toggleActive", "is-active", active);
+  setTelemetryAttrIfDirty(refs.toggleBtn, cache, "toggleExpanded", "aria-expanded", String(panelOpen));
+  setTelemetryDatasetIfDirty(refs.statusDot, cache, "statusDotState", "telemetryState", stateKey);
+  setTelemetryHiddenIfDirty(refs.panel, cache, "panelHidden", !panelOpen);
+  setTelemetryClassIfDirty(refs.panel, cache, "panelOpen", "is-open", panelOpen);
+
+  const needReadouts = !cache.initialized || langChanged || panelOpen || active;
+  let gsText = "--";
+  let altText = "--";
+  let hdgText = "--";
+  let vsPanelText = "--";
+  let vsHudText = "--";
+  let isClimb = false;
+  let isDescent = false;
+  let todText = "--";
+  if (needReadouts) {
+    const isFreshData = Boolean(data?.active && !data?.stale);
+    const gsNumeric = isFreshData ? parseNullableNumber(data.ground_speed_kt) : null;
+    const hdgNumeric = isFreshData ? parseNullableNumber(data.heading_deg) : null;
+    const vsRaw = isFreshData ? parseNullableNumber(data.vertical_speed_fpm) : null;
+    gsText = gsNumeric !== null ? `${Math.round(gsNumeric)} kt` : "--";
+    altText = isFreshData ? formatTelemetryAltitude(data.altitude_ft) : "--";
+    hdgText = hdgNumeric !== null
+      ? `${String(Math.round(((hdgNumeric % 360) + 360) % 360)).padStart(3, "0")}°`
+      : "--";
+    const hasVs = vsRaw !== null;
+    const vsNumeric = hasVs ? Math.round(vsRaw) : 0;
+    vsPanelText = hasVs ? `${vsNumeric > 0 ? "+" : ""}${vsNumeric} fpm` : "--";
+    vsHudText = hasVs ? `${vsNumeric > 0 ? "+" : ""}${vsNumeric}` : "--";
+    isClimb = hasVs && vsNumeric > 150;
+    isDescent = hasVs && vsNumeric < -150;
+    const todRem = isFreshData ? estimateTelemetryTodRemainingNm(data) : null;
+    todText = todRem === null
       ? "--"
       : (todRem <= 1
         ? tFallback("map.telemetry.pastTod", {}, "已过 TOD", "Past TOD")
         : `${Math.round(todRem)} NM`);
   }
+
+  if (refs.panel && (!cache.initialized || langChanged || panelOpen)) {
+    let badgeText = tFallback("map.telemetry.statusIdle", {}, "待机", "Idle");
+    if (mode === "demo") {
+      badgeText = state.telemetryDemoPaused
+        ? tFallback("map.telemetry.statusPaused", {}, "已暂停", "Paused")
+        : tFallback("map.telemetry.statusDemo", {}, "演示飞行", "Demo Flight");
+    } else if (mode === "live") {
+      if (data?.active && data?.connected && !data?.stale) {
+        badgeText = tFallback("map.telemetry.statusConnected", {}, "已连接", "Connected");
+      } else if (data?.stale) {
+        badgeText = tFallback("map.telemetry.statusStale", {}, "信号超时", "Stale");
+      } else {
+        badgeText = tFallback("map.telemetry.statusWaiting", {}, "等待信号", "Waiting");
+      }
+    }
+    setTelemetryTextIfDirty(refs.badgeNode, cache, "badgeText", badgeText);
+    setTelemetryDatasetIfDirty(refs.badgeNode, cache, "badgeState", "telemetryState", stateKey);
+
+    refs.modeButtons.forEach(({ el, mode: btnMode }) => {
+      const isActiveMode = mode === btnMode;
+      setTelemetryClassIfDirty(el, cache, `modeActive:${btnMode}`, "is-active", isActiveMode);
+      setTelemetryAttrIfDirty(el, cache, `modePressed:${btnMode}`, "aria-pressed", String(isActiveMode));
+    });
+
+    setTelemetryTextIfDirty(refs.gsNode, cache, "panelGs", gsText);
+    setTelemetryTextIfDirty(refs.altNode, cache, "panelAlt", altText);
+    setTelemetryTextIfDirty(refs.hdgNode, cache, "panelHdg", hdgText);
+    setTelemetryTextIfDirty(refs.vsNode, cache, "panelVs", vsPanelText);
+    setTelemetryClassIfDirty(refs.vsNode, cache, "panelVsClimb", "is-climb", isClimb);
+    setTelemetryClassIfDirty(refs.vsNode, cache, "panelVsDescent", "is-descent", isDescent);
+    setTelemetryTextIfDirty(refs.todNode, cache, "panelTod", todText);
+    setTelemetryTextIfDirty(refs.srcNode, cache, "panelSrc", formatTelemetrySourceText({ compact: false }));
+
+    const follow = Boolean(state.telemetryFollow);
+    const lookAhead = Boolean(state.telemetryLookAhead);
+    const showTrail = Boolean(state.telemetryShowTrail);
+    const showVector = Boolean(state.telemetryShowVector);
+    setTelemetryClassIfDirty(refs.followBtn, cache, "followActive", "is-active", follow);
+    setTelemetryAttrIfDirty(refs.followBtn, cache, "followPressed", "aria-pressed", String(follow));
+    setTelemetryClassIfDirty(refs.lookAheadBtn, cache, "lookAheadActive", "is-active", lookAhead);
+    setTelemetryAttrIfDirty(refs.lookAheadBtn, cache, "lookAheadPressed", "aria-pressed", String(lookAhead));
+    setTelemetryClassIfDirty(refs.trailBtn, cache, "trailActive", "is-active", showTrail);
+    setTelemetryAttrIfDirty(refs.trailBtn, cache, "trailPressed", "aria-pressed", String(showTrail));
+    setTelemetryClassIfDirty(refs.vectorBtn, cache, "vectorActive", "is-active", showVector);
+    setTelemetryAttrIfDirty(refs.vectorBtn, cache, "vectorPressed", "aria-pressed", String(showVector));
+
+    const demoHidden = mode !== "demo";
+    setTelemetryHiddenIfDirty(refs.demoControls, cache, "demoHidden", demoHidden);
+    if (!demoHidden || !cache.initialized || langChanged) {
+      const paused = Boolean(state.telemetryDemoPaused);
+      const demoPlayLabel = paused
+        ? tFallback("map.telemetry.demoPlay", {}, "播放", "Play")
+        : tFallback("map.telemetry.demoPause", {}, "暂停", "Pause");
+      setTelemetryTextIfDirty(refs.demoPlayBtn, cache, "demoPlayLabel", demoPlayLabel);
+      setTelemetryClassIfDirty(refs.demoPlayBtn, cache, "demoPlayActive", "is-active", !paused);
+      const currentSpeed = Number(state.telemetryDemoSpeed);
+      refs.speedButtons.forEach(({ el, speed }) => {
+        const isCurrent = speed === currentSpeed;
+        setTelemetryClassIfDirty(el, cache, `speedActive:${speed}`, "is-active", isCurrent);
+        setTelemetryAttrIfDirty(el, cache, `speedPressed:${speed}`, "aria-pressed", String(isCurrent));
+      });
+      const totalNm = Math.max(0, Number(state.telemetryDemoTotalNm) || 0);
+      const currentNm = clampNumber(Number(state.telemetryDemoProgressNm) || 0, 0, totalNm || Number.POSITIVE_INFINITY);
+      const progressText = tFallback(
+        "map.telemetry.demoProgress",
+        { current: Math.round(currentNm), total: Math.round(totalNm) },
+        "航程 {current} / {total} NM",
+        "{current} / {total} NM",
+      );
+      setTelemetryTextIfDirty(refs.demoProgressText, cache, "demoProgressText", progressText);
+      if (refs.demoProgressFill) {
+        const pct = totalNm > 0 ? clampNumber((currentNm / totalNm) * 100, 0, 100) : 0;
+        const widthText = `${pct.toFixed(1)}%`;
+        if (cache.demoProgressWidth !== widthText) {
+          cache.demoProgressWidth = widthText;
+          refs.demoProgressFill.style.width = widthText;
+        }
+      }
+    }
+
+    const liveHidden = mode !== "live";
+    setTelemetryHiddenIfDirty(refs.liveControls, cache, "liveHidden", liveHidden);
+    if (!liveHidden || !cache.initialized || langChanged) {
+      const portStr = String(port);
+      if (refs.livePortInput && document.activeElement !== refs.livePortInput && cache.livePortValue !== portStr) {
+        cache.livePortValue = portStr;
+        refs.livePortInput.value = portStr;
+      }
+      const listening = Boolean(srv.listening);
+      const liveListenText = listening
+        ? tFallback("map.telemetry.liveStop", {}, "停止监听", "Stop")
+        : tFallback("map.telemetry.liveListen", {}, "启用监听", "Listen");
+      setTelemetryTextIfDirty(refs.liveListenBtn, cache, "liveListenText", liveListenText);
+      setTelemetryClassIfDirty(refs.liveListenBtn, cache, "liveListening", "is-active", listening);
+      renderTelemetrySetupGuideBody(refs.setupBody, port);
+    }
+  }
+
+  const activeFlag = active ? "true" : "false";
+  if (cache.bodyTelemetryActive !== activeFlag) {
+    cache.bodyTelemetryActive = activeFlag;
+    document.body.dataset.telemetryActive = activeFlag;
+  }
+
+  if (hudRefs?.hud) {
+    setTelemetryHiddenIfDirty(hudRefs.hud, cache, "hudHidden", !active);
+    if (active || !cache.initialized || langChanged) {
+      setTelemetryDatasetIfDirty(hudRefs.hudDot, cache, "hudDotState", "telemetryState", stateKey);
+      setTelemetryTextIfDirty(hudRefs.hudSource, cache, "hudSource", formatTelemetrySourceText({ compact: true }));
+      setTelemetryTextIfDirty(hudRefs.hudGs, cache, "hudGs", gsText);
+      setTelemetryTextIfDirty(hudRefs.hudAlt, cache, "hudAlt", altText);
+      setTelemetryTextIfDirty(hudRefs.hudHdg, cache, "hudHdg", hdgText);
+      setTelemetryTextIfDirty(hudRefs.hudVs, cache, "hudVs", vsHudText);
+      setTelemetryClassIfDirty(hudRefs.hudVs, cache, "hudVsClimb", "is-climb", isClimb);
+      setTelemetryClassIfDirty(hudRefs.hudVs, cache, "hudVsDescent", "is-descent", isDescent);
+      setTelemetryTextIfDirty(hudRefs.hudTod, cache, "hudTod", todText);
+
+      if (hudRefs.recenterBtn) {
+        const locked = Boolean(state.telemetryFollow);
+        setTelemetryClassIfDirty(hudRefs.recenterBtn, cache, "hudRecenterLocked", "is-locked", locked);
+        setTelemetryClassIfDirty(hudRefs.recenterBtn, cache, "hudRecenterUnlocked", "is-unlocked", !locked);
+        setTelemetryAttrIfDirty(hudRefs.recenterBtn, cache, "hudRecenterPressed", "aria-pressed", String(locked));
+        const recenterLabel = locked
+          ? tFallback("map.telemetry.follow", {}, "视角跟随", "Follow")
+          : tFallback("map.telemetry.recenter", {}, "居中跟随", "Recenter");
+        setTelemetryAttrIfDirty(hudRefs.recenterBtn, cache, "hudRecenterAria", "aria-label", recenterLabel);
+        if (cache.hudRecenterTitle !== recenterLabel) {
+          cache.hudRecenterTitle = recenterLabel;
+          hudRefs.recenterBtn.title = recenterLabel;
+        }
+      }
+
+      if (hudRefs.hudPlayBtn) {
+        setTelemetryHiddenIfDirty(hudRefs.hudPlayBtn, cache, "hudPlayHidden", mode !== "demo");
+        const paused = Boolean(state.telemetryDemoPaused);
+        const nextPausedState = paused ? "paused" : "playing";
+        if (cache.hudPlayState !== nextPausedState) {
+          cache.hudPlayState = nextPausedState;
+          hudRefs.hudPlayBtn.dataset.playState = nextPausedState;
+          hudRefs.hudPlayBtn.innerHTML = telemetryPlayPauseIconMarkup(paused);
+        }
+        const playLabel = paused
+          ? tFallback("map.telemetry.demoPlay", {}, "播放", "Play")
+          : tFallback("map.telemetry.demoPause", {}, "暂停", "Pause");
+        setTelemetryAttrIfDirty(hudRefs.hudPlayBtn, cache, "hudPlayAria", "aria-label", playLabel);
+        if (cache.hudPlayTitle !== playLabel) {
+          cache.hudPlayTitle = playLabel;
+          hudRefs.hudPlayBtn.title = playLabel;
+        }
+      }
+
+      if (hudRefs.hudExpandBtn) {
+        const openState = panelOpen ? "open" : "closed";
+        if (cache.hudExpandState !== openState) {
+          cache.hudExpandState = openState;
+          hudRefs.hudExpandBtn.dataset.panelState = openState;
+          hudRefs.hudExpandBtn.innerHTML = telemetryExpandIconMarkup(panelOpen);
+          hudRefs.hudExpandBtn.classList.toggle("is-active", panelOpen);
+          hudRefs.hudExpandBtn.setAttribute("aria-expanded", String(panelOpen));
+        }
+      }
+    }
+  }
+
+  cache.initialized = true;
+
+  if (state.telemetryHudVisible !== active) {
+    state.telemetryHudVisible = active;
+    scheduleRouteLabelRender();
+  }
 }
 
 function updateTelemetrySettingsUi() {
   const srv = state.telemetryServerState || {};
-  const port = Number(srv.udp_port) || 49003;
-  if (elements.telemetryUdpPortInput && document.activeElement !== elements.telemetryUdpPortInput) {
-    elements.telemetryUdpPortInput.value = String(port);
+  const port = parseValidUdpPort(srv.udp_port) ?? 49003;
+  const portStr = String(port);
+  const listening = Boolean(srv.listening);
+  if (elements.telemetryUdpPortInput && document.activeElement !== elements.telemetryUdpPortInput && elements.telemetryUdpPortInput.value !== portStr) {
+    elements.telemetryUdpPortInput.value = portStr;
   }
   if (elements.telemetryUdpToggleBtn) {
-    elements.telemetryUdpToggleBtn.textContent = srv.listening
+    const nextToggleText = listening
       ? tFallback("settings.telemetryDisable", {}, "停止监听", "Stop UDP")
       : tFallback("settings.telemetryEnable", {}, "启用监听", "Enable UDP");
-    elements.telemetryUdpToggleBtn.classList.toggle("active", Boolean(srv.listening));
+    if (elements.telemetryUdpToggleBtn.textContent !== nextToggleText) {
+      elements.telemetryUdpToggleBtn.textContent = nextToggleText;
+    }
+    elements.telemetryUdpToggleBtn.classList.toggle("active", listening);
   }
   if (elements.telemetrySettingsStatus) {
-    if (srv.listening) {
-      elements.telemetrySettingsStatus.textContent = srv.connected
-        ? tFallback("settings.telemetryConnected", { port, source: srv.source || "udp" }, "已连接 ({source}) · 127.0.0.1:{port}", "Connected ({source}) · 127.0.0.1:{port}")
-        : tFallback("settings.telemetryListening", { port }, "监听中 · 127.0.0.1:{port}（等待数据）", "Listening · 127.0.0.1:{port} (waiting)");
+    const connected = Boolean(listening && srv.connected && !srv.stale);
+    elements.telemetrySettingsStatus.classList.toggle("is-connected", connected);
+    const sourceLabel = formatTelemetrySourceBadgeName(srv.source);
+    const nextStatusText = listening
+      ? (connected
+        ? tFallback("settings.telemetryConnected", { port, source: sourceLabel }, "已连接 ({source}) · 127.0.0.1:{port}", "Connected ({source}) · 127.0.0.1:{port}")
+        : tFallback("settings.telemetryListening", { port }, "监听中 · 127.0.0.1:{port}（等待数据）", "Listening · 127.0.0.1:{port} (waiting)"))
+      : tFallback("settings.telemetryIdlePort", { port }, "未启用 · 端口 {port}", "Disabled · Port {port}");
+    if (elements.telemetrySettingsStatus.textContent !== nextStatusText) {
+      elements.telemetrySettingsStatus.textContent = nextStatusText;
+    }
+  }
+  const cache = telemetryUiCache;
+  const livePortInput = telemetryControlRefs?.livePortInput;
+  if (livePortInput && document.activeElement !== livePortInput && livePortInput.value !== portStr) {
+    livePortInput.value = portStr;
+    if (cache) cache.livePortValue = portStr;
+  }
+  const liveListenBtn = telemetryControlRefs?.liveListenBtn;
+  if (liveListenBtn) {
+    const nextLiveText = listening
+      ? tFallback("map.telemetry.liveStop", {}, "停止监听", "Stop")
+      : tFallback("map.telemetry.liveListen", {}, "启用监听", "Listen");
+    if (cache) {
+      setTelemetryTextIfDirty(liveListenBtn, cache, "liveListenText", nextLiveText);
+      setTelemetryClassIfDirty(liveListenBtn, cache, "liveListening", "is-active", listening);
     } else {
-      elements.telemetrySettingsStatus.textContent = tFallback("settings.telemetryIdlePort", { port }, "未启用 · 端口 {port}", "Disabled · Port {port}");
+      liveListenBtn.textContent = nextLiveText;
+      liveListenBtn.classList.toggle("is-active", listening);
     }
   }
 }
 
+function enqueueTelemetryConfigMutation(task) {
+  const run = (state.telemetryConfigChain || Promise.resolve()).then(task, task);
+  state.telemetryConfigChain = run.catch(() => {});
+  return run;
+}
+
+function applyTelemetryServerPayload(payload, { fallbackPort = 49003, preserveDraftWhenStopped = true } = {}) {
+  const listening = Boolean(payload.listening);
+  const serverPort = parseValidUdpPort(payload.udp_port) ?? parseValidUdpPort(fallbackPort) ?? 49003;
+  const draftPort = preserveDraftWhenStopped ? parseValidUdpPort(state.telemetryDraftUdpPort) : null;
+  const effectivePort = (!listening && draftPort !== null) ? draftPort : serverPort;
+  const positionFreshFlag = payload.positionFresh ?? payload.position_fresh;
+  const isStale = Boolean(payload.stale === true || positionFreshFlag === false);
+  state.telemetryServerState = {
+    enabled: listening,
+    listening,
+    udp_port: effectivePort,
+    source: String(payload.source || "none"),
+    connected: Boolean(payload.connected === true && !isStale),
+    stale: isStale,
+  };
+}
+
 async function refreshTelemetrySettingsState({ announce = false } = {}) {
+  const reqConfigGen = state.telemetryConfigGen || 0;
+  const reqSeq = ++state.telemetryStateSeq;
   try {
     const payload = await fetchJson("/api/telemetry/state");
     if (payload && typeof payload === "object") {
-      state.telemetryServerState = {
-        enabled: Boolean(payload.listening),
-        listening: Boolean(payload.listening),
-        udp_port: Number(payload.udp_port) || 49003,
-        source: String(payload.source || "none"),
-        connected: Boolean(payload.connected),
-      };
+      // Guard against out-of-order GET responses overwriting newer POST mutations.
+      if (reqConfigGen !== (state.telemetryConfigGen || 0) || reqSeq < (state.telemetryAppliedStateSeq || 0)) {
+        return payload;
+      }
+      state.telemetryAppliedStateSeq = reqSeq;
+      applyTelemetryServerPayload(payload, { preserveDraftWhenStopped: true });
       updateTelemetrySettingsUi();
+      updateTelemetryUi();
       if (announce) {
         showGlobalToast(elements.telemetrySettingsStatus?.textContent || "", "info");
       }
@@ -4073,60 +5122,192 @@ async function refreshTelemetrySettingsState({ announce = false } = {}) {
   return null;
 }
 
-async function configureTelemetryUdp({ enabled, port, clearTrail = false } = {}) {
-  const parsedPort = clampNumber(Number.parseInt(String(port ?? elements.telemetryUdpPortInput?.value ?? 49003), 10) || 49003, 1024, 65535);
-  try {
-    const payload = await fetchJson("/api/telemetry/config", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        enabled: enabled === undefined ? Boolean(state.telemetryServerState?.listening) : Boolean(enabled),
-        port: parsedPort,
-        clear_trail: Boolean(clearTrail),
-      }),
-    });
-    if (payload && typeof payload === "object") {
+function configureTelemetryUdp({ enabled, port, clearTrail = false, toggle = false, onlyIfListening = false } = {}) {
+  return enqueueTelemetryConfigMutation(async () => {
+    const isClearTrailOnly = Boolean(clearTrail && enabled === undefined && !toggle && port === undefined);
+    if (isClearTrailOnly) {
+      const myGen = ++state.telemetryConfigGen;
+      const mySeq = ++state.telemetryStateSeq;
+      try {
+        // Send clear_trail alone so clearing the trail can NEVER restart a stopped UDP listener.
+        const payload = await fetchJson("/api/telemetry/config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ clear_trail: true }),
+        });
+        if (payload && typeof payload === "object" && myGen === state.telemetryConfigGen) {
+          state.telemetryAppliedStateSeq = Math.max(state.telemetryAppliedStateSeq || 0, mySeq);
+          applyTelemetryServerPayload(payload, {
+            fallbackPort: state.telemetryServerState?.udp_port ?? 49003,
+            preserveDraftWhenStopped: true,
+          });
+          updateTelemetrySettingsUi();
+          if (state.liveTelemetry) {
+            state.liveTelemetry.trail = [];
+            renderTelemetryOverlay();
+          }
+          updateTelemetryUi();
+          showGlobalToast(
+            tFallback("settings.telemetryTrailCleared", {}, "已清空遥测尾迹。", "Telemetry trail cleared."),
+            "success",
+          );
+        }
+      } catch (error) {
+        showGlobalToast(localizedErrorMessage(error?.message || ""), "error");
+      }
+      return;
+    }
+
+    const rawPort = (port !== undefined && port !== null && String(port).trim() !== "")
+      ? port
+      : (telemetryControlRefs?.livePortInput?.value
+        || elements.telemetryUdpPortInput?.value
+        || state.telemetryDraftUdpPort
+        || state.telemetryServerState?.udp_port
+        || 49003);
+    const parsedPort = clampNumber(Number.parseInt(String(rawPort), 10) || 49003, 1024, 65535);
+    const currentlyListening = Boolean(state.telemetryServerState?.listening);
+    if (onlyIfListening && !currentlyListening) {
+      state.telemetryConfigGen += 1;
+      state.telemetryAppliedStateSeq = ++state.telemetryStateSeq;
+      state.telemetryDraftUdpPort = parsedPort;
       state.telemetryServerState = {
-        enabled: Boolean(payload.listening),
-        listening: Boolean(payload.listening),
-        udp_port: Number(payload.udp_port) || parsedPort,
-        source: String(payload.source || "none"),
-        connected: Boolean(payload.connected),
+        ...state.telemetryServerState,
+        udp_port: parsedPort,
       };
       updateTelemetrySettingsUi();
-      if (clearTrail && state.liveTelemetry) {
-        state.liveTelemetry.trail = [];
-        renderTelemetryOverlay();
-      }
-      showGlobalToast(
-        clearTrail
-          ? tFallback("settings.telemetryTrailCleared", {}, "已清空遥测尾迹。", "Telemetry trail cleared.")
-          : (state.telemetryServerState.listening
-            ? tFallback("settings.telemetryStarted", { port: state.telemetryServerState.udp_port }, "已开启本机 UDP 监听 (127.0.0.1:{port})。", "Local UDP telemetry enabled on 127.0.0.1:{port}.")
-            : tFallback("settings.telemetryStopped", {}, "已停止本机 UDP 监听。", "Local UDP telemetry stopped.")),
-        "success",
-      );
+      updateTelemetryUi();
+      return;
     }
-  } catch (error) {
-    showGlobalToast(localizedErrorMessage(error?.message || ""), "error");
+    if (onlyIfListening && currentlyListening && parseValidUdpPort(state.telemetryServerState?.udp_port) === parsedPort) {
+      return;
+    }
+    const targetEnabled = toggle
+      ? !currentlyListening
+      : (enabled === undefined ? currentlyListening : Boolean(enabled));
+    const myGen = ++state.telemetryConfigGen;
+    const mySeq = ++state.telemetryStateSeq;
+    try {
+      const requestBody = {
+        enabled: targetEnabled,
+        port: parsedPort,
+      };
+      if (clearTrail) {
+        requestBody.clear_trail = true;
+      }
+      const payload = await fetchJson("/api/telemetry/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(requestBody),
+      });
+      if (payload && typeof payload === "object" && myGen === state.telemetryConfigGen) {
+        state.telemetryAppliedStateSeq = Math.max(state.telemetryAppliedStateSeq || 0, mySeq);
+        state.telemetryDraftUdpPort = null;
+        applyTelemetryServerPayload(payload, {
+          fallbackPort: parsedPort,
+          preserveDraftWhenStopped: false,
+        });
+        updateTelemetrySettingsUi();
+        if (clearTrail && state.liveTelemetry) {
+          state.liveTelemetry.trail = [];
+          renderTelemetryOverlay();
+        }
+        updateTelemetryUi();
+        showGlobalToast(
+          clearTrail
+            ? tFallback("settings.telemetryTrailCleared", {}, "已清空遥测尾迹。", "Telemetry trail cleared.")
+            : (state.telemetryServerState.listening
+              ? tFallback("settings.telemetryStarted", { port: state.telemetryServerState.udp_port }, "已开启本机 UDP 监听 (127.0.0.1:{port})。", "Local UDP telemetry enabled on 127.0.0.1:{port}.")
+              : tFallback("settings.telemetryStopped", {}, "已停止本机 UDP 监听。", "Local UDP telemetry stopped.")),
+          "success",
+        );
+      }
+    } catch (error) {
+      showGlobalToast(localizedErrorMessage(error?.message || ""), "error");
+    }
+  });
+}
+
+function maybeFollowTelemetryPosition(lat, lon, headingDeg = null, { force = false } = {}) {
+  if (!force && !state.telemetryFollow) return;
+  const now = performance.now();
+  if (!force && now - (state.telemetryLastFollowPanAt || 0) < 420) return;
+  if (!force && now < (state.recentMapGestureUntil || 0)) return;
+  let targetLatLng = L.latLng(lat, lon);
+  const directHeading = parseNullableNumber(headingDeg);
+  const effectiveHeading = directHeading !== null
+    ? directHeading
+    : parseNullableNumber(state.liveTelemetry?.heading_deg);
+  if (state.telemetryLookAhead && effectiveHeading !== null) {
+    const zoom = map.getZoom();
+    const size = map.getSize();
+    const offsetPx = Math.min(size.x || 0, size.y || 0) * 0.2;
+    if (offsetPx > 4) {
+      const rad = (effectiveHeading * Math.PI) / 180;
+      const vx = Math.sin(rad);
+      const vy = -Math.cos(rad);
+      const ownshipPt = map.project(targetLatLng, zoom);
+      const shifted = map.unproject(
+        L.point(ownshipPt.x + vx * offsetPx, ownshipPt.y + vy * offsetPx),
+        zoom,
+      );
+      targetLatLng = L.latLng(clampNumber(shifted.lat, -82, 82), shifted.lng);
+    }
+  }
+  state.telemetryLastFollowPanAt = now;
+  state.programmaticMapViewUntil = now + 500;
+  map.panTo(targetLatLng, { animate: true, duration: force ? 0.28 : 0.32, noMoveStart: true });
+}
+
+function syncTelemetryToCalculate({ force = false } = {}) {
+  const now = performance.now();
+  if (!force && now - (state.telemetryLastCalcSyncAt || 0) < 480) return;
+  state.telemetryLastCalcSyncAt = now;
+  scheduleCalculateRender(40);
+}
+
+function clearTelemetryExpiryTimer() {
+  if (state.telemetryExpiryTimer) {
+    window.clearTimeout(state.telemetryExpiryTimer);
+    state.telemetryExpiryTimer = 0;
   }
 }
 
-function maybeFollowTelemetryPosition(lat, lon) {
-  if (!state.telemetryFollow) return;
-  const now = performance.now();
-  if (now - (state.telemetryLastFollowPanAt || 0) < 420) return;
-  if (now < (state.recentMapGestureUntil || 0)) return;
-  state.telemetryLastFollowPanAt = now;
-  state.programmaticMapViewUntil = now + 500;
-  map.panTo([lat, lon], { animate: true, duration: 0.32, noMoveStart: true });
+function armTelemetryExpiryTimer(delayMs = TELEMETRY_STALE_EXPIRY_MS) {
+  clearTelemetryExpiryTimer();
+  state.telemetryExpiryTimer = window.setTimeout(() => {
+    state.telemetryExpiryTimer = 0;
+    if (state.telemetryMode === "live" && state.liveTelemetry?.mode === "live" && state.liveTelemetry.active) {
+      markLiveTelemetryStale({ reason: "timeout" });
+    }
+  }, delayMs);
 }
 
-function syncTelemetryToCalculate() {
-  const now = performance.now();
-  if (now - (state.telemetryLastCalcSyncAt || 0) < 480) return;
-  state.telemetryLastCalcSyncAt = now;
-  scheduleCalculateRender(40);
+function markLiveTelemetryStale({ reason = "stale" } = {}) {
+  clearTelemetryExpiryTimer();
+  const prev = state.liveTelemetry;
+  if (prev && prev.mode === "live") {
+    state.liveTelemetry = {
+      ...prev,
+      active: false,
+      connected: false,
+      stale: true,
+      positionFresh: false,
+      staleReason: reason,
+    };
+  }
+  if (state.telemetryServerState) {
+    state.telemetryServerState = {
+      ...state.telemetryServerState,
+      connected: false,
+      stale: true,
+    };
+  }
+  state.telemetryRouteProgressNm = null;
+  renderTelemetryOverlay();
+  updateTelemetrySettingsUi();
+  updateTelemetryUi();
+  syncTelemetryToCalculate({ force: true });
 }
 
 function stopTelemetry({ silent = false } = {}) {
@@ -4138,10 +5319,16 @@ function stopTelemetry({ silent = false } = {}) {
     window.clearInterval(state.telemetryDemoTimer);
     state.telemetryDemoTimer = 0;
   }
+  clearTelemetryExpiryTimer();
   state.telemetryPollInFlight = false;
   state.telemetryMode = "off";
   state.telemetryDemoPaused = false;
+  state.telemetryDemoProgressNm = 0;
+  state.telemetryDemoTotalNm = 0;
   state.telemetryDemoTrail = [];
+  state.telemetryLastFreshPollMs = 0;
+  state.telemetryConsecutivePollFailures = 0;
+  state.telemetryRouteProgressNm = null;
   state.liveTelemetry = null;
   telemetryLayerGroup.clearLayers();
   setLayerGroupVisible(telemetryLayerGroup, false);
@@ -4155,43 +5342,71 @@ function stopTelemetry({ silent = false } = {}) {
 async function pollLiveTelemetryOnce() {
   if (state.telemetryMode !== "live" || state.telemetryPollInFlight) return;
   state.telemetryPollInFlight = true;
+  const reqConfigGen = state.telemetryConfigGen || 0;
+  const reqSeq = ++state.telemetryStateSeq;
   try {
     const res = await fetch(apiResourceUrl("/api/telemetry/state"), runtime.authorizeFetchOptions());
-    if (!res.ok) return;
+    if (!res.ok) {
+      state.telemetryConsecutivePollFailures = (state.telemetryConsecutivePollFailures || 0) + 1;
+      if (state.telemetryMode === "live" && (state.liveTelemetry?.active || state.liveTelemetry?.connected || state.telemetryServerState?.connected)) {
+        markLiveTelemetryStale({ reason: "poll_http_error" });
+      }
+      return;
+    }
     const payload = await res.json();
     if (state.telemetryMode !== "live" || !payload || typeof payload !== "object") return;
-    state.telemetryServerState = {
-      enabled: Boolean(payload.listening),
-      listening: Boolean(payload.listening),
-      udp_port: Number(payload.udp_port) || 49003,
-      source: String(payload.source || "none"),
-      connected: Boolean(payload.connected),
-    };
-    updateTelemetrySettingsUi();
-    if (payload.active && Number.isFinite(Number(payload.lat)) && Number.isFinite(Number(payload.lon))) {
+    if (reqConfigGen === (state.telemetryConfigGen || 0) && reqSeq >= (state.telemetryAppliedStateSeq || 0)) {
+      state.telemetryAppliedStateSeq = reqSeq;
+      applyTelemetryServerPayload(payload, { preserveDraftWhenStopped: true });
+      updateTelemetrySettingsUi();
+    }
+    const lat = parseNullableNumber(payload.lat);
+    const lon = parseNullableNumber(payload.lon);
+    const hasCoords = lat !== null && lon !== null;
+    const positionFreshFlag = payload.positionFresh ?? payload.position_fresh;
+    const staleFlag = payload.stale;
+    const isFreshLive = Boolean(
+      hasCoords
+      && payload.active !== false
+      && payload.connected === true
+      && staleFlag !== true
+      && positionFreshFlag !== false
+    );
+    if (isFreshLive) {
+      state.telemetryLastFreshPollMs = performance.now();
+      state.telemetryConsecutivePollFailures = 0;
+      armTelemetryExpiryTimer();
       state.liveTelemetry = {
         active: true,
-        connected: Boolean(payload.connected),
+        connected: true,
+        stale: false,
+        positionFresh: true,
         mode: "live",
         source: payload.source || "udp",
-        lat: Number(payload.lat),
-        lon: Number(payload.lon),
-        altitude_ft: Number(payload.altitude_ft) || 0,
-        heading_deg: Number(payload.heading_deg) || 0,
-        ground_speed_kt: Number(payload.ground_speed_kt) || 0,
-        vertical_speed_fpm: Number(payload.vertical_speed_fpm) || 0,
+        lat,
+        lon,
+        altitude_ft: parseNullableNumber(payload.altitude_ft),
+        heading_deg: parseNullableNumber(payload.heading_deg),
+        ground_speed_kt: parseNullableNumber(payload.ground_speed_kt),
+        vertical_speed_fpm: parseNullableNumber(payload.vertical_speed_fpm),
         updated_at: payload.updated_at || new Date().toISOString(),
+        position_updated_at: payload.positionUpdatedAt ?? payload.position_updated_at ?? payload.updated_at ?? null,
         trail: Array.isArray(payload.trail) ? payload.trail : [],
       };
       renderTelemetryOverlay();
-      maybeFollowTelemetryPosition(state.liveTelemetry.lat, state.liveTelemetry.lon);
+      maybeFollowTelemetryPosition(state.liveTelemetry.lat, state.liveTelemetry.lon, state.liveTelemetry.heading_deg);
       syncTelemetryToCalculate();
-    } else if (state.liveTelemetry) {
-      state.liveTelemetry.connected = false;
+      updateTelemetryUi();
+    } else if (state.liveTelemetry?.mode === "live" || state.telemetryServerState?.connected) {
+      markLiveTelemetryStale({ reason: staleFlag === true || positionFreshFlag === false ? "stale" : "disconnected" });
+    } else {
+      updateTelemetryUi();
     }
-    updateTelemetryUi();
   } catch (_) {
-    // Silent fallback while waiting for backend/simulator data.
+    state.telemetryConsecutivePollFailures = (state.telemetryConsecutivePollFailures || 0) + 1;
+    if (state.telemetryMode === "live" && (state.liveTelemetry?.active || state.liveTelemetry?.connected || state.telemetryServerState?.connected)) {
+      markLiveTelemetryStale({ reason: "poll_exception" });
+    }
   } finally {
     state.telemetryPollInFlight = false;
   }
@@ -4201,6 +5416,7 @@ function startLiveTelemetry() {
   stopTelemetry({ silent: true });
   state.telemetryMode = "live";
   state.telemetryPanelOpen = true;
+  state.telemetryFollow = true;
   updateTelemetryUi();
   pollLiveTelemetryOnce();
   state.telemetryPollTimer = window.setInterval(pollLiveTelemetryOnce, 750);
@@ -4230,6 +5446,7 @@ function tickDemoFlight() {
     stopTelemetry({ silent: true });
     return;
   }
+  state.telemetryDemoTotalNm = track.totalNm;
   const now = performance.now();
   const dtSec = Math.min(0.5, Math.max(0.04, (now - (state.telemetryDemoLastTickMs || now)) / 1000));
   state.telemetryDemoLastTickMs = now;
@@ -4259,25 +5476,29 @@ function tickDemoFlight() {
 
   if (state.telemetryDemoProgressNm >= track.totalNm) {
     state.telemetryDemoProgressNm = track.totalNm;
+    state.telemetryRouteProgressNm = track.totalNm;
     const endPt = track.points[track.points.length - 1];
     state.liveTelemetry = {
       active: true,
       connected: true,
+      stale: false,
+      positionFresh: true,
       mode: "demo",
       source: "demo",
       lat: Number(endPt.lat),
       lon: normalizeLongitude(Number(endPt.lon)),
       altitude_ft: arrElevFt,
-      heading_deg: state.liveTelemetry?.heading_deg || 0,
+      heading_deg: parseNullableNumber(state.liveTelemetry?.heading_deg),
       ground_speed_kt: 135,
       vertical_speed_fpm: 0,
+      demo_progress_nm: track.totalNm,
       updated_at: new Date().toISOString(),
       trail: state.telemetryDemoTrail.slice(),
     };
     renderTelemetryOverlay();
     state.telemetryDemoPaused = true;
     updateTelemetryUi();
-    syncTelemetryToCalculate();
+    syncTelemetryToCalculate({ force: true });
     showGlobalToast(tFallback("map.telemetry.demoArrived", {}, "演示飞行已抵达目的地。", "Demo flight reached destination."), "success");
     return;
   }
@@ -4306,9 +5527,12 @@ function tickDemoFlight() {
     }
   }
 
+  state.telemetryRouteProgressNm = state.telemetryDemoProgressNm;
   state.liveTelemetry = {
     active: true,
     connected: true,
+    stale: false,
+    positionFresh: true,
     mode: "demo",
     source: "demo",
     lat,
@@ -4317,11 +5541,12 @@ function tickDemoFlight() {
     heading_deg: heading,
     ground_speed_kt: gsKt,
     vertical_speed_fpm: Math.round(vsFpm),
+    demo_progress_nm: state.telemetryDemoProgressNm,
     updated_at: new Date().toISOString(),
     trail: state.telemetryDemoTrail,
   };
   renderTelemetryOverlay();
-  maybeFollowTelemetryPosition(lat, lon);
+  maybeFollowTelemetryPosition(lat, lon, heading);
   updateTelemetryUi();
   syncTelemetryToCalculate();
 }
@@ -4330,7 +5555,7 @@ function startDemoFlight() {
   const track = buildDemoRouteTrack();
   if (!track) {
     showGlobalToast(
-      tFallback("map.telemetry.demoNeedRoute", {}, "请先生成一条航路，再启动离线演示飞行。", "Build a route first to start offline demo playback."),
+      tFallback("map.telemetry.demoNoRoute", {}, "请先生成一条航路，再启动离线演示飞行。", "Build a route first to start offline demo playback."),
       "warning",
     );
     return;
@@ -4338,8 +5563,10 @@ function startDemoFlight() {
   stopTelemetry({ silent: true });
   state.telemetryMode = "demo";
   state.telemetryPanelOpen = true;
+  state.telemetryFollow = true;
   state.telemetryDemoPaused = false;
   state.telemetryDemoProgressNm = 0;
+  state.telemetryDemoTotalNm = track.totalNm;
   state.telemetryDemoLastTickMs = performance.now();
   const firstPt = track.points[0];
   state.telemetryDemoTrail = [[Number(firstPt.lat), normalizeLongitude(Number(firstPt.lon)), Number(state.departureAirport?.elevation) || 200]];
@@ -4350,71 +5577,222 @@ function startDemoFlight() {
 }
 
 function createTelemetryControl() {
-  const control = L.control({ position: "bottomleft" });
+  const control = L.control({ position: "bottomright" });
   control.onAdd = () => {
     const container = L.DomUtil.create("div", "leaflet-control telemetry-floating-control");
     telemetryControlContainer = container;
     container.innerHTML = `
-      <div id="telemetryPanel" class="telemetry-panel hidden" role="region" aria-label="Moving Map">
+      <div id="telemetryPanel" class="telemetry-panel" role="dialog" aria-modal="false" aria-labelledby="telemetryPanelTitle" hidden>
         <div class="telemetry-panel-head">
-          <strong data-telemetry-title>${escapeHtml(tFallback("map.telemetry.panelTitle", {}, "实时跟飞", "Moving Map"))}</strong>
-          <span id="telemetryStatusBadge" class="telemetry-status-badge" data-telemetry-state="idle">${escapeHtml(tFallback("map.telemetry.statusIdle", {}, "待机", "Idle"))}</span>
+          <div class="telemetry-panel-title-wrap">
+            <strong id="telemetryPanelTitle">${escapeHtml(tFallback("map.telemetry.title", {}, "实时跟飞", "Moving Map"))}</strong>
+            <span id="telemetryStatusBadge" class="telemetry-status-badge" data-telemetry-state="idle">${escapeHtml(tFallback("map.telemetry.statusIdle", {}, "待机", "Idle"))}</span>
+          </div>
+          <button type="button" id="telemetryCloseBtn" class="telemetry-close-btn" aria-label="${escapeHtml(tFallback("map.telemetry.close", {}, "关闭", "Close"))}">×</button>
         </div>
-        <div class="telemetry-mode-row">
-          <button id="telemetryLiveBtn" class="ghost-button compact-button" type="button">${escapeHtml(tFallback("map.telemetry.live", {}, "实时遥测", "Live"))}</button>
-          <button id="telemetryDemoBtn" class="ghost-button compact-button" type="button">${escapeHtml(tFallback("map.telemetry.demo", {}, "演示飞行", "Demo"))}</button>
-          <button id="telemetryStopBtn" class="ghost-button compact-button" type="button" disabled>${escapeHtml(tFallback("map.telemetry.stop", {}, "停止", "Stop"))}</button>
+        <div class="telemetry-mode-group" role="group" aria-labelledby="telemetryPanelTitle">
+          <button type="button" data-telemetry-mode="live" aria-pressed="false">${escapeHtml(tFallback("map.telemetry.modeLive", {}, "模拟器", "Live Sim"))}</button>
+          <button type="button" data-telemetry-mode="demo" aria-pressed="false">${escapeHtml(tFallback("map.telemetry.modeDemo", {}, "演示飞行", "Demo"))}</button>
+          <button type="button" data-telemetry-mode="off" class="is-active" aria-pressed="true">${escapeHtml(tFallback("map.telemetry.modeOff", {}, "关闭", "Off"))}</button>
         </div>
-        <div class="telemetry-options-row">
-          <label class="telemetry-follow-check">
-            <input id="telemetryFollowToggle" type="checkbox" checked />
-            <span data-telemetry-follow-label>${escapeHtml(tFallback("map.telemetry.follow", {}, "视角跟随", "Follow"))}</span>
-          </label>
-          <div id="telemetryDemoControls" class="telemetry-demo-controls hidden">
-            <button id="telemetryDemoPauseBtn" class="ghost-button compact-button" type="button">${escapeHtml(tFallback("map.telemetry.pause", {}, "暂停", "Pause"))}</button>
-            <button id="telemetryDemoSpeedBtn" class="ghost-button compact-button" type="button">8×</button>
+        <div class="telemetry-metrics-grid">
+          <div class="telemetry-metric"><span data-telemetry-label="gs">GS</span><strong id="telemetryReadoutGs">--</strong></div>
+          <div class="telemetry-metric"><span data-telemetry-label="alt">ALT</span><strong id="telemetryReadoutAlt">--</strong></div>
+          <div class="telemetry-metric"><span data-telemetry-label="hdg">HDG</span><strong id="telemetryReadoutHdg">--</strong></div>
+          <div class="telemetry-metric"><span data-telemetry-label="vs">VS</span><strong id="telemetryReadoutVs">--</strong></div>
+          <div class="telemetry-metric"><span data-telemetry-label="tod">TOD</span><strong id="telemetryReadoutTod">--</strong></div>
+          <div class="telemetry-metric"><span data-telemetry-label="src">SRC</span><strong id="telemetryReadoutSrc">--</strong></div>
+        </div>
+        <div class="telemetry-toggles-row">
+          <button type="button" id="telemetryFollowBtn" class="telemetry-chip-btn is-active" aria-pressed="true"></button>
+          <button type="button" id="telemetryLookAheadBtn" class="telemetry-chip-btn is-active" aria-pressed="true"></button>
+          <button type="button" id="telemetryTrailBtn" class="telemetry-chip-btn is-active" aria-pressed="true"></button>
+          <button type="button" id="telemetryVectorBtn" class="telemetry-chip-btn is-active" aria-pressed="true"></button>
+          <button type="button" id="telemetryClearTrailBtn" class="telemetry-chip-btn telemetry-chip-ghost"></button>
+        </div>
+        <div id="telemetryDemoControls" class="telemetry-context-box" hidden>
+          <div class="telemetry-demo-actions">
+            <button type="button" id="telemetryDemoPlayBtn" class="telemetry-action-btn"></button>
+            <button type="button" id="telemetryDemoResetBtn" class="telemetry-action-btn"></button>
+            <div class="telemetry-speed-group">
+              <button type="button" data-telemetry-speed="1" aria-pressed="false">1×</button>
+              <button type="button" data-telemetry-speed="4" aria-pressed="false">4×</button>
+              <button type="button" data-telemetry-speed="8" class="is-active" aria-pressed="true">8×</button>
+              <button type="button" data-telemetry-speed="20" aria-pressed="false">20×</button>
+            </div>
+          </div>
+          <div class="telemetry-progress-wrap">
+            <span id="telemetryDemoProgressText"></span>
+            <div class="telemetry-progress-track">
+              <div id="telemetryDemoProgressFill" class="telemetry-progress-fill" style="width: 0%;"></div>
+            </div>
           </div>
         </div>
-        <div class="telemetry-readout-grid">
-          <div><span>ALT</span><strong id="telemetryReadoutAlt">--</strong></div>
-          <div><span>GS</span><strong id="telemetryReadoutGs">--</strong></div>
-          <div><span>HDG</span><strong id="telemetryReadoutHdg">--</strong></div>
-          <div><span>VS</span><strong id="telemetryReadoutVs">--</strong></div>
-          <div><span>TOD</span><strong id="telemetryReadoutTod">--</strong></div>
+        <div id="telemetryLiveControls" class="telemetry-context-box" hidden>
+          <div class="telemetry-live-row">
+            <span class="telemetry-host-pill">127.0.0.1</span>
+            <input id="telemetryLivePortInput" type="number" min="1024" max="65535" step="1" value="49003" inputmode="numeric" aria-label="UDP Port" />
+            <button type="button" id="telemetryLiveListenBtn"></button>
+          </div>
+          <details class="telemetry-setup-guide">
+            <summary id="telemetrySetupSummary"></summary>
+            <div class="telemetry-setup-body" id="telemetrySetupBody"></div>
+          </details>
         </div>
       </div>
-      <button id="telemetryToggleBtn" class="telemetry-toggle-btn" type="button" aria-expanded="false">
-        <span class="telemetry-toggle-icon" aria-hidden="true">${telemetryPlaneIconMarkup(45)}</span>
-        <span class="telemetry-toggle-label">${escapeHtml(tFallback("map.telemetry.toggle", {}, "跟飞", "Track"))}</span>
+      <button id="telemetryToggleBtn" class="telemetry-toggle-btn" type="button" aria-expanded="false" aria-controls="telemetryPanel">
+        <span class="telemetry-toggle-icon" aria-hidden="true">${telemetryTriggerIconMarkup()}</span>
+        <span class="telemetry-status-dot" id="telemetryStatusDot" data-telemetry-state="idle"></span>
       </button>
     `;
 
-    container.querySelector("#telemetryToggleBtn")?.addEventListener("click", (event) => {
+    ensureTelemetryHudStrip();
+
+    const refs = {
+      container,
+      toggleBtn: container.querySelector("#telemetryToggleBtn"),
+      statusDot: container.querySelector("#telemetryStatusDot"),
+      panel: container.querySelector("#telemetryPanel"),
+      titleNode: container.querySelector("#telemetryPanelTitle"),
+      badgeNode: container.querySelector("#telemetryStatusBadge"),
+      closeBtn: container.querySelector("#telemetryCloseBtn"),
+      modeButtons: Array.from(container.querySelectorAll("[data-telemetry-mode]")).map((el) => ({
+        el,
+        mode: el.dataset.telemetryMode,
+      })),
+      metricLabelNodes: Array.from(container.querySelectorAll("[data-telemetry-label]")).map((el) => ({
+        el,
+        key: el.dataset.telemetryLabel,
+      })),
+      gsNode: container.querySelector("#telemetryReadoutGs"),
+      altNode: container.querySelector("#telemetryReadoutAlt"),
+      hdgNode: container.querySelector("#telemetryReadoutHdg"),
+      vsNode: container.querySelector("#telemetryReadoutVs"),
+      todNode: container.querySelector("#telemetryReadoutTod"),
+      srcNode: container.querySelector("#telemetryReadoutSrc"),
+      followBtn: container.querySelector("#telemetryFollowBtn"),
+      lookAheadBtn: container.querySelector("#telemetryLookAheadBtn"),
+      trailBtn: container.querySelector("#telemetryTrailBtn"),
+      vectorBtn: container.querySelector("#telemetryVectorBtn"),
+      clearTrailBtn: container.querySelector("#telemetryClearTrailBtn"),
+      demoControls: container.querySelector("#telemetryDemoControls"),
+      demoPlayBtn: container.querySelector("#telemetryDemoPlayBtn"),
+      demoResetBtn: container.querySelector("#telemetryDemoResetBtn"),
+      speedButtons: Array.from(container.querySelectorAll("[data-telemetry-speed]")).map((el) => ({
+        el,
+        speed: Number(el.dataset.telemetrySpeed),
+      })),
+      demoProgressText: container.querySelector("#telemetryDemoProgressText"),
+      demoProgressFill: container.querySelector("#telemetryDemoProgressFill"),
+      liveControls: container.querySelector("#telemetryLiveControls"),
+      livePortInput: container.querySelector("#telemetryLivePortInput"),
+      liveListenBtn: container.querySelector("#telemetryLiveListenBtn"),
+      setupSummary: container.querySelector("#telemetrySetupSummary"),
+      setupBody: container.querySelector("#telemetrySetupBody"),
+    };
+    telemetryControlRefs = refs;
+    telemetryUiCache = Object.create(null);
+
+    refs.toggleBtn?.addEventListener("click", (event) => {
       event.stopPropagation();
-      state.telemetryPanelOpen = !state.telemetryPanelOpen;
+      toggleTelemetryPanelOpen();
+    });
+    refs.closeBtn?.addEventListener("click", (event) => {
+      event.stopPropagation();
+      setTelemetryPanelOpen(false, { restoreFocus: true });
+    });
+    refs.modeButtons.forEach(({ el: btn, mode: nextMode }) => {
+      btn.addEventListener("click", () => {
+        if (nextMode === "live") {
+          startLiveTelemetry();
+        } else if (nextMode === "demo") {
+          startDemoFlight();
+        } else {
+          stopTelemetry();
+        }
+      });
+    });
+    refs.followBtn?.addEventListener("click", () => {
+      const nextFollow = !state.telemetryFollow;
+      state.telemetryFollow = nextFollow;
+      const lat = parseNullableNumber(state.liveTelemetry?.lat);
+      const lon = parseNullableNumber(state.liveTelemetry?.lon);
+      if (nextFollow && state.liveTelemetry?.active && !state.liveTelemetry?.stale && lat !== null && lon !== null) {
+        maybeFollowTelemetryPosition(
+          lat,
+          lon,
+          parseNullableNumber(state.liveTelemetry.heading_deg),
+          { force: true },
+        );
+      }
       updateTelemetryUi();
     });
-    container.querySelector("#telemetryLiveBtn")?.addEventListener("click", () => startLiveTelemetry());
-    container.querySelector("#telemetryDemoBtn")?.addEventListener("click", () => startDemoFlight());
-    container.querySelector("#telemetryStopBtn")?.addEventListener("click", () => stopTelemetry());
-    container.querySelector("#telemetryFollowToggle")?.addEventListener("change", (event) => {
-      state.telemetryFollow = Boolean(event.target.checked);
+    refs.lookAheadBtn?.addEventListener("click", () => {
+      state.telemetryLookAhead = !state.telemetryLookAhead;
+      const lat = parseNullableNumber(state.liveTelemetry?.lat);
+      const lon = parseNullableNumber(state.liveTelemetry?.lon);
+      if (state.telemetryFollow && state.liveTelemetry?.active && !state.liveTelemetry?.stale && lat !== null && lon !== null) {
+        maybeFollowTelemetryPosition(
+          lat,
+          lon,
+          parseNullableNumber(state.liveTelemetry.heading_deg),
+          { force: true },
+        );
+      }
+      updateTelemetryUi();
     });
-    container.querySelector("#telemetryDemoPauseBtn")?.addEventListener("click", () => {
-      if (state.telemetryMode !== "demo") return;
-      if (state.telemetryDemoProgressNm >= (buildDemoRouteTrack()?.totalNm || 0)) {
-        startDemoFlight();
+    refs.trailBtn?.addEventListener("click", () => {
+      state.telemetryShowTrail = !state.telemetryShowTrail;
+      renderTelemetryOverlay();
+      updateTelemetryUi();
+    });
+    refs.vectorBtn?.addEventListener("click", () => {
+      state.telemetryShowVector = !state.telemetryShowVector;
+      renderTelemetryOverlay();
+      updateTelemetryUi();
+    });
+    refs.clearTrailBtn?.addEventListener("click", () => {
+      clearActiveTelemetryTrail().catch(setErrorStatus);
+    });
+    refs.demoPlayBtn?.addEventListener("click", () => {
+      toggleDemoPlayback();
+    });
+    refs.demoResetBtn?.addEventListener("click", () => {
+      startDemoFlight();
+    });
+    refs.speedButtons.forEach(({ el: btn, speed: parsed }) => {
+      btn.addEventListener("click", () => {
+        if (!Number.isFinite(parsed) || parsed <= 0) return;
+        state.telemetryDemoSpeed = parsed;
+        updateTelemetryUi();
+      });
+    });
+
+    const livePortInput = refs.livePortInput;
+    let lastSubmittedLivePort = "";
+    livePortInput?.addEventListener("input", () => {
+      lastSubmittedLivePort = "";
+    });
+    livePortInput?.addEventListener("change", () => {
+      const currentVal = String(livePortInput.value || "").trim();
+      if (lastSubmittedLivePort && lastSubmittedLivePort === currentVal) {
         return;
       }
-      state.telemetryDemoPaused = !state.telemetryDemoPaused;
-      state.telemetryDemoLastTickMs = performance.now();
-      updateTelemetryUi();
+      configureTelemetryUdp({ port: currentVal, onlyIfListening: true }).catch(setErrorStatus);
     });
-    container.querySelector("#telemetryDemoSpeedBtn")?.addEventListener("click", () => {
-      const speeds = [1, 4, 8, 20];
-      const idx = speeds.indexOf(state.telemetryDemoSpeed);
-      state.telemetryDemoSpeed = speeds[(idx + 1) % speeds.length];
-      updateTelemetryUi();
+    livePortInput?.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        if (event.isComposing || event.keyCode === 229) return;
+        const currentVal = String(livePortInput.value || "").trim();
+        lastSubmittedLivePort = currentVal;
+        configureTelemetryUdp({ port: currentVal }).catch(setErrorStatus);
+      }
+    });
+    refs.liveListenBtn?.addEventListener("click", () => {
+      const currentVal = String(livePortInput?.value || "").trim();
+      lastSubmittedLivePort = currentVal;
+      configureTelemetryUdp({ toggle: true, port: currentVal }).catch(setErrorStatus);
     });
 
     updateTelemetryUi();
@@ -4741,7 +6119,7 @@ async function resetAllSettingsAndCaches() {
     state.languageMode = "system";
     state.weightUnit = "lb";
     state.pressureUnit = "in";
-    state.appIconChoice = "style2-day-medium";
+    state.appIconChoice = "style1-day-medium";
     Object.keys(state.mapOverlayVisibility).forEach((key) => {
       state.mapOverlayVisibility[key] = true;
     });
@@ -4763,7 +6141,7 @@ async function resetAllSettingsAndCaches() {
     applyPressureUnit("in", { persist: false, announce: false });
     // 抑制原生 App 图标异步回调把默认值重新写回 localStorage 并覆盖重置完成提示。
     state.suppressNativeAppIconCallbackUntil = performance.now() + 3000;
-    applyAppIconChoice("style2-day-medium", { persist: false, notifyNative: true });
+    applyAppIconChoice("style1-day-medium", { persist: false, notifyNative: true });
     updateMapTypeOptionLabels();
     updateMapTileZoomOffsetControl();
     map.getContainer().dataset.baseMap = "terrain";
@@ -4865,9 +6243,47 @@ function offlineLatToTileY(lat, zoom) {
  * 输入：bounds 为 west/south/east/north，minZoom/maxZoom 为缩放范围。
  * 输出：预计下载瓦片数量。
  */
+function offlineBoxesForBounds(bounds) {
+  if (!bounds) {
+    return [];
+  }
+  if (Array.isArray(bounds.boxes) && bounds.boxes.length) {
+    return bounds.boxes
+      .filter((box) => box && Number.isFinite(Number(box.south)) && Number.isFinite(Number(box.north))
+        && Number.isFinite(Number(box.west)) && Number.isFinite(Number(box.east)))
+      .map((box) => ({
+        south: clampNumber(Number(box.south), -85.0511, 85.0511),
+        north: clampNumber(Number(box.north), -85.0511, 85.0511),
+        west: clampNumber(Number(box.west), -180, 180),
+        east: clampNumber(Number(box.east), -180, 180),
+      }));
+  }
+  const south = parseNullableNumber(bounds.south);
+  const north = parseNullableNumber(bounds.north);
+  const west = parseNullableNumber(bounds.west);
+  const east = parseNullableNumber(bounds.east);
+  if (south === null || north === null || west === null || east === null) {
+    return [];
+  }
+  const safeSouth = clampNumber(Math.min(south, north), -85.0511, 85.0511);
+  const safeNorth = clampNumber(Math.max(south, north), -85.0511, 85.0511);
+  const safeWest = clampNumber(west, -180, 180);
+  const safeEast = clampNumber(east, -180, 180);
+  if (safeWest > safeEast) {
+    return [
+      { south: safeSouth, north: safeNorth, west: safeWest, east: 180 },
+      { south: safeSouth, north: safeNorth, west: -180, east: safeEast },
+    ];
+  }
+  return [{ south: safeSouth, north: safeNorth, west: safeWest, east: safeEast }];
+}
+
 function estimateOfflineTileCount(bounds, minZoom, maxZoom) {
   if (!bounds) {
     return 0;
+  }
+  if (Array.isArray(bounds.boxes) && bounds.boxes.length) {
+    return bounds.boxes.reduce((sum, box) => sum + estimateOfflineTileCount(box, minZoom, maxZoom), 0);
   }
   let total = 0;
   for (let zoom = minZoom; zoom <= maxZoom; zoom += 1) {
@@ -5060,8 +6476,11 @@ function syncOfflineDownloadForm(form) {
     form.elements.base_max_zoom.value = String(values.baseMaxZoom);
   }
   if (values.bounds) {
+    const boxes = offlineBoxesForBounds(values.bounds);
     state.offlineDownloadBounds = {
       ...values.bounds,
+      boxes,
+      crossesAntimeridian: values.bounds.west > values.bounds.east,
       minZoom: values.minZoom,
       maxZoom: values.maxZoom,
       sourceMaxZoom: values.sourceMaxZoom,
@@ -5169,30 +6588,68 @@ function updateOfflineBoundsRectangle(bounds) {
     offlineBoundsMiniMap.removeLayer(offlineBoundsRectangle);
     offlineBoundsRectangle = null;
   }
-  const leafletBounds = leafletBoundsFromOfflineBounds(bounds);
-  if (!leafletBounds?.isValid()) {
+  const boxes = offlineBoxesForBounds(bounds);
+  if (!boxes.length) {
     return;
   }
-  offlineBoundsRectangle = L.rectangle(leafletBounds, {
-    color: "#54bdff",
-    weight: 2,
-    fillColor: "#54bdff",
-    fillOpacity: 0.16,
-    interactive: false,
-  }).addTo(offlineBoundsMiniMap);
+  const group = L.layerGroup();
+  boxes.forEach((box) => {
+    const leafletBounds = leafletBoundsFromOfflineBounds(box);
+    if (!leafletBounds?.isValid()) {
+      return;
+    }
+    L.rectangle(leafletBounds, {
+      color: "#54bdff",
+      weight: 2,
+      fillColor: "#54bdff",
+      fillOpacity: 0.16,
+      interactive: false,
+    }).addTo(group);
+  });
+  offlineBoundsRectangle = group.addTo(offlineBoundsMiniMap);
 }
 
 /**
  * 功能：把小地图框选结果写入下载表单并刷新估算。
- * 输入：bounds 为 Leaflet LatLngBounds。
+ * 输入：bounds 为 Leaflet LatLngBounds 或普通/跨日界线范围对象。
  * 输出：无返回值；更新表单和估算。
  */
 function applyOfflineBoundsSelection(bounds) {
   const form = offlineDownloadFormElement();
-  if (!form || !bounds?.isValid()) {
+  if (!form || !bounds) {
     return;
   }
-  const nextBounds = offlineBoundsFromLeafletBounds(bounds);
+  let nextBounds = null;
+  if (typeof bounds?.getWest === "function" && typeof bounds?.isValid === "function") {
+    if (!bounds.isValid()) {
+      return;
+    }
+    nextBounds = offlineBoundsFromLeafletBounds(bounds);
+  } else {
+    const boxes = offlineBoxesForBounds(bounds);
+    if (!boxes.length) {
+      return;
+    }
+    if (boxes.length >= 2) {
+      nextBounds = {
+        west: boxes[0].west,
+        east: boxes[1].east,
+        south: Math.min(...boxes.map((box) => box.south)),
+        north: Math.max(...boxes.map((box) => box.north)),
+        boxes,
+        crossesAntimeridian: true,
+      };
+    } else {
+      nextBounds = {
+        west: boxes[0].west,
+        east: boxes[0].east,
+        south: boxes[0].south,
+        north: boxes[0].north,
+        boxes,
+        crossesAntimeridian: false,
+      };
+    }
+  }
   state.offlineDownloadBounds = {
     ...nextBounds,
     minZoom: Number(form.elements.min_zoom?.value || 0),
@@ -5364,34 +6821,77 @@ function ensureOfflineBoundsMiniMap() {
 function computeRouteCorridorBoundsCompat(points, radiusNm = 50) {
   if (typeof routeExchange.computeRouteCorridorBounds === "function") {
     const computed = routeExchange.computeRouteCorridorBounds(points, radiusNm);
-    if (computed && Number.isFinite(computed.south) && Number.isFinite(computed.north)
-        && Number.isFinite(computed.west) && Number.isFinite(computed.east)) {
+    if (computed && (
+      computed.polarUnsupported
+      || (Array.isArray(computed.boxes) && computed.boxes.length > 0)
+      || (Number.isFinite(computed.south) && Number.isFinite(computed.north)
+        && Number.isFinite(computed.west) && Number.isFinite(computed.east))
+    )) {
       return computed;
     }
   }
   const valid = (points || []).filter((pt) => Number.isFinite(Number(pt?.lat)) && Number.isFinite(Number(pt?.lon)));
   if (!valid.length) return null;
+  const maxMercatorLat = 85.0511;
   const latPad = radiusNm / 60;
   let south = 90;
   let north = -90;
-  let west = 180;
-  let east = -180;
+  let minLon = Infinity;
+  let maxLon = -Infinity;
+  let prevLon = normalizeLongitude(Number(valid[0].lon));
   valid.forEach((pt) => {
     const lat = Number(pt.lat);
-    const lon = Number(pt.lon);
-    const cosLat = Math.max(0.18, Math.cos((lat * Math.PI) / 180));
+    let lon = normalizeLongitude(Number(pt.lon));
+    while (lon - prevLon > 180) lon -= 360;
+    while (lon - prevLon < -180) lon += 360;
+    prevLon = lon;
+    const cosLat = Math.max(0.0871557, Math.cos((Math.min(maxMercatorLat, Math.abs(lat) + latPad) * Math.PI) / 180));
     const lonPad = radiusNm / (60 * cosLat);
     south = Math.min(south, lat - latPad);
     north = Math.max(north, lat + latPad);
-    west = Math.min(west, lon - lonPad);
-    east = Math.max(east, lon + lonPad);
+    minLon = Math.min(minLon, lon - lonPad);
+    maxLon = Math.max(maxLon, lon + lonPad);
   });
-  return {
-    south: Number(clampNumber(south, -85, 85).toFixed(4)),
-    north: Number(clampNumber(north, -85, 85).toFixed(4)),
-    west: Number(clampNumber(west, -180, 180).toFixed(4)),
-    east: Number(clampNumber(east, -180, 180).toFixed(4)),
-  };
+  const polarUnsupported = north <= -maxMercatorLat || south >= maxMercatorLat;
+  const polarClipped = !polarUnsupported && (south < -maxMercatorLat || north > maxMercatorLat);
+  if (polarUnsupported) {
+    return {
+      south: null,
+      north: null,
+      west: null,
+      east: null,
+      boxes: [],
+      crossesAntimeridian: false,
+      polarUnsupported: true,
+      polarClipped: false,
+    };
+  }
+  const clampedSouth = Number(clampNumber(south, -maxMercatorLat, maxMercatorLat).toFixed(4));
+  const clampedNorth = Number(clampNumber(north, -maxMercatorLat, maxMercatorLat).toFixed(4));
+  if (maxLon - minLon >= 359.5) {
+    const box = { south: clampedSouth, north: clampedNorth, west: -180, east: 180 };
+    return { ...box, boxes: [box], crossesAntimeridian: false, polarUnsupported: false, polarClipped };
+  }
+  const normWest = Number(normalizeLongitude(minLon).toFixed(4));
+  const normEast = Number(normalizeLongitude(maxLon).toFixed(4));
+  if (minLon < -180 || maxLon > 180 || normWest > normEast) {
+    const boxes = [
+      { south: clampedSouth, north: clampedNorth, west: normWest, east: 180 },
+      { south: clampedSouth, north: clampedNorth, west: -180, east: normEast },
+    ];
+    return {
+      south: clampedSouth,
+      north: clampedNorth,
+      west: normWest,
+      east: normEast,
+      boxes,
+      crossesAntimeridian: true,
+      polarUnsupported: false,
+      polarClipped,
+    };
+  }
+  const box = { south: clampedSouth, north: clampedNorth, west: normWest, east: normEast };
+  return { ...box, boxes: [box], crossesAntimeridian: false, polarUnsupported: false, polarClipped };
 }
 
 function getCalculateWeatherSnapshotStatusCompat() {
@@ -5429,13 +6929,15 @@ async function warmCorridorDemTiles(points) {
   for (let i = 0; i < valid.length - 1; i += 1) {
     const a = valid[i];
     const b = valid[i + 1];
+    const startLon = normalizeLongitude(Number(a.lon));
+    const endLon = unwrapLongitudeNear(normalizeLongitude(Number(b.lon)), startLon);
     const distNm = greatCircleDistanceNm(a, b);
     const steps = Math.max(1, Math.min(20, Math.ceil(distNm / 15)));
     for (let s = 0; s <= steps; s += 1) {
       const ratio = s / steps;
       samplePoint(
         Number(a.lat) + (Number(b.lat) - Number(a.lat)) * ratio,
-        Number(a.lon) + (Number(b.lon) - Number(a.lon)) * ratio,
+        normalizeLongitude(startLon + (endLon - startLon) * ratio),
       );
       if (tileKeys.size >= 64) break;
     }
@@ -5471,16 +6973,78 @@ function handleOfflineBoundsAction(action) {
     }
     const corridor = computeRouteCorridorBoundsCompat(points, 50);
     if (!corridor) return;
-    setOfflineBoundsSelecting(false);
-    applyOfflineBoundsSelection(corridor);
-    const leafletBounds = leafletBoundsFromOfflineBounds(corridor);
-    if (leafletBounds && offlineBoundsMiniMap) {
-      offlineBoundsMiniMap.fitBounds(leafletBounds, { padding: [18, 18], maxZoom: 8 });
+    if (corridor.polarUnsupported) {
+      showGlobalToast(
+        tFallback(
+          "offline.corridor.polarUnsupported",
+          {},
+          "当前航路位于极区（超出 Web Mercator ±85.05° 瓦片覆盖范围），暂不支持自动走廊下载。",
+          "Route lies in polar latitudes beyond Web Mercator (±85.05°) tile coverage; corridor download is unsupported.",
+        ),
+        "warning",
+      );
+      return;
     }
-    showGlobalToast(
-      tFallback("offline.corridor.selected", {}, "已沿当前航路 ±50 NM 自动框选下载区域。", "Selected ±50 NM corridor bounds along the active route."),
-      "success",
-    );
+    const boxes = offlineBoxesForBounds(corridor);
+    if (!boxes.length) return;
+    setOfflineBoundsSelecting(false);
+    const normalizedCorridor = boxes.length >= 2
+      ? {
+          south: Math.min(...boxes.map((box) => box.south)),
+          north: Math.max(...boxes.map((box) => box.north)),
+          west: boxes[0].west,
+          east: boxes[1].east,
+          boxes,
+          crossesAntimeridian: true,
+        }
+      : {
+          ...boxes[0],
+          boxes,
+          crossesAntimeridian: false,
+        };
+    applyOfflineBoundsSelection(normalizedCorridor);
+    if (offlineBoundsMiniMap) {
+      if (normalizedCorridor.crossesAntimeridian && boxes.length >= 2) {
+        const shiftedBounds = L.latLngBounds(
+          [normalizedCorridor.south, boxes[0].west],
+          [normalizedCorridor.north, boxes[1].east + 360],
+        );
+        if (shiftedBounds.isValid()) {
+          offlineBoundsMiniMap.fitBounds(shiftedBounds, { padding: [18, 18], maxZoom: 6 });
+        }
+      } else {
+        const leafletBounds = leafletBoundsFromOfflineBounds(normalizedCorridor);
+        if (leafletBounds?.isValid?.()) {
+          offlineBoundsMiniMap.fitBounds(leafletBounds, { padding: [18, 18], maxZoom: 8 });
+        }
+      }
+    }
+    if (corridor.polarClipped) {
+      showGlobalToast(
+        tFallback(
+          "offline.corridor.polarClipped",
+          {},
+          "已沿当前航路 ±50 NM 自动框选（超出 ±85.05° 的极区部分已裁剪）。",
+          "Selected ±50 NM corridor bounds (polar latitudes beyond ±85.05° were clipped).",
+        ),
+        "warning",
+      );
+    } else if (normalizedCorridor.crossesAntimeridian) {
+      showGlobalToast(
+        tFallback(
+          "offline.corridor.antimeridianSelected",
+          {},
+          "已沿跨日界线航路 ±50 NM 拆分为东西两段走廊范围。",
+          "Selected ±50 NM antimeridian-crossing corridor across both split longitude boxes.",
+        ),
+        "success",
+      );
+    } else {
+      showGlobalToast(
+        tFallback("offline.corridor.selected", {}, "已沿当前航路 ±50 NM 自动框选下载区域。", "Selected ±50 NM corridor bounds along the active route."),
+        "success",
+      );
+    }
     return;
   }
   if (action === "global") {
@@ -5893,6 +7457,7 @@ function renderOfflineMapModal({ partial = false } = {}) {
 function offlineDownloadPayloadFromForm(form) {
   syncOfflineDownloadForm(form);
   const values = readOfflineDownloadFormValues(form);
+  const boxes = offlineBoxesForBounds(values.bounds);
   return {
     provider: values.providerKey,
     name: form.elements.name.value,
@@ -5909,6 +7474,8 @@ function offlineDownloadPayloadFromForm(form) {
     south: values.bounds?.south,
     east: values.bounds?.east,
     north: values.bounds?.north,
+    boxes,
+    crosses_antimeridian: Boolean(values.bounds && values.bounds.west > values.bounds.east),
   };
 }
 
@@ -6393,10 +7960,16 @@ function scheduleMapPopupAction(event, action) {
 function installMapDoubleClickZoom(mapInstance) {
   mapInstance.doubleClickZoom?.disable();
   const container = mapInstance.getContainer();
+  const interactiveControlSelector = "button, input, textarea, select, a, label, summary, [role='button'], .leaflet-control, .leaflet-popup, .telemetry-hud-strip, .telemetry-panel, .map-type-menu, .offline-map-dialog";
   container.addEventListener(
     "click",
     (event) => {
       if ((event.detail || 0) <= 1) {
+        return;
+      }
+      // Always exclude interactive controls BEFORE suppressing multi-click events
+      // so rapid +/- zoom clicks (detail = 1, 2, 3) reach the zoom accumulator.
+      if (event.target instanceof Element && event.target.closest(interactiveControlSelector)) {
         return;
       }
       suppressMapPopupActions();
@@ -6409,9 +7982,7 @@ function installMapDoubleClickZoom(mapInstance) {
   container.addEventListener(
     "dblclick",
     (event) => {
-      if (event.target instanceof Element && event.target.closest(
-        "button, input, textarea, select, a, .leaflet-control, .leaflet-popup, .map-type-menu, .offline-map-dialog",
-      )) {
+      if (event.target instanceof Element && event.target.closest(interactiveControlSelector)) {
         return;
       }
       suppressMapPopupActions();
@@ -6459,7 +8030,7 @@ function disableDoubleTapZoom(mapInstance) {
  */
 function isNativeInteractiveTarget(target) {
   return target instanceof Element && Boolean(target.closest(
-    "button, input, textarea, select, a, label, summary, [contenteditable='true'], .leaflet-control, .map-type-menu, .offline-map-dialog",
+    "button, input, textarea, select, a, label, summary, [contenteditable='true'], .leaflet-control, .leaflet-popup, .telemetry-hud-strip, .map-type-menu, .offline-map-dialog",
   ));
 }
 
@@ -6526,7 +8097,51 @@ function installMobileViewportLock() {
     return;
   }
   const root = document.documentElement;
-  let layoutViewportHeight = Math.max(window.innerHeight || 0, document.documentElement.clientHeight || 0);
+  const KEYBOARD_INPUT_TYPES = new Set([
+    "",
+    "text",
+    "search",
+    "number",
+    "tel",
+    "email",
+    "password",
+    "url",
+  ]);
+  const isKeyboardInputControl = (element) => {
+    if (!(element instanceof Element) || !element.isConnected) {
+      return false;
+    }
+    if (element.hasAttribute("disabled") || element.getAttribute("readonly") !== null) {
+      return false;
+    }
+    const tag = element.tagName.toLowerCase();
+    if (tag === "textarea") {
+      return true;
+    }
+    if (tag === "input") {
+      const type = String(element.getAttribute("type") || "text").trim().toLowerCase();
+      return KEYBOARD_INPUT_TYPES.has(type);
+    }
+    return element.getAttribute("contenteditable") === "true";
+  };
+  const currentViewportWidth = () => Math.round(window.innerWidth || document.documentElement.clientWidth || 0);
+  const currentViewportHeight = () => Math.max(window.innerHeight || 0, document.documentElement.clientHeight || 0);
+  const currentOrientationKey = () => {
+    const w = currentViewportWidth();
+    const h = currentViewportHeight();
+    if (window.matchMedia) {
+      return window.matchMedia("(orientation: portrait)").matches ? "portrait" : "landscape";
+    }
+    return h >= w ? "portrait" : "landscape";
+  };
+  let lastBaselineWidth = currentViewportWidth();
+  let lastOrientationKey = currentOrientationKey();
+  let layoutViewportHeight = currentViewportHeight();
+  const rebaseViewportBaseline = () => {
+    lastBaselineWidth = currentViewportWidth();
+    lastOrientationKey = currentOrientationKey();
+    layoutViewportHeight = currentViewportHeight();
+  };
   const resetDocumentScroll = () => {
     const scrollingElement = document.scrollingElement || document.documentElement;
     if (window.scrollX || window.scrollY || scrollingElement.scrollTop || document.body.scrollTop) {
@@ -6538,17 +8153,14 @@ function installMobileViewportLock() {
   };
   const activeInputControl = () => {
     const active = document.activeElement;
-    if (active instanceof Element && active.matches("input, textarea, select")) {
-      return active;
-    }
-    return null;
+    return isKeyboardInputControl(active) ? active : null;
   };
   const focusedControl = () => {
     const active = activeInputControl();
     if (active) {
       return active;
     }
-    return state.mobileFocusedControl?.isConnected ? state.mobileFocusedControl : null;
+    return isKeyboardInputControl(state.mobileFocusedControl) ? state.mobileFocusedControl : null;
   };
   const visualHeight = () => {
     const viewport = window.visualViewport;
@@ -6559,17 +8171,28 @@ function installMobileViewportLock() {
     if (!viewport) {
       return 0;
     }
-    const currentLayoutHeight = Math.max(window.innerHeight || 0, document.documentElement.clientHeight || 0, layoutViewportHeight);
-    if (!focusedControl() || viewport.height >= layoutViewportHeight - 2) {
-      layoutViewportHeight = currentLayoutHeight;
-    } else {
-      layoutViewportHeight = Math.max(layoutViewportHeight, currentLayoutHeight);
+    const widthNow = currentViewportWidth();
+    const orientationNow = currentOrientationKey();
+    const measuredLayoutHeight = currentViewportHeight();
+    // Rebase unfocused viewport height whenever viewport width or orientation changes
+    // (e.g. Portrait -> Landscape) so portrait height never leaks into landscape overlap.
+    if (Math.abs(widthNow - lastBaselineWidth) > 2 || orientationNow !== lastOrientationKey) {
+      lastBaselineWidth = widthNow;
+      lastOrientationKey = orientationNow;
+      layoutViewportHeight = measuredLayoutHeight;
     }
-    return Math.max(0, layoutViewportHeight - viewport.height - Math.max(0, viewport.offsetTop || 0));
+    const vpScale = Number(viewport.scale || 1);
+    const effectiveVisualHeight = vpScale > 1.02 ? viewport.height * vpScale : viewport.height;
+    if (!focusedControl() || effectiveVisualHeight >= measuredLayoutHeight - 2) {
+      layoutViewportHeight = measuredLayoutHeight;
+    } else {
+      layoutViewportHeight = Math.max(layoutViewportHeight, measuredLayoutHeight);
+    }
+    return Math.max(0, layoutViewportHeight - effectiveVisualHeight - Math.max(0, viewport.offsetTop || 0));
   };
   const refreshMapAfterLayout = () => {
-    window.setTimeout(() => map.invalidateSize({ animate: false, pan: false }), 40);
-    window.setTimeout(() => map.invalidateSize({ animate: false, pan: false }), 260);
+    window.setTimeout(() => invalidateMapSizeWithoutDrift({ animate: false, pan: false }), 40);
+    window.setTimeout(() => invalidateMapSizeWithoutDrift({ animate: false, pan: false }), 260);
   };
   const setKeyboardLayout = (open, overlap = 0) => {
     const roundedOverlap = Math.max(0, Math.round(overlap));
@@ -6645,6 +8268,16 @@ function installMobileViewportLock() {
     scheduleKeyboardLayout();
   };
   window.addEventListener("scroll", scheduleReset, { passive: true });
+  window.addEventListener("resize", () => {
+    if (Math.abs(currentViewportWidth() - lastBaselineWidth) > 2 || currentOrientationKey() !== lastOrientationKey) {
+      rebaseViewportBaseline();
+    }
+    scheduleReset();
+  }, { passive: true });
+  window.addEventListener("orientationchange", () => {
+    rebaseViewportBaseline();
+    scheduleReset();
+  }, { passive: true });
   window.visualViewport?.addEventListener?.("resize", scheduleReset, { passive: true });
   window.visualViewport?.addEventListener?.("scroll", scheduleReset, { passive: true });
   let mobileKeyboardFocusTimers = [];
@@ -6655,7 +8288,7 @@ function installMobileViewportLock() {
   document.addEventListener(
     "focusin",
     (event) => {
-      if (event.target instanceof Element && event.target.matches("input, textarea, select")) {
+      if (isKeyboardInputControl(event.target)) {
         state.mobileFocusedControl = event.target;
         window.clearTimeout(state.mobileKeyboardResetTimer);
         clearMobileKeyboardFocusTimers();
@@ -6773,15 +8406,49 @@ function scheduleRouteAutoFitAfterLayout(delayMs = 150) {
   }, Math.max(0, delayMs));
 }
 
-function scheduleMobilePanelMapResize() {
+function syncMapAfterMobilePanelResize({ autoFit = false } = {}) {
+  if (state.mobilePanelResizeFrame) {
+    window.cancelAnimationFrame(state.mobilePanelResizeFrame);
+    state.mobilePanelResizeFrame = 0;
+  }
+  if (vectorMapResizeFrame) {
+    window.cancelAnimationFrame(vectorMapResizeFrame);
+    vectorMapResizeFrame = 0;
+  }
+  state.mobilePanelDeferredVectorResize = false;
+  updateMapHeightBand(map.getContainer());
+  const prevSuppress = state.suppressRouteAutoFitOnResize;
+  if (!autoFit) {
+    state.suppressRouteAutoFitOnResize = true;
+    cancelScheduledRouteAutoFit();
+  }
+  try {
+    invalidateMapSizeWithoutDrift({ animate: false, pan: false });
+    if (vectorMapResizeFrame) {
+      window.cancelAnimationFrame(vectorMapResizeFrame);
+      vectorMapResizeFrame = 0;
+    }
+    if (vectorMap && isVectorBaseMap()) {
+      const sizeKey = `${vectorMapContainer.clientWidth}:${vectorMapContainer.clientHeight}:${window.devicePixelRatio}`;
+      vectorMapLastSizeKey = sizeKey;
+      vectorMap.resize();
+      syncVectorMap();
+    }
+  } finally {
+    state.suppressRouteAutoFitOnResize = prevSuppress;
+  }
+  if (autoFit) {
+    scheduleRouteAutoFitAfterLayout(120);
+  }
+}
+
+function scheduleMobilePanelMapResize({ autoFit = false } = {}) {
   if (state.mobilePanelResizeFrame) {
     return;
   }
   state.mobilePanelResizeFrame = window.requestAnimationFrame(() => {
     state.mobilePanelResizeFrame = 0;
-    map.invalidateSize({ animate: false, pan: false });
-    scheduleVectorMapResizeSync();
-    scheduleRouteAutoFitAfterLayout(120);
+    syncMapAfterMobilePanelResize({ autoFit });
   });
 }
 
@@ -6872,7 +8539,7 @@ function applyMobilePanelMapRatio(value, options = {}) {
     delete document.body.dataset.mobilePanelDragging;
     delete document.body.dataset.mobilePanelPressing;
     applyMobilePanelStateDataset(ratio);
-    scheduleMobilePanelMapResize();
+    scheduleMobilePanelMapResize({ autoFit: Boolean(options.autoFit) });
   }
 }
 
@@ -6923,12 +8590,25 @@ function installMobilePanelDragHandle() {
   ["click", "auxclick", "mouseup", "mousedown", "touchend"].forEach((type) => {
     document.addEventListener(type, suppressGuardedTapEvent, { capture: true, passive: false });
   });
+  const restoreMapDraggingAfterMobilePanelDrag = () => {
+    if (state.mobilePanelDisabledMapDragging) {
+      state.mobilePanelDisabledMapDragging = false;
+      map.dragging?.enable?.();
+    }
+    if (!state.mobilePanelDrag) {
+      delete document.body.dataset.mobilePanelDragging;
+      delete document.body.dataset.mobilePanelPressing;
+    }
+  };
   const togglePanelByTap = () => {
     const isExpanded = state.mobilePanelMapRatio <= MOBILE_PANEL_MIN_MAP_RATIO + 0.5;
     const targetRatio = isExpanded ? MOBILE_PANEL_DEFAULT_MAP_RATIO : MOBILE_PANEL_MIN_MAP_RATIO;
     window.requestAnimationFrame(() => {
-      applyMobilePanelMapRatio(targetRatio);
-      window.setTimeout(() => map.invalidateSize({ animate: false, pan: false }), 180);
+      applyMobilePanelMapRatio(targetRatio, { dragging: true });
+      applyMobilePanelStateDataset(targetRatio);
+      delete document.body.dataset.mobilePanelDragging;
+      delete document.body.dataset.mobilePanelPressing;
+      syncMapAfterMobilePanelResize({ autoFit: false });
     });
   };
   const cancelPendingDragFrame = () => {
@@ -6968,6 +8648,7 @@ function installMobilePanelDragHandle() {
   const finishDrag = (event) => {
     const drag = state.mobilePanelDrag;
     if (!drag) {
+      restoreMapDraggingAfterMobilePanelDrag();
       return;
     }
     event?.preventDefault?.();
@@ -6987,8 +8668,12 @@ function installMobilePanelDragHandle() {
     if (!drag.moved) {
       delete document.body.dataset.mobilePanelDragging;
       clearMobilePanelDragVariables();
-      armTapGuard(drag);
-      togglePanelByTap();
+      restoreMapDraggingAfterMobilePanelDrag();
+      const eventType = event?.type || "";
+      if (eventType !== "pointercancel" && eventType !== "touchcancel" && eventType !== "lostpointercapture") {
+        armTapGuard(drag);
+        togglePanelByTap();
+      }
       return;
     }
     if (drag.previewing) {
@@ -6996,24 +8681,29 @@ function installMobilePanelDragHandle() {
     }
     applyMobilePanelMapRatio(commitRatio, { dragging: true });
     applyMobilePanelStateDataset(commitRatio);
-    window.requestAnimationFrame(() => {
-      delete document.body.dataset.mobilePanelDragging;
-      clearMobilePanelDragVariables();
-      scheduleMobilePanelMapResize();
-      flushDeferredVectorMapResizeSync();
-      window.setTimeout(() => map.invalidateSize({ animate: false, pan: false }), 120);
-    });
+    delete document.body.dataset.mobilePanelDragging;
+    clearMobilePanelDragVariables();
+    restoreMapDraggingAfterMobilePanelDrag();
+    syncMapAfterMobilePanelResize({ autoFit: false });
   };
 
   handle.addEventListener("pointerdown", (event) => {
     if (
-      document.body.dataset.mobileKeyboard === "open"
+      (event.pointerType === "mouse" && event.button !== 0)
+      || document.body.dataset.mobileKeyboard === "open"
       || !isPortraitPhone()
       || !isMobileWorkbenchLayout()
     ) {
       return;
     }
     event.preventDefault();
+    event.stopPropagation();
+    if (map.dragging?.enabled?.()) {
+      state.mobilePanelDisabledMapDragging = true;
+      map.dragging.disable();
+    }
+    document.body.dataset.mobilePanelPressing = "true";
+    document.body.dataset.mobilePanelDragging = "true";
     handle.setPointerCapture?.(event.pointerId);
     const shellRect = document.querySelector(".shell")?.getBoundingClientRect();
     state.mobilePanelDrag = {
@@ -7028,7 +8718,6 @@ function installMobilePanelDragHandle() {
       moved: false,
       previewing: false,
     };
-    document.body.dataset.mobilePanelPressing = "true";
   });
 
   handle.addEventListener("pointermove", (event) => {
@@ -7037,6 +8726,7 @@ function installMobilePanelDragHandle() {
       return;
     }
     event.preventDefault();
+    event.stopPropagation();
     const trackHeight = Math.max(1, drag.trackHeight || drag.shellHeight || 1);
     const deltaRatio = ((event.clientY - drag.startY) / trackHeight) * 100;
     const nextRatio = drag.startRatio + deltaRatio;
@@ -7044,7 +8734,6 @@ function installMobilePanelDragHandle() {
       drag.moved = true;
       if (!drag.previewing) {
         drag.previewing = true;
-        document.body.dataset.mobilePanelDragging = "true";
         applyMobilePanelDragRatio(nextRatio, drag);
       }
     }
@@ -7055,13 +8744,45 @@ function installMobilePanelDragHandle() {
     }
   });
 
+  handle.addEventListener("touchstart", (event) => {
+    if (
+      document.body.dataset.mobileKeyboard === "open"
+      || !isPortraitPhone()
+      || !isMobileWorkbenchLayout()
+    ) {
+      return;
+    }
+    event.stopPropagation();
+    if (map.dragging?.enabled?.()) {
+      state.mobilePanelDisabledMapDragging = true;
+      map.dragging.disable();
+    }
+    document.body.dataset.mobilePanelDragging = "true";
+  }, { passive: false });
+  handle.addEventListener("touchmove", (event) => {
+    if (state.mobilePanelDrag || document.body.dataset.mobilePanelDragging === "true") {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }, { passive: false });
+  handle.addEventListener("touchcancel", finishDrag, { passive: false });
+  handle.addEventListener("touchend", () => {
+    if (!state.mobilePanelDrag) {
+      restoreMapDraggingAfterMobilePanelDrag();
+    }
+  }, { passive: true });
+
   handle.addEventListener("pointerup", finishDrag);
   handle.addEventListener("pointercancel", finishDrag);
   handle.addEventListener("lostpointercapture", finishDrag);
-  window.addEventListener("resize", () => applyMobilePanelMapRatio(state.mobilePanelMapRatio));
+  window.addEventListener("resize", () => {
+    if (!state.mobilePanelDrag) {
+      applyMobilePanelMapRatio(state.mobilePanelMapRatio);
+    }
+  });
   window.addEventListener("orientationchange", () => {
     finishDrag();
-    window.setTimeout(() => applyMobilePanelMapRatio(state.mobilePanelMapRatio), 180);
+    window.setTimeout(() => applyMobilePanelMapRatio(state.mobilePanelMapRatio, { autoFit: true }), 180);
   });
 }
 
@@ -8082,6 +9803,9 @@ function applyDarkMapEnabled(enabled, { persist = true, announce = true } = {}) 
   if (state.fr24TrackPayload && previousDarkActive !== document.documentElement.dataset.darkMapActive) {
     drawTrackGeometry(state.fr24TrackPayload);
   }
+  if (state.liveTelemetry?.active && previousDarkActive !== document.documentElement.dataset.darkMapActive) {
+    renderTelemetryOverlay();
+  }
   if (announce) {
     setStatus(switchedForNativeDark
       ? t("map.nativeDarkAutoSwitch")
@@ -8130,6 +9854,9 @@ function applyThemeMode(mode, { persist = true, preserveOffline = false } = {}) 
   if (state.fr24TrackPayload && previousDarkActive !== document.documentElement.dataset.darkMapActive) {
     drawTrackGeometry(state.fr24TrackPayload);
   }
+  if (state.liveTelemetry?.active && previousDarkActive !== document.documentElement.dataset.darkMapActive) {
+    renderTelemetryOverlay();
+  }
   if (state.fr24ProfilePoints.length >= 2 && !elements.fr24ProfileCard?.classList.contains("hidden")) {
     drawFR24ProfileChart();
     updateFR24ProfileCursor(state.fr24ProfileCursorIndex);
@@ -8146,7 +9873,7 @@ function applyThemeMode(mode, { persist = true, preserveOffline = false } = {}) 
 
 function normalizeAppIconChoice(choice) {
   const migrated = LEGACY_APP_ICON_CHOICES[choice] || choice;
-  return APP_ICON_CHOICES.has(migrated) ? migrated : "style2-day-medium";
+  return APP_ICON_CHOICES.has(migrated) ? migrated : "style1-day-medium";
 }
 
 function appIconStyleFromChoice(choice) {
@@ -8163,7 +9890,7 @@ function appIconVariantFromChoice(choice) {
  * 输出：无返回值；复用 applyAppIconChoice 完成持久化和原生切换。
  */
 function applyAppIconStyle(style) {
-  const normalizedStyle = APP_ICON_STYLES.has(style) ? style : "style2";
+  const normalizedStyle = APP_ICON_STYLES.has(style) ? style : "style1";
   applyAppIconChoice(`${normalizedStyle}-${appIconVariantFromChoice(state.appIconChoice)}`);
 }
 
@@ -8359,7 +10086,7 @@ function scheduleDetailLayoutSync(tab, delay = 0) {
     state.detailLayoutFrame = window.requestAnimationFrame(() => {
       state.detailLayoutFrame = 0;
       state.detailLayoutExecutionCount += 1;
-      map.invalidateSize({ animate: false, pan: false });
+      invalidateMapSizeWithoutDrift({ animate: false, pan: false });
       scheduleVectorMapResizeSync();
       if (tab === "query") {
         scheduleFR24ProfileChartResize();
@@ -8391,7 +10118,12 @@ function installDetailPanelScrollPerformance() {
  */
 function setDetailTab(tab) {
   const normalized = ["airport", "query", "calculate", "settings"].includes(tab) ? tab : "airport";
-  if (state.detailTabInitialized && normalized === state.activeDetailTab) {
+  const targetPanel = Array.from(elements.detailTabPanels).find((panel) => panel.dataset.detailPanel === normalized);
+  const alreadyVisible = state.detailTabInitialized
+    && normalized === state.activeDetailTab
+    && document.body.dataset.detailTab === normalized
+    && (!targetPanel || !targetPanel.classList.contains("hidden"));
+  if (alreadyVisible) {
     return;
   }
   if (state.detailTabInitialized) {
@@ -8421,8 +10153,18 @@ function setDetailTab(tab) {
  */
 function setMobileBottomTab(tab) {
   const normalized = ["plan", "airport", "query", "calculate", "settings"].includes(tab) ? tab : "plan";
+  const isDetailBackedTab = normalized === "airport" || normalized === "query" || normalized === "calculate" || normalized === "settings";
+  const targetDetailPanel = isDetailBackedTab
+    ? Array.from(elements.detailTabPanels).find((panel) => panel.dataset.detailPanel === normalized)
+    : null;
+  const detailSynced = !isDetailBackedTab || (
+    state.detailTabInitialized
+    && state.activeDetailTab === normalized
+    && document.body.dataset.detailTab === normalized
+    && (!targetDetailPanel || !targetDetailPanel.classList.contains("hidden"))
+  );
   const changed = normalized !== state.activeMobileTab;
-  if (state.mobileTabInitialized && !changed) {
+  if (state.mobileTabInitialized && !changed && document.body.dataset.mobileTab === normalized && detailSynced) {
     return;
   }
   if (changed && document.activeElement instanceof HTMLElement) {
@@ -8440,10 +10182,30 @@ function setMobileBottomTab(tab) {
       button.removeAttribute("aria-current");
     }
   });
-  if (normalized === "airport" || normalized === "query" || normalized === "calculate" || normalized === "settings") {
+  if (isDetailBackedTab) {
     setDetailTab(normalized);
   }
   scheduleDetailLayoutSync(normalized, 90);
+}
+
+function reconcileWorkbenchTabsForLayoutTransition() {
+  if (!state.appInitialized) {
+    return;
+  }
+  const detailTabs = ["airport", "query", "calculate", "settings"];
+  if (isMobileWorkbenchLayout()) {
+    if (state.activeMobileTab !== "plan" && detailTabs.includes(state.activeDetailTab)) {
+      setMobileBottomTab(state.activeDetailTab);
+    } else if (state.activeMobileTab && state.activeMobileTab !== "plan") {
+      setMobileBottomTab(state.activeMobileTab);
+    }
+    return;
+  }
+  if (detailTabs.includes(state.activeDetailTab)) {
+    setDetailTab(state.activeDetailTab);
+  } else if (detailTabs.includes(state.activeMobileTab)) {
+    setDetailTab(state.activeMobileTab);
+  }
 }
 
 /**
@@ -9857,7 +11619,7 @@ function renderRouteLabels() {
 
   // Phase 1: 集中执行所有 DOM 读取，避免与写入交替引发强制同步回流。
   if (state.routeLabelCandidates.length || state.procedureOverview) {
-    reserveMapObstacles(index, ".leaflet-control");
+    reserveMapObstacles(index, ".leaflet-control, .telemetry-hud-strip");
   }
   const procedureCards = (state.procedureOverview && isMapOverlayVisible("procedures"))
     ? measureProcedureCards()
@@ -9994,7 +11756,7 @@ function isHandledMapClick(event) {
   }
   const target = event?.originalEvent?.target;
   return target instanceof Element && Boolean(
-    target.closest(".leaflet-popup, .leaflet-control, .map-label, .nav-symbol"),
+    target.closest(".leaflet-popup, .leaflet-control, .telemetry-hud-strip, .map-label, .nav-symbol"),
   );
 }
 
@@ -10104,7 +11866,7 @@ function createNavLabelCollisionLayout(bounds, zoom, roundedZoom) {
       }
     }
   }
-  reserveMapObstacles(layout.index, ".leaflet-control, .route-smart-label span, .procedure-overview-map-label");
+  reserveMapObstacles(layout.index, ".leaflet-control, .telemetry-hud-strip, .route-smart-label span, .procedure-overview-map-label");
   return layout;
 }
 
@@ -10165,26 +11927,119 @@ function navPopupType(point) {
   return t("popup.waypoint");
 }
 
-/**
- * 功能：执行 `airwayRestrictionText` 对应的业务逻辑。
- * 输入：direction。
- * 输出：函数处理结果，或对应的界面/地图副作用。
- */
-function airwayRestrictionText(direction) {
-  if (direction === "F") return t("popup.direction.forward");
-  if (direction === "B") return t("popup.direction.backward");
-  return t("popup.direction.both");
+function normalizeAirwayDirection(direction, { emptyIsUnrestricted = false } = {}) {
+  if (direction === null || direction === undefined) {
+    return null;
+  }
+  const token = String(direction).trim().toUpperCase();
+  if (!token) {
+    return emptyIsUnrestricted ? "U" : null;
+  }
+  if (token === "F" || token === "B" || token === "U") {
+    return token;
+  }
+  if (token === "BOTH" || token === "UNRESTRICTED" || token === "BIDIRECTIONAL") {
+    return "U";
+  }
+  if (token === "MIXED") {
+    return "mixed";
+  }
+  return null;
+}
+
+function normalizeOverlayAirwayDirection(airway) {
+  if (!airway || typeof airway !== "object") {
+    return airway;
+  }
+  // Authoritative overlay rows from tbl_enroute_airways encode unrestricted
+  // segments with an empty string; convert explicitly to "U" at the overlay boundary.
+  const dir = normalizeAirwayDirection(airway.direction, { emptyIsUnrestricted: airway.direction === "" });
+  return {
+    ...airway,
+    direction: dir,
+  };
+}
+
+function normalizeOverlayPointDirections(point) {
+  if (!point || typeof point !== "object" || !Array.isArray(point.associated_routes)) {
+    return point;
+  }
+  return {
+    ...point,
+    associated_routes: point.associated_routes.map((route) => (
+      route && typeof route === "object"
+        ? {
+            ...route,
+            direction: normalizeAirwayDirection(route.direction, { emptyIsUnrestricted: route.direction === "" }),
+          }
+        : route
+    )),
+  };
+}
+
+function resolveAirwayFlow(from, to, direction) {
+  const dir = normalizeAirwayDirection(direction);
+  const start = String(from || "").trim();
+  const end = String(to || "").trim();
+  if (dir === "F") {
+    return { from: start, to: end, sep: "→", oneWay: true, bidirectional: false, mixed: false, unknown: false, kind: "forward", direction: "F" };
+  }
+  if (dir === "B") {
+    return { from: end, to: start, sep: "→", oneWay: true, bidirectional: false, mixed: false, unknown: false, kind: "backward", direction: "B" };
+  }
+  if (dir === "U") {
+    return { from: start, to: end, sep: "↔", oneWay: false, bidirectional: true, mixed: false, unknown: false, kind: "unrestricted", direction: "U" };
+  }
+  if (dir === "mixed") {
+    return { from: start, to: end, sep: "—", oneWay: false, bidirectional: false, mixed: true, unknown: false, kind: "mixed", direction: "mixed" };
+  }
+  return { from: start, to: end, sep: "—", oneWay: false, bidirectional: false, mixed: false, unknown: true, kind: "unknown", direction: null };
 }
 
 /**
- * 功能：执行 `airwayRestrictionGlyph` 对应的业务逻辑。
- * 输入：direction。
+ * 功能：执行 `airwayRestrictionText` 对应的业务逻辑。
+ * 输入：direction、flow。
  * 输出：函数处理结果，或对应的界面/地图副作用。
  */
-function airwayRestrictionGlyph(direction) {
-  if (direction === "F") return "▶";
-  if (direction === "B") return "◀";
-  return "";
+function airwayRestrictionText(direction, flow = null) {
+  const dir = normalizeAirwayDirection(direction);
+  if (flow && flow.from && flow.to) {
+    if (flow.oneWay) {
+      return tFallback(
+        "map.airwayDirectionOneWay",
+        { from: flow.from, to: flow.to },
+        "单向航路（仅允许 {from} → {to}）",
+        "One-way ({from} → {to} only)",
+      );
+    }
+    if (flow.bidirectional) {
+      return tFallback(
+        "map.airwayDirectionBidirectional",
+        { from: flow.from, to: flow.to },
+        "双向航路（{from} ↔ {to}）",
+        "Bidirectional ({from} ↔ {to})",
+      );
+    }
+    if (flow.mixed) {
+      return tFallback(
+        "map.airwayDirectionMixed",
+        { from: flow.from, to: flow.to },
+        "混合方向限制（{from} — {to}）",
+        "Mixed restrictions ({from} — {to})",
+      );
+    }
+    return tFallback(
+      "map.airwayDirectionUnknown",
+      { from: flow.from, to: flow.to },
+      "方向限制未标注（{from} — {to}）",
+      "Direction unspecified ({from} — {to})",
+    );
+  }
+  if (dir === "F") return t("popup.direction.forward");
+  if (dir === "B") return t("popup.direction.backward");
+  if (dir === "U") return t("popup.direction.both");
+  if (dir === "mixed") return tFallback("popup.direction.mixed", {}, "混合方向限制", "Mixed restrictions");
+  return tFallback("popup.direction.unknown", {}, "未提供方向限制", "Direction unspecified");
 }
 
 /**
@@ -10196,15 +12051,23 @@ function formatAssociatedRoutes(routes) {
   if (!routes || !routes.length) {
     return `<div class="nav-popup-empty">${escapeHtml(t("common.none"))}</div>`;
   }
-  return `<ul class="nav-popup-routes">${routes.map((route) => `
+  const oneWayTag = tFallback("map.airwayOneWayTag", {}, "单向", "1-WAY");
+  const mixedTag = tFallback("map.airwayMixedTag", {}, "混合", "MIXED");
+  return `<ul class="nav-popup-routes">${routes.map((route) => {
+    const flow = resolveAirwayFlow(route.from, route.to, route.direction);
+    const badgeHtml = flow.oneWay
+      ? `<span class="route-direction is-oneway">${escapeHtml(oneWayTag)}</span>`
+      : (flow.mixed ? `<span class="route-direction is-mixed">${escapeHtml(mixedTag)}</span>` : "");
+    return `
     <li>
       <button type="button" class="nav-popup-route-name nav-popup-route-button" data-airway-name="${escapeHtml(route.name)}">${escapeHtml(route.name)}</button>
       <span class="nav-popup-route-meta">
-        ${airwayRestrictionGlyph(route.direction) ? `<span class="route-direction">${escapeHtml(airwayRestrictionGlyph(route.direction))}</span>` : ""}
-        <span>${escapeHtml(route.from)} → ${escapeHtml(route.to)}${route.area_code ? ` / ${escapeHtml(route.area_code)}` : ""}</span>
+        ${badgeHtml}
+        <span>${escapeHtml(flow.from)} ${escapeHtml(flow.sep)} ${escapeHtml(flow.to)}${route.area_code ? ` / ${escapeHtml(route.area_code)}` : ""}</span>
       </span>
     </li>
-  `).join("")}</ul>`;
+  `;
+  }).join("")}</ul>`;
 }
 
 /**
@@ -10476,7 +12339,16 @@ function showNavPointPopup(point, latlng) {
   const type = navPopupType(point);
   const routes = point.associated_routes || [];
   const title = point.ident || "POINT";
-  const rawSubtitle = point.name || point.label || "";
+  const airwayFlow = point.kind === "airway"
+    ? resolveAirwayFlow(
+      point.airwayFrom ?? routes[0]?.from ?? "",
+      point.airwayTo ?? routes[0]?.to ?? "",
+      point.direction ?? null,
+    )
+    : null;
+  const rawSubtitle = (airwayFlow && airwayFlow.from && airwayFlow.to)
+    ? `${airwayFlow.from} ${airwayFlow.sep} ${airwayFlow.to}`
+    : (point.name || point.label || "");
   const subtitle = rawSubtitle && rawSubtitle.toUpperCase() !== title.toUpperCase() ? rawSubtitle : "";
   const popupClass = ["nav-point-popup", point.kind === "airport" ? "airport-popup" : ""]
     .filter(Boolean)
@@ -10505,7 +12377,10 @@ function showNavPointPopup(point, latlng) {
           <div class="nav-popup-row"><span>${escapeHtml(t("popup.region"))}</span><strong>${escapeHtml(point.region || point.area_code || "—")}</strong></div>
           <div class="nav-popup-row"><span>${escapeHtml(t("popup.frequency"))}</span><strong>${point.frequency ? escapeHtml(String(point.frequency)) : "—"}</strong></div>
           <div class="nav-popup-row"><span>${escapeHtml(t("popup.coordinates"))}</span><strong>${escapeHtml(coord)}</strong></div>
-          ${point.kind === "airway" ? `<div class="nav-popup-row"><span>${escapeHtml(t("popup.directionRestriction"))}</span><strong>${escapeHtml(airwayRestrictionText(point.direction || ""))}</strong></div>` : ""}
+          ${point.kind === "airway" ? `
+            <div class="nav-popup-row"><span>${escapeHtml(t("popup.directionRestriction"))}</span><strong>${escapeHtml(airwayRestrictionText(point.direction ?? null, airwayFlow))}</strong></div>
+            ${airwayFlow?.oneWay ? `<div class="nav-popup-direction-legend">${escapeHtml(tFallback("map.airwayDirectionLegend", {}, "地图航路实心箭头指向允许飞行方向", "Solid arrowheads on airways indicate permitted one-way flow"))}</div>` : ""}
+          ` : ""}
           ${airportPopupExtraShell(point)}
           <div class="nav-popup-section">
             <div class="nav-popup-section-title">${escapeHtml(t("popup.associatedRoutes", { count: routes.length }))}</div>
@@ -10517,11 +12392,31 @@ function showNavPointPopup(point, latlng) {
       </div>
     `)
     .openOn(map);
+  const baseAdjustPan = popup._adjustPan;
+  if (typeof baseAdjustPan === "function") {
+    popup._adjustPan = function guardedPopupAdjustPan(...args) {
+      if ((state.suppressPopupAutoPanDepth || 0) > 0 || performance.now() < (state.suppressPopupAutoPanUntil || 0)) {
+        return;
+      }
+      return baseAdjustPan.apply(this, args);
+    };
+  }
+  guardPopupPropagation(popup);
   rememberActiveNavPopup(point, latlng);
   if (isAirportActionCandidate(point)) {
     hydrateAirportPopupDetails(point.ident || "");
   }
   return popup;
+}
+
+function guardPopupPropagation(popup) {
+  const el = popup?.getElement?.();
+  if (!el || el.dataset.navPopupPropagationBound === "true") {
+    return;
+  }
+  el.dataset.navPopupPropagationBound = "true";
+  L.DomEvent.disableClickPropagation(el);
+  L.DomEvent.disableScrollPropagation(el);
 }
 
 /**
@@ -10530,19 +12425,23 @@ function showNavPointPopup(point, latlng) {
  * 输出：函数处理结果，或对应的界面/地图副作用。
  */
 function showAirwayPopup(airway, latlng) {
+  const normalizedDirection = normalizeAirwayDirection(airway.direction);
+  const flow = resolveAirwayFlow(airway.from, airway.to, normalizedDirection);
   showNavPointPopup({
     kind: "airway",
     ident: airway.name,
-    name: `${airway.from} → ${airway.to}`,
+    name: `${flow.from} ${flow.sep} ${flow.to}`,
     lat: latlng.lat,
     lon: latlng.lng,
     region: airway.area_code || "",
-    direction: airway.direction || "",
+    direction: normalizedDirection,
+    airwayFrom: airway.from || "",
+    airwayTo: airway.to || "",
     associated_routes: [{
       name: airway.name,
       from: airway.from,
       to: airway.to,
-      direction: airway.direction || "",
+      direction: normalizedDirection,
       area_code: airway.area_code || "",
     }],
   }, latlng);
@@ -10554,9 +12453,10 @@ function showAirwayPopup(airway, latlng) {
  * 输出：函数处理结果，或对应的界面/地图副作用。
  */
 function showAirwayPopupFromEvent(airway, event) {
+  const normalizedOverlayAirway = normalizeOverlayAirwayDirection(airway);
   scheduleMapPopupAction(event, () => {
-    toggleSelectedNavAirway(airway.name);
-    showAirwayPopup(airway, event.latlng);
+    toggleSelectedNavAirway(normalizedOverlayAirway.name);
+    showAirwayPopup(normalizedOverlayAirway, event.latlng);
   });
 }
 
@@ -10778,12 +12678,6 @@ async function buildNavOverlay(payload, fetchBounds, roundedZoom, drawVersion) {
       const limit = Math.min(layout.scale, 160 / (a.distanceTo(b) || 1));
       item.segmentX = (b.x - a.x) * limit;
       item.segmentY = (b.y - a.y) * limit;
-      if (airway.direction === 'F' || airway.direction === 'B') {
-        const sign = airway.direction === 'F' ? 1 : -1;
-        item.arrow = Math.abs(item.segmentX) > Math.abs(item.segmentY)
-          ? (item.segmentX * sign > 0 ? 'right' : 'left')
-          : (item.segmentY * sign > 0 ? 'down' : 'up');
-      }
     }
     const x = Math.round(world.x * layout.scale) - layout.origin.x;
     const y = Math.round(world.y * layout.scale) - layout.origin.y;
@@ -11216,6 +13110,10 @@ map.on("movestart", () => {
 });
 map.on("dragstart", () => {
   markRouteViewportIntent("manual");
+  if (state.telemetryMode !== "off" && state.telemetryFollow) {
+    state.telemetryFollow = false;
+    updateTelemetryUi();
+  }
   navigation.mode = "pan";
   routeHitRenderer._postponeUpdatePaths = true;
   lastPanCenter = map.getCenter();
@@ -11238,14 +13136,20 @@ map.on("viewreset", () => {
   syncVectorMap();
 });
 map.on("resize", () => {
+  updateMapHeightBand(map.getContainer());
   invalidateRouteLabelMetrics();
   refreshNavOverlayDebounced();
   scheduleVectorMapResizeSync();
   invalidateNavLayout();
-  scheduleRouteAutoFitAfterLayout(140);
+  if (!state.suppressRouteAutoFitOnResize && !shouldDeferVectorMapResizeSync()) {
+    scheduleRouteAutoFitAfterLayout(140);
+  }
 });
 map.on("moveend zoomend", refreshNavOverlayDebounced);
 map.on("moveend zoomend", scheduleRouteLabelRender);
+map.on("popupopen", (event) => {
+  guardPopupPropagation(event?.popup);
+});
 map.on("popupclose", () => {
   if (!state.refreshingNavPopup) {
     state.activeNavPopup = null;
@@ -11257,7 +13161,7 @@ map.on("click", (event) => {
   }
   const hit = navigation.pick(event.containerPoint);
   if (hit?.point) {
-    scheduleMapPopupAction(event, () => showNavPointPopup(hit.point, hit.label?.latlng || event.latlng));
+    scheduleMapPopupAction(event, () => showNavPointPopup(normalizeOverlayPointDirections(hit.point), hit.label?.latlng || event.latlng));
     return;
   }
   if (hit?.airway) {
@@ -11418,12 +13322,15 @@ function airwayKeyForLeg(leg) {
  * 输出：函数处理结果，或对应的界面/地图副作用。
  */
 function routeDetailForLeg(leg) {
+  const rawDirection = leg?.direction ?? leg?.direction_restriction ?? null;
+  const direction = leg?.type === "airway" ? normalizeAirwayDirection(rawDirection) : null;
   return {
     name: leg.type === "airway" ? leg.name : "DCT",
     from: leg.entry,
     to: leg.exit,
-    direction: "",
-    area_code: "",
+    direction,
+    area_code: leg?.area_code || "",
+    fromRouteLeg: true,
   };
 }
 
@@ -11440,8 +13347,11 @@ function buildRoutePointAssociations(points, legs) {
     }
     const key = String(ident);
     const list = associations.get(key) || [];
-    if (!list.some((item) => item.name === detail.name && item.from === detail.from && item.to === detail.to)) {
+    const existingIdx = list.findIndex((item) => item.name === detail.name && item.from === detail.from && item.to === detail.to);
+    if (existingIdx < 0) {
       list.push(detail);
+    } else if (!normalizeAirwayDirection(list[existingIdx].direction) && normalizeAirwayDirection(detail.direction)) {
+      list[existingIdx] = detail;
     }
     associations.set(key, list);
   };
@@ -11475,8 +13385,8 @@ function showRouteLegPopup(leg, latlng) {
       name: leg.name,
       from: leg.entry,
       to: leg.exit,
-      direction: "",
-      area_code: "",
+      direction: normalizeAirwayDirection(leg?.direction ?? leg?.direction_restriction ?? null),
+      area_code: leg?.area_code || "",
     }, latlng);
     return;
   }
@@ -11490,15 +13400,68 @@ function showRouteLegPopup(leg, latlng) {
   }, latlng);
 }
 
+function mergeAssociatedRoutes(existingRoutes = [], routeAssociations = []) {
+  const merged = [];
+  const findMatchIndex = (target) => {
+    const tName = String(target?.name || "").trim().toUpperCase();
+    const tFrom = String(target?.from || "").trim().toUpperCase();
+    const tTo = String(target?.to || "").trim().toUpperCase();
+    return merged.findIndex((item) => {
+      const iName = String(item?.name || "").trim().toUpperCase();
+      const iFrom = String(item?.from || "").trim().toUpperCase();
+      const iTo = String(item?.to || "").trim().toUpperCase();
+      if (iName !== tName) return false;
+      return (iFrom === tFrom && iTo === tTo) || (iFrom === tTo && iTo === tFrom);
+    });
+  };
+  const pushOrUpgrade = (rawEntry, { isOverlay = false } = {}) => {
+    if (!rawEntry || !rawEntry.name) return;
+    const normalizedDir = normalizeAirwayDirection(rawEntry.direction, { emptyIsUnrestricted: isOverlay });
+    const entry = {
+      ...rawEntry,
+      direction: normalizedDir,
+      area_code: rawEntry.area_code || "",
+    };
+    const matchIdx = findMatchIndex(entry);
+    if (matchIdx < 0) {
+      merged.push(entry);
+      return;
+    }
+    const existing = merged[matchIdx];
+    const existingHasDir = normalizeAirwayDirection(existing.direction) !== null;
+    const incomingHasDir = normalizedDir !== null;
+    if (!existingHasDir && incomingHasDir) {
+      merged[matchIdx] = {
+        ...entry,
+        area_code: entry.area_code || existing.area_code || "",
+      };
+    } else if (!existing.area_code && entry.area_code) {
+      merged[matchIdx] = {
+        ...existing,
+        area_code: entry.area_code,
+      };
+    }
+  };
+  (Array.isArray(existingRoutes) ? existingRoutes : []).forEach((item) => {
+    const isOverlayOrigin = Boolean(item && item.fromRouteLeg !== true && item.direction === "" && item.area_code);
+    pushOrUpgrade(item, { isOverlay: isOverlayOrigin });
+  });
+  (Array.isArray(routeAssociations) ? routeAssociations : []).forEach((item) => {
+    pushOrUpgrade(item, { isOverlay: false });
+  });
+  return merged;
+}
+
 /**
  * 功能：执行 `popupPointWithRouteAssociations` 对应的业务逻辑。
  * 输入：point、associations。
  * 输出：函数处理结果，或对应的界面/地图副作用。
  */
 function popupPointWithRouteAssociations(point, associations) {
+  const fromRoute = associations?.get?.(String(point.ident)) || [];
   return normalizePopupPoint({
     ...point,
-    associated_routes: associations.get(String(point.ident)) || point.associated_routes || [],
+    associated_routes: mergeAssociatedRoutes(point.associated_routes || [], fromRoute),
   });
 }
 
@@ -13725,6 +15688,7 @@ async function applyRoutePayload(payload, departure, arrival, options = {}) {
   state.lastRouteWasGenerated = Boolean(payload.generated);
   state.lastGeneratedRouteDisplay = payload.generated ? routeStringFromPayload(payload).toUpperCase() : "";
   state.currentRoutePayload = cloneJSON(payload);
+  state.telemetryRouteProgressNm = null;
   state.currentRouteAirports = { departure, arrival };
   state.currentRouteLayerKind = routeLayerKind;
   scheduleCalculateRender();
@@ -14203,13 +16167,16 @@ function buildRouteExchangeMeta() {
 }
 
 function buildWorkspaceSnapshot() {
+  const normalizedRunways = cloneJSON(state.selectedRunways || {});
+  const overrideEntries = Array.from(state.calculateAltitudeOverrides?.entries?.() || []);
   return {
     departure: elements.departureInput?.value.trim().toUpperCase() || "",
     arrival: elements.arrivalInput?.value.trim().toUpperCase() || "",
     alternate: elements.alternateInput?.value.trim().toUpperCase() || "",
     route: elements.routeInput?.value.trim().toUpperCase() || "",
     avoidFixes: [...state.avoidFixes],
-    selectedRunways: cloneJSON(state.selectedRunways || {}),
+    runways: normalizedRunways,
+    selectedRunways: cloneJSON(normalizedRunways),
     selectedProcedures: cloneJSON(state.selectedProcedures || {}),
     etopsMinutes: Number(state.etopsMinutes) || 0,
     aircraft: {
@@ -14226,7 +16193,8 @@ function buildWorkspaceSnapshot() {
       descentRateFpm: state.calculateDescentRateFpm,
       costIndex: state.calculateCostIndex,
       weatherSource: state.calculateWeatherSource,
-      altitudeOverrides: Array.from(state.calculateAltitudeOverrides?.entries?.() || []),
+      altitudeOverrides: overrideEntries,
+      stepOverrides: overrideEntries,
     },
     routePayload: state.currentRoutePayload ? cloneJSON(state.currentRoutePayload) : null,
   };
@@ -14318,7 +16286,48 @@ function applyCalculateAircraftByIcao(icao) {
   return false;
 }
 
-function applyImportedCalcSettings(calcData = {}, aircraftData = null) {
+function extractImportedOverrideEntries(calcData) {
+  const raw = calcData?.altitudeOverrides ?? calcData?.stepOverrides ?? null;
+  const entries = [];
+  if (Array.isArray(raw)) {
+    raw.forEach((entry) => {
+      if (Array.isArray(entry) && entry.length >= 2) {
+        const key = String(entry[0] ?? "").trim();
+        const alt = parseNullableNumber(entry[1]);
+        if (key && alt !== null && alt > 0) {
+          entries.push([key, alt]);
+        }
+      }
+    });
+  } else if (raw && typeof raw === "object") {
+    Object.entries(raw).forEach(([key, val]) => {
+      const cleanKey = String(key || "").trim();
+      const alt = parseNullableNumber(val);
+      if (cleanKey && alt !== null && alt > 0) {
+        entries.push([cleanKey, alt]);
+      }
+    });
+  }
+  return entries;
+}
+
+function computeImportedRouteSignature(payload) {
+  const routePoints = withDisplayLongitudes(payload?.points || [])
+    .map((point) => ({
+      ...point,
+      lat: Number(point.lat),
+      lon: Number(point.lon),
+    }))
+    .filter((point) => Number.isFinite(point.lat) && Number.isFinite(point.lon));
+  if (routePoints.length < 2) {
+    return "";
+  }
+  return routePoints
+    .map((point) => [point.ident || "", point.lat, point.lon].join("@"))
+    .join("|");
+}
+
+function applyImportedCalcSettings(calcData = {}, aircraftData = null, { applyOverrides = true } = {}) {
   const src = calcData && typeof calcData === "object" ? calcData : {};
   const aircraftIcao = aircraftData?.code || aircraftData?.icao || src.aircraft || src.aircraft_icao || "";
   if (src.manufacturer) {
@@ -14329,35 +16338,42 @@ function applyImportedCalcSettings(calcData = {}, aircraftData = null) {
   } else if (aircraftIcao) {
     applyCalculateAircraftByIcao(aircraftIcao);
   }
-  if (Number.isFinite(Number(src.cruiseAltitudeFt))) {
-    state.calculateCruiseAltitudeFt = clampNumber(Number(src.cruiseAltitudeFt), 10000, 60000);
+  const cruiseAlt = parseNullableNumber(src.cruiseAltitudeFt);
+  if (cruiseAlt !== null) {
+    state.calculateCruiseAltitudeFt = clampNumber(cruiseAlt, 10000, 60000);
   }
-  if (Number.isFinite(Number(src.cruiseMach))) {
-    state.calculateCruiseMach = Number(src.cruiseMach);
+  const cruiseMach = parseNullableNumber(src.cruiseMach);
+  if (cruiseMach !== null) {
+    state.calculateCruiseMach = cruiseMach;
   }
-  if (Number.isFinite(Number(src.descentRateFpm))) {
-    state.calculateDescentRateFpm = clampNumber(Number(src.descentRateFpm), 0, 4000);
+  const descentRate = parseNullableNumber(src.descentRateFpm);
+  if (descentRate !== null) {
+    state.calculateDescentRateFpm = clampNumber(descentRate, 0, 4000);
   }
-  if (Number.isFinite(Number(src.costIndex))) {
-    state.calculateCostIndex = clampNumber(Math.round(Number(src.costIndex)), 0, 99);
+  const costIndex = parseNullableNumber(src.costIndex);
+  if (costIndex !== null) {
+    state.calculateCostIndex = clampNumber(Math.round(costIndex), 0, 99);
     if (elements.calcCostIndexInput) elements.calcCostIndexInput.value = String(state.calculateCostIndex);
   }
-  if (Number.isFinite(Number(src.zfwKg)) && Number(src.zfwKg) > 0) {
-    state.calculateZfwKg = Number(src.zfwKg);
+  const zfwKg = parseNullableNumber(src.zfwKg);
+  if (zfwKg !== null && zfwKg > 0) {
+    state.calculateZfwKg = zfwKg;
   }
-  if (Number.isFinite(Number(src.fuelKg)) && Number(src.fuelKg) > 0) {
-    state.calculateFuelKg = Number(src.fuelKg);
+  const fuelKg = parseNullableNumber(src.fuelKg);
+  if (fuelKg !== null && fuelKg >= 0) {
+    state.calculateFuelKg = fuelKg;
   }
   if (src.weatherSource && isCalculateWeatherSource(src.weatherSource)) {
     state.calculateWeatherSource = src.weatherSource;
   }
-  if (Array.isArray(src.altitudeOverrides)) {
-    state.calculateAltitudeOverrides.clear();
-    src.altitudeOverrides.forEach((entry) => {
-      if (Array.isArray(entry) && entry.length >= 2) {
-        state.calculateAltitudeOverrides.set(entry[0], entry[1]);
-      }
-    });
+  if (applyOverrides) {
+    const overrideEntries = extractImportedOverrideEntries(src);
+    if (src.altitudeOverrides !== undefined || src.stepOverrides !== undefined) {
+      state.calculateAltitudeOverrides.clear();
+      overrideEntries.forEach(([key, alt]) => {
+        state.calculateAltitudeOverrides.set(key, alt);
+      });
+    }
   }
   syncCalculateControls();
   scheduleCalculateRender();
@@ -14378,6 +16394,7 @@ async function importFlightPlanText(filename, text) {
         alternate: json.alternate || "",
         route: json.route || "",
         avoidFixes: Array.isArray(json.avoidFixes) ? json.avoidFixes : [],
+        runways: json.runways || json.selectedRunways || null,
         selectedProcedures: json.selectedProcedures || null,
         aircraft: json.aircraft || null,
         calc: json.calc || null,
@@ -14415,15 +16432,23 @@ async function importFlightPlanText(filename, text) {
   renderWaypointEditor();
 
   const workspace = parsed.workspace || {};
-  if (workspace.selectedRunways) {
-    if (workspace.selectedRunways.departure) state.selectedRunways.departure = workspace.selectedRunways.departure;
-    if (workspace.selectedRunways.arrival) state.selectedRunways.arrival = workspace.selectedRunways.arrival;
-  }
+  const importedRunways = parsed.runways || parsed.selectedRunways || workspace.runways || workspace.selectedRunways || null;
+  const applyImportedRunways = () => {
+    if (!importedRunways || typeof importedRunways !== "object") return;
+    if (importedRunways.departure) state.selectedRunways.departure = String(importedRunways.departure).trim().toUpperCase();
+    if (importedRunways.arrival) state.selectedRunways.arrival = String(importedRunways.arrival).trim().toUpperCase();
+    if (importedRunways.alternate) state.selectedRunways.alternate = String(importedRunways.alternate).trim().toUpperCase();
+  };
+  applyImportedRunways();
   if (Number.isFinite(Number(workspace.etopsMinutes))) {
     setEtopsMinutes(Number(workspace.etopsMinutes), { announce: false });
   }
-  if (parsed.calc || parsed.aircraft || workspace.calc) {
-    applyImportedCalcSettings(parsed.calc || workspace.calc || {}, parsed.aircraft || workspace.aircraft || null);
+  const importedCalc = parsed.calc || workspace.calc || null;
+  const importedOverrides = extractImportedOverrideEntries(importedCalc);
+  if (importedCalc || parsed.aircraft || workspace.aircraft) {
+    applyImportedCalcSettings(importedCalc || {}, parsed.aircraft || workspace.aircraft || null, {
+      applyOverrides: !(dep && arr),
+    });
   }
 
   if (altn) {
@@ -14438,9 +16463,26 @@ async function importFlightPlanText(filename, text) {
 
   if (dep && arr) {
     await buildRoute({ forceAuto: !routeStr });
+    applyImportedRunways();
+    renderRunwayButtons("departure");
+    renderRunwayButtons("arrival");
     const procedures = parsed.selectedProcedures || workspace.selectedProcedures;
     if (procedures && (procedures.sid || procedures.star || procedures.approach)) {
       await applyAutoSelectedProcedures(procedures);
+    }
+    // Restore imported step-altitude overrides AFTER route geometry is established
+    // so the initial route-signature change never clears freshly imported overrides.
+    const establishedSignature = computeImportedRouteSignature(state.currentRoutePayload);
+    if (establishedSignature) {
+      state.calculateRouteSignature = establishedSignature;
+    }
+    if (importedOverrides.length) {
+      state.calculateAltitudeOverrides.clear();
+      importedOverrides.forEach(([key, alt]) => {
+        state.calculateAltitudeOverrides.set(key, alt);
+      });
+      syncCalculateControls();
+      scheduleCalculateRender(0);
     }
   }
   showGlobalToast(
@@ -17058,6 +19100,9 @@ registerSettingsPage({
   applyMapTileZoomOffset,
   setStatus,
   setErrorStatus,
+  applyTelemetryUdpConfig: configureTelemetryUdp,
+  clearTelemetryTrail: clearActiveTelemetryTrail,
+  refreshTelemetryState: refreshTelemetrySettingsState,
 });
 
 elements.procedureOverviewButtons.forEach((button) => {
@@ -17077,7 +19122,7 @@ elements.mapExpandButton?.addEventListener("click", () => {
   elements.mapExpandButton.setAttribute("aria-label", label);
   elements.mapExpandButton.setAttribute("title", label);
   window.setTimeout(() => {
-    map.invalidateSize();
+    map.invalidateSize({ animate: false, pan: false });
     scheduleVectorMapResizeSync();
     scheduleFR24ProfileChartResize();
     scheduleCalculateRender();
@@ -17094,7 +19139,7 @@ elements.sidebarExpandButton?.addEventListener("click", () => {
   elements.sidebarExpandButton.setAttribute("aria-label", label);
   elements.sidebarExpandButton.setAttribute("title", label);
   window.setTimeout(() => {
-    map.invalidateSize();
+    map.invalidateSize({ animate: false, pan: false });
     scheduleVectorMapResizeSync();
     scheduleFR24ProfileChartResize();
     scheduleCalculateRender();
@@ -17143,6 +19188,7 @@ window.addEventListener("beforeunload", () => {
 });
 window.addEventListener("resize", () => {
   const mobileLayoutChanged = syncMobileWorkbenchLayout();
+  updateMapHeightBand(map.getContainer());
   invalidateRouteLabelMetrics();
   refreshTileDensity();
   applyUIZoomLevel(state.uiZoomLevel, {
@@ -17151,11 +19197,13 @@ window.addEventListener("resize", () => {
     refreshLayout: false,
   });
   if (mobileLayoutChanged) {
+    reconcileWorkbenchTabsForLayoutTransition();
     document.body.classList.remove("map-expanded", "left-panel-expanded");
     elements.mapExpandButton?.classList.remove("is-expanded");
     elements.sidebarExpandButton?.classList.remove("is-expanded");
     window.requestAnimationFrame(() => {
-      map.invalidateSize({ animate: false, pan: false });
+      updateMapHeightBand(map.getContainer());
+      invalidateMapSizeWithoutDrift({ animate: false, pan: false });
       scheduleVectorMapResizeSync();
     });
   }
@@ -17165,7 +19213,11 @@ window.addEventListener("resize", () => {
 }, { passive: true });
 window.addEventListener("orientationchange", () => {
   window.setTimeout(() => {
-    syncMobileWorkbenchLayout();
+    const mobileLayoutChanged = syncMobileWorkbenchLayout();
+    if (mobileLayoutChanged) {
+      reconcileWorkbenchTabsForLayoutTransition();
+    }
+    updateMapHeightBand(map.getContainer());
     invalidateRouteLabelMetrics();
     applyUIZoomLevel(state.uiZoomLevel, {
       persist: false,
@@ -17173,7 +19225,7 @@ window.addEventListener("orientationchange", () => {
       refreshLayout: false,
     });
     updateMapTileZoomOffsetControl();
-    map.invalidateSize({ animate: false, pan: false });
+    invalidateMapSizeWithoutDrift({ animate: false, pan: false });
     scheduleVectorMapResizeSync();
     scheduleFR24ProfileChartResize();
     scheduleCalculateRender();
@@ -17248,12 +19300,6 @@ elements.swapAirportsBtn?.addEventListener("click", () => {
   swapDepartureAndArrival().catch(setErrorStatus);
 });
 
-elements.focusAlternateButton?.addEventListener("click", () => {
-  const airport = airportForSlot("alternate");
-  if (!airport) return;
-  map.flyTo([airport.airport_ref_latitude, airport.airport_ref_longitude], 9, { duration: 0.7 });
-});
-
 elements.routeInput?.addEventListener("input", debounce(() => {
   renderWaypointEditor();
 }, 180));
@@ -17318,24 +19364,6 @@ elements.settingsExportWorkspaceBtn?.addEventListener("click", () => {
 });
 elements.settingsImportWorkspaceBtn?.addEventListener("click", () => {
   handleImportFlightPlan().catch(setErrorStatus);
-});
-
-elements.telemetryUdpToggleBtn?.addEventListener("click", () => {
-  const nextEnabled = !state.telemetryServerState?.listening;
-  configureTelemetryUdp({ enabled: nextEnabled }).catch(setErrorStatus);
-});
-elements.telemetryClearTrailBtn?.addEventListener("click", () => {
-  if (state.telemetryMode === "demo") {
-    state.telemetryDemoTrail = [];
-    if (state.liveTelemetry) state.liveTelemetry.trail = [];
-    renderTelemetryOverlay();
-    showGlobalToast(tFallback("settings.telemetryTrailCleared", {}, "已清空遥测尾迹。", "Telemetry trail cleared."), "success");
-    return;
-  }
-  configureTelemetryUdp({ clearTrail: true }).catch(setErrorStatus);
-});
-elements.telemetryRefreshStateBtn?.addEventListener("click", () => {
-  refreshTelemetrySettingsState({ announce: true }).catch(setErrorStatus);
 });
 
 for (const slot of AIRPORT_SLOTS) {
@@ -17410,8 +19438,8 @@ document.addEventListener("keydown", (event) => {
     }
     if (state.telemetryPanelOpen) {
       event.preventDefault();
-      state.telemetryPanelOpen = false;
-      updateTelemetryUi();
+      const wasInsidePanel = Boolean(active instanceof Element && active.closest("#telemetryPanel"));
+      setTelemetryPanelOpen(false, { restoreFocus: wasInsidePanel });
       return;
     }
     const openMapMenu = document.querySelector(".map-type-control.is-open");
@@ -17514,6 +19542,9 @@ document.addEventListener("click", (event) => {
   if (state.etopsPopoverOpen && !target?.closest(".map-overlay-etops-wrap")) {
     closeEtopsPopover();
   }
+  if (state.telemetryPanelOpen && !target?.closest(".telemetry-floating-control, .telemetry-hud-strip")) {
+    setTelemetryPanelOpen(false);
+  }
 });
 
 // Only the optional diagnostics module imports these live bindings. Do not
@@ -17613,6 +19644,7 @@ async function init() {
   updateTelemetrySettingsUi();
   setDetailTab("airport");
   setMobileBottomTab("plan");
+  updateMapHeightBand(map.getContainer());
   state.appInitialized = true;
   try {
     await refreshHeaderStatus({ announce: false });

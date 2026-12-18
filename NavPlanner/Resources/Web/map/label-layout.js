@@ -1,3 +1,5 @@
+import { bindChartBadgeSource, recordPlacedAirwayBadge } from './airways.js';
+
 // All boxes use the frozen build's CSS-pixel projection, not the current
 // (possibly moving) map. The spacing grids and actual ink use separate
 // thresholds, so geographic detail can change without moving a fix.
@@ -77,12 +79,15 @@ const highZoomChartLevel = { labelWidth: 12, labelHeight: 8, pointGap: 3, repeat
 
 export function chartDetail(zoom, size) {
   const level = chartLevels[zoom] || (zoom >= 12 ? highZoomChartLevel : undefined);
+  const airwayBadges = new Map();
+  bindChartBadgeSource(airwayBadges);
   return {
     level,
     index: new LabelIndex(size.x, size.y, 0.15),
     points: level && new LabelIndex(size.x, size.y, 0),
     anchors: new LabelIndex(size.x, size.y, 0),
     airwayPositions: new Map(),
+    airwayBadges,
   };
 }
 
@@ -208,6 +213,29 @@ function choosePosition(layout, item, preferred = 0) {
   return rect;
 }
 
+function airwayBadgeSpec(layout, item, applyAlongOffset) {
+  if (!item?.airway || !item.sprite || !item.world) return null;
+  let worldX = item.world.x;
+  let worldY = item.world.y;
+  if (applyAlongOffset && item.placement && Number.isFinite(layout?.scale) && layout.scale > 0) {
+    const fraction = alongSegment[item.placement] / layout.scale;
+    worldX += (item.segmentX || 0) * fraction;
+    worldY += (item.segmentY || 0) * fraction;
+  }
+  const width = item.sprite.width;
+  const height = item.sprite.height;
+  return {
+    worldX,
+    worldY,
+    offsetX: item.offsetX ?? -width / 2,
+    offsetY: item.offsetY ?? -height / 2,
+    width,
+    height,
+    text: item.text,
+    airway: item.airway,
+  };
+}
+
 export function placeNavLabel(layout, item) {
   // Distinct runway and ILS IDs share a threshold. Let their actual boxes
   // choose opposite sides instead of suppressing one by geographic proximity.
@@ -229,6 +257,10 @@ export function placeNavLabel(layout, item) {
   if (previous) previous.push(item.screen);
   else if (repeat) layout.airwayPositions.set(item.text, [item.screen]);
   layout.anchors.reserve({ left, top, right: left + width, bottom: top + height });
+  if (item.airway) {
+    const badge = airwayBadgeSpec(layout, item, true);
+    if (badge) recordPlacedAirwayBadge(layout, item, badge);
+  }
   return layout.index.reserve(rect);
 }
 
@@ -242,11 +274,15 @@ export function finishNavLabel(layout, item, entry) {
     if (item.placement === previous) entry.retired = false;
     else layout.index.reserve(rect);
   }
-  if (item.airway && item.placement) {
-    // Reproject the chosen on-segment location so badge, popup and hit
-    // target continue to agree when the view changes. Never offset a fix.
-    const fraction = alongSegment[item.placement] / layout.scale;
-    item.world = item.world.add([item.segmentX * fraction, item.segmentY * fraction]);
-    item.latlng = L.CRS.EPSG3857.pointToLatLng(item.world, 0);
+  if (item.airway) {
+    if (item.placement) {
+      // Reproject the chosen on-segment location so badge, popup and hit
+      // target continue to agree when the view changes. Never offset a fix.
+      const fraction = alongSegment[item.placement] / layout.scale;
+      item.world = item.world.add([item.segmentX * fraction, item.segmentY * fraction]);
+      item.latlng = L.CRS.EPSG3857.pointToLatLng(item.world, 0);
+    }
+    const badge = airwayBadgeSpec(layout, item, false);
+    if (badge) recordPlacedAirwayBadge(layout, item, badge);
   }
 }

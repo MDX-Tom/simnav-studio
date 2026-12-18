@@ -91,12 +91,17 @@ export function installZoomInput(map, options, eventPoint, suppressPopup) {
       // _move skips "zoom" at an unchanged scale. Finish the pinch preview
       // with a normal zoom so idle-only grids (including offline) update too.
       const alreadyPainted = map.getZoom() === zoom;
-      map._move(center, zoom);
+      const dragActive = map.dragging.moving() || map._panAnim?._inProgress;
+      map._move(center, zoom, dragActive ? { round: false } : undefined);
       if (alreadyPainted) map.fire("zoom");
       // The drag owns moveend (including its inertial tail). Ending it here
       // would unlock hover, redraw labels and reload tiles under the pointer.
-      if (map.dragging.moving() || map._panAnim?._inProgress) map.fire("zoomend");
-      else map._moveEnd(true);
+      if (dragActive) {
+        if (map.options.worldCopyJump) map.dragging._onZoomEnd?.();
+        map.fire("zoomend");
+      } else {
+        map._moveEnd(true);
+      }
     } else {
       map.setView(center, zoom, { animate: false });
     }
@@ -119,8 +124,46 @@ export function installZoomInput(map, options, eventPoint, suppressPopup) {
     if (!pinch && !gesture) timer = setTimeout(finish, options.wheelIdleDelay);
   }
 
+  const NON_MAP_SURFACE_SELECTOR = [
+    ".leaflet-control",
+    ".leaflet-popup",
+    ".telemetry-hud-strip",
+    ".telemetry-panel",
+    ".sidebar",
+    ".panel",
+    ".sheet",
+    ".mobile-sheet",
+    ".mobile-panel-drag-handle",
+    "input",
+    "select",
+    "textarea",
+    "button",
+    "label",
+    "a[href]",
+    "[role='button']",
+    "[role='slider']",
+    "[contenteditable='true']",
+  ].join(", ");
+
+  function resolveTargetElement(target) {
+    if (!target) return null;
+    if (typeof Element !== "undefined" && target instanceof Element) return target;
+    if (typeof target.closest === "function") return target;
+    return target.parentElement || null;
+  }
+
+  function isInteractiveMapSurfaceTarget(target) {
+    const element = resolveTargetElement(target);
+    if (!element) return false;
+    if (typeof container?.contains === "function" && !container.contains(element)) {
+      return false;
+    }
+    return !element.closest?.(NON_MAP_SURFACE_SELECTOR);
+  }
+
   container.addEventListener("wheel", (event) => {
     if (pinch || event.defaultPrevented || !Number.isFinite(event.deltaY)) return;
+    if (!isInteractiveMapSurfaceTarget(event.target)) return;
     event.preventDefault();
     const unit = event.deltaMode === 1 ? 18 : event.deltaMode === 2 ? 320 : 1;
     const rawDelta = event.deltaY * unit;
@@ -132,7 +175,7 @@ export function installZoomInput(map, options, eventPoint, suppressPopup) {
     change(eventPoint(event), (target?.zoom ?? map.getZoom()) - clampedDelta * speed);
   }, { passive: false });
   container.addEventListener("gesturestart", (event) => {
-    if (event.target?.closest?.(".leaflet-control, .leaflet-popup")) return;
+    if (!isInteractiveMapSurfaceTarget(event.target)) return;
     event.preventDefault();
     if (pinch) return;
     suppressPopup();
@@ -171,7 +214,11 @@ export function installZoomInput(map, options, eventPoint, suppressPopup) {
     };
     const start = event => {
       if (event.touches.length !== 2 || map._animatingZoom) return;
-      if (event.target.closest?.(".leaflet-control, .leaflet-popup")) return;
+      if (
+        !isInteractiveMapSurfaceTarget(event.target)
+        || !isInteractiveMapSurfaceTarget(event.touches[0]?.target)
+        || !isInteractiveMapSurfaceTarget(event.touches[1]?.target)
+      ) return;
       event.preventDefault();
       suppressPopup();
       if (L.Draggable._dragging === drag) drag.finishDrag(true);

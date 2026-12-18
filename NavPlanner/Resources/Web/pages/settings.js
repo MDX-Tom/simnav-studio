@@ -28,6 +28,7 @@ export function registerSettingsPage(context) {
     importWorkspace,
     applyTelemetryUdpConfig,
     clearTelemetryTrail,
+    refreshTelemetryState,
   } = context;
 
   elements.selectDatabaseButton?.addEventListener("click", requestDatabaseSelection);
@@ -108,17 +109,40 @@ export function registerSettingsPage(context) {
       ?.addEventListener("click", () => Promise.resolve(importWorkspace()).catch(setErrorStatus));
   }
   if (typeof applyTelemetryUdpConfig === "function") {
-    (elements.telemetryUdpToggle || document.getElementById("telemetryUdpToggle"))
-      ?.addEventListener("change", (event) => {
-        Promise.resolve(applyTelemetryUdpConfig({ enabled: Boolean(event.target.checked) })).catch(setErrorStatus);
-      });
-    (elements.telemetryUdpApplyButton || document.getElementById("telemetryUdpApplyBtn"))
-      ?.addEventListener("click", () => {
-        Promise.resolve(applyTelemetryUdpConfig()).catch(setErrorStatus);
-      });
+    const udpToggleBtn = elements.telemetryUdpToggleBtn || document.getElementById("telemetryUdpToggleBtn");
+    const udpPortInput = elements.telemetryUdpPortInput || document.getElementById("telemetryUdpPortInput");
+    let lastSubmittedUdpPort = "";
+    udpPortInput?.addEventListener("input", () => {
+      lastSubmittedUdpPort = "";
+    });
+    udpToggleBtn?.addEventListener("click", () => {
+      const currentVal = String(udpPortInput?.value || "").trim();
+      lastSubmittedUdpPort = currentVal;
+      Promise.resolve(applyTelemetryUdpConfig({ toggle: true, port: currentVal })).catch(setErrorStatus);
+    });
+    udpPortInput?.addEventListener("change", () => {
+      const currentVal = String(udpPortInput.value || "").trim();
+      if (lastSubmittedUdpPort && lastSubmittedUdpPort === currentVal) {
+        return;
+      }
+      Promise.resolve(applyTelemetryUdpConfig({ port: currentVal, onlyIfListening: true })).catch(setErrorStatus);
+    });
+    udpPortInput?.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        if (event.isComposing || event.keyCode === 229) return;
+        const currentVal = String(udpPortInput.value || "").trim();
+        lastSubmittedUdpPort = currentVal;
+        Promise.resolve(applyTelemetryUdpConfig({ port: currentVal })).catch(setErrorStatus);
+      }
+    });
   }
   if (typeof clearTelemetryTrail === "function") {
-    (elements.telemetryClearTrailButton || document.getElementById("telemetryClearTrailBtn"))
+    (elements.telemetrySettingsClearTrailBtn || document.getElementById("telemetrySettingsClearTrailBtn"))
       ?.addEventListener("click", () => Promise.resolve(clearTelemetryTrail()).catch(setErrorStatus));
+  }
+  if (typeof refreshTelemetryState === "function") {
+    (elements.telemetryRefreshStateBtn || document.getElementById("telemetryRefreshStateBtn"))
+      ?.addEventListener("click", () => Promise.resolve(refreshTelemetryState({ announce: true })).catch(setErrorStatus));
   }
 }

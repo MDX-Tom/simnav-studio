@@ -35,7 +35,7 @@
 }
 
 @media (max-width: 1400px) {
-  html[data-device="pad"] .shell {
+  html[data-device="pad"]:where(:not([data-mobile-layout="true"])) .shell {
     --planner-panel-width: 292px;
     --planner-expanded-width: minmax(500px, 46vw);
     grid-template-columns: var(--planner-panel-width) var(--rail-width) minmax(0, 1fr) var(--rail-width);
@@ -45,18 +45,18 @@
       "planner left-rail detail right-rail";
   }
 
-  html[data-device="pad"] body.map-expanded .shell {
+  html[data-device="pad"]:where(:not([data-mobile-layout="true"])) body.map-expanded .shell {
     grid-template-columns: var(--planner-panel-width) var(--rail-width) minmax(0, 1fr) var(--rail-width);
     grid-template-areas:
       "planner left-rail map right-rail"
       "planner left-rail map right-rail";
   }
 
-  html[data-device="pad"] body.left-panel-expanded .shell {
+  html[data-device="pad"]:where(:not([data-mobile-layout="true"])) body.left-panel-expanded .shell {
     grid-template-columns: var(--planner-expanded-width) var(--rail-width) minmax(0, 1fr) var(--rail-width);
   }
 
-  html[data-device="pad"] body[data-detail-tab="calculate"] .shell {
+  html[data-device="pad"]:where(:not([data-mobile-layout="true"])) body[data-detail-tab="calculate"] .shell {
     grid-template-rows: minmax(0, 1fr) minmax(560px, 48vh);
   }
 }
@@ -89,17 +89,22 @@
     max-height: var(--ui-viewport-height, 100vh);
     min-height: 0;
     grid-template-columns: 1fr;
-    grid-template-rows: minmax(0, var(--mobile-map-row-size, var(--mobile-map-flex))) minmax(0, var(--mobile-panel-row-size, var(--mobile-panel-flex))) 42px;
+    grid-template-rows:
+      minmax(0, var(--mobile-map-row-size, var(--mobile-map-flex)))
+      25px
+      minmax(0, var(--mobile-panel-row-size, var(--mobile-panel-flex)))
+      auto;
     grid-template-areas:
       "map"
+      "handle"
       "planner"
       "tabs";
-    gap: 2px;
+    gap: 0;
     padding:
-      max(4px, env(safe-area-inset-top))
-      max(4px, env(safe-area-inset-right))
-      max(6px, env(safe-area-inset-bottom))
-      max(4px, env(safe-area-inset-left));
+      max(4px, env(safe-area-inset-top, 0px))
+      max(6px, env(safe-area-inset-right, 0px))
+      0
+      max(6px, env(safe-area-inset-left, 0px));
   }
 
   html[data-mobile-layout="true"] .map-wrap {
@@ -111,13 +116,20 @@
   html[data-mobile-layout="true"] .planner-panel,
   html[data-mobile-layout="true"] .detail-panel {
     grid-area: planner;
+    height: 100%;
+    max-height: 100%;
     min-height: 0;
-    border-radius: 9px;
-    padding: 28px 6px 5px;
+    border-top: 0;
+    border-bottom: 0;
+    border-radius: 0;
+    padding: 8px 6px 10px;
+    scroll-padding-bottom: 10px;
+    overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;
+    touch-action: pan-y;
     -webkit-overflow-scrolling: touch;
-    contain: layout paint style;
+    contain: none;
   }
 
   html[data-mobile-layout="true"] .planner-panel {
@@ -126,20 +138,23 @@
 
   html[data-mobile-layout="true"] .mobile-panel-drag-handle {
     position: relative;
-    grid-area: planner;
-    align-self: start;
-    justify-self: center;
+    grid-area: handle;
+    align-self: end;
+    justify-self: stretch;
     z-index: 92;
     display: flex;
     align-items: center;
     justify-content: center;
-    width: min(160px, 48vw);
-    height: 32px;
-    min-height: 32px;
-    margin-top: 0;
-    border: 0;
-    border-radius: 999px;
-    background: transparent;
+    width: 100%;
+    height: 22px;
+    min-height: 22px;
+    margin: 0;
+    border: 1px solid var(--border-soft);
+    border-bottom: 1px solid var(--surface-line);
+    border-radius: 10px 10px 0 0;
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.024)),
+      var(--panel);
     box-shadow: none;
     touch-action: none;
     cursor: ns-resize;
@@ -149,13 +164,13 @@
   html[data-mobile-layout="true"] .mobile-panel-drag-handle::before {
     position: absolute;
     top: 50%;
-    left: 0;
-    right: 0;
-    height: 15px;
+    left: 50%;
+    width: min(140px, 44%);
+    height: 12px;
     border-radius: 999px;
     background: rgba(84, 189, 255, 0.08);
     opacity: 0;
-    transform: translateY(-50%) scaleX(0.58);
+    transform: translate(-50%, -50%) scaleX(0.58);
     transform-origin: center;
     transition:
       opacity 0.14s ease,
@@ -168,7 +183,7 @@
     position: relative;
     z-index: 1;
     display: block;
-    width: 34px;
+    width: 32px;
     height: 3px;
     border-radius: 999px;
     background: rgba(181, 190, 198, 0.58);
@@ -184,7 +199,7 @@
   html[data-mobile-layout="true"] body[data-mobile-panel-pressing="true"] .mobile-panel-drag-handle::before,
   html[data-mobile-layout="true"] body[data-mobile-panel-dragging="true"] .mobile-panel-drag-handle::before {
     opacity: 1;
-    transform: translateY(-50%) scaleX(1);
+    transform: translate(-50%, -50%) scaleX(1);
   }
 
   html[data-mobile-layout="true"] .mobile-panel-drag-handle:active span,
@@ -231,12 +246,18 @@
     touch-action: manipulation;
   }
 
-  html[data-mobile-layout="true"] input,
+  html[data-mobile-layout="true"] input:not([type="range"], [type="checkbox"], [type="radio"]),
   html[data-mobile-layout="true"] textarea,
   html[data-mobile-layout="true"] select {
     touch-action: auto;
     -webkit-user-select: text;
     user-select: text;
+  }
+
+  html[data-mobile-layout="true"] input[type="range"] {
+    touch-action: pan-x pan-y;
+    -webkit-user-select: none;
+    user-select: none;
   }
 
   html[data-mobile-layout="true"] body[data-mobile-tab="plan"] .planner-panel {
@@ -263,26 +284,50 @@
   }
 
   html[data-mobile-layout="true"] .mobile-bottom-tabs {
+    --mobile-tabs-inline-pad: max(
+      8px,
+      calc(
+        min(20px, calc(env(safe-area-inset-bottom, 0px) * 0.59))
+        / var(--ui-zoom-scale, 1)
+      )
+    );
     grid-area: tabs;
-    align-self: center;
+    align-self: end;
     justify-self: stretch;
     z-index: 80;
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 2px;
-    margin: 0 10px;
-    padding: 2px;
-    border: 1px solid rgba(173, 205, 238, 0.2);
-    border-radius: 13px;
+    gap: 4px;
+    margin:
+      0
+      calc(-1 * max(6px, env(safe-area-inset-right, 0px)))
+      0
+      calc(-1 * max(6px, env(safe-area-inset-left, 0px)));
+    padding:
+      4px
+      max(var(--mobile-tabs-inline-pad), env(safe-area-inset-right, 0px))
+      max(6px, env(safe-area-inset-bottom, 0px))
+      max(var(--mobile-tabs-inline-pad), env(safe-area-inset-left, 0px));
+    padding-bottom: max(
+      6px,
+      calc(
+        min(
+          env(safe-area-inset-bottom, 0px),
+          max(19px, calc(env(safe-area-inset-bottom, 0px) * 0.72 + 1px))
+        ) / var(--ui-zoom-scale, 1)
+      )
+    );
+    border: 0;
+    border-top: 1px solid rgba(173, 205, 238, 0.22);
+    border-radius: 0;
     background:
-      linear-gradient(180deg, rgba(255, 255, 255, 0.17), rgba(255, 255, 255, 0.05)),
-      rgba(8, 15, 27, 0.68);
+      linear-gradient(180deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.02)),
+      rgba(8, 15, 27, 0.94);
     box-shadow:
-      0 8px 18px rgba(0, 0, 0, 0.24),
-      inset 0 1px 0 rgba(255, 255, 255, 0.13),
-      inset 0 -1px 0 rgba(255, 255, 255, 0.05);
-    backdrop-filter: blur(20px) saturate(1.36);
-    -webkit-backdrop-filter: blur(20px) saturate(1.36);
+      0 -6px 16px rgba(0, 0, 0, 0.22),
+      inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
     transform: none;
     transition:
       opacity 0.18s ease,
@@ -295,23 +340,30 @@
   html[data-mobile-layout="true"]:not([data-device="desktop"]) body[data-mobile-keyboard="open"].left-panel-expanded.map-expanded .shell {
     height: var(--mobile-visual-height);
     max-height: var(--mobile-visual-height);
-    grid-template-rows: minmax(124px, 38fr) minmax(0, 62fr) 0;
+    grid-template-rows: minmax(124px, 38fr) 0 minmax(0, 62fr) 0;
     padding:
       max(4px, env(safe-area-inset-top))
-      max(4px, env(safe-area-inset-right))
+      max(6px, env(safe-area-inset-right))
       4px
-      max(4px, env(safe-area-inset-left));
+      max(6px, env(safe-area-inset-left));
   }
 
   html[data-mobile-layout="true"] body[data-mobile-keyboard="open"] .planner-panel,
   html[data-mobile-layout="true"] body[data-mobile-keyboard="open"] .detail-panel {
-    padding-top: 6px;
+    margin-top: 3px;
+    padding-top: 8px;
     scroll-padding-top: 10px;
     scroll-padding-bottom: 14px;
-    border-radius: 9px 9px 10px 10px;
+    border-top: 1px solid var(--border-soft);
+    border-radius: 10px;
     box-shadow:
       0 -10px 22px rgba(0, 0, 0, 0.12),
       inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+
+  html[data-theme="day"][data-mobile-layout="true"] body[data-mobile-keyboard="open"] .planner-panel,
+  html[data-theme="day"][data-mobile-layout="true"] body[data-mobile-keyboard="open"] .detail-panel {
+    border-top-color: rgba(49, 86, 110, 0.15);
   }
 
   html[data-mobile-layout="true"] body[data-mobile-keyboard="open"] .mobile-bottom-tabs {
@@ -326,17 +378,20 @@
 
   html[data-theme="day"][data-mobile-layout="true"] .mobile-bottom-tabs {
     background:
-      linear-gradient(180deg, rgba(255, 255, 255, 0.84), rgba(232, 241, 246, 0.54)),
-      rgba(239, 247, 250, 0.62);
-    border-color: rgba(36, 125, 162, 0.17);
+      linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(238, 246, 250, 0.96)),
+      rgba(244, 249, 252, 0.97);
+    border-top-color: rgba(36, 125, 162, 0.2);
     box-shadow:
-      0 7px 16px rgba(43, 67, 89, 0.13),
-      inset 0 1px 0 rgba(255, 255, 255, 0.86),
-      inset 0 -1px 0 rgba(36, 125, 162, 0.07);
+      0 -4px 14px rgba(43, 67, 89, 0.09),
+      inset 0 1px 0 rgba(255, 255, 255, 0.9);
   }
 
   html[data-theme="day"][data-mobile-layout="true"] .mobile-panel-drag-handle {
-    background: transparent;
+    border-color: rgba(49, 86, 110, 0.15);
+    border-bottom-color: var(--surface-line);
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(245, 250, 252, 0.9)),
+      var(--panel);
     box-shadow: none;
   }
 
@@ -356,21 +411,28 @@
   }
 
   html[data-mobile-layout="true"] .mobile-bottom-tab {
+    position: relative;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 4px;
-    min-height: 36px;
-    height: 36px;
-    padding: 0 6px;
-    border-radius: 10px;
-    font-size: calc(10.5px - var(--device-font-size-reduction));
+    gap: 3px;
+    min-height: 27px;
+    height: 27px;
+    padding: 0 4px;
+    border-radius: 8px;
+    font-size: calc(10px - var(--device-font-size-reduction));
     font-weight: 760;
     letter-spacing: 0;
     background:
       linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.012));
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
     touch-action: manipulation;
+  }
+
+  html[data-mobile-layout="true"] .mobile-bottom-tab::after {
+    content: "";
+    position: absolute;
+    inset: -5px -1px;
   }
 
   html[data-mobile-layout="true"] .mobile-bottom-tab.active {
@@ -402,8 +464,8 @@
   }
 
   html[data-mobile-layout="true"] .mobile-tab-icon {
-    width: 12px;
-    height: 12px;
+    width: 11px;
+    height: 11px;
   }
 
   html[data-mobile-layout="true"] .mobile-tab-text {
@@ -426,8 +488,14 @@
   html[data-mobile-layout="true"] .calculate-section,
   html[data-mobile-layout="true"] .settings-section {
     gap: 7px;
-    overflow-x: hidden;
+    overflow-x: clip;
     padding-right: 2px;
+  }
+
+  html[data-mobile-layout="true"] .calculate-card,
+  html[data-mobile-layout="true"] .query-card,
+  html[data-mobile-layout="true"] .settings-card {
+    flex: 0 0 auto;
   }
 
   html[data-mobile-layout="true"] .calculate-card {
@@ -529,20 +597,51 @@
     font-size: calc(8px - var(--device-font-size-reduction));
   }
 
-  html[data-mobile-layout="true"] input,
+  html[data-mobile-layout="true"] input:not([type="range"], [type="checkbox"], [type="radio"]),
   html[data-mobile-layout="true"] textarea,
   html[data-mobile-layout="true"] select {
-    min-height: 25px;
-    border-radius: 8px;
-    padding: 3.5px 5.5px;
-    font-size: calc(9.5px - var(--device-font-size-reduction));
-    line-height: 1.08;
+    min-height: 36px;
+    border-radius: 9px;
+    padding: 6px 9px;
+    font-size: max(16px, calc(16px / var(--ui-zoom-scale, 1)));
+    line-height: 1.25;
     scroll-margin-top: 10px;
     scroll-margin-bottom: 18px;
   }
 
+  html[data-mobile-layout="true"] select {
+    padding-right: 30px;
+    background-position: right 10px center, 0 0;
+  }
+
   html[data-mobile-layout="true"] textarea {
-    min-height: 42px;
+    min-height: 64px;
+    line-height: 1.35;
+  }
+
+  /* Native iOS WKWebView locks viewport scale at 1.0x (ignoresViewportScaleLimits=false
+     + maximum-scale=1.0 + scrollViewDidZoom), so inputs/selects use a balanced 12.5px
+     visual scale matching surrounding labels & buttons without triggering auto-zoom. */
+  html[data-platform="ios"][data-mobile-layout="true"] input:not([type="range"], [type="checkbox"], [type="radio"]),
+  html[data-platform="ios"][data-mobile-layout="true"] textarea,
+  html[data-platform="ios"][data-mobile-layout="true"] select {
+    min-height: 30px;
+    border-radius: 8px;
+    padding: 4px 8px;
+    font-size: calc(12.5px - var(--device-font-size-reduction));
+    line-height: 1.24;
+  }
+
+  html[data-platform="ios"][data-mobile-layout="true"] select {
+    padding-right: 26px;
+    background-position: right 9px center, 0 0;
+    background-size: 11px 11px, auto;
+  }
+
+  html[data-platform="ios"][data-mobile-layout="true"] textarea {
+    min-height: 54px;
+    padding: 6px 8px;
+    line-height: 1.32;
   }
 
   html[data-mobile-layout="true"] .search-wrap,
@@ -559,24 +658,40 @@
   }
 
   html[data-mobile-layout="true"] .search-wrap > input,
-  html[data-mobile-layout="true"] .route-input-wrap > textarea {
+  html[data-mobile-layout="true"] .route-input-wrap > textarea,
+  html[data-platform="ios"][data-mobile-layout="true"] .search-wrap > input,
+  html[data-platform="ios"][data-mobile-layout="true"] .route-input-wrap > textarea {
     position: absolute;
     top: 0;
     left: 0;
     width: 168.421%;
     padding: 6.2px 9.2px;
     border-radius: 13.5px;
-    font-size: calc(16px - var(--device-font-size-reduction));
+    font-size: max(16px, calc(16px / var(--ui-zoom-scale, 1)));
+    line-height: 1.2;
     transform: scale(0.59375);
     transform-origin: left top;
   }
 
-  html[data-mobile-layout="true"] .search-wrap > input {
+  html[data-mobile-layout="true"] .search-wrap > input:focus,
+  html[data-mobile-layout="true"] .route-input-wrap > textarea:focus {
+    box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.28);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-strong) 28%, transparent);
+  }
+
+  html[data-theme="day"][data-mobile-layout="true"] .search-wrap > input:focus,
+  html[data-theme="day"][data-mobile-layout="true"] .route-input-wrap > textarea:focus {
+    box-shadow: 0 0 0 3px rgba(12, 98, 169, 0.24);
+  }
+
+  html[data-mobile-layout="true"] .search-wrap > input,
+  html[data-platform="ios"][data-mobile-layout="true"] .search-wrap > input {
     height: 42.1px;
     min-height: 42.1px;
   }
 
-  html[data-mobile-layout="true"] .route-input-wrap > textarea {
+  html[data-mobile-layout="true"] .route-input-wrap > textarea,
+  html[data-platform="ios"][data-mobile-layout="true"] .route-input-wrap > textarea {
     height: 70.7px;
     min-height: 70.7px;
     resize: none;
@@ -984,7 +1099,18 @@
 
   html[data-mobile-layout="true"] .query-manual-flight-grid {
     grid-template-columns: minmax(0, 1fr) minmax(58px, auto);
-    gap: 5px;
+    gap: 8px;
+  }
+
+  html[data-mobile-layout="true"] .query-manual-flight-grid .compact-button {
+    min-height: 36px;
+    height: 36px;
+    padding: 0 9px;
+  }
+
+  html[data-platform="ios"][data-mobile-layout="true"] .query-manual-flight-grid .compact-button {
+    min-height: 30px;
+    height: 30px;
   }
 
   html[data-mobile-layout="true"] .query-access-grid {
@@ -1060,7 +1186,7 @@
   html[data-mobile-layout="true"] .database-search-row,
   html[data-mobile-layout="true"] .database-actions {
     grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
+    gap: 6px;
   }
 
   html[data-mobile-layout="true"] .database-list {
@@ -1147,7 +1273,10 @@
   }
 
   html[data-mobile-layout="true"] .search-results {
-    max-height: min(150px, 32vh);
+    max-height: min(180px, 34vh);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
   }
 
   html[data-mobile-layout="true"] .search-item {
@@ -1174,21 +1303,21 @@
 
   html[data-mobile-layout="true"] .nav-point-popup .leaflet-popup-content-wrapper {
     background:
-      linear-gradient(180deg, rgba(255, 255, 255, 0.68), rgba(237, 244, 250, 0.52)),
-      rgba(246, 250, 253, 0.44);
+      linear-gradient(180deg, rgba(255, 255, 255, 0.97), rgba(240, 246, 251, 0.96)),
+      rgba(246, 250, 253, 0.97);
     border-color: rgba(104, 130, 158, 0.34);
     border-radius: 8px;
     box-shadow:
       0 10px 22px rgba(10, 18, 31, 0.23),
       0 0 0 1px rgba(255, 255, 255, 0.58) inset;
-    backdrop-filter: blur(18px) saturate(1.28);
-    -webkit-backdrop-filter: blur(18px) saturate(1.28);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
 
   html[data-mobile-layout="true"] .nav-point-popup .leaflet-popup-tip {
-    background: rgba(238, 245, 250, 0.56);
-    backdrop-filter: blur(18px) saturate(1.28);
-    -webkit-backdrop-filter: blur(18px) saturate(1.28);
+    background: rgba(244, 248, 252, 0.97);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
     width: 10px;
     height: 10px;
     border-radius: 1px;
@@ -1210,9 +1339,9 @@
     border-radius: 7px;
     background:
       radial-gradient(circle at top left, rgba(84, 189, 255, 0.2), transparent 50%),
-      linear-gradient(135deg, rgba(20, 37, 58, 0.78), rgba(42, 80, 112, 0.7));
-    backdrop-filter: blur(14px) saturate(1.22);
-    -webkit-backdrop-filter: blur(14px) saturate(1.22);
+      linear-gradient(135deg, rgba(20, 37, 58, 0.96), rgba(42, 80, 112, 0.94));
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
 
   html[data-mobile-layout="true"] .nav-popup-kicker {
@@ -1353,6 +1482,7 @@
     --route-label-size: 10.5px;
     --route-label-height: 16px;
     --route-label-gap: 7px;
+    --map-ctrl-radius: 9px;
   }
 
   html[data-mobile-layout="true"] .leaflet-control-zoom {
@@ -1374,24 +1504,33 @@
     overflow: visible;
   }
 
-  html[data-mobile-layout="true"] .leaflet-control-zoom a,
-  html[data-mobile-layout="true"] .track-history-button,
-  html[data-mobile-layout="true"] .map-type-toggle,
-  html[data-mobile-layout="true"] .map-overlay-toggle {
-    width: 26px !important;
-    height: 26px !important;
-    line-height: 24px !important;
-    border-radius: 8px !important;
+  html[data-mobile-layout="true"] body:not([data-mobile-keyboard="open"]) #map:not([data-map-height-band="tight"]) .leaflet-control-zoom a {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    font-size: 16px;
+    line-height: 1;
+    border-radius: var(--map-ctrl-radius, 9px);
+  }
+
+  html[data-mobile-layout="true"] body:not([data-mobile-keyboard="open"]) #map:not([data-map-height-band="tight"]) .track-history-button,
+  html[data-mobile-layout="true"] body:not([data-mobile-keyboard="open"]) #map:not([data-map-height-band="tight"]) .map-type-toggle,
+  html[data-mobile-layout="true"] body:not([data-mobile-keyboard="open"]) #map:not([data-map-height-band="tight"]) .map-overlay-toggle {
+    width: 26px;
+    height: 26px;
+    line-height: 1;
+    border-radius: 8px;
   }
 
   html[data-mobile-layout="true"] .leaflet-control-zoom a {
-    border: 1px solid rgba(84, 189, 255, 0.22) !important;
-    box-shadow: 0 7px 16px rgba(9, 18, 31, 0.2) !important;
+    border: 1px solid var(--map-ctrl-border, rgba(84, 189, 255, 0.22));
+    box-shadow: var(--map-ctrl-shadow, 0 7px 16px rgba(9, 18, 31, 0.2));
   }
 
   html[data-mobile-layout="true"] .track-history-button {
-    border: 1px solid rgba(84, 189, 255, 0.22) !important;
-    box-shadow: 0 7px 16px rgba(9, 18, 31, 0.2) !important;
+    border: 1px solid var(--map-ctrl-border, rgba(84, 189, 255, 0.22));
+    box-shadow: var(--map-ctrl-shadow, 0 7px 16px rgba(9, 18, 31, 0.2));
   }
 
   html[data-mobile-layout="true"] .track-history-button svg {
@@ -1399,9 +1538,10 @@
     height: 15px;
   }
 
-  html[data-mobile-layout="true"] .leaflet-control-zoom a:first-child,
-  html[data-mobile-layout="true"] .leaflet-control-zoom a:last-child {
-    border-radius: 8px !important;
+  html[data-mobile-layout="true"] body:not([data-mobile-keyboard="open"]) #map:not([data-map-height-band="tight"]) .leaflet-control-zoom a:first-child,
+  html[data-mobile-layout="true"] body:not([data-mobile-keyboard="open"]) #map:not([data-map-height-band="tight"]) .leaflet-control-zoom a:last-child {
+    border-radius: var(--map-ctrl-radius, 9px);
+    border-bottom: 1px solid var(--map-ctrl-border, rgba(84, 189, 255, 0.22));
   }
 
   html[data-mobile-layout="true"] .map-type-menu {
@@ -1586,10 +1726,17 @@
   }
 
   html[data-mobile-layout="true"] .offline-form-grid input {
-    min-height: 24px;
+    min-height: 34px;
+    border-radius: 8px;
+    padding: 5px 8px;
+    font-size: max(16px, calc(16px / var(--ui-zoom-scale, 1)));
+  }
+
+  html[data-platform="ios"][data-mobile-layout="true"] .offline-form-grid input {
+    min-height: 30px;
     border-radius: 7px;
-    padding: 3px 5px;
-    font-size: calc(9px - var(--device-font-size-reduction));
+    padding: 4px 7px;
+    font-size: calc(12.5px - var(--device-font-size-reduction));
   }
 
   html[data-mobile-layout="true"] .offline-download-layout,
@@ -1670,14 +1817,14 @@
     overscroll-behavior: none;
   }
 
-  html[data-device="phone"] .shell,
-  html[data-device="phone"] body.map-expanded .shell,
-  html[data-device="phone"] body.left-panel-expanded .shell,
-  html[data-device="phone"] body.left-panel-expanded.map-expanded .shell,
-  html[data-device="phone"] body[data-mobile-keyboard="open"] .shell,
-  html[data-device="phone"] body[data-mobile-keyboard="open"].map-expanded .shell,
-  html[data-device="phone"] body[data-mobile-keyboard="open"].left-panel-expanded .shell,
-  html[data-device="phone"] body[data-mobile-keyboard="open"].left-panel-expanded.map-expanded .shell {
+  html[data-device="phone"]:not([data-device="desktop"]) .shell,
+  html[data-device="phone"]:not([data-device="desktop"]) body.map-expanded .shell,
+  html[data-device="phone"]:not([data-device="desktop"]) body.left-panel-expanded .shell,
+  html[data-device="phone"]:not([data-device="desktop"]) body.left-panel-expanded.map-expanded .shell,
+  html[data-device="phone"]:not([data-device="desktop"]) body[data-mobile-keyboard="open"] .shell,
+  html[data-device="phone"]:not([data-device="desktop"]) body[data-mobile-keyboard="open"].map-expanded .shell,
+  html[data-device="phone"]:not([data-device="desktop"]) body[data-mobile-keyboard="open"].left-panel-expanded .shell,
+  html[data-device="phone"]:not([data-device="desktop"]) body[data-mobile-keyboard="open"].left-panel-expanded.map-expanded .shell {
     --rail-width: 11px;
     --phone-landscape-panel-width: clamp(180px, 24vw, 212px);
     --phone-landscape-expanded-panel-width: clamp(220px, 32vw, 278px);
@@ -1696,9 +1843,9 @@
     gap: 0;
     padding:
       var(--phone-landscape-block-padding)
-      var(--phone-landscape-notch-inset)
-      var(--phone-landscape-block-padding)
-      8px;
+      max(6px, env(safe-area-inset-right, 0px))
+      max(var(--phone-landscape-block-padding), calc(env(safe-area-inset-bottom, 0px) / var(--ui-zoom-scale, 1)))
+      max(6px, env(safe-area-inset-left, 0px));
   }
 
   html[data-device="phone"][data-landscape-notch-side="left"] .shell,
@@ -1712,7 +1859,7 @@
     padding:
       var(--phone-landscape-block-padding)
       8px
-      var(--phone-landscape-block-padding)
+      max(var(--phone-landscape-block-padding), calc(env(safe-area-inset-bottom, 0px) / var(--ui-zoom-scale, 1)))
       var(--phone-landscape-notch-inset);
   }
 
@@ -1727,27 +1874,27 @@
     padding:
       var(--phone-landscape-block-padding)
       var(--phone-landscape-notch-inset)
-      var(--phone-landscape-block-padding)
+      max(var(--phone-landscape-block-padding), calc(env(safe-area-inset-bottom, 0px) / var(--ui-zoom-scale, 1)))
       8px;
   }
 
-  html[data-device="phone"] body[data-mobile-keyboard="open"] .shell,
-  html[data-device="phone"] body[data-mobile-keyboard="open"].map-expanded .shell,
-  html[data-device="phone"] body[data-mobile-keyboard="open"].left-panel-expanded .shell,
-  html[data-device="phone"] body[data-mobile-keyboard="open"].left-panel-expanded.map-expanded .shell {
+  html[data-device="phone"]:not([data-device="desktop"]) body[data-mobile-keyboard="open"] .shell,
+  html[data-device="phone"]:not([data-device="desktop"]) body[data-mobile-keyboard="open"].map-expanded .shell,
+  html[data-device="phone"]:not([data-device="desktop"]) body[data-mobile-keyboard="open"].left-panel-expanded .shell,
+  html[data-device="phone"]:not([data-device="desktop"]) body[data-mobile-keyboard="open"].left-panel-expanded.map-expanded .shell {
     height: var(--mobile-visual-height);
     max-height: var(--mobile-visual-height);
   }
 
-  html[data-device="phone"] body.map-expanded .shell {
+  html[data-device="phone"]:not([data-device="desktop"]) body.map-expanded .shell {
     grid-template-columns: var(--phone-landscape-panel-width) var(--rail-width) minmax(0, 1fr) var(--rail-width) 0;
   }
 
-  html[data-device="phone"] body.left-panel-expanded .shell {
+  html[data-device="phone"]:not([data-device="desktop"]) body.left-panel-expanded .shell {
     grid-template-columns: var(--phone-landscape-expanded-panel-width) var(--rail-width) minmax(0, 1fr) var(--rail-width) var(--phone-landscape-panel-width);
   }
 
-  html[data-device="phone"] body.left-panel-expanded.map-expanded .shell {
+  html[data-device="phone"]:not([data-device="desktop"]) body.left-panel-expanded.map-expanded .shell {
     grid-template-columns: var(--phone-landscape-expanded-panel-width) var(--rail-width) minmax(0, 1fr) var(--rail-width) 0;
   }
 
@@ -1762,6 +1909,8 @@
     grid-area: planner;
     display: flex !important;
     min-height: 0;
+    margin-top: 0;
+    border-top: 1px solid var(--border-soft);
     border-radius: var(--phone-landscape-inner-radius) 0 0 var(--phone-landscape-inner-radius);
     padding: 6px;
     overflow-y: auto;
@@ -1777,6 +1926,8 @@
   }
 
   html[data-device="phone"][data-landscape-notch-side="right"] .planner-panel > section:first-child > .field-label,
+  html[data-device="phone"][data-landscape-notch-side="right"] .planner-panel > section:first-child .plan-airport-swap-row .field-label,
+  html[data-device="phone"][data-landscape-notch-side="right"] .planner-panel > section:first-child .plan-altn-row .field-label,
   html[data-device="phone"][data-landscape-notch-side="right"] .planner-panel > section:first-child .plan-runway-grid .field-label,
   html[data-device="phone"][data-landscape-notch-side="right"] .planner-panel > section:first-child > .helper-text,
   html[data-device="phone"][data-landscape-notch-side="right"] .planner-panel > section:first-child > .status {
@@ -1793,6 +1944,8 @@
     grid-area: detail;
     display: flex !important;
     min-height: 0;
+    margin-top: 0;
+    border-top: 1px solid var(--border-soft);
     border-radius: 0 var(--phone-landscape-inner-radius) var(--phone-landscape-inner-radius) 0;
     padding: 6px;
     overflow: hidden;
@@ -1896,10 +2049,18 @@
 
 @media (orientation: portrait) {
   /* One vertical momentum owner avoids WebKit handing a reverse swipe between
-     the detail panel and its active tab midway through deceleration. */
+     the detail panel and its active tab midway through deceleration. Use
+     overflow-x: clip on child sections so overflow-y: visible stays visible
+     instead of computing to a nested overflow-y: auto scroll container. */
   html[data-mobile-layout="true"] .detail-panel {
+    height: 100%;
+    max-height: 100%;
+    overflow-x: hidden;
     overflow-y: auto;
-    contain: layout style;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
+    contain: none;
   }
 
   html[data-mobile-layout="true"] .detail-panel > section,
@@ -1910,14 +2071,14 @@
     flex: 0 0 auto;
     min-height: auto;
     overflow-y: visible;
-    overflow-x: hidden;
+    overflow-x: clip;
     contain: none;
   }
 
   html[data-mobile-layout="true"] .detail-panel.is-scrolling {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
-    contain: layout style;
+    contain: none;
   }
 
   html[data-mobile-layout="true"] body[data-mobile-keyboard="open"] .planner-panel > section:first-child .button-row {
@@ -2016,23 +2177,60 @@ html[data-device="pad"][data-platform="mac"] .shell {
 
 @media (max-width: 1024px), (orientation: portrait) {
   html[data-mobile-layout="true"] .plan-airport-swap-row {
-    margin: 3px 0 -16px;
+    margin: 5px 0 2px;
   }
 
   html[data-mobile-layout="true"] .plan-airport-swap-btn {
-    height: 24px;
+    height: 22px;
+    min-height: 22px;
     padding: 0 8px;
   }
 
   html[data-mobile-layout="true"] .plan-altn-row {
-    gap: 6px;
-    margin-top: 5px;
+    display: block;
+    margin-top: 0;
   }
 
-  html[data-mobile-layout="true"] .plan-altn-row input,
-  html[data-mobile-layout="true"] .plan-simbrief-row input {
-    min-height: 32px;
+  html[data-mobile-layout="true"] .plan-altn-row .field-label,
+  html[data-mobile-layout="true"] .plan-altn-row label {
+    display: block;
+    margin: 5px 0 2px;
+    font-size: calc(8px - var(--device-font-size-reduction));
+    font-weight: 650;
+    letter-spacing: 0.03em;
+    white-space: normal;
+  }
+
+  html[data-mobile-layout="true"] .plan-simbrief-row,
+  html[data-mobile-layout="true"] .telemetry-settings-port-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+
+  html[data-mobile-layout="true"] .plan-simbrief-row input,
+  html[data-mobile-layout="true"] .telemetry-settings-port-row input {
+    min-height: 36px;
+    padding: 6px 9px;
+  }
+
+  html[data-mobile-layout="true"] .plan-simbrief-row button,
+  html[data-mobile-layout="true"] .telemetry-settings-port-row button {
+    min-height: 36px;
+    height: 36px;
+    padding: 0 10px;
+  }
+
+  html[data-platform="ios"][data-mobile-layout="true"] .plan-simbrief-row input,
+  html[data-platform="ios"][data-mobile-layout="true"] .telemetry-settings-port-row input {
+    min-height: 30px;
     padding: 4px 8px;
+  }
+
+  html[data-platform="ios"][data-mobile-layout="true"] .plan-simbrief-row button,
+  html[data-platform="ios"][data-mobile-layout="true"] .telemetry-settings-port-row button {
+    min-height: 30px;
+    height: 30px;
+    padding: 0 9px;
   }
 
   html[data-mobile-layout="true"] .plan-utility-details {
@@ -2044,9 +2242,10 @@ html[data-device="pad"][data-platform="mac"] .shell {
     padding: 7px 9px;
   }
 
+  html[data-mobile-layout="true"] .plan-utility-body,
   html[data-mobile-layout="true"] .plan-utility-details-body {
-    gap: 7px;
-    padding: 7px 9px 9px;
+    gap: 8px;
+    padding: 8px 9px 10px;
   }
 
   html[data-mobile-layout="true"] .plan-exchange-grid {
@@ -2064,8 +2263,32 @@ html[data-device="pad"][data-platform="mac"] .shell {
     gap: 6px;
   }
 
+  html[data-mobile-layout="true"] .airport-metar-summary {
+    gap: 4px;
+  }
+
+  html[data-mobile-layout="true"] .airport-metar-item {
+    padding: 2.5px 6px;
+    font-size: calc(9px - var(--device-font-size-reduction));
+  }
+
+  html[data-mobile-layout="true"] pre.airport-metar-pre {
+    padding: 6px 7px;
+    font-size: calc(9px - var(--device-font-size-reduction));
+  }
+
   html[data-mobile-layout="true"] .airport-metar-metrics {
     gap: 4px;
+  }
+
+  html[data-mobile-layout="true"] .calc-weight-actions {
+    padding-top: 6px;
+  }
+
+  html[data-mobile-layout="true"] .calc-weight-actions .calc-min-fuel-btn {
+    min-height: 30px;
+    height: 30px;
+    font-size: calc(10px - var(--device-font-size-reduction));
   }
 
   html[data-mobile-layout="true"] .calc-inline-toolbar,
@@ -2074,42 +2297,129 @@ html[data-device="pad"][data-platform="mac"] .shell {
   }
 
   html[data-mobile-layout="true"] .calc-ci-row {
+    padding: 7px 9px;
+    gap: 7px;
+  }
+
+  html[data-mobile-layout="true"] .calc-ci-row input[type="number"] {
+    width: 76px;
+    min-height: 36px;
     padding: 5px 8px;
-    gap: 8px;
+  }
+
+  html[data-platform="ios"][data-mobile-layout="true"] .calc-ci-row input[type="number"] {
+    width: 64px;
+    min-height: 30px;
+    padding: 4px 6px;
+    font-size: calc(12.5px - var(--device-font-size-reduction));
+  }
+
+  html[data-mobile-layout="true"] .leaflet-bottom.leaflet-right {
+    gap: 6px;
+    padding: 0 8px 8px 0;
   }
 
   html[data-mobile-layout="true"] .telemetry-floating-control {
-    margin-bottom: 5px !important;
-    margin-left: 44px !important;
+    margin: 0 !important;
   }
 
-  html[data-mobile-layout="true"] #telemetryToggleBtn,
-  html[data-mobile-layout="true"] .telemetry-toggle-btn {
+  html[data-mobile-layout="true"] body:not([data-mobile-keyboard="open"]) #map:not([data-map-height-band="tight"]) #telemetryToggleBtn,
+  html[data-mobile-layout="true"] body:not([data-mobile-keyboard="open"]) #map:not([data-map-height-band="tight"]) .telemetry-toggle-btn {
+    width: 30px;
+    height: 30px;
     min-height: 30px;
-    padding: 0 9px;
-    border-radius: 10px;
+    padding: 0;
+    border-radius: var(--map-ctrl-radius, 9px);
   }
 
+  html[data-mobile-layout="true"] body:not([data-mobile-keyboard="open"]) #map:not([data-map-height-band="tight"]) .telemetry-toggle-icon,
+  html[data-mobile-layout="true"] body:not([data-mobile-keyboard="open"]) #map:not([data-map-height-band="tight"]) .telemetry-toggle-icon svg {
+    width: 17px;
+    height: 17px;
+  }
+
+  html[data-mobile-layout="true"] .telemetry-status-dot {
+    top: 3px;
+    right: 3px;
+    width: 5px;
+    height: 5px;
+  }
+
+  html[data-mobile-layout="true"] #telemetryHudStrip,
+  html[data-mobile-layout="true"] .telemetry-hud-strip {
+    top: 6px;
+    height: 28px;
+    max-width: calc(100% - 76px);
+    gap: 4px;
+    padding: 0 4px 0 8px;
+  }
+
+  @media (max-width: 640px) {
+    html[data-mobile-layout="true"] .telemetry-hud-wide {
+      display: none !important;
+    }
+  }
+
+  html[data-mobile-layout="true"] .telemetry-hud-item {
+    gap: 3px;
+    padding: 0 6px;
+  }
+
+  html[data-mobile-layout="true"] .telemetry-hud-actions {
+    gap: 3px;
+    padding-left: 5px;
+  }
+
+  html[data-mobile-layout="true"] .telemetry-hud-btn {
+    width: 22px;
+    height: 22px;
+  }
+
+  html[data-mobile-layout="true"] #telemetryPanel,
   html[data-mobile-layout="true"] .telemetry-panel {
-    width: min(248px, calc(100vw - 24px));
-    padding: 9px 10px;
+    position: fixed;
+    left: auto;
+    right: 46px;
+    bottom: 8px;
+    width: min(360px, calc(100% - 54px));
+    width: min(360px, calc(100cqw - 54px));
+    max-height: min(320px, calc(100% - 48px));
+    max-height: min(320px, max(84px, calc(100cqh - 48px)));
+    overflow-y: auto;
+    padding: 8px 10px;
     gap: 6px;
     border-radius: 12px;
+    transform-origin: bottom right;
   }
 
   html[data-mobile-layout="true"] .telemetry-metrics-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 4px;
+  }
+
+  html[data-mobile-layout="true"] .telemetry-metric {
+    padding: 4px 6px;
+  }
+
+  html[data-mobile-layout="true"] .route-direction.is-oneway {
+    padding: 1px 5px;
+    font-size: calc(7.5px - var(--device-font-size-reduction));
   }
 
   html[data-mobile-layout="true"] .offline-corridor-bar {
     padding: 8px 10px;
     gap: 6px;
   }
+}
 
-  html[data-mobile-layout="true"] .telemetry-settings-port-row {
-    grid-template-columns: minmax(0, 1fr) 76px auto;
-    gap: 6px;
-  }
+/* Enforce >=16px effective font-size on Mobile Web (Safari ignores viewport
+   maximum-scale). Native iOS WKWebView enforces 1.0x scale via
+   ignoresViewportScaleLimits=false + maximum-scale=1.0 + scrollViewDidZoom,
+   so it keeps the balanced 12.5px mobile / desktop-proportional iPad scale. */
+html:not([data-platform="ios"])[data-mobile-layout="true"] input:not([type="range"], [type="checkbox"], [type="radio"]),
+html:not([data-platform="ios"])[data-mobile-layout="true"] textarea,
+html:not([data-platform="ios"])[data-mobile-layout="true"] select {
+  font-size: max(16px, calc(16px / var(--ui-zoom-scale, 1)));
 }
 
 @media (min-width: 1180px) {

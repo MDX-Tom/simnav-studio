@@ -1,3 +1,5 @@
+import { resolveAlongRouteProgress } from "../shared/route-exchange.js";
+
 const BUILTIN_AIRCRAFT_CATALOG = Object.freeze({
   boeing: {
     label: { "zh-Hans": "波音", en: "Boeing" },
@@ -365,6 +367,10 @@ export function createCalculatePage(context) {
   let speedCursorDot = null;
   let stepAltEditMode = false;
   let stepAltPointerActive = false;
+  let lastCommittedCi = CALC_DEFAULT_COST_INDEX;
+  let lastAppliedOverrideSnapshot = "";
+  let lastTelemetryAlongNm = null;
+  let lastTelemetryRouteSignature = "";
   const smoothedCloudCache = new WeakMap();
   const calculateTerrainQueue = [];
   const calculateTerrainJobs = new Map();
@@ -563,6 +569,7 @@ export function createCalculatePage(context) {
     if (!profile) {
       hintEl.textContent = "";
       hintEl.classList.remove("is-active");
+      hintEl.classList.add("hidden");
       return;
     }
     const recommendation = computeStepClimbRecommendation(profile);
@@ -574,6 +581,7 @@ export function createCalculatePage(context) {
         { plan: recommendation.text },
       );
       hintEl.classList.add("is-active");
+      hintEl.classList.remove("hidden");
     } else {
       hintEl.textContent = tr(
         "calculate.stepClimbNone",
@@ -581,6 +589,7 @@ export function createCalculatePage(context) {
         "No step climb needed for this leg",
       );
       hintEl.classList.remove("is-active");
+      hintEl.classList.remove("hidden");
     }
   }
 
@@ -588,39 +597,97 @@ export function createCalculatePage(context) {
     const modeBtn = resolveEl("calcStepAltModeBtn", "calcStepAltModeBtn");
     const resetBtn = resolveEl("calcResetStepAltBtn", "calcResetStepAltBtn");
     const overrideCount = state.calculateAltitudeOverrides?.size || 0;
+    const hasOverrides = overrideCount > 0;
     if (modeBtn) {
       modeBtn.classList.toggle("active", stepAltEditMode);
       modeBtn.setAttribute("aria-pressed", String(stepAltEditMode));
     }
     if (resetBtn) {
-      resetBtn.disabled = overrideCount === 0;
-      resetBtn.classList.toggle("is-has-overrides", overrideCount > 0);
+      resetBtn.disabled = !hasOverrides;
+      resetBtn.classList.toggle("is-has-overrides", hasOverrides);
+      resetBtn.classList.toggle("hidden", !hasOverrides);
     }
     elements.calcWeatherProfileSvg?.classList.toggle("is-step-alt-mode", stepAltEditMode);
+    elements.calcWeatherProfileSvg?.closest?.(".calculate-chart-frame")?.classList.toggle("is-step-alt-mode", stepAltEditMode);
+  }
+
+  function roundUpPracticalFuelKg(requiredKg) {
+    const req = Math.max(0, Number(requiredKg) || 0);
+    if (currentWeightUnit() === "lb") {
+      const lbStep = Math.ceil((req * KG_TO_LB) / 10) * 10;
+      return Math.ceil(lbStep / KG_TO_LB);
+    }
+    return Math.ceil(req / 10) * 10;
   }
 
   function fillMinimumTakeoffFuel() {
-    const profile = state.calculateProfileData || buildCalculateProfile();
-    if (!profile) {
+    normalizeCalculateWeights();
+    const initialProfile = buildCalculateProfile();
+    if (!initialProfile) {
       emitCalcToast(tr("calculate.statusNoRoute", "请先在计划页生成航路。", "Build a route in Plan first."), "warning");
-      return;
+      return null;
     }
     const aircraft = selectedCalculateAircraft();
-    normalizeCalculateWeights();
-    const breakdown = computePlannedFuelBreakdown(profile);
     const maxFuel = fuelMaxForZfwKg(aircraft, state.calculateZfwKg);
-    const desiredBlockFuel = Math.ceil(breakdown.requiredBlockFuel / 10) * 10;
-    const clampedFuel = clampNumber(desiredBlockFuel, 0, maxFuel);
-    state.calculateFuelKg = clampedFuel;
+    const MAX_ITERATIONS = 12;
+    const stepKg = currentWeightUnit() === "lb" ? Math.ceil(10 / KG_TO_LB) : 10;
+    const initialBreakdown = computePlannedFuelBreakdown(initialProfile);
+    let candidateFuelKg = clampNumber(roundUpPracticalFuelKg(initialBreakdown.requiredBlockFuel), 0, maxFuel);
+    const visited = new Set();
+    let bestFeasibleFuelKg = Infinity;
+
+    for (let pass = 0; pass < MAX_ITERATIONS; pass += 1) {
+      state.calculateFuelKg = candidateFuelKg;
+      const iterProfile = buildCalculateProfile();
+      if (!iterProfile) {
+        break;
+      }
+      const iterBreakdown = computePlannedFuelBreakdown(iterProfile);
+      const requiredKg = iterBreakdown.requiredBlockFuel;
+      const shortfallKg = requiredKg - candidateFuelKg;
+      if (shortfallKg <= 1e-6 && candidateFuelKg < bestFeasibleFuelKg) {
+        bestFeasibleFuelKg = candidateFuelKg;
+      }
+      const nextTargetKg = clampNumber(roundUpPracticalFuelKg(requiredKg), 0, maxFuel);
+      if (shortfallKg <= 1e-6 && Math.abs(nextTargetKg - candidateFuelKg) <= 1e-6) {
+        break;
+      }
+      if (candidateFuelKg >= maxFuel - 1e-6 && requiredKg > maxFuel + 1e-6) {
+        candidateFuelKg = maxFuel;
+        break;
+      }
+      if (visited.has(nextTargetKg)) {
+        if (Number.isFinite(bestFeasibleFuelKg)) {
+          candidateFuelKg = bestFeasibleFuelKg;
+        } else if (shortfallKg > 1e-6) {
+          candidateFuelKg = clampNumber(candidateFuelKg + stepKg, 0, maxFuel);
+        }
+        break;
+      }
+      visited.add(candidateFuelKg);
+      candidateFuelKg = nextTargetKg;
+    }
+
+    state.calculateFuelKg = candidateFuelKg;
+    const finalProfile = buildCalculateProfile();
+    state.calculateProfileData = finalProfile;
+    const finalBreakdown = finalProfile ? computePlannedFuelBreakdown(finalProfile) : null;
+    const finalRequiredKg = finalBreakdown ? finalBreakdown.requiredBlockFuel : 0;
+    const finalShortfallKg = Math.max(0, finalRequiredKg - candidateFuelKg);
     syncCalculateControls();
     scheduleCalculateRender();
-    if (desiredBlockFuel > maxFuel + 1) {
+
+    if (finalShortfallKg > 1e-6) {
       emitCalcToast(
         tr(
-          "calculate.fillMinFuelCapped",
-          "已补至当前载重上限燃油 {fuel}（仍低于最低需求 {req}）。",
-          "Filled to max allowed fuel {fuel} (below minimum required {req}).",
-          { fuel: formatWeight(clampedFuel), req: formatWeight(desiredBlockFuel) },
+          "calc_fill_min_fuel_capped",
+          "已补至当前上限燃油 {fuel}（最低需求 {req}，仍缺油 {shortfall}）。",
+          "Filled to max allowed fuel {fuel} (minimum required {req}, shortfall {shortfall}).",
+          {
+            fuel: formatWeight(candidateFuelKg),
+            req: formatWeight(finalRequiredKg),
+            shortfall: formatWeight(finalShortfallKg),
+          },
         ),
         "warning",
       );
@@ -630,11 +697,20 @@ export function createCalculatePage(context) {
           "calculate.fillMinFuelDone",
           "已自动补齐最低起飞油（含滑行油）：{fuel}。",
           "Filled minimum takeoff + taxi fuel: {fuel}.",
-          { fuel: formatWeight(clampedFuel) },
+          { fuel: formatWeight(candidateFuelKg) },
         ),
         "success",
       );
     }
+
+    return {
+      ok: finalShortfallKg <= 1e-6,
+      blockFuelKg: candidateFuelKg,
+      requiredBlockFuelKg: finalRequiredKg,
+      shortfallKg: finalShortfallKg,
+      capped: finalShortfallKg > 1e-6,
+      profile: finalProfile,
+    };
   }
 
   function exportPerformancePackJson() {
@@ -783,56 +859,65 @@ export function createCalculatePage(context) {
   }
 
   function projectTelemetryOntoRoute(telemetry, profile) {
-    if (!telemetry?.active || !profile?.samples?.length) return null;
+    if (!telemetry?.active || telemetry?.stale || telemetry?.positionFresh === false || telemetry?.position_fresh === false || !profile?.samples?.length) {
+      lastTelemetryAlongNm = null;
+      return null;
+    }
     const lat = optionalNumber(telemetry.lat);
     const lon = optionalNumber(telemetry.lon);
     if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90) {
       return null;
     }
-    const samples = profile.samples;
-    const cosLat = Math.max(0.1, Math.cos((lat * Math.PI) / 180));
-    const toLocalNm = (pLat, pLon) => {
-      let dLon = normalizeLongitude(pLon) - normalizeLongitude(lon);
-      if (dLon > 180) dLon -= 360;
-      if (dLon < -180) dLon += 360;
-      return {
-        x: dLon * 60 * cosLat,
-        y: (pLat - lat) * 60,
-      };
-    };
-    let bestDistSq = Infinity;
-    let bestAlongNm = 0;
-    for (let i = 1; i < samples.length; i += 1) {
-      const a = samples[i - 1];
-      const b = samples[i];
-      const pa = toLocalNm(a.lat, a.originalLon ?? a.lon);
-      const pb = toLocalNm(b.lat, b.originalLon ?? b.lon);
-      const vx = pb.x - pa.x;
-      const vy = pb.y - pa.y;
-      const lenSq = vx * vx + vy * vy;
-      const tProj = lenSq > 1e-9 ? clampNumber((-pa.x * vx - pa.y * vy) / lenSq, 0, 1) : 0;
-      const px = pa.x + vx * tProj;
-      const py = pa.y + vy * tProj;
-      const distSq = px * px + py * py;
-      if (distSq < bestDistSq) {
-        bestDistSq = distSq;
-        bestAlongNm = a.distanceNm + (b.distanceNm - a.distanceNm) * tProj;
-      }
+    const routeSig = state.calculateRouteSignature || "";
+    if (routeSig !== lastTelemetryRouteSignature) {
+      lastTelemetryAlongNm = null;
+      lastTelemetryRouteSignature = routeSig;
     }
-    const plannedSample = nearestProfileSample(samples, bestAlongNm);
+    const isDemo = telemetry.mode === "demo" || telemetry.source === "demo" || state.telemetryMode === "demo";
+    const demoProgressNm = isDemo
+      ? optionalNumber(telemetry.demoProgressNm ?? telemetry.progress_nm ?? state.telemetryDemoProgressNm)
+      : NaN;
+    const headingDeg = optionalNumber(telemetry.heading_deg ?? telemetry.headingDeg);
+    const explicitPrevNm = optionalNumber(telemetry.prevDistanceNm ?? telemetry.prev_distance_nm);
+    const prevDistanceNm = Number.isFinite(explicitPrevNm)
+      ? explicitPrevNm
+      : (Number.isFinite(lastTelemetryAlongNm) ? lastTelemetryAlongNm : null);
+
+    const progress = resolveAlongRouteProgress(
+      profile.samples,
+      { lat, lon },
+      {
+        demoProgressNm: Number.isFinite(demoProgressNm) ? demoProgressNm : null,
+        headingDeg: Number.isFinite(headingDeg) ? headingDeg : null,
+        prevDistanceNm: Number.isFinite(prevDistanceNm) ? prevDistanceNm : null,
+      },
+    );
+    if (!progress?.valid) {
+      return null;
+    }
+
+    lastTelemetryAlongNm = progress.alongNm;
+    lastTelemetryRouteSignature = routeSig;
+
+    const plannedSample = nearestProfileSample(profile.samples, progress.alongNm);
     const altFt = optionalNumber(telemetry.altitude_ft);
     const altitudeFt = Number.isFinite(altFt) ? Math.max(0, altFt) : (plannedSample?.altitudeFt || 0);
     const plannedAltFt = plannedSample?.altitudeFt || 0;
     const altDevFt = Math.round(altitudeFt - plannedAltFt);
-    const distToTodNm = Math.round((profile.todNm || 0) - bestAlongNm);
+    const distToTodNm = Math.round((Number(profile.todNm) || 0) - progress.alongNm);
     const gsKt = optionalNumber(telemetry.ground_speed_kt);
     return {
-      distanceNm: bestAlongNm,
+      distanceNm: progress.alongNm,
+      alongNm: progress.alongNm,
+      remainingNm: progress.remainingNm,
+      totalNm: progress.totalNm,
+      legIndex: progress.legIndex,
+      segmentBearingDeg: progress.segmentBearingDeg,
       altitudeFt,
       plannedAltFt,
       altDevFt,
       distToTodNm,
-      crossTrackNm: Math.sqrt(bestDistSq),
+      crossTrackNm: progress.crossTrackNm,
       groundSpeedKt: Number.isFinite(gsKt) ? Math.round(gsKt) : null,
     };
   }
@@ -1366,6 +1451,7 @@ export function createCalculatePage(context) {
     }
     const costIndex = currentCostIndex();
     state.calculateCostIndex = costIndex;
+    lastCommittedCi = costIndex;
     const costIndexInput = resolveEl("calcCostIndexInput", "calcCostIndexInput");
     if (costIndexInput && document.activeElement !== costIndexInput) {
       costIndexInput.value = String(costIndex);
@@ -1774,6 +1860,13 @@ export function createCalculatePage(context) {
     return { elevationFt: fallbackTerrainFt(point, totalDistanceNm, distanceNm), source: "estimated" };
   }
 
+  function serializeAltitudeOverrides() {
+    if (!(state.calculateAltitudeOverrides instanceof Map) || !state.calculateAltitudeOverrides.size) {
+      return "";
+    }
+    return JSON.stringify(Array.from(state.calculateAltitudeOverrides.entries()));
+  }
+
   function cancelRoute() {
     clearTimeout(renderTimer);
     renderTimer = 0;
@@ -1786,6 +1879,9 @@ export function createCalculatePage(context) {
     state.calculateOnlineWeatherError = "";
     state.calculateRouteSignature = "";
     state.calculateProfileData = null;
+    lastAppliedOverrideSnapshot = "";
+    lastTelemetryAlongNm = null;
+    lastTelemetryRouteSignature = "";
     routeGeometry = lastProfile = lastConstraints = null;
   }
 
@@ -1813,9 +1909,24 @@ export function createCalculatePage(context) {
     }
     const signature = calculateRouteSignature(routePoints);
     if (signature !== state.calculateRouteSignature) {
-      state.calculateAltitudeOverrides.clear();
+      const previousSignature = state.calculateRouteSignature;
+      const currentOverrideSnapshot = serializeAltitudeOverrides();
+      const hasFreshExternalOverrides = Boolean(currentOverrideSnapshot)
+        && (!previousSignature || currentOverrideSnapshot !== lastAppliedOverrideSnapshot);
+      const preserveImported = Boolean(state.calculatePreserveAltitudeOverrides) || hasFreshExternalOverrides;
+      if (state.calculatePreserveAltitudeOverrides) {
+        state.calculatePreserveAltitudeOverrides = false;
+      }
+      if (!preserveImported) {
+        state.calculateAltitudeOverrides.clear();
+        lastAppliedOverrideSnapshot = "";
+      } else {
+        lastAppliedOverrideSnapshot = currentOverrideSnapshot;
+      }
       state.calculateRouteSignature = signature;
       state.calculateProfileFocusNm = null;
+      lastTelemetryAlongNm = null;
+      lastTelemetryRouteSignature = signature;
       cancelCalculateTerrainGeneration();
     }
     const segments = [];
@@ -2487,41 +2598,206 @@ export function createCalculatePage(context) {
     if (sameProcedures && lastProfile?.options === options && lastProfile.weather === state.calculateOnlineWeather) {
       return lastProfile.profile;
     }
+    const constraints = sameProcedures ? lastConstraints.constraints : buildCalculateProcedureConstraints(route.samples);
+    lastConstraints = { route, language: currentLanguage(), selected, constraints };
+
     let legIndex = 0;
     const orderedLegs = route.legAnnotations.every((leg, index, legs) => !index || leg.startNm >= legs[index - 1].startNm);
-    const samples = route.samples.map((sample, index) => {
+    const baseEntries = route.samples.map((sample) => {
       const base = calculateBaseAltitudeAtDistance(sample.distanceNm, sample.terrainFt, route.totalDistanceNm, aircraft);
       while (legIndex < route.legAnnotations.length && sample.distanceNm > route.legAnnotations[legIndex].endNm + 0.1) legIndex++;
       const leg = route.legAnnotations[legIndex];
       const profileLeg = orderedLegs
         ? (leg && sample.distanceNm >= leg.startNm - 0.1 ? leg : null)
-        : route.legAnnotations.find(item => sample.distanceNm >= item.startNm - 0.1 && sample.distanceNm <= item.endNm + 0.1);
+        : route.legAnnotations.find((item) => sample.distanceNm >= item.startNm - 0.1 && sample.distanceNm <= item.endNm + 0.1);
       const profileLegKey = profileLeg ? `leg:${profileLeg.startIndex}:${profileLeg.endIndex}` : `leg:${sample.legIndex}`;
-      const override = state.calculateAltitudeOverrides.get(profileLegKey);
-      const minAltitude = sample.terrainFt + 1200;
-      const altitudeFt = Number.isFinite(override)
-        ? clampNumber(override, minAltitude, Math.min(60000, aircraft.ceilingFt + 4000))
-        : base.altitudeFt;
+      return { sample, base, profileLegKey };
+    });
+
+    const cruiseEligibleLegKeys = new Set();
+    for (const entry of baseEntries) {
+      if (entry.base.phase === "cruise") {
+        cruiseEligibleLegKeys.add(entry.profileLegKey);
+      }
+    }
+
+    const hasActiveStepOverride = state.calculateAltitudeOverrides.size > 0
+      && baseEntries.some((entry) => (
+        cruiseEligibleLegKeys.has(entry.profileLegKey)
+        && Number.isFinite(state.calculateAltitudeOverrides.get(entry.profileLegKey))
+      ));
+
+    const sampleCount = baseEntries.length;
+    const resolvedAltitudes = new Array(sampleCount);
+    const resolvedPhases = new Array(sampleCount);
+    const sampleHasStepOverride = new Array(sampleCount).fill(false);
+    let profileTocNm = baseEntries[0]?.base.climbDistanceNm || 0;
+    let profileTodNm = baseEntries[0]?.base.todNm || 0;
+
+    if (!hasActiveStepOverride) {
+      for (let i = 0; i < sampleCount; i += 1) {
+        resolvedAltitudes[i] = baseEntries[i].base.altitudeFt;
+        resolvedPhases[i] = baseEntries[i].base.phase;
+      }
+    } else {
+      const ceilingMaxFt = Math.min(60000, aircraft.ceilingFt || 41000);
+      const descentRate = effectiveDescentRateFpm();
+      const climbSlopeAtAlt = (altFt) => {
+        const rateFpm = calculateClimbRateFpm(aircraft, altFt, takeoffWeightKg);
+        const climbMach = Math.min(state.calculateCruiseMach || aircraft.econMach, aircraft.econMach);
+        const speedKt = clampNumber(speedOfSoundKtAtAltitude(altFt) * climbMach, 220, 450);
+        return Math.max(85, (rateFpm * 60) / speedKt);
+      };
+      const descentSlopeAtAlt = (altFt) => {
+        const descentMach = Math.min(state.calculateCruiseMach || aircraft.econMach, 0.80);
+        const speedKt = clampNumber(speedOfSoundKtAtAltitude(altFt) * descentMach, 220, 380);
+        return Math.max(120, (descentRate * 60) / speedKt);
+      };
+
+      const targets = new Array(sampleCount);
+      for (let i = 0; i < sampleCount; i += 1) {
+        const { sample, base, profileLegKey } = baseEntries[i];
+        const minTerrainFt = sample.terrainFt + 1500;
+        const rawOverride = cruiseEligibleLegKeys.has(profileLegKey)
+          ? state.calculateAltitudeOverrides.get(profileLegKey)
+          : NaN;
+
+        let procMinFt = -Infinity;
+        let procMaxFt = Infinity;
+        for (const constraint of constraints) {
+          if (Math.abs(constraint.distanceNm - sample.distanceNm) <= 4) {
+            if (Number.isFinite(constraint.minFt)) procMinFt = Math.max(procMinFt, constraint.minFt);
+            if (Number.isFinite(constraint.maxFt)) procMaxFt = Math.min(procMaxFt, constraint.maxFt);
+          }
+        }
+
+        if (i === 0 || i === sampleCount - 1) {
+          targets[i] = base.altitudeFt;
+        } else if (Number.isFinite(rawOverride)) {
+          let desired = clampNumber(rawOverride, minTerrainFt, ceilingMaxFt);
+          if (Number.isFinite(procMaxFt)) {
+            desired = Math.min(desired, Math.max(minTerrainFt, procMaxFt));
+          }
+          if (Number.isFinite(procMinFt)) {
+            desired = Math.max(desired, Math.min(ceilingMaxFt, procMinFt));
+          }
+          targets[i] = desired;
+        } else {
+          targets[i] = base.altitudeFt;
+        }
+      }
+
+      // Forward climb-envelope pass: enforce realistic climb gradients from origin and step climbs
+      resolvedAltitudes[0] = targets[0];
+      for (let i = 1; i < sampleCount; i += 1) {
+        const segNm = Math.max(0, baseEntries[i].sample.distanceNm - baseEntries[i - 1].sample.distanceNm);
+        const maxReachable = resolvedAltitudes[i - 1] + climbSlopeAtAlt(resolvedAltitudes[i - 1]) * segNm;
+        resolvedAltitudes[i] = Math.min(targets[i], maxReachable);
+      }
+
+      // Backward descent-envelope pass: enforce realistic descent gradients into destination and step descents
+      resolvedAltitudes[sampleCount - 1] = Math.min(resolvedAltitudes[sampleCount - 1], targets[sampleCount - 1]);
+      for (let i = sampleCount - 2; i >= 0; i -= 1) {
+        const segNm = Math.max(0, baseEntries[i + 1].sample.distanceNm - baseEntries[i].sample.distanceNm);
+        const maxDescendable = resolvedAltitudes[i + 1] + descentSlopeAtAlt(resolvedAltitudes[i + 1]) * segNm;
+        resolvedAltitudes[i] = Math.min(resolvedAltitudes[i], maxDescendable);
+      }
+
+      // Enforce terrain clearance and ceiling bounds across every sample
+      for (let i = 0; i < sampleCount; i += 1) {
+        const minTerrainFt = baseEntries[i].sample.terrainFt + 1500;
+        resolvedAltitudes[i] = clampNumber(Math.max(minTerrainFt, resolvedAltitudes[i]), 0, 60000);
+      }
+
+      // Classify phases directly from the smoothed vertical envelope
+      for (let i = 0; i < sampleCount; i += 1) {
+        if (sampleCount === 1) {
+          resolvedPhases[i] = baseEntries[i].base.phase;
+          continue;
+        }
+        if (i === 0) {
+          resolvedPhases[i] = resolvedAltitudes[1] > resolvedAltitudes[0] + 15
+            ? "climb"
+            : (resolvedAltitudes[1] < resolvedAltitudes[0] - 15 ? "descent" : "cruise");
+          continue;
+        }
+        if (i === sampleCount - 1) {
+          resolvedPhases[i] = resolvedAltitudes[sampleCount - 1] < resolvedAltitudes[sampleCount - 2] - 15
+            ? "descent"
+            : (resolvedAltitudes[sampleCount - 1] > resolvedAltitudes[sampleCount - 2] + 15 ? "climb" : "cruise");
+          continue;
+        }
+        const prevDist = Math.max(0.1, baseEntries[i].sample.distanceNm - baseEntries[i - 1].sample.distanceNm);
+        const nextDist = Math.max(0.1, baseEntries[i + 1].sample.distanceNm - baseEntries[i].sample.distanceNm);
+        const prevSlope = (resolvedAltitudes[i] - resolvedAltitudes[i - 1]) / prevDist;
+        const nextSlope = (resolvedAltitudes[i + 1] - resolvedAltitudes[i]) / nextDist;
+        if (prevSlope > 15 && nextSlope > 15) {
+          resolvedPhases[i] = "climb";
+        } else if (prevSlope < -15 && nextSlope < -15) {
+          resolvedPhases[i] = "descent";
+        } else if (Math.abs(prevSlope) <= 15 && Math.abs(nextSlope) <= 15) {
+          resolvedPhases[i] = "cruise";
+        } else if (prevSlope > 15 && Math.abs(nextSlope) <= 15) {
+          resolvedPhases[i] = "cruise";
+        } else if (Math.abs(prevSlope) <= 15 && nextSlope < -15) {
+          resolvedPhases[i] = "cruise";
+        } else if (prevSlope > 15 && nextSlope < -15) {
+          resolvedPhases[i] = "cruise";
+        } else if (prevSlope > 15 || nextSlope > 15) {
+          resolvedPhases[i] = "climb";
+        } else {
+          resolvedPhases[i] = "descent";
+        }
+      }
+
+      const firstCruiseIdx = resolvedPhases.indexOf("cruise");
+      const lastCruiseIdx = resolvedPhases.lastIndexOf("cruise");
+      if (firstCruiseIdx >= 0 && lastCruiseIdx >= firstCruiseIdx) {
+        profileTocNm = baseEntries[firstCruiseIdx].sample.distanceNm;
+        profileTodNm = baseEntries[lastCruiseIdx].sample.distanceNm;
+      } else {
+        let peakIdx = 0;
+        for (let i = 1; i < sampleCount; i += 1) {
+          if (resolvedAltitudes[i] > resolvedAltitudes[peakIdx]) peakIdx = i;
+        }
+        profileTocNm = baseEntries[peakIdx].sample.distanceNm;
+        profileTodNm = baseEntries[peakIdx].sample.distanceNm;
+      }
+
+      for (let i = 0; i < sampleCount; i += 1) {
+        const key = baseEntries[i].profileLegKey;
+        sampleHasStepOverride[i] = Boolean(
+          resolvedPhases[i] === "cruise"
+          && cruiseEligibleLegKeys.has(key)
+          && Number.isFinite(state.calculateAltitudeOverrides.get(key)),
+        );
+      }
+    }
+
+    const samples = baseEntries.map(({ sample, base, profileLegKey }, index) => {
+      const altitudeFt = resolvedAltitudes[index];
+      const phase = resolvedPhases[index];
       const atmosphere = calculateAtmosphereAt(sample, altitudeFt);
       const mach = state.calculateCruiseMach || aircraft.econMach;
       const cruiseTas = speedOfSoundKtAtAltitude(altitudeFt, atmosphere.oatC) * mach;
-      const phaseSpeedFactor = base.phase === "climb" ? 0.76 : base.phase === "descent" ? 0.68 : 1;
-      const tasKt = clampNumber(cruiseTas * phaseSpeedFactor, base.phase === "cruise" ? 330 : 180, aircraft.maxMach * speedOfSoundKtAtAltitude(altitudeFt, atmosphere.oatC));
+      const phaseSpeedFactor = phase === "climb" ? 0.76 : phase === "descent" ? 0.68 : 1;
+      const tasKt = clampNumber(cruiseTas * phaseSpeedFactor, phase === "cruise" ? 330 : 180, aircraft.maxMach * speedOfSoundKtAtAltitude(altitudeFt, atmosphere.oatC));
       const groundSpeedKt = clampNumber(tasKt + atmosphere.tailwindKt, 125, 610);
       return {
         ...sample,
         index,
         profileLegKey,
+        hasStepOverride: sampleHasStepOverride[index],
         altitudeFt,
-        phase: base.phase,
-        todNm: base.todNm,
-        climbDistanceNm: base.climbDistanceNm,
-        descentDistanceNm: base.descentDistanceNm,
+        phase,
+        todNm: profileTodNm,
+        climbDistanceNm: profileTocNm,
+        descentDistanceNm: Math.max(0, route.totalDistanceNm - profileTodNm),
         tasKt,
         groundSpeedKt,
-        verticalSpeedFpm: base.phase === "climb"
+        verticalSpeedFpm: phase === "climb"
           ? calculateClimbRateFpm(aircraft, altitudeFt, takeoffWeightKg)
-          : (base.phase === "descent" ? -effectiveDescentRateFpm() : 0),
+          : (phase === "descent" ? -effectiveDescentRateFpm() : 0),
         timeMinutes: 0,
         fuelKg: 0,
         ...atmosphere,
@@ -2556,8 +2832,6 @@ export function createCalculatePage(context) {
       samples[0].verticalSpeedFpm = samples[1].verticalSpeedFpm;
     }
 
-    const constraints = sameProcedures ? lastConstraints.constraints : buildCalculateProcedureConstraints(samples);
-    lastConstraints = { route, language: currentLanguage(), selected, constraints };
     const avgWindComponentKt = weightedWind / Math.max(1, route.totalDistanceNm);
     const avgIsaDeviationC = samples.reduce((sum, sample) => sum + sample.isaDeviationC, 0) / Math.max(1, samples.length);
     const profile = {
@@ -2572,13 +2846,14 @@ export function createCalculatePage(context) {
       avgIsaDeviationC,
       weatherMeta: state.calculateOnlineWeather,
       weatherOnline: Boolean(state.calculateOnlineWeather?.points?.length),
-      todNm: samples[0]?.todNm || 0,
-      tocNm: samples[0]?.climbDistanceNm || 0,
+      todNm: profileTodNm,
+      tocNm: profileTocNm,
       zfwKg: state.calculateZfwKg,
       blockFuelKg: state.calculateFuelKg,
       takeoffWeightKg,
       landingWeightKg: clampNumber(takeoffWeightKg - tripFuelKg, state.calculateZfwKg, takeoffWeightKg),
     };
+    lastAppliedOverrideSnapshot = serializeAltitudeOverrides();
     lastProfile = { options, weather: state.calculateOnlineWeather, profile };
     return profile;
   }
@@ -3277,7 +3552,7 @@ export function createCalculatePage(context) {
       if (!state.calculateAltitudeOverrides?.size) return "";
       const byLeg = new Map();
       samples.forEach((sample) => {
-        if (!state.calculateAltitudeOverrides.has(sample.profileLegKey)) return;
+        if (!sample.hasStepOverride || !state.calculateAltitudeOverrides.has(sample.profileLegKey)) return;
         const entry = byLeg.get(sample.profileLegKey) || { points: [], altFt: state.calculateAltitudeOverrides.get(sample.profileLegKey) };
         entry.points.push({ x: xForDistance(sample.distanceNm), y: yForAltitude(sample.altitudeFt) });
         byLeg.set(sample.profileLegKey, entry);
@@ -3960,12 +4235,27 @@ export function createCalculatePage(context) {
     if (!sample) {
       return;
     }
-    if (event.pointerType !== "touch") {
+    if (commit || event.pointerType !== "touch") {
       event.preventDefault();
     }
     updateCalculateReadouts(sample);
     updateCalculateCursorOverlay(sample);
     if (commit) {
+      const targetLegKey = sample.profileLegKey || `leg:${sample.legIndex}`;
+      const legHasCruise = Boolean(
+        profile?.samples?.some((item) => item.profileLegKey === targetLegKey && item.phase === "cruise"),
+      );
+      if (!legHasCruise) {
+        emitCalcToast(
+          tr(
+            "calculate.stepAltCruiseOnly",
+            "仅包含巡航段的航段支持阶梯高度覆盖。",
+            "Step-altitude overrides apply to legs with a cruise segment.",
+          ),
+          "info",
+        );
+        return;
+      }
       const layout = state.calculateWeatherLayout;
       const altitudeMaxFt = layout?.altitudeMaxFt || 60000;
       const rect = event.currentTarget.getBoundingClientRect();
@@ -3975,8 +4265,9 @@ export function createCalculatePage(context) {
       const rawAltitude = altitudeMaxFt * (1 - ((y - layout.plot.top) / Math.max(1, layout.height - layout.plot.top - layout.plot.bottom)));
       const aircraftCeiling = selectedCalculateAircraft()?.ceilingFt || altitudeMaxFt;
       const maxAllowedAlt = Math.min(altitudeMaxFt, aircraftCeiling);
-      const roundedAltitude = Math.round(clampNumber(rawAltitude, sample.terrainFt + 1200, maxAllowedAlt) / 1000) * 1000;
-      state.calculateAltitudeOverrides.set(sample.profileLegKey || `leg:${sample.legIndex}`, roundedAltitude);
+      const roundedAltitude = Math.round(clampNumber(rawAltitude, sample.terrainFt + 1500, maxAllowedAlt) / 1000) * 1000;
+      state.calculateAltitudeOverrides.set(targetLegKey, roundedAltitude);
+      lastAppliedOverrideSnapshot = serializeAltitudeOverrides();
       syncStepAltButtons();
       scheduleCalculateRender();
     }
@@ -3984,6 +4275,7 @@ export function createCalculatePage(context) {
 
   function resetCalculateProfileAdjustments() {
     state.calculateAltitudeOverrides.clear();
+    lastAppliedOverrideSnapshot = "";
     state.calculateProfileFocusNm = null;
     state.calculateProfileZoom = 1;
     state.calculateProfilePanRatio = 0.5;
@@ -4063,13 +4355,61 @@ export function createCalculatePage(context) {
     elements.calcResetProfileButton?.addEventListener("click", resetCalculateProfileAdjustments);
     resolveEl("calcFillMinFuelBtn", "calcFillMinFuelBtn")?.addEventListener("click", fillMinimumTakeoffFuel);
     const costIndexInput = resolveEl("calcCostIndexInput", "calcCostIndexInput");
-    costIndexInput?.addEventListener("input", (event) => {
-      const ci = clampNumber(Math.round(Number(event.target.value) || 0), 0, 99);
+    lastCommittedCi = currentCostIndex();
+    const commitCostIndexValue = (rawValue, { normalizeInput = false } = {}) => {
+      const committedCi = currentCostIndex();
+      const trimmed = String(rawValue ?? "").trim();
+      if (!trimmed) {
+        if (!normalizeInput) {
+          return;
+        }
+        state.calculateCostIndex = committedCi;
+        lastCommittedCi = committedCi;
+        if (costIndexInput) {
+          costIndexInput.value = String(committedCi);
+        }
+        return;
+      }
+      const parsed = Number(trimmed);
+      if (!Number.isFinite(parsed)) {
+        if (normalizeInput && costIndexInput) {
+          costIndexInput.value = String(committedCi);
+        }
+        return;
+      }
+      const ci = clampNumber(Math.round(parsed), 0, 99);
+      if (normalizeInput && costIndexInput) {
+        costIndexInput.value = String(ci);
+      }
+      if (ci === committedCi && ci === lastCommittedCi) {
+        return;
+      }
       state.calculateCostIndex = ci;
+      lastCommittedCi = ci;
       const aircraft = selectedCalculateAircraft();
       state.calculateCruiseMach = costIndexTargetMach(aircraft, ci);
       syncCalculateControls();
       scheduleCalculateRender();
+    };
+    costIndexInput?.addEventListener("focus", () => {
+      lastCommittedCi = currentCostIndex();
+    });
+    costIndexInput?.addEventListener("input", (event) => {
+      event.target?.setCustomValidity?.("");
+      if (costIndexInput?.type === "range") {
+        commitCostIndexValue(event.target.value, { normalizeInput: false });
+      }
+    });
+    costIndexInput?.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.isComposing) {
+        commitCostIndexValue(event.target.value, { normalizeInput: true });
+      }
+    });
+    costIndexInput?.addEventListener("change", (event) => {
+      commitCostIndexValue(event.target.value, { normalizeInput: true });
+    });
+    costIndexInput?.addEventListener("blur", (event) => {
+      commitCostIndexValue(event.target.value, { normalizeInput: true });
     });
     resolveEl("calcImportPerfPackBtn", "calcImportPerfPackBtn")?.addEventListener("click", triggerImportPerfPack);
     resolveEl("calcExportPerfPackBtn", "calcExportPerfPackBtn")?.addEventListener("click", exportPerformancePackJson);
@@ -4090,6 +4430,7 @@ export function createCalculatePage(context) {
     resolveEl("calcResetStepAltBtn", "calcResetStepAltBtn")?.addEventListener("click", () => {
       if (!state.calculateAltitudeOverrides.size) return;
       state.calculateAltitudeOverrides.clear();
+      lastAppliedOverrideSnapshot = "";
       syncStepAltButtons();
       scheduleCalculateRender();
       emitCalcToast(
@@ -4124,6 +4465,7 @@ export function createCalculatePage(context) {
     };
     elements.calcWeatherProfileSvg?.addEventListener("pointerdown", (event) => {
       if (stepAltEditMode) {
+        event.preventDefault();
         stepAltPointerActive = true;
         elements.calcWeatherProfileSvg.setPointerCapture?.(event.pointerId);
         handleCalculateWeatherPointer(event, { commit: true });
@@ -4132,8 +4474,23 @@ export function createCalculatePage(context) {
       }
     });
     elements.calcWeatherProfileSvg?.addEventListener("pointermove", (event) => {
-      handleCalculateWeatherPointer(event, { commit: stepAltEditMode && stepAltPointerActive });
+      if (stepAltEditMode && stepAltPointerActive) {
+        event.preventDefault();
+        handleCalculateWeatherPointer(event, { commit: true });
+      } else {
+        handleCalculateWeatherPointer(event, { commit: false });
+      }
     });
+    elements.calcWeatherProfileSvg?.addEventListener("touchstart", (event) => {
+      if (stepAltEditMode) {
+        event.preventDefault();
+      }
+    }, { passive: false });
+    elements.calcWeatherProfileSvg?.addEventListener("touchmove", (event) => {
+      if (stepAltEditMode) {
+        event.preventDefault();
+      }
+    }, { passive: false });
     elements.calcWeatherProfileSvg?.addEventListener("pointerup", (event) => {
       if (stepAltPointerActive) {
         stepAltPointerActive = false;
@@ -4182,5 +4539,10 @@ export function createCalculatePage(context) {
     saveWeatherSnapshot: saveCalculateWeatherSnapshot,
     getWeatherSnapshotStatus: getCalculateWeatherSnapshotStatus,
     refreshTelemetryOverlay,
+    buildProfile: buildCalculateProfile,
+    projectTelemetryOntoRoute,
+    preserveAltitudeOverridesForNextRoute: () => {
+      state.calculatePreserveAltitudeOverrides = true;
+    },
   };
 }

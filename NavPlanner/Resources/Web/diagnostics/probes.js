@@ -1877,11 +1877,141 @@ export async function applySimulatorDebugLaunch() {
       await simulatorDebugNextPaint(3);
     }
   }
+  const diagnosticAssertions = {
+    passed: true,
+    checks: {},
+    errors: [],
+  };
+  const recordDiagnosticCheck = (name, check, failureMessage) => {
+    diagnosticAssertions.checks[name] = check;
+    if (!check.passed) {
+      diagnosticAssertions.passed = false;
+      diagnosticAssertions.errors.push(failureMessage);
+    }
+  };
+  if (typeof config.onlineMapProvider === "string" && config.onlineMapProvider.trim()) {
+    const provider = config.onlineMapProvider.trim().toLowerCase();
+    const providerButton = document.querySelector(`button[data-online-map-provider="${CSS.escape(provider)}"]`);
+    if (providerButton) {
+      providerButton.click();
+    }
+    let providerReady = false;
+    if (providerButton) {
+      if (provider === "aero" || provider === "vector") {
+        providerReady = await simulatorDebugWaitFor(
+          () => Boolean(
+            document.documentElement.dataset.onlineMapProvider === provider
+            && document.documentElement.dataset.onlineMapEffectiveProvider === provider
+            && state.baseMap === provider
+            && document.querySelector(".vector-maplibre-base.is-visible")
+            && vectorMap?.getStyle()?.layers?.length > 0,
+          ),
+          12_000,
+          120,
+        );
+      } else {
+        providerReady = await simulatorDebugWaitFor(
+          () => Boolean(
+            document.documentElement.dataset.onlineMapProvider === provider
+            && state.onlineMapProvider === provider,
+          ),
+          4_000,
+          80,
+        );
+      }
+    }
+    recordDiagnosticCheck(
+      "onlineMapProvider",
+      {
+        requested: provider,
+        buttonFound: Boolean(providerButton),
+        actualProvider: state.onlineMapProvider || "",
+        effectiveProvider: document.documentElement.dataset.onlineMapEffectiveProvider || "",
+        baseMap: state.baseMap || "",
+        vectorVisible: Boolean(document.querySelector(".vector-maplibre-base.is-visible")),
+        vectorLayerCount: vectorMap?.getStyle()?.layers?.length || 0,
+        passed: Boolean(providerButton && providerReady),
+      },
+      `onlineMapProvider "${provider}" failed to activate (buttonFound=${Boolean(providerButton)}, actual=${state.onlineMapProvider || ""}, effective=${document.documentElement.dataset.onlineMapEffectiveProvider || ""})`,
+    );
+  }
+  if (Array.isArray(config.mapCenter) && config.mapCenter.length === 2) {
+    const lat = Number(config.mapCenter[0]);
+    const lon = Number(config.mapCenter[1]);
+    const zoom = Number.isFinite(Number(config.mapZoom)) ? Number(config.mapZoom) : map.getZoom();
+    if (Number.isFinite(lat) && Number.isFinite(lon)) {
+      map.setView([lat, lon], zoom, { animate: false });
+      await simulatorDebugNextPaint(3);
+    }
+  }
+  if (config.telemetryDemo === true) {
+    const toggleBtn = document.querySelector("#telemetryToggleBtn");
+    const panel = document.querySelector("#telemetryPanel");
+    if (panel?.hidden && toggleBtn) {
+      toggleBtn.click();
+      await simulatorDebugNextPaint(2);
+    }
+    const demoButton = document.querySelector('#telemetryPanel button[data-telemetry-mode="demo"]');
+    if (demoButton) {
+      demoButton.click();
+    }
+    const waitMs = Math.max(400, Number(config.telemetryDemoWaitMs) || 1400);
+    const demoReady = demoButton
+      ? await simulatorDebugWaitFor(
+        () => Boolean(
+          state.telemetryMode === "demo"
+          && !state.telemetryDemoPaused
+          && state.telemetryDemoTimer
+          && (
+            (Number(state.telemetryDemoProgressNm) || 0) > 0
+            || (Array.isArray(state.telemetryDemoTrail) && state.telemetryDemoTrail.length > 0)
+          ),
+        ),
+        Math.max(2000, waitMs),
+        80,
+      )
+      : false;
+    if (demoReady && waitMs > 400) {
+      await new Promise((resolve) => window.setTimeout(resolve, Math.min(waitMs, 800)));
+    }
+    const demoActive = Boolean(
+      demoButton
+      && demoReady
+      && state.telemetryMode === "demo"
+      && !state.telemetryDemoPaused
+      && state.telemetryDemoTimer,
+    );
+    recordDiagnosticCheck(
+      "telemetryDemo",
+      {
+        buttonFound: Boolean(demoButton),
+        mode: state.telemetryMode || "",
+        paused: Boolean(state.telemetryDemoPaused),
+        timerActive: Boolean(state.telemetryDemoTimer),
+        progressNm: Number(state.telemetryDemoProgressNm) || 0,
+        trailPoints: Array.isArray(state.telemetryDemoTrail) ? state.telemetryDemoTrail.length : 0,
+        passed: demoActive,
+      },
+      `telemetryDemo failed to start active playback (buttonFound=${Boolean(demoButton)}, mode=${state.telemetryMode || ""}, paused=${Boolean(state.telemetryDemoPaused)}, timerActive=${Boolean(state.telemetryDemoTimer)})`,
+    );
+    if (config.telemetryPanelOpen === false) {
+      document.querySelector("#telemetryCloseBtn")?.click();
+      await simulatorDebugNextPaint(2);
+    }
+  }
   if (config.waitForNavOverlay === true) {
-    await simulatorDebugWaitFor(
+    const navOverlayReady = await simulatorDebugWaitFor(
       () => Boolean(state.navOverlayLabelStats),
       Math.max(1000, Number(config.waitForNavOverlayTimeoutMs) || 30_000),
       100,
+    );
+    recordDiagnosticCheck(
+      "navOverlay",
+      {
+        ready: navOverlayReady,
+        passed: navOverlayReady,
+      },
+      "waitForNavOverlay timed out before navOverlayLabelStats became available",
     );
     await simulatorDebugNextPaint(3);
   }
@@ -1898,29 +2028,40 @@ export async function applySimulatorDebugLaunch() {
       && metrics.viewBoxHeight === metrics.clientHeight
       && Math.abs(metrics.axisScaleRatio - 1) <= 0.02
     );
+    const reportPayload = {
+      name: config.name || "",
+      diagnosticsPassed: diagnosticAssertions.passed,
+      diagnosticChecks: diagnosticAssertions.checks,
+      diagnosticErrors: diagnosticAssertions.errors,
+      onlineMapProvider: state.onlineMapProvider || "",
+      onlineMapEffectiveProvider: document.documentElement.dataset.onlineMapEffectiveProvider || "",
+      telemetryMode: state.telemetryMode || "",
+      telemetryDemoActive: Boolean(state.telemetryMode === "demo" && !state.telemetryDemoPaused && state.telemetryDemoTimer),
+      mobileTab: state.activeMobileTab,
+      detailTab: state.activeDetailTab,
+      language: currentLanguage(),
+      theme: document.documentElement.dataset.theme || "",
+      orientation: window.innerWidth > window.innerHeight ? "landscape" : "portrait",
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+      routePoints: state.currentRoutePayload?.points?.length || 0,
+      routeViewport: simulatorDebugRouteViewportSnapshot(),
+      procedureOverviewViewport: simulatorDebugProcedureOverviewViewportSnapshot(),
+      navOverlayLabelStats: cloneJSON(state.navOverlayLabelStats),
+      onlineTileTransitionStats: cloneJSON(state.onlineTileTransitionStats),
+      profileCharts: {
+        calculateWeather: { ...calculateWeatherChart, passed: chartAxisPassed(calculateWeatherChart) },
+        calculateSpeed: { ...calculateSpeedChart, passed: chartAxisPassed(calculateSpeedChart) },
+        fr24: { ...fr24ProfileChart, passed: chartAxisPassed(fr24ProfileChart) },
+      },
+    };
     postNativeEvent("runtimeDiagnostic", {
-      level: "warning",
-      message: `NavPlanner screenshot ready ${JSON.stringify({
-        name: config.name || "",
-        mobileTab: state.activeMobileTab,
-        detailTab: state.activeDetailTab,
-        language: currentLanguage(),
-        theme: document.documentElement.dataset.theme || "",
-        orientation: window.innerWidth > window.innerHeight ? "landscape" : "portrait",
-        viewportWidth: window.innerWidth,
-        viewportHeight: window.innerHeight,
-        routePoints: state.currentRoutePayload?.points?.length || 0,
-        routeViewport: simulatorDebugRouteViewportSnapshot(),
-        procedureOverviewViewport: simulatorDebugProcedureOverviewViewportSnapshot(),
-        navOverlayLabelStats: cloneJSON(state.navOverlayLabelStats),
-        onlineTileTransitionStats: cloneJSON(state.onlineTileTransitionStats),
-        profileCharts: {
-          calculateWeather: { ...calculateWeatherChart, passed: chartAxisPassed(calculateWeatherChart) },
-          calculateSpeed: { ...calculateSpeedChart, passed: chartAxisPassed(calculateSpeedChart) },
-          fr24: { ...fr24ProfileChart, passed: chartAxisPassed(fr24ProfileChart) },
-        },
-      })}`,
+      level: diagnosticAssertions.passed ? "warning" : "error",
+      message: `${diagnosticAssertions.passed ? "NavPlanner screenshot ready" : "NavPlanner screenshot failed"} ${JSON.stringify(reportPayload)}`,
     });
+  }
+  if (!diagnosticAssertions.passed) {
+    throw new Error(`NavPlanner simulator diagnostic failed: ${diagnosticAssertions.errors.join("; ")}`);
   }
   console.info("NavPlanner simulator debug launch applied", config.name || "");
 }

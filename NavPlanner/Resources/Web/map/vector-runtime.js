@@ -96,13 +96,178 @@ export function vectorView(map) {
 }
 
 export function connectVectorCamera(map, vector, container) {
+  const BUTTON_ZOOM_GLIDE_DURATION_MS = 160;
   let drawn;
   let requested;
   let destroyed = false;
+  let pendingButtonZoomTarget = null;
+  let glide = null;
+
+  function cancelGlide({ fireEnd = false, moveEnd = true } = {}) {
+    const active = glide;
+    if (!active) {
+      pendingButtonZoomTarget = null;
+      return;
+    }
+    if (active.frame) {
+      cancelAnimationFrame(active.frame);
+      active.frame = 0;
+    }
+    glide = null;
+    pendingButtonZoomTarget = null;
+    if (active.finished || !active.zoomStarted) {
+      active.finished = true;
+      return;
+    }
+    active.finished = true;
+    if (!fireEnd || !map._loaded) {
+      return;
+    }
+    const draggingOrPanning = Boolean(map.dragging?.moving?.() || map._panAnim?._inProgress);
+    if (active.stepped) {
+      map._move(map.getCenter(), map.getZoom());
+    }
+    if (moveEnd && active.moveStarted && !draggingOrPanning) {
+      map._moveEnd(true);
+    } else {
+      map.fire('zoomend');
+    }
+  }
+
+  function stepGlide() {
+    if (destroyed || !glide) return;
+    const active = glide;
+    active.frame = 0;
+    const elapsed = Math.max(0, performance.now() - active.startTime);
+    const noDelta = Math.abs(active.targetZoom - active.startZoom) < 1e-6
+      && active.startCenter.equals(active.targetCenter);
+    const t = noDelta ? 1 : Math.min(1, elapsed / active.durationMs);
+    if (t >= 1) {
+      const finalCenter = active.targetCenter;
+      const finalZoom = active.targetZoom;
+      active.finished = true;
+      glide = null;
+      pendingButtonZoomTarget = null;
+      map._move(finalCenter, finalZoom);
+      if (active.moveStarted && !map.dragging?.moving?.() && !map._panAnim?._inProgress) {
+        map._moveEnd(true);
+      } else {
+        map.fire('zoomend');
+      }
+      return;
+    }
+    const eased = 1 - ((1 - t) ** 3);
+    const zoom = active.startZoom + (active.targetZoom - active.startZoom) * eased;
+    let center = active.targetCenter;
+    if (!active.startCenter.equals(active.targetCenter)) {
+      const startInv = 2 ** (-active.startZoom);
+      const targetInv = 2 ** (-active.targetZoom);
+      const invSpan = targetInv - startInv;
+      const alpha = Math.abs(invSpan) > 1e-9
+        ? (2 ** (-zoom) - startInv) / invSpan
+        : eased;
+      const startWorld = map.project(active.startCenter, 0);
+      const targetWorld = map.project(active.targetCenter, 0);
+      center = map.unproject(
+        L.point(
+          startWorld.x + (targetWorld.x - startWorld.x) * alpha,
+          startWorld.y + (targetWorld.y - startWorld.y) * alpha,
+        ),
+        0,
+      );
+    }
+    active.stepped = true;
+    active.frame = requestAnimationFrame(stepGlide);
+    map._move(center, zoom, { flyTo: true });
+    if ((destroyed || glide !== active) && active.frame) {
+      cancelAnimationFrame(active.frame);
+      active.frame = 0;
+    }
+  }
+
+  const baseStop = map._plannerBaseStop || map._stop;
+  let wrappedStop = null;
+  if (typeof baseStop === 'function') {
+    map._plannerBaseStop = baseStop;
+    wrappedStop = function () {
+      const result = baseStop.call(this);
+      cancelGlide({ fireEnd: true, moveEnd: true });
+      return result;
+    };
+    map._stop = wrappedStop;
+  }
+
+  function startZoomGlide(targetCenter, targetZoom, options = {}) {
+    if (destroyed || !map._loaded) return false;
+    const limitedZoom = map._limitZoom(targetZoom);
+    const limitedCenter = map._limitCenter(L.latLng(targetCenter), limitedZoom, map.options.maxBounds);
+    if (glide) {
+      pendingButtonZoomTarget = limitedZoom;
+      glide.startZoom = map.getZoom();
+      glide.targetZoom = limitedZoom;
+      glide.startCenter = map.getCenter();
+      glide.targetCenter = limitedCenter;
+      glide.startTime = performance.now();
+      glide.durationMs = BUTTON_ZOOM_GLIDE_DURATION_MS;
+      if (!glide.frame) {
+        glide.frame = requestAnimationFrame(stepGlide);
+      }
+      return true;
+    }
+    if (typeof baseStop === 'function') {
+      baseStop.call(map);
+    }
+    const startZoom = map.getZoom();
+    const startCenter = map.getCenter();
+    if (Math.abs(limitedZoom - startZoom) < 1e-6 && startCenter.equals(limitedCenter)) {
+      return true;
+    }
+    const noMoveStart = Boolean(options?.noMoveStart);
+    pendingButtonZoomTarget = limitedZoom;
+    glide = {
+      frame: 0,
+      startZoom,
+      targetZoom: limitedZoom,
+      startCenter,
+      targetCenter: limitedCenter,
+      startTime: performance.now(),
+      durationMs: BUTTON_ZOOM_GLIDE_DURATION_MS,
+      zoomStarted: true,
+      moveStarted: !noMoveStart,
+      stepped: false,
+      finished: false,
+    };
+    map._moveStart(true, noMoveStart);
+    if (!destroyed && glide) {
+      glide.frame = requestAnimationFrame(stepGlide);
+    }
+    return true;
+  }
+
+  function applyButtonZoom(sign, delta, options) {
+    if (!container.classList.contains('is-visible') || options?.animate === false
+        || map._animatingZoom || !map._loaded || !map._zoomAnimated) {
+      return false;
+    }
+    const step = delta || (L.Browser.any3d ? map.options.zoomDelta : 1);
+    const base = pendingButtonZoomTarget !== null ? pendingButtonZoomTarget : map._zoom;
+    const nextZoom = map._limitZoom(base + sign * step);
+    if (glide) {
+      if (Math.abs(nextZoom - glide.targetZoom) < 1e-6) {
+        return true;
+      }
+      return startZoomGlide(glide.targetCenter, nextZoom, options);
+    }
+    if (Math.abs(nextZoom - map._zoom) < 1e-6) {
+      return true;
+    }
+    return startZoomGlide(map.getCenter(), nextZoom, options);
+  }
 
   // Leaflet normally uses a CSS-only transition for +/- and double-click:
   // it emits no intermediate move events, so the GL pixels would lag the
-  // overlays for 250ms. Use its continuous camera for these local zooms.
+  // overlays for 250ms. Use a continuous target-accumulating 160ms glide so
+  // rapid +/- taps accumulate cleanly without mid-flight _stop()/zoomend storms.
   const baseTryAnimatedZoom = map._plannerBaseTryAnimatedZoom || map._tryAnimatedZoom;
   let wrappedTryAnimatedZoom = null;
   if (baseTryAnimatedZoom && map._zoomAnimated) {
@@ -113,11 +278,37 @@ export function connectVectorCamera(map, vector, container) {
           || Math.abs(zoom - this.getZoom()) > this.options.zoomAnimationThreshold) {
         return baseTryAnimatedZoom.call(this, center, zoom, options);
       }
-      this.flyTo(center, zoom, { duration: 0.25, noMoveStart: options?.noMoveStart });
-      return true;
+      return startZoomGlide(center, zoom, options);
     };
     map._tryAnimatedZoom = wrappedTryAnimatedZoom;
   }
+
+  const baseZoomIn = map._plannerBaseZoomIn || map.zoomIn;
+  let wrappedZoomIn = null;
+  if (typeof baseZoomIn === 'function' && map._zoomAnimated) {
+    map._plannerBaseZoomIn = baseZoomIn;
+    wrappedZoomIn = function (delta, options) {
+      if (applyButtonZoom(1, delta, options)) return this;
+      return baseZoomIn.call(this, delta, options);
+    };
+    map.zoomIn = wrappedZoomIn;
+  }
+
+  const baseZoomOut = map._plannerBaseZoomOut || map.zoomOut;
+  let wrappedZoomOut = null;
+  if (typeof baseZoomOut === 'function' && map._zoomAnimated) {
+    map._plannerBaseZoomOut = baseZoomOut;
+    wrappedZoomOut = function (delta, options) {
+      if (applyButtonZoom(-1, delta, options)) return this;
+      return baseZoomOut.call(this, delta, options);
+    };
+    map.zoomOut = wrappedZoomOut;
+  }
+
+  const onMapResetOrUnload = (event) => {
+    cancelGlide({ fireEnd: event?.type === 'viewprereset', moveEnd: false });
+  };
+  map.on('viewprereset unload', onMapResetOrUnload);
 
   // A jump changes the GL camera immediately, but its pixels arrive on the
   // next render. Carry just the residual between that last *drawn* view and
@@ -158,7 +349,10 @@ export function connectVectorCamera(map, vector, container) {
 
   function destroy() {
     if (destroyed) return;
+    const finishActiveGlide = Boolean(glide);
     destroyed = true;
+    cancelGlide({ fireEnd: finishActiveGlide });
+    map.off('viewprereset unload', onMapResetOrUnload);
     try {
       vector.off('render', onRender);
     } catch (_) {
@@ -166,6 +360,15 @@ export function connectVectorCamera(map, vector, container) {
     }
     if (wrappedTryAnimatedZoom && map._tryAnimatedZoom === wrappedTryAnimatedZoom) {
       map._tryAnimatedZoom = baseTryAnimatedZoom;
+    }
+    if (wrappedZoomIn && map.zoomIn === wrappedZoomIn) {
+      map.zoomIn = baseZoomIn;
+    }
+    if (wrappedZoomOut && map.zoomOut === wrappedZoomOut) {
+      map.zoomOut = baseZoomOut;
+    }
+    if (wrappedStop && map._stop === wrappedStop) {
+      map._stop = baseStop;
     }
     drawn = null;
     requested = null;
@@ -727,9 +930,33 @@ export function buildOfflineVectorStyle(options = {}) {
   return style;
 }
 
-const DARK_AERO_HIDDEN_LAYERS = new Set([
+const AERO_SUPPRESSED_SOURCE_LAYERS = new Set([
+  'transportation',
+  'transportation_name',
+  'building',
+  'poi',
+  'park',
+  'landuse',
+  'aerodrome_label',
+  'housenumber',
+]);
+
+const AERO_SUPPRESSED_LAYER_IDS = new Set([
+  'landcover_wood',
+  'landcover_grass',
+  'landcover_wetland',
+  'landcover_sand',
+  'waterway_tunnel',
+  'waterway_other',
+  'waterway_line_label',
+  'airport',
+  'label_other',
+  'label_village',
+  'label_town',
   'building',
   'building-3d',
+  'park',
+  'park_outline',
   'poi_r20',
   'poi_r7',
   'poi_r1',
@@ -741,11 +968,624 @@ const DARK_AERO_HIDDEN_LAYERS = new Set([
   'highway-shield-us-interstate',
   'highway-name-path',
   'highway-name-minor',
+  'highway-name-major',
   'road_area_pattern',
-  'road_path_pedestrian',
-  'bridge_path_pedestrian',
-  'tunnel_path_pedestrian',
 ]);
+
+const TOPO_HIDDEN_LABEL_TOKENS = [
+  'poi',
+  'transit',
+  'road',
+  'highway',
+  'shield',
+  'building',
+  'housenumber',
+  'path',
+  'airport',
+];
+
+const CONCISE_SINGLE_LINE_NAME = [
+  'coalesce',
+  ['get', 'name:latin'],
+  ['get', 'name_en'],
+  ['get', 'name'],
+];
+
+function shouldHideTopoVectorLabel(layerId) {
+  const id = String(layerId || '').toLowerCase();
+  return TOPO_HIDDEN_LABEL_TOKENS.some((token) => id.includes(token));
+}
+
+function isMajorTopoVectorLabel(layerId) {
+  const id = String(layerId || '').toLowerCase();
+  return id.includes('country')
+    || id.includes('state')
+    || id.includes('city')
+    || id.includes('capital')
+    || id.includes('place');
+}
+
+function isLegacyFilterOperator(op, key) {
+  if (typeof key !== 'string') return false;
+  return op === '==' || op === '!=' || op === '<' || op === '<=' || op === '>' || op === '>='
+    || op === 'in' || op === '!in';
+}
+
+function legacyKeyExpression(key) {
+  if (key === '$type') return ['geometry-type'];
+  if (key === '$id') return ['id'];
+  return ['get', key];
+}
+
+// Convert legacy MapLibre filter nodes to modern expression syntax before
+// combining with expression filters (MapLibre rejects mixed filter trees).
+function toExpressionFilter(filter) {
+  if (!Array.isArray(filter) || !filter.length) return null;
+  const [op, ...rest] = filter;
+  if (op === 'all' || op === 'any') {
+    const kids = rest.map(toExpressionFilter).filter(Boolean);
+    return kids.length ? [op, ...kids] : null;
+  }
+  if (op === 'none') {
+    const kids = rest.map(toExpressionFilter).filter(Boolean);
+    return kids.length ? ['!', ['any', ...kids]] : null;
+  }
+  if (op === '!has' && typeof rest[0] === 'string') {
+    return ['!', ['has', rest[0]]];
+  }
+  if (op === 'has' && typeof rest[0] === 'string') {
+    return ['has', rest[0]];
+  }
+  if (isLegacyFilterOperator(op, rest[0])) {
+    const keyExpr = legacyKeyExpression(rest[0]);
+    if (op === 'in') {
+      return ['in', keyExpr, ['literal', rest.slice(1)]];
+    }
+    if (op === '!in') {
+      return ['!', ['in', keyExpr, ['literal', rest.slice(1)]]];
+    }
+    if (op === '<' || op === '<=' || op === '>' || op === '>=') {
+      return ['all', ['has', rest[0]], [op, keyExpr, rest[1]]];
+    }
+    return [op, keyExpr, rest[1]];
+  }
+  return filter;
+}
+
+function combineExpressionFilter(existingFilter, extraClause) {
+  const normalized = toExpressionFilter(existingFilter);
+  if (!normalized) return extraClause;
+  if (Array.isArray(normalized) && normalized[0] === 'all') {
+    return ['all', ...normalized.slice(1), extraClause];
+  }
+  return ['all', normalized, extraClause];
+}
+
+export function getVectorTerrainPaintSpec(mode = 'vector', darkMode = false) {
+  const isAero = mode === 'aero';
+  const dark = Boolean(darkMode);
+
+  if (isAero) {
+    return {
+      hillshade: {
+        paint: dark
+          ? {
+            'hillshade-illumination-direction': 315,
+            'hillshade-exaggeration': 0.22,
+            'hillshade-accent-color': '#1B3044',
+            'hillshade-highlight-color': 'rgba(148, 190, 224, 0.14)',
+            'hillshade-shadow-color': 'rgba(3, 8, 16, 0.56)',
+          }
+          : {
+            'hillshade-illumination-direction': 315,
+            'hillshade-exaggeration': 0.18,
+            'hillshade-accent-color': '#B9B0A2',
+            'hillshade-highlight-color': 'rgba(255, 253, 247, 0.42)',
+            'hillshade-shadow-color': 'rgba(104, 96, 86, 0.22)',
+          },
+      },
+      contourLines: {
+        minzoom: 5,
+        paint: {
+          'line-color': [
+            'match',
+            ['get', 'level'],
+            1,
+            dark ? '#3A5570' : '#B09A7E',
+            dark ? '#273D52' : '#C9B9A3',
+          ],
+          'line-width': [
+            'interpolate', ['linear'], ['zoom'],
+            6, ['match', ['get', 'level'], 1, 0.55, 0.3],
+            10, ['match', ['get', 'level'], 1, 0.85, 0.45],
+            14, ['match', ['get', 'level'], 1, 1.05, 0.55],
+          ],
+          'line-opacity': dark
+            ? ['interpolate', ['linear'], ['zoom'], 5, 0, 6, 0.20, 8, 0.32, 12, 0.46]
+            : ['interpolate', ['linear'], ['zoom'], 5, 0, 6, 0.22, 8, 0.36, 11, 0.48, 14, 0.56],
+        },
+      },
+      contourLabels: {
+        minzoom: 9,
+        filter: ['>', ['get', 'level'], 0],
+        layout: {
+          'symbol-placement': 'line',
+          'symbol-spacing': 420,
+          'text-field': ['concat', ['number-format', ['get', 'ele'], {}], ' m'],
+          'text-font': ['Noto Sans Regular'],
+          'text-size': ['interpolate', ['linear'], ['zoom'], 9, 8.5, 13, 9.5],
+          'text-padding': 6,
+        },
+        paint: dark
+          ? {
+            'text-color': 'rgba(148, 178, 204, 0.65)',
+            'text-halo-color': 'rgba(18, 29, 43, 0.90)',
+            'text-halo-width': 1.4,
+            'text-opacity': ['interpolate', ['linear'], ['zoom'], 9, 0, 9.5, 0.48, 12, 0.62],
+          }
+          : {
+            'text-color': 'rgba(130, 108, 82, 0.76)',
+            'text-halo-color': 'rgba(243, 241, 234, 0.92)',
+            'text-halo-width': 1.4,
+            'text-opacity': ['interpolate', ['linear'], ['zoom'], 9, 0, 9.5, 0.48, 12, 0.62],
+          },
+      },
+    };
+  }
+
+  return {
+    hillshade: {
+      paint: dark
+        ? {
+          'hillshade-illumination-direction': 315,
+          'hillshade-exaggeration': 0.26,
+          'hillshade-accent-color': '#1e3448',
+          'hillshade-highlight-color': 'rgba(148, 190, 224, 0.16)',
+          'hillshade-shadow-color': 'rgba(3, 8, 16, 0.58)',
+        }
+        : {
+          'hillshade-illumination-direction': 315,
+          'hillshade-exaggeration': 0.34,
+          'hillshade-accent-color': '#8fa680',
+          'hillshade-highlight-color': 'rgba(255, 255, 238, 0.78)',
+          'hillshade-shadow-color': 'rgba(64, 54, 45, 0.44)',
+        },
+    },
+    contourLines: {
+      minzoom: 5,
+      paint: {
+        'line-color': [
+          'match',
+          ['get', 'level'],
+          1,
+          dark ? 'rgba(130, 174, 206, 0.38)' : 'rgba(116, 86, 52, 0.52)',
+          dark ? 'rgba(110, 152, 186, 0.20)' : 'rgba(116, 86, 52, 0.28)',
+        ],
+        'line-width': ['match', ['get', 'level'], 1, 0.9, 0.42],
+        'line-opacity': dark
+          ? ['interpolate', ['linear'], ['zoom'], 5, 0.24, 8, 0.38, 12, 0.60]
+          : ['interpolate', ['linear'], ['zoom'], 5, 0.28, 8, 0.42, 12, 0.68],
+      },
+    },
+    contourLabels: {
+      minzoom: 7,
+      filter: ['>', ['get', 'level'], 0],
+      layout: {
+        'symbol-placement': 'line',
+        'symbol-spacing': 360,
+        'text-field': ['concat', ['number-format', ['get', 'ele'], {}], ' m'],
+        'text-font': ['Noto Sans Regular'],
+        'text-size': ['interpolate', ['linear'], ['zoom'], 9, 9, 13, 10],
+        'text-padding': 3,
+      },
+      paint: dark
+        ? {
+          'text-color': 'rgba(182, 206, 228, 0.72)',
+          'text-halo-color': 'rgba(11, 20, 32, 0.88)',
+          'text-halo-width': 1.2,
+          'text-opacity': ['interpolate', ['linear'], ['zoom'], 7, 0.18, 10, 0.28, 13, 0.34],
+        }
+        : {
+          'text-color': 'rgba(90, 67, 44, 0.78)',
+          'text-halo-color': 'rgba(250, 248, 235, 0.88)',
+          'text-halo-width': 1.2,
+          'text-opacity': ['interpolate', ['linear'], ['zoom'], 7, 0.18, 10, 0.28, 13, 0.34],
+        },
+    },
+  };
+}
+
+function styleAeroOnlineLayer(layer, dark) {
+  const id = String(layer.id || '');
+  const idLower = id.toLowerCase();
+  const sourceLayer = String(layer['source-layer'] || '').toLowerCase();
+  layer.paint = layer.paint || {};
+  layer.layout = layer.layout || {};
+
+  if (AERO_SUPPRESSED_SOURCE_LAYERS.has(sourceLayer) || AERO_SUPPRESSED_LAYER_IDS.has(id)) {
+    layer.layout.visibility = 'none';
+    return;
+  }
+
+  if (layer.type === 'background') {
+    layer.paint['background-color'] = dark ? '#121D2B' : '#F3F1EA';
+    return;
+  }
+
+  if (layer.type === 'raster') {
+    if (idLower.includes('natural_earth') || idLower.includes('ne2_shaded')) {
+      layer.maxzoom = 7;
+      if (dark) {
+        layer.paint['raster-opacity'] = ['interpolate', ['linear'], ['zoom'], 0, 0.14, 5, 0.12, 7, 0];
+        layer.paint['raster-saturation'] = -0.75;
+        layer.paint['raster-contrast'] = 0;
+        layer.paint['raster-brightness-min'] = 0.04;
+        layer.paint['raster-brightness-max'] = 0.30;
+      } else {
+        layer.paint['raster-opacity'] = ['interpolate', ['linear'], ['zoom'], 0, 0.22, 5, 0.15, 7, 0];
+        layer.paint['raster-saturation'] = -0.78;
+        layer.paint['raster-contrast'] = -0.06;
+        layer.paint['raster-brightness-min'] = 0.42;
+        layer.paint['raster-brightness-max'] = 0.99;
+      }
+    }
+    return;
+  }
+
+  if (id === 'landcover_ice' || (layer.type === 'fill' && sourceLayer === 'landcover' && (idLower.includes('ice') || idLower.includes('glacier')))) {
+    delete layer.paint['fill-pattern'];
+    delete layer.paint['fill-outline-color'];
+    layer.paint['fill-color'] = dark ? '#1B2B3C' : '#E9F0F3';
+    layer.paint['fill-opacity'] = dark ? 0.40 : 0.55;
+    return;
+  }
+
+  if (id === 'waterway_river' || (layer.type === 'line' && (sourceLayer === 'waterway' || idLower.includes('waterway') || idLower.includes('river')))) {
+    layer.minzoom = 7;
+    layer.paint['line-color'] = dark ? '#16304B' : '#BDD3E2';
+    layer.paint['line-opacity'] = dark
+      ? ['interpolate', ['linear'], ['zoom'], 7, 0.52, 11, 0.72]
+      : ['interpolate', ['linear'], ['zoom'], 7, 0.45, 11, 0.72];
+    layer.paint['line-width'] = ['interpolate', ['linear'], ['zoom'], 7, 0.5, 11, 1.1, 15, 2.2];
+    return;
+  }
+
+  if (id === 'water' || (layer.type === 'fill' && (sourceLayer === 'water' || idLower.includes('ocean') || (idLower.includes('water') && !idLower.includes('waterway') && sourceLayer !== 'waterway')))) {
+    // Full opacity with no outline color prevents OpenMapTiles ocean-grid seams
+    // and cleanly masks terrain relief layers inserted below water.
+    delete layer.paint['fill-outline-color'];
+    layer.paint['fill-color'] = dark ? '#0B1522' : '#D3E2EC';
+    layer.paint['fill-opacity'] = 1.0;
+    layer.paint['fill-antialias'] = true;
+    return;
+  }
+
+  if (id === 'aeroway_fill' || (layer.type === 'fill' && (sourceLayer === 'aeroway' || idLower.includes('aeroway') || idLower.includes('aerodrome') || idLower.includes('apron') || idLower.includes('runway')))) {
+    layer.minzoom = 9;
+    delete layer.paint['fill-outline-color'];
+    layer.paint['fill-color'] = dark ? '#1B2A3C' : '#E2E6EA';
+    layer.paint['fill-opacity'] = dark ? 0.72 : 0.85;
+    return;
+  }
+
+  if (id === 'aeroway_taxiway' || (layer.type === 'line' && sourceLayer === 'aeroway' && idLower.includes('taxiway'))) {
+    layer.minzoom = 11;
+    layer.paint['line-color'] = dark ? '#2C4057' : '#BCC6D0';
+    layer.paint['line-opacity'] = 0.92;
+    layer.paint['line-width'] = ['interpolate', ['exponential', 1.2], ['zoom'], 11, 0.6, 15, 2.2, 18, 5.0];
+    return;
+  }
+
+  if (id === 'aeroway_runway' || (layer.type === 'line' && (sourceLayer === 'aeroway' || idLower.includes('aeroway') || idLower.includes('runway')))) {
+    layer.minzoom = 9;
+    layer.paint['line-color'] = dark ? '#3D5674' : '#8C9AA8';
+    layer.paint['line-opacity'] = 0.96;
+    layer.paint['line-width'] = ['interpolate', ['exponential', 1.2], ['zoom'], 9, 1.4, 12, 3.8, 16, 10];
+    return;
+  }
+
+  if (id === 'boundary_3') {
+    layer.minzoom = 5;
+    layer.paint['line-color'] = dark ? 'rgba(116, 144, 176, 0.20)' : 'rgba(157, 170, 182, 0.42)';
+    layer.paint['line-dasharray'] = [2, 2.5];
+    layer.paint['line-width'] = ['interpolate', ['linear'], ['zoom'], 5, 0.45, 9, 0.75];
+    layer.paint['line-opacity'] = 1;
+    return;
+  }
+
+  if (id === 'boundary_2') {
+    layer.paint['line-color'] = dark ? 'rgba(140, 168, 198, 0.40)' : '#9DAAB6';
+    layer.paint['line-width'] = ['interpolate', ['linear'], ['zoom'], 2, 0.65, 6, 0.95, 11, 1.35];
+    layer.paint['line-opacity'] = ['interpolate', ['linear'], ['zoom'], 2, 0.55, 6, 0.72, 12, 0.50];
+    return;
+  }
+
+  if (id === 'boundary_disputed' || (layer.type === 'line' && sourceLayer === 'boundary')) {
+    layer.paint['line-color'] = dark ? 'rgba(140, 168, 198, 0.30)' : '#A5B1BC';
+    layer.paint['line-dasharray'] = [3, 2.5];
+    layer.paint['line-opacity'] = 0.65;
+    layer.paint['line-width'] = ['interpolate', ['linear'], ['zoom'], 2, 0.6, 6, 0.9, 11, 1.2];
+    return;
+  }
+
+  if (id === 'water_name_point_label' || id === 'water_name_line_label') {
+    layer.maxzoom = 8.5;
+    layer.layout['text-field'] = CONCISE_SINGLE_LINE_NAME;
+    layer.layout['text-font'] = ['Noto Sans Italic'];
+    layer.layout['text-size'] = ['interpolate', ['linear'], ['zoom'], 2, 9.5, 6, 11, 8, 12];
+    layer.paint['text-color'] = dark ? '#5D82A4' : '#7B9CB3';
+    layer.paint['text-halo-color'] = dark ? 'rgba(11, 21, 34, 0.85)' : 'rgba(211, 226, 236, 0.82)';
+    layer.paint['text-halo-width'] = 1.2;
+    layer.paint['text-opacity'] = ['interpolate', ['linear'], ['zoom'], 2, 0.68, 6, 0.46, 8.5, 0];
+    return;
+  }
+
+  if (id === 'label_city' || id === 'label_city_capital') {
+    const isCapital = id === 'label_city_capital';
+    layer.minzoom = isCapital ? 3 : 4;
+    if (isCapital) {
+      layer.maxzoom = 11;
+    } else {
+      if (typeof layer.maxzoom === 'number' && layer.maxzoom <= 4) {
+        delete layer.maxzoom;
+      }
+      layer.filter = combineExpressionFilter(
+        layer.filter,
+        ['<=', ['coalesce', ['get', 'rank'], 10], 6],
+      );
+    }
+    // Strip dot icons so place symbols never mimic aviation waypoints.
+    layer.layout['icon-image'] = '';
+    delete layer.layout['icon-size'];
+    delete layer.layout['text-variable-anchor'];
+    delete layer.layout['text-radial-offset'];
+    layer.layout['text-anchor'] = 'center';
+    layer.layout['text-offset'] = [0, 0];
+    layer.layout['text-field'] = CONCISE_SINGLE_LINE_NAME;
+    layer.layout['text-font'] = ['Noto Sans Regular'];
+    layer.layout['text-padding'] = isCapital ? 16 : 14;
+    layer.layout['text-size'] = isCapital
+      ? ['interpolate', ['linear'], ['zoom'], 3, 9.5, 7, 11, 11, 11.5]
+      : ['interpolate', ['linear'], ['zoom'], 4, 9, 8, 10.5, 12, 11.5];
+    layer.paint['text-color'] = dark
+      ? (isCapital ? '#9BB2C8' : '#839AB0')
+      : (isCapital ? '#667584' : '#778694');
+    layer.paint['text-halo-color'] = dark ? 'rgba(18, 29, 43, 0.90)' : 'rgba(243, 241, 234, 0.92)';
+    layer.paint['text-halo-width'] = 1.3;
+    layer.paint['text-opacity'] = ['interpolate', ['linear'], ['zoom'], 3, 0.72, 7, 0.50, 10, 0.28, 12, 0.14];
+    return;
+  }
+
+  if (id === 'label_state') {
+    layer.minzoom = 5;
+    layer.maxzoom = 8.5;
+    layer.layout['text-field'] = CONCISE_SINGLE_LINE_NAME;
+    layer.layout['text-font'] = ['Noto Sans Regular'];
+    layer.layout['text-transform'] = 'uppercase';
+    layer.layout['text-letter-spacing'] = 0.12;
+    layer.layout['text-size'] = ['interpolate', ['linear'], ['zoom'], 5, 8.5, 8, 10.5];
+    layer.paint['text-color'] = dark ? '#7890A8' : '#929FA9';
+    layer.paint['text-halo-color'] = dark ? 'rgba(18, 29, 43, 0.90)' : 'rgba(243, 241, 234, 0.92)';
+    layer.paint['text-halo-width'] = 1.4;
+    layer.paint['text-opacity'] = ['interpolate', ['linear'], ['zoom'], 5, 0.52, 7, 0.30, 8, 0];
+    return;
+  }
+
+  if (id === 'label_country_1' || id === 'label_country_2' || id === 'label_country_3' || idLower.startsWith('label_country')) {
+    layer.maxzoom = 8.5;
+    if (typeof layer.minzoom === 'number' && layer.minzoom >= 8) {
+      layer.minzoom = 2;
+    }
+    layer.layout['text-field'] = CONCISE_SINGLE_LINE_NAME;
+    layer.layout['text-font'] = ['Noto Sans Regular'];
+    layer.layout['text-transform'] = 'uppercase';
+    layer.layout['text-letter-spacing'] = 0.12;
+    layer.layout['text-size'] = id === 'label_country_1'
+      ? ['interpolate', ['linear'], ['zoom'], 2, 10, 6, 13]
+      : id === 'label_country_2'
+        ? ['interpolate', ['linear'], ['zoom'], 2, 9.5, 6, 11.5]
+        : ['interpolate', ['linear'], ['zoom'], 3, 9, 6, 10.5];
+    layer.paint['text-color'] = dark ? '#94ACC4' : '#7C8A96';
+    layer.paint['text-halo-color'] = dark ? 'rgba(18, 29, 43, 0.90)' : 'rgba(243, 241, 234, 0.92)';
+    layer.paint['text-halo-width'] = 1.4;
+    layer.paint['text-opacity'] = ['interpolate', ['linear'], ['zoom'], 2, 0.72, 6, 0.50, 8, 0];
+    return;
+  }
+
+  // Defensive fallback for any other Liberty/OMT layer not in the retained Aero set.
+  if (layer.type === 'symbol') {
+    layer.layout.visibility = 'none';
+  } else if (layer.type === 'fill' || layer.type === 'fill-extrusion') {
+    layer.layout.visibility = 'none';
+  }
+}
+
+function styleTopoOnlineLayer(layer, dark) {
+  const id = String(layer.id || '');
+  const idLower = id.toLowerCase();
+  const sourceLayer = String(layer['source-layer'] || '').toLowerCase();
+  layer.paint = layer.paint || {};
+  layer.layout = layer.layout || {};
+
+  // Ensure crisp seam-free water coastlines in both Light and Dark Topo Vector.
+  if (layer.type === 'fill' && (sourceLayer === 'water' || idLower === 'water' || idLower.includes('ocean') || (idLower.includes('water') && !idLower.includes('waterway') && sourceLayer !== 'waterway'))) {
+    delete layer.paint['fill-outline-color'];
+    layer.paint['fill-opacity'] = 1.0;
+    layer.paint['fill-antialias'] = true;
+    if (dark) {
+      layer.paint['fill-color'] = '#0f1a2a';
+    }
+    return;
+  }
+
+  if (dark) {
+    if (layer.type === 'background') {
+      layer.paint['background-color'] = '#162231';
+      return;
+    }
+
+    if (layer.type === 'raster') {
+      if (idLower.includes('natural_earth') || idLower.includes('ne2_shaded')) {
+        layer.paint['raster-opacity'] = 0.24;
+        layer.paint['raster-brightness-max'] = 0.34;
+        layer.paint['raster-brightness-min'] = 0.04;
+        layer.paint['raster-saturation'] = -0.68;
+        layer.paint['raster-contrast'] = 0.12;
+      }
+      return;
+    }
+
+    if (layer.type === 'fill' || layer.type === 'fill-extrusion') {
+      if (idLower.includes('water') || idLower.includes('ocean')) {
+        delete layer.paint['fill-outline-color'];
+        layer.paint['fill-color'] = '#0f1a2a';
+        layer.paint['fill-opacity'] = 1.0;
+      } else if (idLower.includes('aerodrome') || idLower.includes('airport') || sourceLayer === 'aeroway') {
+        layer.paint['fill-color'] = idLower.includes('runway') ? '#3d5675' : '#203247';
+        layer.paint['fill-opacity'] = idLower.includes('runway') ? 0.92 : 0.62;
+      } else if (idLower.includes('wood') || idLower.includes('forest') || idLower.includes('park') || idLower.includes('grass')) {
+        layer.paint['fill-color'] = '#1a2d2e';
+        layer.paint['fill-opacity'] = 0.44;
+      } else if (idLower.includes('wetland')) {
+        layer.paint['fill-color'] = '#172933';
+        layer.paint['fill-opacity'] = 0.38;
+      } else if (idLower.includes('ice') || idLower.includes('glacier') || idLower.includes('sand')) {
+        layer.paint['fill-color'] = '#223346';
+        layer.paint['fill-opacity'] = 0.42;
+      } else if (idLower.includes('building')) {
+        if (layer.type === 'fill-extrusion') {
+          layer.paint['fill-extrusion-color'] = '#203146';
+          layer.paint['fill-extrusion-opacity'] = 0.45;
+        } else {
+          layer.paint['fill-color'] = '#1e2f44';
+          layer.paint['fill-opacity'] = 0.42;
+        }
+      } else if (sourceLayer === 'landuse' || sourceLayer === 'landcover' || idLower.includes('residential') || idLower.includes('land')) {
+        layer.paint['fill-color'] = '#1b293b';
+        layer.paint['fill-opacity'] = 0.42;
+      }
+      return;
+    }
+
+    if (layer.type === 'line') {
+      if (sourceLayer === 'waterway' || idLower.includes('waterway') || idLower.includes('river')) {
+        layer.paint['line-color'] = '#18324d';
+      } else if (sourceLayer === 'aeroway' || idLower.includes('aeroway')) {
+        layer.paint['line-color'] = idLower.includes('runway') ? '#425d7e' : 'rgba(66, 93, 126, 0.56)';
+      } else if (sourceLayer === 'boundary' || idLower.includes('boundary')) {
+        const isCountry = idLower.includes('boundary_2') || idLower.includes('country');
+        layer.paint['line-color'] = isCountry ? 'rgba(148, 178, 210, 0.44)' : 'rgba(116, 144, 176, 0.25)';
+      } else if (idLower.includes('casing')) {
+        layer.paint['line-color'] = 'rgba(13, 21, 33, 0.72)';
+      } else if (sourceLayer === 'transportation' || idLower.includes('road') || idLower.includes('bridge') || idLower.includes('tunnel') || idLower.includes('highway')) {
+        const isMajor = idLower.includes('motorway') || idLower.includes('trunk') || idLower.includes('primary');
+        layer.paint['line-color'] = isMajor ? 'rgba(122, 148, 178, 0.40)' : 'rgba(92, 114, 140, 0.28)';
+      } else if (idLower.includes('rail')) {
+        layer.paint['line-color'] = 'rgba(104, 124, 148, 0.28)';
+      }
+      return;
+    }
+  }
+
+  // Unified Topo Vector label decluttering in both Light and Dark modes so
+  // aviation overlays stay primary without competing road/POI labels.
+  if (layer.type === 'symbol' && layer.layout['text-field'] && id !== 'terrain-contour-labels') {
+    if (shouldHideTopoVectorLabel(id)) {
+      layer.layout.visibility = 'none';
+      return;
+    }
+    const major = isMajorTopoVectorLabel(id);
+    layer.paint['text-opacity'] = major
+      ? ['interpolate', ['linear'], ['zoom'], 4, 0.56, 7, 0.36, 10, 0.18, 12, 0.08]
+      : ['interpolate', ['linear'], ['zoom'], 4, 0.34, 7, 0.16, 9, 0.04, 10, 0];
+    layer.paint['text-color'] = dark
+      ? (major ? 'rgba(216, 230, 244, 0.78)' : 'rgba(176, 198, 220, 0.52)')
+      : (major ? 'rgba(24, 31, 40, 0.72)' : 'rgba(48, 58, 68, 0.42)');
+    layer.paint['text-halo-color'] = dark ? 'rgba(10, 18, 30, 0.85)' : 'rgba(246, 242, 234, 0.68)';
+    layer.paint['text-halo-width'] = major ? 0.9 : 0.45;
+    layer.layout['text-size'] = major
+      ? ['interpolate', ['linear'], ['zoom'], 4, 10, 8, 12, 12, 12]
+      : ['interpolate', ['linear'], ['zoom'], 4, 8, 8, 9, 10, 9];
+  }
+}
+
+function isLayerVisible(layer) {
+  return Boolean(layer && layer.id) && layer.layout?.visibility !== 'none';
+}
+
+function isTerrainOwnLayerId(id) {
+  return id === 'terrain-hillshade'
+    || id === 'terrain-contour-lines'
+    || id === 'terrain-contour-labels';
+}
+
+function isSemanticWaterOrAerowayLayer(layer) {
+  if (!layer || !layer.id || isTerrainOwnLayerId(layer.id)) return false;
+  if (layer.type === 'symbol' || layer.type === 'background') return false;
+  const idLower = String(layer.id).toLowerCase();
+  const sourceLayer = String(layer['source-layer'] || '').toLowerCase();
+  if (sourceLayer === 'water' || sourceLayer === 'waterway' || sourceLayer === 'aeroway') {
+    return true;
+  }
+  return idLower === 'water'
+    || idLower.includes('waterway')
+    || idLower.includes('river')
+    || idLower.includes('ocean')
+    || (layer.type === 'fill' && idLower.includes('water') && !idLower.includes('label'))
+    || idLower.includes('aeroway')
+    || idLower.includes('runway')
+    || idLower.includes('taxiway')
+    || idLower.includes('apron')
+    || (layer.type === 'fill' && idLower.includes('aerodrome'));
+}
+
+function isSemanticLabelLayer(layer) {
+  if (!layer || !layer.id || isTerrainOwnLayerId(layer.id)) return false;
+  if (layer.type !== 'symbol') return false;
+  const idLower = String(layer.id).toLowerCase();
+  const sourceLayer = String(layer['source-layer'] || '').toLowerCase();
+  return sourceLayer === 'water_name'
+    || sourceLayer === 'place'
+    || sourceLayer === 'transportation_name'
+    || idLower === 'water_name_point_label'
+    || idLower === 'water_name_line_label'
+    || idLower.startsWith('highway-name-')
+    || idLower.startsWith('label_')
+    || idLower.includes('label')
+    || Boolean(layer.layout?.['text-field']);
+}
+
+// Locate semantic insertion slots so terrain hillshade/contours always render
+// beneath the earliest retained visible water, waterway, or aeroway layer
+// regardless of style-specific IDs, while contour labels remain above terrain
+// and beneath major map labels.
+export function resolveVectorTerrainInsertionIds(layers) {
+  const list = Array.isArray(layers) ? layers : [];
+  let terrainIdx = list.findIndex((layer) => isLayerVisible(layer) && isSemanticWaterOrAerowayLayer(layer));
+  if (terrainIdx < 0) {
+    terrainIdx = list.findIndex((layer) => isSemanticWaterOrAerowayLayer(layer));
+  }
+  const beforeTerrainLayerId = terrainIdx >= 0 ? list[terrainIdx].id : undefined;
+
+  const labelSearchStart = terrainIdx >= 0 ? terrainIdx : 0;
+  let contourLabelIdx = -1;
+  for (let i = labelSearchStart; i < list.length; i++) {
+    if (isLayerVisible(list[i]) && isSemanticLabelLayer(list[i])) {
+      contourLabelIdx = i;
+      break;
+    }
+  }
+  if (contourLabelIdx < 0) {
+    for (let i = labelSearchStart; i < list.length; i++) {
+      if (isSemanticLabelLayer(list[i])) {
+        contourLabelIdx = i;
+        break;
+      }
+    }
+  }
+  const beforeContourLabelLayerId = contourLabelIdx >= 0 ? list[contourLabelIdx].id : undefined;
+  return { beforeTerrainLayerId, beforeContourLabelLayerId };
+}
 
 export function buildOnlineVectorStyle(baseStyle, mode = 'vector', { darkMode = false } = {}) {
   if (!baseStyle || typeof baseStyle !== 'object') {
@@ -756,114 +1596,29 @@ export function buildOnlineVectorStyle(baseStyle, mode = 'vector', { darkMode = 
     : JSON.parse(JSON.stringify(baseStyle));
 
   const normalizedMode = mode === 'aero' ? 'aero' : 'vector';
+  const dark = Boolean(darkMode);
+  const isAero = normalizedMode === 'aero';
+
+  if (Array.isArray(style.layers)) {
+    style.layers.forEach((layer) => {
+      if (!layer || !layer.id) return;
+      if (isAero) {
+        styleAeroOnlineLayer(layer, dark);
+      } else {
+        styleTopoOnlineLayer(layer, dark);
+      }
+    });
+  }
+
+  const terrainInsertion = resolveVectorTerrainInsertionIds(style.layers);
   style.metadata = {
     ...(style.metadata || {}),
     simnavMode: normalizedMode,
-    simnavDarkMode: Boolean(darkMode),
+    simnavDarkMode: dark,
+    simnavTopoStyled: !isAero,
+    simnavTerrainBeforeLayerId: terrainInsertion.beforeTerrainLayerId || null,
+    simnavContourLabelBeforeLayerId: terrainInsertion.beforeContourLabelLayerId || null,
   };
-
-  if (!darkMode || !Array.isArray(style.layers)) {
-    return style;
-  }
-
-  const isAero = normalizedMode === 'aero';
-
-  style.layers.forEach((layer) => {
-    if (!layer || !layer.id) return;
-    const id = String(layer.id).toLowerCase();
-    const sourceLayer = String(layer['source-layer'] || '').toLowerCase();
-    layer.paint = layer.paint || {};
-    layer.layout = layer.layout || {};
-
-    if (layer.type === 'background') {
-      layer.paint['background-color'] = '#162231';
-      return;
-    }
-
-    if (layer.type === 'raster') {
-      if (id.includes('natural_earth') || id.includes('ne2_shaded')) {
-        layer.paint['raster-opacity'] = isAero ? 0.16 : 0.24;
-        layer.paint['raster-brightness-max'] = 0.34;
-        layer.paint['raster-brightness-min'] = 0.04;
-        layer.paint['raster-saturation'] = -0.68;
-        layer.paint['raster-contrast'] = 0.12;
-      }
-      return;
-    }
-
-    if (isAero && DARK_AERO_HIDDEN_LAYERS.has(layer.id)) {
-      layer.layout.visibility = 'none';
-      return;
-    }
-
-    if (layer.type === 'fill' || layer.type === 'fill-extrusion') {
-      if (sourceLayer === 'water' || id.includes('water') || id.includes('ocean')) {
-        layer.paint['fill-color'] = '#0f1a2a';
-        layer.paint['fill-opacity'] = 0.96;
-      } else if (id.includes('aerodrome') || id.includes('airport') || sourceLayer === 'aeroway') {
-        layer.paint['fill-color'] = id.includes('runway') ? '#3d5675' : '#203247';
-        layer.paint['fill-opacity'] = id.includes('runway') ? 0.92 : 0.62;
-      } else if (id.includes('wood') || id.includes('forest') || id.includes('park') || id.includes('grass')) {
-        layer.paint['fill-color'] = isAero ? '#18282b' : '#1a2d2e';
-        layer.paint['fill-opacity'] = isAero ? 0.34 : 0.44;
-      } else if (id.includes('wetland')) {
-        layer.paint['fill-color'] = '#172933';
-        layer.paint['fill-opacity'] = 0.38;
-      } else if (id.includes('ice') || id.includes('glacier') || id.includes('sand')) {
-        layer.paint['fill-color'] = '#223346';
-        layer.paint['fill-opacity'] = 0.42;
-      } else if (id.includes('building')) {
-        if (layer.type === 'fill-extrusion') {
-          layer.paint['fill-extrusion-color'] = '#203146';
-          layer.paint['fill-extrusion-opacity'] = 0.45;
-        } else {
-          layer.paint['fill-color'] = '#1e2f44';
-          layer.paint['fill-opacity'] = 0.42;
-        }
-      } else if (sourceLayer === 'landuse' || sourceLayer === 'landcover' || id.includes('residential') || id.includes('land')) {
-        layer.paint['fill-color'] = '#1b293b';
-        layer.paint['fill-opacity'] = 0.42;
-      }
-      return;
-    }
-
-    if (layer.type === 'line') {
-      if (sourceLayer === 'waterway' || id.includes('waterway') || id.includes('river')) {
-        layer.paint['line-color'] = '#18324d';
-      } else if (sourceLayer === 'aeroway' || id.includes('aeroway')) {
-        layer.paint['line-color'] = id.includes('runway') ? '#425d7e' : 'rgba(66, 93, 126, 0.56)';
-      } else if (sourceLayer === 'boundary' || id.includes('boundary')) {
-        const isCountry = id.includes('boundary_2') || id.includes('country');
-        layer.paint['line-color'] = isCountry ? 'rgba(148, 178, 210, 0.44)' : 'rgba(116, 144, 176, 0.25)';
-      } else if (id.includes('casing')) {
-        layer.paint['line-color'] = 'rgba(13, 21, 33, 0.72)';
-      } else if (sourceLayer === 'transportation' || id.includes('road') || id.includes('bridge') || id.includes('tunnel') || id.includes('highway')) {
-        const isMajor = id.includes('motorway') || id.includes('trunk') || id.includes('primary');
-        layer.paint['line-color'] = isMajor
-          ? (isAero ? 'rgba(112, 138, 168, 0.28)' : 'rgba(122, 148, 178, 0.40)')
-          : (isAero ? 'rgba(84, 106, 132, 0.18)' : 'rgba(92, 114, 140, 0.28)');
-      } else if (id.includes('rail')) {
-        layer.paint['line-color'] = 'rgba(104, 124, 148, 0.28)';
-      }
-      return;
-    }
-
-    if (layer.type === 'symbol' && layer.layout['text-field']) {
-      if (id.includes('water') || id.includes('ocean') || id.includes('sea')) {
-        layer.paint['text-color'] = '#7ea3c4';
-        layer.paint['text-halo-color'] = 'rgba(15, 26, 42, 0.90)';
-        layer.paint['text-halo-width'] = 1.1;
-      } else if (id.includes('country') || id.includes('state') || id.includes('city') || id.includes('capital') || id.includes('place') || id.includes('airport')) {
-        layer.paint['text-color'] = '#cbd5e1';
-        layer.paint['text-halo-color'] = 'rgba(15, 26, 42, 0.92)';
-        layer.paint['text-halo-width'] = 1.25;
-      } else {
-        layer.paint['text-color'] = 'rgba(168, 188, 210, 0.78)';
-        layer.paint['text-halo-color'] = 'rgba(15, 26, 42, 0.86)';
-        layer.paint['text-halo-width'] = 1.0;
-      }
-    }
-  });
 
   return style;
 }

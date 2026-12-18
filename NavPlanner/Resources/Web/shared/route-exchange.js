@@ -1,4 +1,6 @@
 const NM_PER_DEG_LAT = 60;
+const EARTH_RADIUS_NM = 3440.065;
+const MERCATOR_MAX_LAT = 85.0511;
 const METERS_PER_FOOT = 0.3048;
 const FEET_PER_METER = 3.280839895;
 
@@ -714,8 +716,83 @@ export function exportRouteGeoJson(payload, meta = {}) {
   return `${JSON.stringify({ type: "FeatureCollection", features }, null, 2)}\n`;
 }
 
+function normalizeRunwaySelection(primary, secondary) {
+  const normalized = {};
+  for (const source of [secondary, primary]) {
+    if (!source || typeof source !== "object" || Array.isArray(source)) continue;
+    for (const [key, value] of Object.entries(source)) {
+      if (value === null || value === undefined) continue;
+      if (typeof value === "string") {
+        const trimmed = value.trim();
+        if (trimmed) {
+          normalized[key] = trimmed;
+        }
+      } else if (typeof value === "object") {
+        normalized[key] = value;
+      }
+    }
+  }
+  return normalized;
+}
+
+function normalizeAltitudeOverridesEntries(rawOverrides) {
+  if (!rawOverrides) return null;
+  const rawList = rawOverrides instanceof Map
+    ? Array.from(rawOverrides.entries())
+    : Array.isArray(rawOverrides)
+      ? rawOverrides
+      : (typeof rawOverrides === "object" ? Object.entries(rawOverrides) : null);
+  if (!rawList) return null;
+  const entries = [];
+  for (const item of rawList) {
+    if (!Array.isArray(item) || item.length < 2) continue;
+    const key = String(item[0] ?? "").trim();
+    const altFt = toFiniteNumber(item[1]);
+    if (key && Number.isFinite(altFt)) {
+      entries.push([key, altFt]);
+    }
+  }
+  return entries;
+}
+
+function normalizeWorkspaceCalc(rawCalc) {
+  if (!rawCalc || typeof rawCalc !== "object") {
+    return null;
+  }
+  const normalized = { ...rawCalc };
+  const nonNegativeNumericKeys = [
+    "fuelKg",
+    "zfwKg",
+    "cruiseAltitudeFt",
+    "cruiseMach",
+    "descentRateFpm",
+    "costIndex",
+  ];
+  for (const key of nonNegativeNumericKeys) {
+    if (Object.prototype.hasOwnProperty.call(rawCalc, key)) {
+      const value = toFiniteNumber(rawCalc[key]);
+      if (Number.isFinite(value) && value >= 0) {
+        normalized[key] = value;
+      } else if (rawCalc[key] === null || rawCalc[key] === undefined || rawCalc[key] === "") {
+        normalized[key] = null;
+      }
+    }
+  }
+  const rawOverrides = rawCalc.altitudeOverrides ?? rawCalc.stepOverrides;
+  if (rawOverrides !== undefined) {
+    const entries = normalizeAltitudeOverridesEntries(rawOverrides);
+    if (entries) {
+      normalized.altitudeOverrides = entries;
+    }
+  }
+  return normalized;
+}
+
 export function exportSimNavWorkspace(snapshot = {}) {
   const data = snapshot && typeof snapshot === "object" ? snapshot : {};
+  const runways = normalizeRunwaySelection(data.selectedRunways, data.runways);
+  const calc = normalizeWorkspaceCalc(data.calc);
+  const etops = toFiniteNumber(data.etopsMinutes);
   const workspace = {
     schema: "simnav-workspace-v1",
     exported_at: data.exported_at || new Date().toISOString(),
@@ -726,13 +803,14 @@ export function exportSimNavWorkspace(snapshot = {}) {
     avoidFixes: Array.isArray(data.avoidFixes)
       ? Array.from(new Set(data.avoidFixes.map(normalizeIdent).filter(Boolean)))
       : [],
-    runways: data.runways && typeof data.runways === "object" ? data.runways : {},
+    runways,
+    selectedRunways: { ...runways },
     selectedProcedures: data.selectedProcedures && typeof data.selectedProcedures === "object"
       ? data.selectedProcedures
       : {},
     aircraft: data.aircraft ?? null,
-    calc: data.calc ?? null,
-    etopsMinutes: toFiniteNumber(data.etopsMinutes) || 0,
+    calc,
+    etopsMinutes: Number.isFinite(etops) && etops >= 0 ? etops : 0,
     map: data.map ?? null,
   };
   return `${JSON.stringify(workspace, null, 2)}\n`;
@@ -747,6 +825,8 @@ function emptyImportResult(format = "unknown", error = null) {
     alternate: "",
     route: "",
     avoidFixes: [],
+    runways: null,
+    selectedRunways: null,
     selectedProcedures: null,
     aircraft: null,
     calc: null,
@@ -836,7 +916,16 @@ function parseSimNavOrGeoJson(text) {
   const avoidFixes = Array.isArray(parsed.avoidFixes ?? parsed.avoid_fixes)
     ? Array.from(new Set((parsed.avoidFixes ?? parsed.avoid_fixes).map(normalizeIdent).filter(Boolean)))
     : [];
-  const ok = Boolean(parsed.schema === "simnav-workspace-v1" || departure || arrival || route || parsed.calc || parsed.aircraft);
+  const runways = normalizeRunwaySelection(parsed.selectedRunways, parsed.runways);
+  const hasRunways = Object.keys(runways).length > 0;
+  const calc = normalizeWorkspaceCalc(parsed.calc);
+  const workspace = {
+    ...parsed,
+    runways,
+    selectedRunways: { ...runways },
+    calc,
+  };
+  const ok = Boolean(parsed.schema === "simnav-workspace-v1" || departure || arrival || route || calc || parsed.aircraft);
   return {
     ok,
     format: "simnav",
@@ -845,12 +934,14 @@ function parseSimNavOrGeoJson(text) {
     alternate,
     route,
     avoidFixes,
+    runways: hasRunways ? { ...runways } : null,
+    selectedRunways: hasRunways ? { ...runways } : null,
     selectedProcedures: parsed.selectedProcedures && typeof parsed.selectedProcedures === "object"
       ? parsed.selectedProcedures
       : null,
     aircraft: parsed.aircraft ?? null,
-    calc: parsed.calc ?? null,
-    workspace: parsed,
+    calc,
+    workspace,
     points: Array.isArray(parsed.points) ? parsed.points.map((pt, idx) => normalizePoint(pt, idx)).filter(Boolean) : [],
     error: ok ? null : "Unrecognized JSON workspace format.",
   };
@@ -1223,6 +1314,361 @@ export function computeRunwayWind(runwayBearingDeg, windDirDeg, windSpeedKt, win
   };
 }
 
+function greatCircleDistanceNm(pointA, pointB) {
+  const lat1 = toFiniteNumber(pointA?.lat);
+  const lat2 = toFiniteNumber(pointB?.lat);
+  const lon1 = normalizeLon(pointA?.originalLon ?? pointA?.lon);
+  const lon2 = normalizeLon(pointB?.originalLon ?? pointB?.lon);
+  if (![lat1, lat2, lon1, lon2].every(Number.isFinite)) {
+    return 0;
+  }
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(normalizeLon(lon2 - lon1));
+  const sinDLat = Math.sin(dLat / 2);
+  const sinDLon = Math.sin(dLon / 2);
+  const a = sinDLat * sinDLat + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * sinDLon * sinDLon;
+  return EARTH_RADIUS_NM * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
+}
+
+function initialBearingDeg(pointA, pointB) {
+  const lat1 = toFiniteNumber(pointA?.lat);
+  const lat2 = toFiniteNumber(pointB?.lat);
+  const lon1 = normalizeLon(pointA?.originalLon ?? pointA?.lon);
+  const lon2 = normalizeLon(pointB?.originalLon ?? pointB?.lon);
+  if (![lat1, lat2, lon1, lon2].every(Number.isFinite)) {
+    return null;
+  }
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const phi1 = toRad(lat1);
+  const phi2 = toRad(lat2);
+  const lambda = toRad(normalizeLon(lon2 - lon1));
+  const y = Math.sin(lambda) * Math.cos(phi2);
+  const x = Math.cos(phi1) * Math.sin(phi2) - Math.sin(phi1) * Math.cos(phi2) * Math.cos(lambda);
+  if (Math.hypot(x, y) < 1e-12) {
+    return null;
+  }
+  return (((Math.atan2(y, x) * 180) / Math.PI) + 360) % 360;
+}
+
+function latLonToUnitVector(latDeg, lonDeg) {
+  const latRad = (latDeg * Math.PI) / 180;
+  const lonRad = (lonDeg * Math.PI) / 180;
+  const cosLat = Math.cos(latRad);
+  return [
+    cosLat * Math.cos(lonRad),
+    cosLat * Math.sin(lonRad),
+    Math.sin(latRad),
+  ];
+}
+
+function unitVectorToLatLon(vec) {
+  const [x, y, z] = vec;
+  const lat = (Math.atan2(z, Math.hypot(x, y)) * 180) / Math.PI;
+  const lon = normalizeLon((Math.atan2(y, x) * 180) / Math.PI);
+  return { lat, lon };
+}
+
+function dot3(a, b) {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+function cross3(a, b) {
+  return [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+}
+
+function norm3(v) {
+  return Math.hypot(v[0], v[1], v[2]);
+}
+
+function angularDistanceRad(u, v) {
+  const c = cross3(u, v);
+  return Math.atan2(norm3(c), clamp(dot3(u, v), -1, 1));
+}
+
+function normalizeRouteProgressPoint(raw) {
+  if (!raw) return null;
+  if (Array.isArray(raw) && raw.length >= 2) {
+    const lat = toFiniteNumber(raw[0]);
+    const lon = normalizeLon(raw[1]);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90) {
+      return null;
+    }
+    return { lat, lon, distanceNm: NaN };
+  }
+  if (typeof raw === "object") {
+    const lat = toFiniteNumber(raw.lat ?? raw.latitude ?? raw.airport_ref_latitude);
+    const lon = normalizeLon(raw.originalLon ?? raw.lon ?? raw.longitude ?? raw.airport_ref_longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90) {
+      return null;
+    }
+    const distanceNm = toFiniteNumber(raw.distanceNm);
+    return { lat, lon, distanceNm };
+  }
+  return null;
+}
+
+function bearingOnGreatCircleSegment(aPt, bPt, projectedPt, ratio) {
+  if (ratio < 0.9999 && projectedPt) {
+    const forward = initialBearingDeg(projectedPt, bPt);
+    if (Number.isFinite(forward)) return forward;
+  }
+  if (ratio > 0.0001) {
+    const reverse = initialBearingDeg(bPt, aPt);
+    if (Number.isFinite(reverse)) return (reverse + 180) % 360;
+  }
+  return initialBearingDeg(aPt, bPt);
+}
+
+function projectOntoGreatCircleSegment(pVec, aVec, bVec, aPt, bPt) {
+  const nRaw = cross3(aVec, bVec);
+  const nLen = norm3(nRaw);
+  const delta = Math.atan2(nLen, clamp(dot3(aVec, bVec), -1, 1));
+  if (delta < 1e-9 || nLen < 1e-12) {
+    return {
+      t: 0,
+      crossTrackNm: angularDistanceRad(pVec, aVec) * EARTH_RADIUS_NM,
+      segmentBearingDeg: initialBearingDeg(aPt, bPt),
+    };
+  }
+  const n = [nRaw[0] / nLen, nRaw[1] / nLen, nRaw[2] / nLen];
+  const pDotN = dot3(pVec, n);
+  const projRaw = [
+    pVec[0] - pDotN * n[0],
+    pVec[1] - pDotN * n[1],
+    pVec[2] - pDotN * n[2],
+  ];
+  const projLen = norm3(projRaw);
+
+  let t = 0;
+  let nearestVec = aVec;
+  let projectedPt = aPt;
+  if (projLen >= 1e-12) {
+    const uProj = [projRaw[0] / projLen, projRaw[1] / projLen, projRaw[2] / projLen];
+    const e2Raw = cross3(n, aVec);
+    const e2Len = norm3(e2Raw) || 1;
+    const e2 = [e2Raw[0] / e2Len, e2Raw[1] / e2Len, e2Raw[2] / e2Len];
+    const theta = Math.atan2(dot3(uProj, e2), dot3(uProj, aVec));
+    if (theta >= 0 && theta <= delta) {
+      t = clamp(theta / delta, 0, 1);
+      nearestVec = uProj;
+      projectedPt = unitVectorToLatLon(uProj);
+    } else {
+      const dotA = dot3(pVec, aVec);
+      const dotB = dot3(pVec, bVec);
+      if (dotB > dotA) {
+        t = 1;
+        nearestVec = bVec;
+        projectedPt = bPt;
+      } else {
+        t = 0;
+        nearestVec = aVec;
+        projectedPt = aPt;
+      }
+    }
+  } else {
+    const dotA = dot3(pVec, aVec);
+    const dotB = dot3(pVec, bVec);
+    if (dotB > dotA) {
+      t = 1;
+      nearestVec = bVec;
+      projectedPt = bPt;
+    }
+  }
+
+  return {
+    t,
+    crossTrackNm: angularDistanceRad(pVec, nearestVec) * EARTH_RADIUS_NM,
+    segmentBearingDeg: bearingOnGreatCircleSegment(aPt, bPt, projectedPt, t),
+  };
+}
+
+function slerpLatLon(aVec, bVec, ratio) {
+  const dot = clamp(dot3(aVec, bVec), -1, 1);
+  const omega = Math.acos(dot);
+  if (!Number.isFinite(omega) || omega < 1e-7) {
+    return unitVectorToLatLon(aVec);
+  }
+  const sinOmega = Math.sin(omega);
+  const wA = Math.sin((1 - ratio) * omega) / sinOmega;
+  const wB = Math.sin(ratio * omega) / sinOmega;
+  return unitVectorToLatLon([
+    wA * aVec[0] + wB * bVec[0],
+    wA * aVec[1] + wB * bVec[1],
+    wA * aVec[2] + wB * bVec[2],
+  ]);
+}
+
+function invalidRouteProgress() {
+  return {
+    valid: false,
+    alongNm: 0,
+    totalNm: 0,
+    remainingNm: 0,
+    legIndex: -1,
+    crossTrackNm: Infinity,
+    segmentBearingDeg: null,
+  };
+}
+
+export function resolveAlongRouteProgress(
+  routePoints,
+  aircraftPos,
+  { demoProgressNm = null, headingDeg = null, prevDistanceNm = null } = {},
+) {
+  if (!Array.isArray(routePoints) || routePoints.length < 2) {
+    return invalidRouteProgress();
+  }
+  const pts = routePoints.map(normalizeRouteProgressPoint).filter(Boolean);
+  if (pts.length < 2) {
+    return invalidRouteProgress();
+  }
+
+  let useExplicitDistances = Number.isFinite(pts[0].distanceNm) && pts[0].distanceNm >= 0;
+  if (useExplicitDistances) {
+    for (let i = 1; i < pts.length; i += 1) {
+      if (!Number.isFinite(pts[i].distanceNm) || pts[i].distanceNm < pts[i - 1].distanceNm - 1e-6) {
+        useExplicitDistances = false;
+        break;
+      }
+    }
+    if (useExplicitDistances && pts[pts.length - 1].distanceNm <= 0) {
+      useExplicitDistances = false;
+    }
+  }
+
+  const cumulativeNm = new Array(pts.length);
+  if (useExplicitDistances) {
+    for (let i = 0; i < pts.length; i += 1) {
+      cumulativeNm[i] = Math.max(0, pts[i].distanceNm);
+    }
+  } else {
+    cumulativeNm[0] = 0;
+    for (let i = 1; i < pts.length; i += 1) {
+      cumulativeNm[i] = cumulativeNm[i - 1] + greatCircleDistanceNm(pts[i - 1], pts[i]);
+    }
+  }
+
+  const totalNm = cumulativeNm[pts.length - 1];
+  if (!Number.isFinite(totalNm) || totalNm <= 0) {
+    return invalidRouteProgress();
+  }
+
+  const pos = normalizeRouteProgressPoint(aircraftPos);
+  const demoNm = toFiniteNumber(demoProgressNm);
+  if (Number.isFinite(demoNm)) {
+    const alongNm = clamp(demoNm, 0, totalNm);
+    const remainingNm = Math.max(0, totalNm - alongNm);
+    let legIndex = -1;
+    let lastNonZeroLeg = pts.length - 2;
+    for (let i = 0; i < pts.length - 1; i += 1) {
+      const segSpan = cumulativeNm[i + 1] - cumulativeNm[i];
+      if (segSpan > 1e-9) {
+        lastNonZeroLeg = i;
+        if (alongNm <= cumulativeNm[i + 1] + 1e-6) {
+          legIndex = i;
+          break;
+        }
+      }
+    }
+    if (legIndex < 0) {
+      legIndex = lastNonZeroLeg;
+    }
+    const segStart = cumulativeNm[legIndex];
+    const segSpan = cumulativeNm[legIndex + 1] - segStart;
+    const ratio = segSpan > 1e-9 ? clamp((alongNm - segStart) / segSpan, 0, 1) : 0;
+    const aVec = latLonToUnitVector(pts[legIndex].lat, pts[legIndex].lon);
+    const bVec = latLonToUnitVector(pts[legIndex + 1].lat, pts[legIndex + 1].lon);
+    const interpPt = slerpLatLon(aVec, bVec, ratio);
+    const segmentBearingDeg = bearingOnGreatCircleSegment(pts[legIndex], pts[legIndex + 1], interpPt, ratio);
+    let crossTrackNm = 0;
+    if (pos) {
+      const pVec = latLonToUnitVector(pos.lat, pos.lon);
+      crossTrackNm = projectOntoGreatCircleSegment(pVec, aVec, bVec, pts[legIndex], pts[legIndex + 1]).crossTrackNm;
+    }
+    return {
+      valid: true,
+      alongNm,
+      totalNm,
+      remainingNm,
+      legIndex,
+      crossTrackNm,
+      segmentBearingDeg,
+    };
+  }
+
+  if (!pos) {
+    return invalidRouteProgress();
+  }
+
+  const pVec = latLonToUnitVector(pos.lat, pos.lon);
+  const hdg = toFiniteNumber(headingDeg);
+  const prevDist = toFiniteNumber(prevDistanceNm);
+  const unitVecs = pts.map((pt) => latLonToUnitVector(pt.lat, pt.lon));
+
+  let best = null;
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    const segStart = cumulativeNm[i];
+    const segEnd = cumulativeNm[i + 1];
+    const segSpan = segEnd - segStart;
+    if (segSpan <= 1e-9 && pts.length > 2) {
+      continue;
+    }
+    const proj = projectOntoGreatCircleSegment(pVec, unitVecs[i], unitVecs[i + 1], pts[i], pts[i + 1]);
+    const alongNm = segStart + segSpan * proj.t;
+
+    let headingPenaltyNm = 0;
+    if (Number.isFinite(hdg) && Number.isFinite(proj.segmentBearingDeg)) {
+      const diffDeg = Math.abs((((hdg - proj.segmentBearingDeg) % 360) + 540) % 360 - 180);
+      const diffRad = (diffDeg * Math.PI) / 180;
+      headingPenaltyNm = ((1 - Math.cos(diffRad)) / 2) * 24;
+    }
+
+    let continuityPenaltyNm = 0;
+    if (Number.isFinite(prevDist)) {
+      const deltaNm = alongNm - prevDist;
+      if (deltaNm >= 0) {
+        continuityPenaltyNm = Math.min(18, deltaNm * 0.015);
+      } else {
+        const backNm = -deltaNm;
+        continuityPenaltyNm = backNm <= 1.5
+          ? backNm * 0.05
+          : Math.min(24, 1.5 + backNm * 0.045);
+      }
+    }
+
+    const score = proj.crossTrackNm + headingPenaltyNm + continuityPenaltyNm;
+    if (!best || score < best.score - 1e-9) {
+      best = {
+        score,
+        alongNm,
+        legIndex: i,
+        crossTrackNm: proj.crossTrackNm,
+        segmentBearingDeg: proj.segmentBearingDeg,
+      };
+    }
+  }
+
+  if (!best) {
+    return invalidRouteProgress();
+  }
+
+  const clampedAlongNm = clamp(best.alongNm, 0, totalNm);
+  return {
+    valid: true,
+    alongNm: clampedAlongNm,
+    totalNm,
+    remainingNm: Math.max(0, totalNm - clampedAlongNm),
+    legIndex: best.legIndex,
+    crossTrackNm: best.crossTrackNm,
+    segmentBearingDeg: best.segmentBearingDeg,
+  };
+}
+
 export function computeRouteCorridorBounds(points, radiusNm = 50) {
   if (!Array.isArray(points) || !points.length) {
     return null;
@@ -1237,7 +1683,7 @@ export function computeRouteCorridorBounds(points, radiusNm = 50) {
   const safeRadiusNm = Math.max(0, toFiniteNumber(radiusNm) || 0);
   const latPadDeg = safeRadiusNm / NM_PER_DEG_LAT;
 
-  // Unwrap longitudes sequentially relative to the previous point to avoid antimeridian jumps
+  // Unwrap longitudes sequentially along legs to follow shortest wrapped span across the antimeridian
   let minLat = Infinity;
   let maxLat = -Infinity;
   let minLon = Infinity;
@@ -1250,9 +1696,13 @@ export function computeRouteCorridorBounds(points, radiusNm = 50) {
     while (unwrappedLon - prevLon < -180) unwrappedLon += 360;
     prevLon = unwrappedLon;
 
-    const paddedAbsLat = Math.min(85, Math.abs(pt.lat) + latPadDeg);
-    const cosLat = Math.max(0.0871557, Math.cos((paddedAbsLat * Math.PI) / 180));
-    const lonPadDeg = safeRadiusNm / (NM_PER_DEG_LAT * cosLat);
+    const paddedAbsLat = Math.abs(pt.lat) + latPadDeg;
+    const lonPadDeg = paddedAbsLat >= 89.5
+      ? 180
+      : Math.min(
+          180,
+          safeRadiusNm / (NM_PER_DEG_LAT * Math.max(0.0087266, Math.cos((paddedAbsLat * Math.PI) / 180))),
+        );
 
     minLat = Math.min(minLat, pt.lat - latPadDeg);
     maxLat = Math.max(maxLat, pt.lat + latPadDeg);
@@ -1260,31 +1710,70 @@ export function computeRouteCorridorBounds(points, radiusNm = 50) {
     maxLon = Math.max(maxLon, unwrappedLon + lonPadDeg);
   }
 
-  const south = Number(clamp(minLat, -85, 85).toFixed(4));
-  const north = Number(clamp(maxLat, -85, 85).toFixed(4));
+  const rawMinLat = clamp(minLat, -90, 90);
+  const rawMaxLat = clamp(maxLat, -90, 90);
+  const polarUnsupported = rawMinLat >= MERCATOR_MAX_LAT || rawMaxLat <= -MERCATOR_MAX_LAT;
+  const polarClipped = !polarUnsupported && (rawMaxLat > MERCATOR_MAX_LAT || rawMinLat < -MERCATOR_MAX_LAT);
+
+  const south = polarUnsupported
+    ? Number(rawMinLat.toFixed(4))
+    : Number(clamp(rawMinLat, -MERCATOR_MAX_LAT, MERCATOR_MAX_LAT).toFixed(4));
+  const north = polarUnsupported
+    ? Number(rawMaxLat.toFixed(4))
+    : Number(clamp(rawMaxLat, -MERCATOR_MAX_LAT, MERCATOR_MAX_LAT).toFixed(4));
 
   let west;
   let east;
+  let crossesAntimeridian = false;
+  let candidateBoxes = [];
+
   if (maxLon - minLon >= 359.5) {
     west = -180;
     east = 180;
+    candidateBoxes = [{ south, west: -180, north, east: 180 }];
+  } else if (minLon < -180 || maxLon > 180) {
+    const normWest = Number(clamp(normalizeLon(minLon), -180, 180).toFixed(4));
+    const normEast = Number(clamp(normalizeLon(maxLon), -180, 180).toFixed(4));
+    if (normWest > normEast) {
+      if (normWest < 180) {
+        candidateBoxes.push({ south, west: normWest, north, east: 180 });
+      }
+      if (normEast > -180) {
+        candidateBoxes.push({ south, west: -180, north, east: normEast });
+      }
+      if (candidateBoxes.length === 2) {
+        west = normWest;
+        east = normEast;
+        crossesAntimeridian = true;
+      } else if (candidateBoxes.length === 1) {
+        west = candidateBoxes[0].west;
+        east = candidateBoxes[0].east;
+      } else {
+        west = -180;
+        east = -180;
+        candidateBoxes = [{ south, west: -180, north, east: -180 }];
+      }
+    } else {
+      west = normWest;
+      east = normEast;
+      candidateBoxes = [{ south, west, north, east }];
+    }
   } else {
     west = Number(clamp(minLon, -180, 180).toFixed(4));
     east = Number(clamp(maxLon, -180, 180).toFixed(4));
-    // If unwrapped corridor crossed the antimeridian beyond ±180, clamp safely to valid bounds
-    if (minLon < -180 || maxLon > 180) {
-      west = Number(clamp(normalizeLon(minLon), -180, 180).toFixed(4));
-      east = Number(clamp(normalizeLon(maxLon), -180, 180).toFixed(4));
-      if (west > east) {
-        // Fallback to normalized min/max across original longitudes if bbox needs non-inverted bounds
-        const rawLons = normalized.map((pt) => pt.lon);
-        const maxAbsLat = Math.min(85, Math.max(Math.abs(south), Math.abs(north)));
-        const fallbackPad = safeRadiusNm / (NM_PER_DEG_LAT * Math.max(0.0871557, Math.cos((maxAbsLat * Math.PI) / 180)));
-        west = Number(clamp(Math.min(...rawLons) - fallbackPad, -180, 180).toFixed(4));
-        east = Number(clamp(Math.max(...rawLons) + fallbackPad, -180, 180).toFixed(4));
-      }
-    }
+    candidateBoxes = [{ south, west, north, east }];
   }
 
-  return { south, west, north, east };
+  const boxes = polarUnsupported ? [] : candidateBoxes;
+
+  return {
+    south,
+    west,
+    north,
+    east,
+    boxes,
+    crossesAntimeridian,
+    polarUnsupported,
+    polarClipped,
+  };
 }

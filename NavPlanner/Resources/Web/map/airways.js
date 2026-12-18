@@ -14,6 +14,24 @@ export function decodeAirways(buffer) {
   return { packed: { data, count, words }, generation: data.getUint32(8, true) };
 }
 
+const rowToAirways = new WeakMap();
+let pendingChartBadges = null;
+
+export function bindChartBadgeSource(badgeMap) {
+  pendingChartBadges = badgeMap instanceof Map ? badgeMap : null;
+}
+
+export function recordPlacedAirwayBadge(layout, item, badge) {
+  if (layout?.airwayBadges instanceof Map) {
+    layout.airwayBadges.set(item, badge);
+  }
+  const owner = item?.airway && rowToAirways.get(item.airway);
+  if (owner) {
+    owner.placedBadges.set(item, badge);
+    owner.releaseWorld();
+  }
+}
+
 // Use Leaflet's zoom-zero projection once, then scale world pixels for every
 // camera frame. The two endpoints are already unwrapped in the shared core.
 export class AirwayLines {
@@ -22,6 +40,16 @@ export class AirwayLines {
     this.rows = payload.airways || payload.airway_rows || [];
     this.length = this.packed?.count ?? this.rows.length;
     this.xy = new Float64Array(this.length * 4);
+    this.dir = new Uint8Array(this.length);
+    this.directed = [];
+    if (this.packed) {
+      const words = this.packed.words || [];
+      this.fwdWord = words.indexOf('F');
+      this.bwdWord = words.indexOf('B');
+    } else {
+      this.fwdWord = -1;
+      this.bwdWord = -1;
+    }
     this.bounds = bounds;
     this.cells = new Map();
     this.cellScale = 2 ** zoom / 64;
@@ -29,7 +57,24 @@ export class AirwayLines {
     this.minX = Infinity;
     this.maxX = -Infinity;
     this.selected = [];
+    this.selectedDirected = [];
     this.selectedName = null;
+    this.placedBadges = new Map();
+    this.chartBadges = pendingChartBadges;
+    pendingChartBadges = null;
+    this.explicitBadges = null;
+    if (!this.packed && Array.isArray(this.rows)) {
+      for (const row of this.rows) {
+        if (row && typeof row === 'object' && !Array.isArray(row)) {
+          rowToAirways.set(row, this);
+        }
+      }
+    }
+  }
+
+  setBadges(badges) {
+    this.explicitBadges = Array.isArray(badges) ? badges : null;
+    this.releaseWorld();
   }
 
   add(index, addLabel) {
@@ -76,6 +121,20 @@ export class AirwayLines {
       }
     }
     this.indices.push(index);
+    let dirCode = 0;
+    if (this.packed) {
+      const id = this.packed.data.getUint32(60 + index * 52, true);
+      if (id === this.fwdWord) dirCode = 1;
+      else if (id === this.bwdWord) dirCode = 2;
+    } else {
+      const raw = Array.isArray(row) ? row[4] : row?.direction;
+      if (raw === 'F') dirCode = 1;
+      else if (raw === 'B') dirCode = 2;
+    }
+    if (dirCode) {
+      this.dir[index] = dirCode;
+      this.directed.push(index);
+    }
     if (!row?.label) return;
     const [lat, lon] = row.label_at || [(lat1 + lat2) / 2, (lon1 + lon2) / 2];
     if (lat < south || lat > north) return;
@@ -159,6 +218,9 @@ export class AirwayLines {
     if (name !== this.selectedName) {
       this.selectedName = name;
       this.selected = name ? this.indices.filter(i => this.name(i) === name) : [];
+      this.selectedDirected = this.selected.length
+        ? this.selected.filter(i => this.dir[i] !== 0)
+        : [];
       this.releaseWorld();
     }
     const size = 256 * frame.scale;
@@ -216,6 +278,9 @@ export class AirwayLines {
       ctx.stroke();
     };
     stroke(this.indices);
+    if (this.directed.length) {
+      this.strokeArrows(ctx, frame, this.directed, false);
+    }
     if (this.selected.length) {
       ctx.strokeStyle = frame.dark
         ? (frame.colors?.airwayActiveDark || '#38bdf8')
@@ -223,6 +288,418 @@ export class AirwayLines {
       ctx.globalAlpha = frame.dark ? 0.98 : 0.92;
       ctx.lineWidth = 3.3;
       stroke(this.selected);
+      if (this.selectedDirected.length) {
+        this.strokeArrows(ctx, frame, this.selectedDirected, true);
+      }
     }
+  }
+
+  buildBadgeGrid(frame, indices, clipMinX, clipMaxX, clipMinY, clipMaxY, padPx = 5) {
+    const { scale, left, top } = frame;
+    const worldPx = 256 * scale;
+    const cells = new Map();
+    let count = 0;
+
+    const insertRect = (l, t, r, b) => {
+      if (!(r > l && b > t)) return;
+      const rect = { left: l - padPx, top: t - padPx, right: r + padPx, bottom: b + padPx };
+      if (rect.right < clipMinX || rect.left > clipMaxX || rect.bottom < clipMinY || rect.top > clipMaxY) {
+        return;
+      }
+      count++;
+      const r0 = Math.floor(rect.top / 64);
+      const r1 = Math.floor(rect.bottom / 64);
+      const c0 = Math.floor(rect.left / 64);
+      const c1 = Math.floor(rect.right / 64);
+      for (let row = r0; row <= r1; row++) {
+        for (let col = c0; col <= c1; col++) {
+          const key = row * 65536 + col;
+          const bucket = cells.get(key);
+          if (bucket) bucket.push(rect);
+          else cells.set(key, [rect]);
+        }
+      }
+    };
+
+    const insertWorldBadge = (badge) => {
+      if (!badge) return;
+      const w = Number(badge.width ?? badge.sprite?.width);
+      const h = Number(badge.height ?? badge.sprite?.height);
+      if (!(w > 0 && h > 0)) return;
+      const worldX = Number(badge.worldX ?? badge.world?.x);
+      const worldY = Number(badge.worldY ?? badge.world?.y);
+      if (Number.isFinite(worldX) && Number.isFinite(worldY)) {
+        const offX = Number.isFinite(badge.offsetX) ? badge.offsetX : (badge.sprite?.offsetX ?? -w / 2);
+        const offY = Number.isFinite(badge.offsetY) ? badge.offsetY : (badge.sprite?.offsetY ?? -h / 2);
+        const baseLeft = Math.round(worldX * scale) - left + offX;
+        const rectTop = Math.round(worldY * scale) - top + offY;
+        if (rectTop + h + padPx < clipMinY || rectTop - padPx > clipMaxY) return;
+        const firstCopy = Math.ceil((clipMinX - padPx - (baseLeft + w)) / worldPx);
+        const lastCopy = Math.floor((clipMaxX + padPx - baseLeft) / worldPx);
+        for (let copy = firstCopy; copy <= lastCopy; copy++) {
+          const rectLeft = baseLeft + copy * worldPx;
+          insertRect(rectLeft, rectTop, rectLeft + w, rectTop + h);
+        }
+        return;
+      }
+      const x = Number(badge.left ?? badge.x);
+      const y = Number(badge.top ?? badge.y);
+      if (Number.isFinite(x) && Number.isFinite(y)) {
+        insertRect(x, y, x + w, y + h);
+      }
+    };
+
+    const hasExplicitRects = Array.isArray(frame.badgeRects);
+    const hasExplicitBadges = Array.isArray(frame.badges) || Array.isArray(this.explicitBadges);
+
+    if (hasExplicitRects) {
+      for (const rect of frame.badgeRects) {
+        if (!rect) continue;
+        if (Number.isFinite(rect.left) && Number.isFinite(rect.right)
+            && Number.isFinite(rect.top) && Number.isFinite(rect.bottom)) {
+          insertRect(rect.left, rect.top, rect.right, rect.bottom);
+        } else {
+          insertWorldBadge(rect);
+        }
+      }
+    }
+    if (Array.isArray(frame.badges)) {
+      for (const badge of frame.badges) insertWorldBadge(badge);
+    }
+    if (Array.isArray(this.explicitBadges)) {
+      for (const badge of this.explicitBadges) insertWorldBadge(badge);
+    }
+
+    const seen = new Set();
+    if (this.chartBadges instanceof Map) {
+      for (const [key, badge] of this.chartBadges) {
+        seen.add(key);
+        insertWorldBadge(badge);
+      }
+    }
+    if (this.placedBadges.size) {
+      for (const [key, badge] of this.placedBadges) {
+        if (seen.has(key)) continue;
+        insertWorldBadge(badge);
+      }
+    }
+
+    // Fallback for isolated standalone callers that invoke strokeArrows() on
+    // labeled rows without running label-layout or passing frame.badgeRects.
+    if (!hasExplicitRects && !hasExplicitBadges && !this.chartBadges && !this.placedBadges.size && !this.packed) {
+      const xy = this.xy;
+      const first = Math.ceil(((left - clipMaxX) / scale - this.maxX) / 256);
+      const last = Math.floor(((left + clipMaxX) / scale - this.minX) / 256);
+      for (let c = first; c <= last; c++) {
+        const xOff = left - c * worldPx;
+        for (const index of indices) {
+          const row = this.rows[index];
+          if (!row?.label) continue;
+          const i = index * 4;
+          const mx = ((xy[i] + xy[i + 2]) * 0.5) * scale - xOff;
+          const my = ((xy[i + 1] + xy[i + 3]) * 0.5) * scale - top;
+          const labelText = String(row.name || row[0] || '');
+          const estW = Math.max(26, labelText.length * 6.5 + 10);
+          const estH = 14;
+          insertRect(mx - estW * 0.5, my - estH * 0.5, mx + estW * 0.5, my + estH * 0.5);
+        }
+      }
+    }
+
+    return count > 0 ? cells : null;
+  }
+
+  strokeArrows(ctx, frame, indices, selected) {
+    if (!indices?.length) return;
+    const zoom = Number.isFinite(frame.zoom) ? frame.zoom : Math.log2(frame.scale || 1);
+    if (selected ? zoom < 4.5 : zoom < 6.5) return;
+
+    const { scale, left, top, width, height } = frame;
+    const minLenPx = selected ? 18 : (zoom < 8 ? 38 : zoom < 10 ? 30 : 24);
+    const endPadPx = selected ? 12 : 16;
+    const cadencePx = zoom < 9 ? 145 : zoom < 12 ? 125 : 110;
+    const badgeClearPadPx = Number.isFinite(frame.badgeClearancePx) ? frame.badgeClearancePx : 5;
+
+    let tipFwd;
+    let tailBack;
+    let notchBack;
+    let halfW;
+    if (selected) {
+      tipFwd = 4.6;
+      tailBack = 4.1;
+      notchBack = 2.2;
+      halfW = 4.0;
+    } else if (zoom < 8) {
+      tipFwd = 3.0;
+      tailBack = 2.6;
+      notchBack = 1.4;
+      halfW = 2.5;
+    } else if (zoom < 11) {
+      tipFwd = 3.6;
+      tailBack = 3.2;
+      notchBack = 1.7;
+      halfW = 3.0;
+    } else {
+      tipFwd = 4.0;
+      tailBack = 3.6;
+      notchBack = 1.9;
+      halfW = 3.4;
+    }
+
+    const clipPad = 16;
+    const clipMinX = -clipPad;
+    const clipMaxX = width + clipPad;
+    const clipMinY = -clipPad;
+    const clipMaxY = height + clipPad;
+
+    const badgeGrid = this.buildBadgeGrid(frame, indices, clipMinX, clipMaxX, clipMinY, clipMaxY, badgeClearPadPx);
+
+    const xy = this.xy;
+    const dirs = this.dir;
+    const first = Math.ceil(((left - clipPad) / scale - this.maxX) / 256);
+    const last = Math.floor(((left + width + clipPad) / scale - this.minX) / 256);
+
+    let hasArrows = false;
+    ctx.save();
+    ctx.beginPath();
+
+    const emitDart = (cx, cy, ux, uy, nx, ny) => {
+      if (cx < clipMinX || cx > clipMaxX || cy < clipMinY || cy > clipMaxY) return false;
+      ctx.moveTo(cx + ux * tipFwd, cy + uy * tipFwd);
+      ctx.lineTo(cx - ux * tailBack + nx * halfW, cy - uy * tailBack + ny * halfW);
+      ctx.lineTo(cx - ux * notchBack, cy - uy * notchBack);
+      ctx.lineTo(cx - ux * tailBack - nx * halfW, cy - uy * tailBack - ny * halfW);
+      ctx.closePath();
+      hasArrows = true;
+      return true;
+    };
+
+    const findBadgeCollision = (cx, cy, minOffX, maxOffX, minOffY, maxOffY) => {
+      if (!badgeGrid) return null;
+      const dL = cx + minOffX;
+      const dR = cx + maxOffX;
+      const dT = cy + minOffY;
+      const dB = cy + maxOffY;
+      const r0 = Math.floor(dT / 64);
+      const r1 = Math.floor(dB / 64);
+      const c0 = Math.floor(dL / 64);
+      const c1 = Math.floor(dR / 64);
+      for (let row = r0; row <= r1; row++) {
+        for (let col = c0; col <= c1; col++) {
+          const bucket = badgeGrid.get(row * 65536 + col);
+          if (!bucket) continue;
+          for (const rect of bucket) {
+            if (dR > rect.left && dL < rect.right && dB > rect.top && dT < rect.bottom) {
+              return rect;
+            }
+          }
+        }
+      }
+      return null;
+    };
+
+    const badgeBlockSpan = (rect, x1, y1, sx, sy, minOffX, maxOffX, minOffY, maxOffY) => {
+      let lo = -Infinity;
+      let hi = Infinity;
+      const minX = rect.left - maxOffX;
+      const maxX = rect.right - minOffX;
+      const minY = rect.top - maxOffY;
+      const maxY = rect.bottom - minOffY;
+      if (Math.abs(sx) > 1e-9) {
+        const a = (minX - x1) / sx;
+        const b = (maxX - x1) / sx;
+        lo = Math.max(lo, Math.min(a, b));
+        hi = Math.min(hi, Math.max(a, b));
+      }
+      if (Math.abs(sy) > 1e-9) {
+        const a = (minY - y1) / sy;
+        const b = (maxY - y1) / sy;
+        lo = Math.max(lo, Math.min(a, b));
+        hi = Math.min(hi, Math.max(a, b));
+      }
+      return [lo, hi];
+    };
+
+    for (let c = first; c <= last; c++) {
+      const xOff = left - c * 256 * scale;
+      for (const index of indices) {
+        const dir = dirs[index];
+        if (!dir) continue;
+        const i = index * 4;
+        const x1 = xy[i] * scale - xOff;
+        const x2 = xy[i + 2] * scale - xOff;
+        if (Math.max(x1, x2) < clipMinX || Math.min(x1, x2) > clipMaxX) continue;
+        const y1 = xy[i + 1] * scale - top;
+        const y2 = xy[i + 3] * scale - top;
+        if (Math.max(y1, y2) < clipMinY || Math.min(y1, y2) > clipMaxY) continue;
+
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const len = Math.hypot(dx, dy);
+        if (len < minLenPx) continue;
+
+        // Liang-Barsky clip to padded viewport while preserving world-anchored t.
+        let t0 = 0;
+        let t1 = 1;
+        const clipEdge = (p, q) => {
+          if (p === 0) return q >= 0;
+          const r = q / p;
+          if (p < 0) {
+            if (r > t1) return false;
+            if (r > t0) t0 = r;
+          } else {
+            if (r < t0) return false;
+            if (r < t1) t1 = r;
+          }
+          return true;
+        };
+        if (
+          !clipEdge(-dx, x1 - clipMinX)
+          || !clipEdge(dx, clipMaxX - x1)
+          || !clipEdge(-dy, y1 - clipMinY)
+          || !clipEdge(dy, clipMaxY - y1)
+        ) {
+          continue;
+        }
+
+        const invLen = 1 / len;
+        const sx = dx * invLen;
+        const sy = dy * invLen;
+        const sign = dir === 1 ? 1 : -1;
+        const ux = sx * sign;
+        const uy = sy * sign;
+        const nx = -uy;
+        const ny = ux;
+
+        const v0x = ux * tipFwd;
+        const v1x = -ux * tailBack + nx * halfW;
+        const v2x = -ux * tailBack - nx * halfW;
+        const minOffX = Math.min(v0x, v1x, v2x) - 1.0;
+        const maxOffX = Math.max(v0x, v1x, v2x) + 1.0;
+        const v0y = uy * tipFwd;
+        const v1y = -uy * tailBack + ny * halfW;
+        const v2y = -uy * tailBack - ny * halfW;
+        const minOffY = Math.min(v0y, v1y, v2y) - 1.0;
+        const maxOffY = Math.max(v0y, v1y, v2y) + 1.0;
+
+        const segEndPad = len < 76 ? Math.min(endPadPx, Math.max(10, len * 0.24)) : endPadPx;
+        const sMin = Math.max(segEndPad, t0 * len);
+        const sMax = Math.min(len - segEndPad, t1 * len);
+        if (sMin > sMax) continue;
+
+        const emittedPositions = [];
+        const clearsEmitted = (s) => emittedPositions.every((prev) => Math.abs(s - prev) >= 22);
+
+        const tryEmitAt = (sCandidate) => {
+          if (sCandidate < sMin || sCandidate > sMax) return false;
+          let chosenS = sCandidate;
+          if (badgeGrid) {
+            const initialHit = findBadgeCollision(
+              x1 + sx * sCandidate,
+              y1 + sy * sCandidate,
+              minOffX,
+              maxOffX,
+              minOffY,
+              maxOffY,
+            );
+            if (initialHit) {
+              let bestS = null;
+              let bestDist = Infinity;
+              for (const stepDir of [1, -1]) {
+                let probeS = sCandidate;
+                let blocker = initialHit;
+                for (let hop = 0; hop < 4 && blocker; hop++) {
+                  const [lo, hi] = badgeBlockSpan(blocker, x1, y1, sx, sy, minOffX, maxOffX, minOffY, maxOffY);
+                  if (!Number.isFinite(lo) || !Number.isFinite(hi)) {
+                    probeS = NaN;
+                    break;
+                  }
+                  const nextS = stepDir > 0 ? hi + 0.5 : lo - 0.5;
+                  if (stepDir > 0 ? nextS <= probeS + 0.1 : nextS >= probeS - 0.1) {
+                    probeS = NaN;
+                    break;
+                  }
+                  probeS = nextS;
+                  if (probeS < sMin || probeS > sMax) {
+                    probeS = NaN;
+                    break;
+                  }
+                  blocker = findBadgeCollision(
+                    x1 + sx * probeS,
+                    y1 + sy * probeS,
+                    minOffX,
+                    maxOffX,
+                    minOffY,
+                    maxOffY,
+                  );
+                }
+                if (Number.isFinite(probeS) && !blocker && clearsEmitted(probeS)) {
+                  const dist = Math.abs(probeS - sCandidate);
+                  if (dist < bestDist) {
+                    bestDist = dist;
+                    bestS = probeS;
+                  }
+                }
+              }
+              if (bestS === null) return false;
+              chosenS = bestS;
+            }
+          }
+          if (!clearsEmitted(chosenS)) return false;
+          if (emitDart(x1 + sx * chosenS, y1 + sy * chosenS, ux, uy, nx, ny)) {
+            emittedPositions.push(chosenS);
+            return true;
+          }
+          return false;
+        };
+
+        if (len < 76) {
+          const t = dir === 1 ? 0.56 : 0.44;
+          tryEmitAt(len * t);
+        } else if (len < 200) {
+          tryEmitAt(len * 0.27);
+          tryEmitAt(len * 0.73);
+        } else {
+          const mid = len * 0.5;
+          const nFirst = Math.ceil((sMin - mid) / cadencePx - 0.5);
+          const nLast = Math.floor((sMax - mid) / cadencePx - 0.5);
+          const total = nLast - nFirst + 1;
+          if (total > 0) {
+            const stride = total > 8 ? Math.ceil(total / 8) : 1;
+            let emitted = 0;
+            for (let n = nFirst; n <= nLast && emitted < 8; n += stride) {
+              const s = mid + (n + 0.5) * cadencePx;
+              if (s < sMin || s > sMax) continue;
+              if (!badgeGrid && Math.abs(s - mid) < 22) continue;
+              if (tryEmitAt(s)) emitted++;
+            }
+          }
+        }
+      }
+    }
+
+    if (hasArrows) {
+      ctx.setLineDash([]);
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.lineWidth = 2.0;
+      ctx.strokeStyle = frame.halo || (frame.dark ? '#101d2d' : '#ffffff');
+      ctx.globalAlpha = frame.dark ? 0.92 : 0.88;
+      ctx.stroke();
+
+      if (selected) {
+        ctx.fillStyle = frame.dark
+          ? (frame.colors?.airwayActiveDark || '#38bdf8')
+          : '#135D7A';
+        ctx.globalAlpha = 1.0;
+      } else {
+        ctx.fillStyle = frame.dark
+          ? '#7CC8FF'
+          : (frame.vector ? '#156391' : '#246BA6');
+        ctx.globalAlpha = frame.dark ? 0.94 : 0.88;
+      }
+      ctx.fill();
+    }
+    ctx.restore();
   }
 }

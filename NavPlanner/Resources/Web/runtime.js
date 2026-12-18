@@ -464,7 +464,7 @@
   }
 
   function setBrowserIcon(iconChoice) {
-    const normalized = String(iconChoice || "style2-day-medium");
+    const normalized = String(iconChoice || "style1-day-medium");
     let link = document.querySelector('link[data-simnav-runtime-icon="true"]');
     if (!link) {
       link = document.createElement("link");

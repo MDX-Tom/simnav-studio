@@ -2,7 +2,7 @@
 <html lang="zh-Hans">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <script>
       (() => {
         const usesAppleResourceBridge = window.location.protocol === "navplanner:"
@@ -11,9 +11,9 @@
       })();
     </script>
     <meta name="simnav-write-token" content="__SIMNAV_WRITE_TOKEN__" />
-    <meta name="navplanner-resource-version" content="20261216-feature-expansion-v122" />
+    <meta name="navplanner-resource-version" content="20261218-icons-v128" />
     <title>SimNav Studio</title>
-    <link data-simnav-runtime-icon="true" rel="icon" href="/app-icons/style2-day-medium.png" />
+    <link data-simnav-runtime-icon="true" rel="icon" href="/app-icons/style1-day-medium.png" />
     <script>
       (() => {
         const modes = new Set(["system", "zh-Hans", "en"]);
@@ -102,6 +102,7 @@
           </div>
 
           <div class="plan-airport-swap-row">
+            <label class="field-label" for="arrivalInput" data-i18n="plan.arrivalAirport">到达机场</label>
             <button
               id="swapAirportsBtn"
               class="plan-airport-swap-btn"
@@ -116,8 +117,6 @@
               data-i18n-aria-label-en="Swap departure and arrival"
             >⇄</button>
           </div>
-
-          <label class="field-label" for="arrivalInput" data-i18n="plan.arrivalAirport">到达机场</label>
           <div class="search-wrap">
             <input id="arrivalInput" autocomplete="off" placeholder="ICAO / IATA / 航点" data-i18n-placeholder="plan.airportPlaceholder" />
             <div class="search-results hidden" id="arrivalResults"></div>
@@ -655,7 +654,7 @@
                   <div id="calcFuelTicks" class="calculate-ticks calculate-ticks-minmax"></div>
                 </div>
               </div>
-              <div class="calc-inline-toolbar">
+              <div class="calc-weight-actions">
                 <button
                   id="calcFillMinFuelBtn"
                   class="ghost-button compact-button calc-min-fuel-btn"
@@ -838,8 +837,8 @@
           <div class="settings-card">
             <div class="subheading" data-i18n="settings.appIcon">应用图标</div>
             <div class="app-icon-style-group" role="radiogroup" aria-label="图标风格" data-i18n-aria-label="settings.appIconStyle">
-              <button class="app-icon-style" type="button" role="radio" aria-checked="false" data-app-icon-style="style1" data-i18n="appIcon.style1">风格1</button>
-              <button class="app-icon-style active" type="button" role="radio" aria-checked="true" data-app-icon-style="style2" data-i18n="appIcon.style2">风格2</button>
+              <button class="app-icon-style active" type="button" role="radio" aria-checked="true" data-app-icon-style="style1" data-i18n="appIcon.style1">风格1</button>
+              <button class="app-icon-style" type="button" role="radio" aria-checked="false" data-app-icon-style="style2" data-i18n="appIcon.style2">风格2</button>
               <button class="app-icon-style" type="button" role="radio" aria-checked="false" data-app-icon-style="style3" data-i18n="appIcon.style3">风格3</button>
             </div>
             <div class="app-icon-choice-group" role="radiogroup" aria-label="应用图标" data-i18n-aria-label="settings.appIcon">
@@ -847,15 +846,15 @@
                 <div class="app-icon-choice-heading" data-i18n="theme.day">日间</div>
                 <div class="app-icon-choice-row">
                   <button class="app-icon-choice" type="button" role="radio" aria-checked="false" data-app-icon-variant="day-high">
-                    <img class="app-icon-preview" data-app-icon-preview="day-high" src="/app-icons/style2-day-high.png" alt="" />
+                    <img class="app-icon-preview" data-app-icon-preview="day-high" src="/app-icons/style1-day-high.png" alt="" />
                     <span data-i18n="appIcon.highSaturation">高饱和</span>
                   </button>
                   <button class="app-icon-choice active" type="button" role="radio" aria-checked="true" data-app-icon-variant="day-medium">
-                    <img class="app-icon-preview" data-app-icon-preview="day-medium" src="/app-icons/style2-day-medium.png" alt="" />
+                    <img class="app-icon-preview" data-app-icon-preview="day-medium" src="/app-icons/style1-day-medium.png" alt="" />
                     <span data-i18n="appIcon.default">默认</span>
                   </button>
                   <button class="app-icon-choice" type="button" role="radio" aria-checked="false" data-app-icon-variant="day-soft">
-                    <img class="app-icon-preview" data-app-icon-preview="day-soft" src="/app-icons/style2-day-soft.png" alt="" />
+                    <img class="app-icon-preview" data-app-icon-preview="day-soft" src="/app-icons/style1-day-soft.png" alt="" />
                     <span data-i18n="appIcon.soft">柔和</span>
                   </button>
                 </div>
@@ -864,15 +863,15 @@
                 <div class="app-icon-choice-heading" data-i18n="theme.night">夜间</div>
                 <div class="app-icon-choice-row">
                   <button class="app-icon-choice" type="button" role="radio" aria-checked="false" data-app-icon-variant="night-high">
-                    <img class="app-icon-preview" data-app-icon-preview="night-high" src="/app-icons/style2-night-high.png" alt="" />
+                    <img class="app-icon-preview" data-app-icon-preview="night-high" src="/app-icons/style1-night-high.png" alt="" />
                     <span data-i18n="appIcon.highSaturation">高饱和</span>
                   </button>
                   <button class="app-icon-choice" type="button" role="radio" aria-checked="false" data-app-icon-variant="night-medium">
-                    <img class="app-icon-preview" data-app-icon-preview="night-medium" src="/app-icons/style2-night-medium.png" alt="" />
+                    <img class="app-icon-preview" data-app-icon-preview="night-medium" src="/app-icons/style1-night-medium.png" alt="" />
                     <span data-i18n="appIcon.default">默认</span>
                   </button>
                   <button class="app-icon-choice" type="button" role="radio" aria-checked="false" data-app-icon-variant="night-soft">
-                    <img class="app-icon-preview" data-app-icon-preview="night-soft" src="/app-icons/style2-night-soft.png" alt="" />
+                    <img class="app-icon-preview" data-app-icon-preview="night-soft" src="/app-icons/style1-night-soft.png" alt="" />
                     <span data-i18n="appIcon.soft">柔和</span>
                   </button>
                 </div>
@@ -1036,18 +1035,18 @@
             <div class="settings-row">
               <div>
                 <strong data-i18n="settings.telemetryLoopback" data-i18n-zh="本机回环接收 (127.0.0.1)" data-i18n-en="Loopback Receiver (127.0.0.1)">本机回环接收 (127.0.0.1)</strong>
-                <span id="telemetrySettingsStatus" data-i18n="settings.telemetryIdle" data-i18n-zh="未启用 · 默认端口 49003" data-i18n-en="Disabled · Default port 49003">未启用 · 默认端口 49003</span>
+                <span id="telemetrySettingsStatus" class="telemetry-settings-status" data-i18n="settings.telemetryIdle" data-i18n-zh="未启用 · 默认端口 49003" data-i18n-en="Disabled · Default port 49003">未启用 · 默认端口 49003</span>
               </div>
             </div>
-            <div class="plan-simbrief-row">
+            <div class="plan-simbrief-row telemetry-settings-port-row">
               <input id="telemetryUdpPortInput" type="number" min="1024" max="65535" step="1" value="49003" aria-label="UDP 端口" data-i18n-aria-label="settings.telemetryPortAria" data-i18n-aria-label-zh="UDP 端口" data-i18n-aria-label-en="UDP Port" />
               <button id="telemetryUdpToggleBtn" class="ghost-button compact-button" type="button" data-i18n="settings.telemetryEnable" data-i18n-zh="启用监听" data-i18n-en="Enable UDP">启用监听</button>
             </div>
             <div class="settings-action-row settings-action-row-paired">
-              <button id="telemetryClearTrailBtn" class="ghost-button compact-button" type="button" data-i18n="settings.telemetryClearTrail" data-i18n-zh="清空尾迹" data-i18n-en="Clear Trail">清空尾迹</button>
+              <button id="telemetrySettingsClearTrailBtn" class="ghost-button compact-button" type="button" data-i18n="settings.telemetryClearTrail" data-i18n-zh="清空尾迹" data-i18n-en="Clear Trail">清空尾迹</button>
               <button id="telemetryRefreshStateBtn" class="ghost-button compact-button" type="button" data-i18n="common.refreshStatus">刷新状态</button>
             </div>
-            <div class="helper-text" data-i18n="settings.telemetryHint" data-i18n-zh="仅监听本机 127.0.0.1，兼容 X-Plane DATA 二进制包与 JSON UDP/HTTP 推流；也可在地图右下角“跟飞”中直接运行离线演示飞行。" data-i18n-en="Binds strictly to 127.0.0.1. Supports X-Plane DATA binary packets and JSON UDP/HTTP telemetry, plus offline demo playback from the map Track button.">仅监听本机 127.0.0.1，兼容 X-Plane DATA 二进制包与 JSON UDP/HTTP 推流；也可在地图右下角“跟飞”中直接运行离线演示飞行。</div>
+            <div class="helper-text" data-i18n="settings.telemetryHint" data-i18n-zh="仅监听本机 127.0.0.1，兼容 X-Plane DATA 二进制包与 JSON UDP/HTTP 推流；也可在地图右下角“跟飞”中直接运行离线演示飞行。" data-i18n-en="Binds strictly to 127.0.0.1. Supports X-Plane DATA binary packets and JSON UDP/HTTP telemetry, plus offline demo playback from the Track button in the bottom-right of the map.">仅监听本机 127.0.0.1，兼容 X-Plane DATA 二进制包与 JSON UDP/HTTP 推流；也可在地图右下角“跟飞”中直接运行离线演示飞行。</div>
           </div>
 
           <div class="settings-card copyright-card">

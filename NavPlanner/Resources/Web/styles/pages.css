@@ -56,8 +56,20 @@ select {
   transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
 }
 
-input {
+input:not([type="range"], [type="checkbox"], [type="radio"]) {
   min-height: 42px;
+}
+
+input[type="range"] {
+  min-height: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
+  touch-action: pan-x pan-y;
 }
 
 select {
@@ -67,7 +79,7 @@ select {
   -webkit-appearance: none;
   cursor: pointer;
   background-image:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.25 6 7.75l3.5-3.5' fill='none' stroke='%23cfe6ff' stroke-width='1.55' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.25 6 7.75l3.5-3.5' fill='none' stroke='%23cfe6ff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"),
     linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0));
   background-repeat: no-repeat, repeat;
   background-position: right 11px center, 0 0;
@@ -76,17 +88,20 @@ select {
 
 html[data-theme="day"] select {
   background-image:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.25 6 7.75l3.5-3.5' fill='none' stroke='%23254961' stroke-width='1.55' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.86), rgba(240, 247, 250, 0.72));
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.25 6 7.75l3.5-3.5' fill='none' stroke='%23254961' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(246, 250, 252, 0.86));
 }
 
-input:focus,
+input:not([type="range"], [type="checkbox"], [type="radio"]):focus,
+input:not([type="range"], [type="checkbox"], [type="radio"]):focus-visible,
 textarea:focus,
-select:focus {
-  border-color: var(--accent);
-  box-shadow:
-    0 0 0 3px rgba(84, 189, 255, 0.16),
-    inset 0 1px 0 rgba(255, 255, 255, 0.045);
+textarea:focus-visible,
+select:focus,
+select:focus-visible {
+  outline: none;
+  border-color: var(--input-focus-border, var(--accent-strong));
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.26);
+  box-shadow: var(--input-focus-shadow, 0 0 0 2px color-mix(in srgb, var(--accent-strong) 26%, transparent));
 }
 
 input::placeholder,
@@ -180,25 +195,36 @@ textarea {
 }
 
 button:focus-visible,
-input:focus-visible,
-textarea:focus-visible,
-select:focus-visible,
+input[type="checkbox"]:focus-visible,
+input[type="radio"]:focus-visible,
+input[type="range"]:focus-visible,
 a:focus-visible,
 summary:focus-visible,
 [tabindex]:focus-visible {
-  outline: 2px solid rgba(255, 209, 102, 0.72);
+  outline: 2px solid rgba(255, 209, 102, 0.82);
   outline-offset: 2px;
 }
 
 html[data-theme="day"] button:focus-visible,
-html[data-theme="day"] input:focus-visible,
-html[data-theme="day"] textarea:focus-visible,
-html[data-theme="day"] select:focus-visible,
+html[data-theme="day"] input[type="checkbox"]:focus-visible,
+html[data-theme="day"] input[type="radio"]:focus-visible,
+html[data-theme="day"] input[type="range"]:focus-visible,
 html[data-theme="day"] a:focus-visible,
 html[data-theme="day"] summary:focus-visible,
 html[data-theme="day"] [tabindex]:focus-visible {
-  outline: 2px solid rgba(12, 98, 169, 0.78);
+  outline: 2px solid rgba(12, 98, 169, 0.84);
   outline-offset: 2px;
+}
+
+details > summary:focus-visible {
+  outline: 2px solid rgba(255, 209, 102, 0.86);
+  outline-offset: -2px;
+  border-radius: 8px;
+}
+
+html[data-theme="day"] details > summary:focus-visible {
+  outline: 2px solid rgba(12, 98, 169, 0.86);
+  outline-offset: -2px;
 }
 
 .button-row {
@@ -653,7 +679,11 @@ html[data-theme="day"] .selected-remove:hover {
     rgba(8, 15, 27, 0.98);
   border: 1px solid rgba(84, 189, 255, 0.28);
   border-radius: 13px;
-  overflow: hidden;
+  max-height: min(320px, 45vh);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   box-shadow:
     0 18px 38px rgba(0, 0, 0, 0.42),
     inset 0 1px 0 rgba(255, 255, 255, 0.06);
@@ -1458,10 +1488,31 @@ body.left-panel-expanded .selection-table {
   cursor: ew-resize;
 }
 
-.fr24-profile-slider {
+.fr24-profile-slider,
+#fr24ProfileSlider {
   width: 100%;
+  min-height: 28px;
+  height: 28px;
   margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
   accent-color: var(--accent-strong);
+  touch-action: pan-x pan-y;
+}
+
+.fr24-profile-slider:focus-visible,
+#fr24ProfileSlider:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+  border-radius: 999px;
+}
+
+html[data-theme="day"] .fr24-profile-slider:focus-visible,
+html[data-theme="day"] #fr24ProfileSlider:focus-visible {
+  outline-color: #0c62a9;
 }
 
 .query-cache-card .query-control-row {
@@ -1806,6 +1857,7 @@ body.left-panel-expanded .selection-table {
   --calculate-track-rest: rgba(112, 135, 158, 0.24);
   --calculate-track-height: 4px;
   --calculate-thumb-size: 20px;
+  --calculate-slider-height: 28px;
   --calculate-track-inset: 10px;
   display: grid;
   gap: 0;
@@ -1819,7 +1871,16 @@ body.left-panel-expanded .selection-table {
   --calculate-track-rest: rgba(112, 135, 158, 0.24);
   --calculate-track-height: 4px;
   --calculate-thumb-size: 20px;
+  --calculate-slider-height: 28px;
   --calculate-track-inset: 10px;
+}
+
+@media (pointer: coarse) {
+  .calculate-slider-field,
+  .calculate-zoom-row,
+  .calculate-pan-row {
+    --calculate-slider-height: 32px;
+  }
 }
 
 .calculate-slider-head,
@@ -1849,10 +1910,12 @@ body.left-panel-expanded .selection-table {
 .calculate-slider-control {
   position: relative;
   width: 100%;
-  height: 25px;
+  height: var(--calculate-slider-height, 28px);
+  min-height: var(--calculate-slider-height, 28px);
   min-width: 0;
   box-sizing: border-box;
   overflow: visible;
+  border-radius: 999px;
 }
 
 .calculate-slider-field .calculate-slider-control {
@@ -1896,10 +1959,16 @@ body.left-panel-expanded .selection-table {
   transform: translate(-50%, -50%);
 }
 
-.calculate-slider-control:focus-within::after {
+.calculate-slider-control:has(.calculate-slider:focus-visible)::after {
   box-shadow:
     0 3px 8px rgba(4, 54, 104, 0.28),
-    0 0 0 2px rgba(4, 54, 104, 0.16);
+    0 0 0 3px rgba(84, 189, 255, 0.36);
+}
+
+html[data-theme="day"] .calculate-slider-control:has(.calculate-slider:focus-visible)::after {
+  box-shadow:
+    0 3px 8px rgba(4, 54, 104, 0.28),
+    0 0 0 3px rgba(12, 98, 169, 0.32);
 }
 
 .calculate-slider-control:has(.calculate-slider:disabled) {
@@ -1925,14 +1994,26 @@ body.left-panel-expanded .selection-table {
   appearance: none;
   width: 100%;
   min-width: 0;
-  height: 25px;
+  height: var(--calculate-slider-height, 28px);
+  min-height: var(--calculate-slider-height, 28px);
   margin: 0;
   padding: 0;
   border: 0;
+  border-radius: 999px;
   background: transparent;
   box-shadow: none;
   cursor: pointer;
-  touch-action: pan-x;
+  touch-action: pan-x pan-y;
+}
+
+.calculate-slider-control .calculate-slider:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+  border-radius: 999px;
+}
+
+html[data-theme="day"] .calculate-slider-control .calculate-slider:focus-visible {
+  outline-color: #0c62a9;
 }
 
 .calculate-slider-control .calculate-slider::-webkit-slider-runnable-track {
@@ -2245,6 +2326,11 @@ body.left-panel-expanded .selection-table {
   background: transparent;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.035);
   touch-action: pan-y;
+}
+
+.calculate-chart-frame.is-step-alt-mode,
+.calculate-chart-frame:has(#calcWeatherProfileSvg.is-step-alt-mode) {
+  touch-action: none;
 }
 
 .calculate-speed-chart-frame {
@@ -2688,7 +2774,7 @@ html[data-theme="day"] .database-badge {
   box-shadow: none;
   cursor: pointer;
   outline: none;
-  touch-action: pan-x;
+  touch-action: pan-x pan-y;
 }
 
 .map-zoom-offset-slider::-webkit-slider-runnable-track {
@@ -2715,11 +2801,28 @@ html[data-theme="day"] .database-badge {
     0 0 0 0.5px rgba(0, 0, 0, 0.08);
 }
 
+.map-zoom-offset-slider:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: -2px;
+  border-radius: 999px;
+}
+
+html[data-theme="day"] .map-zoom-offset-slider:focus-visible {
+  outline-color: #0c62a9;
+}
+
 .map-zoom-offset-slider:focus-visible::-webkit-slider-thumb {
   box-shadow:
     0 2px 5px rgba(0, 0, 0, 0.18),
     0 8px 18px rgba(0, 0, 0, 0.1),
-    0 0 0 4px rgba(4, 54, 104, 0.2);
+    0 0 0 4px rgba(4, 54, 104, 0.24);
+}
+
+.map-zoom-offset-slider:focus-visible::-moz-range-thumb {
+  box-shadow:
+    0 2px 5px rgba(0, 0, 0, 0.18),
+    0 8px 18px rgba(0, 0, 0, 0.1),
+    0 0 0 4px rgba(4, 54, 104, 0.24);
 }
 
 .map-zoom-offset-slider::-moz-range-track {
@@ -2970,22 +3073,33 @@ html[data-theme="day"] .search-results {
 html[data-theme="day"] input,
 html[data-theme="day"] textarea,
 html[data-theme="day"] select {
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(246, 250, 252, 0.86)),
-    var(--panel-soft);
+  background-color: var(--panel-soft);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(246, 250, 252, 0.86));
   border-color: rgba(47, 80, 103, 0.17);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.86),
     0 1px 0 rgba(255, 255, 255, 0.62);
 }
 
-html[data-theme="day"] input:focus,
+html[data-theme="day"] select {
+  background-color: var(--panel-soft);
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.25 6 7.75l3.5-3.5' fill='none' stroke='%23254961' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(246, 250, 252, 0.86));
+  background-repeat: no-repeat, repeat;
+  background-position: right 11px center, 0 0;
+  background-size: 12px 12px, auto;
+}
+
+html[data-theme="day"] input:not([type="range"], [type="checkbox"], [type="radio"]):focus,
+html[data-theme="day"] input:not([type="range"], [type="checkbox"], [type="radio"]):focus-visible,
 html[data-theme="day"] textarea:focus,
-html[data-theme="day"] select:focus {
-  border-color: rgba(36, 125, 162, 0.62);
-  box-shadow:
-    0 0 0 3px rgba(36, 125, 162, 0.13),
-    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+html[data-theme="day"] textarea:focus-visible,
+html[data-theme="day"] select:focus,
+html[data-theme="day"] select:focus-visible {
+  outline: none;
+  border-color: #0c62a9;
+  box-shadow: 0 0 0 2px rgba(12, 98, 169, 0.22);
 }
 
 html[data-theme="day"] .search-kind-pill,
@@ -3234,10 +3348,13 @@ html[data-theme="day"] .selection-leg-turn {
 .plan-airport-swap-row {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  position: relative;
-  z-index: 2;
-  margin: 4px 0 -18px;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 10px 0 6px;
+}
+
+.plan-airport-swap-row .field-label {
+  margin: 0;
 }
 
 .plan-airport-swap-btn {
@@ -3275,31 +3392,22 @@ html[data-theme="day"] .selection-leg-turn {
 }
 
 .plan-altn-row {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 8px;
-  margin-top: 8px;
+  display: block;
+  margin-top: 0;
 }
 
 .plan-altn-row .field-label,
 .plan-altn-row label {
-  margin: 0;
-  white-space: nowrap;
+  display: block;
+  margin: 12px 0 6px;
   font-size: calc(10px - var(--device-font-size-reduction));
-  font-weight: 720;
-  letter-spacing: 0.04em;
+  font-weight: 650;
+  letter-spacing: 0.03em;
   color: var(--muted);
 }
 
 .plan-altn-row .search-wrap {
   min-width: 0;
-}
-
-.plan-altn-row input {
-  min-height: 35px;
-  padding: 6px 10px;
-  font-size: calc(12.5px - var(--device-font-size-reduction));
 }
 
 .plan-utility-details {
@@ -3333,6 +3441,16 @@ html[data-theme="day"] .selection-leg-turn {
   -webkit-user-select: none;
 }
 
+.plan-utility-details > summary:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: -2px;
+  border-radius: 11px;
+}
+
+html[data-theme="day"] .plan-utility-details > summary:focus-visible {
+  outline-color: #0c62a9;
+}
+
 .plan-utility-details > summary::-webkit-details-marker {
   display: none;
 }
@@ -3354,12 +3472,12 @@ html[data-theme="day"] .selection-leg-turn {
   border-color: var(--accent);
 }
 
+.plan-utility-body,
 .plan-utility-details-body {
   display: grid;
-  gap: 9px;
-  padding: 0 11px 11px;
+  gap: 8px;
+  padding: 9px 11px 11px;
   border-top: 1px solid var(--surface-line);
-  padding-top: 9px;
 }
 
 .plan-exchange-grid {
@@ -3382,7 +3500,7 @@ html[data-theme="day"] .selection-leg-turn {
 .plan-simbrief-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 6px;
+  gap: 8px;
   align-items: center;
 }
 
@@ -3577,6 +3695,29 @@ html[data-theme="day"] .selection-leg-turn {
   color: #fca5a5;
 }
 
+.airport-metar-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.airport-metar-item {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 7px;
+  border-radius: 8px;
+  border: 1px solid var(--surface-line);
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--text);
+  font-size: calc(10.5px - var(--device-font-size-reduction));
+  font-weight: 760;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
 .airport-metar-metrics {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -3610,21 +3751,57 @@ html[data-theme="day"] .selection-leg-turn {
   white-space: nowrap;
 }
 
-.airport-metar-card details {
+.airport-metar-card details,
+details.airport-metar-raw {
+  margin: 0;
   border-top: 1px solid var(--surface-line);
-  padding-top: 6px;
+  padding: 6px 0 0;
+  border-radius: 0;
+  background: transparent;
+  font-family: inherit;
+  white-space: normal;
 }
 
-.airport-metar-card details > summary {
+.airport-metar-card details > summary,
+details.airport-metar-raw > summary {
   cursor: pointer;
   color: var(--muted);
   font-size: calc(10px - var(--device-font-size-reduction));
-  font-weight: 700;
+  font-weight: 720;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
-.airport-metar-raw {
+details.airport-metar-raw > summary::-webkit-details-marker {
+  display: none;
+}
+
+details.airport-metar-raw > summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: rotate(45deg);
+  transition: transform 0.15s ease, border-color 0.15s ease;
+  flex-shrink: 0;
+  margin-right: 2px;
+}
+
+details.airport-metar-raw[open] > summary::after {
+  transform: rotate(-135deg);
+  border-color: var(--accent);
+}
+
+pre.airport-metar-pre {
   margin: 6px 0 0;
   padding: 7px 8px;
+  border: 1px solid var(--surface-line);
   border-radius: 8px;
   background: rgba(5, 10, 18, 0.45);
   color: var(--text);
@@ -3667,6 +3844,20 @@ html[data-theme="day"] .selection-leg-turn {
 }
 
 /* Calc page enhancements */
+.calc-weight-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--surface-line);
+}
+
+.calc-weight-actions .calc-min-fuel-btn {
+  width: 100%;
+  min-height: 32px;
+  padding: 0 12px;
+}
+
 .calc-inline-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -3675,20 +3866,25 @@ html[data-theme="day"] .selection-leg-turn {
   margin-top: 8px;
 }
 
+.calc-inline-toolbar > button {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
 .calc-ci-row {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-top: 8px;
-  padding: 6px 9px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 8px 10px;
   border: 1px solid var(--surface-line);
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.024);
 }
 
 .calc-ci-row label,
-.calc-ci-row span {
+.calc-ci-row .calc-ci-field > span {
   font-size: calc(11px - var(--device-font-size-reduction));
   font-weight: 740;
   color: var(--muted);
@@ -3706,8 +3902,8 @@ html[data-theme="day"] .selection-leg-turn {
 }
 
 .calc-ci-row input[type="number"] {
-  width: 70px;
-  min-height: 30px;
+  width: 72px;
+  min-height: 32px;
   padding: 4px 8px;
   border-radius: 8px;
   text-align: center;
@@ -3719,19 +3915,27 @@ html[data-theme="day"] .selection-leg-turn {
 .calc-ci-row input[type="range"] {
   flex: 1 1 90px;
   min-width: 72px;
-  min-height: 24px;
+  min-height: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  touch-action: pan-x pan-y;
 }
 
 .calc-step-hint {
-  margin-top: 6px;
+  margin-top: 0;
   padding: 6px 9px;
   border: 1px solid var(--border-soft);
-  border-radius: 9px;
+  border-radius: 8px;
   background: rgba(84, 189, 255, 0.06);
   color: var(--muted);
   font-size: calc(10.5px - var(--device-font-size-reduction));
   font-weight: 720;
-  line-height: 1.35;
+  line-height: 1.38;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .calc-step-hint:empty {
@@ -3748,7 +3952,7 @@ html[data-theme="day"] .selection-leg-turn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 28px;
+  min-height: 30px;
   padding: 0 10px;
   border: 1px solid rgba(72, 213, 151, 0.42);
   border-radius: 9px;
@@ -3769,16 +3973,17 @@ html[data-theme="day"] .selection-leg-turn {
 }
 
 .calc-perf-pack-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
-  margin-top: 6px;
+  margin-top: 8px;
 }
 
 .calc-perf-pack-actions button,
 .calc-inline-toolbar .ghost-button {
-  min-height: 28px;
+  width: 100%;
+  min-width: 0;
+  min-height: 30px;
   padding: 0 9px;
   border-radius: 9px;
   font-size: calc(10.5px - var(--device-font-size-reduction));
@@ -3797,6 +4002,7 @@ html[data-theme="day"] .selection-leg-turn {
 
 #calcWeatherProfileSvg.is-step-alt-mode {
   cursor: crosshair;
+  touch-action: none;
 }
 
 /* Settings: Workspace Archive & Loopback UDP Telemetry */
@@ -3808,7 +4014,7 @@ html[data-theme="day"] .selection-leg-turn {
 
 .telemetry-settings-port-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 92px auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
   align-items: center;
 }
@@ -3891,12 +4097,20 @@ html[data-theme="day"] .airport-metar-card {
   background: rgba(255, 255, 255, 0.84);
 }
 
+html[data-theme="day"] .airport-metar-item,
 html[data-theme="day"] .airport-metar-metric {
-  background: rgba(238, 246, 250, 0.65);
+  background: rgba(238, 246, 250, 0.72);
+  border-color: rgba(47, 80, 103, 0.14);
+  color: #183041;
 }
 
-html[data-theme="day"] .airport-metar-raw {
+html[data-theme="day"] details.airport-metar-raw {
+  background: transparent;
+}
+
+html[data-theme="day"] pre.airport-metar-pre {
   background: rgba(234, 242, 247, 0.86);
+  border-color: rgba(47, 80, 103, 0.14);
   color: #183041;
 }
 

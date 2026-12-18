@@ -225,14 +225,10 @@ export class VectorInk {
   }
 }
 
-export function badgePath({ sprite: { width, height }, arrow }, x, y) {
+export function badgePath({ sprite: { width, height } }, x, y) {
   const w = width - 4;
   const h = height - 4;
-  const top = arrow === 'up' ? `h${w / 2 - 3}l3-3 3 3h${w / 2 - 3}` : `h${w}`;
-  const bottom = arrow === 'down' ? `h-${w / 2 - 3}l-3 3-3-3h-${w / 2 - 3}` : `h-${w}`;
-  const right = arrow === 'right' ? `v${h / 2 - 3}l3 3-3 3v${h / 2 - 3}` : `v${h}`;
-  const left = arrow === 'left' ? `v-${h / 2 - 3}l-3-3 3-3v-${h / 2 - 3}` : `v-${h}`;
-  return `M${x + 2} ${y}${top}q2 0 2 2${right}q0 2-2 2${bottom}q-2 0-2-2${left}q0-2 2-2z`;
+  return `M${x + 2} ${y}h${w}q2 0 2 2v${h}q0 2-2 2h-${w}q-2 0-2-2v-${h}q0-2 2-2z`;
 }
 
 // Thousands of individually positioned glyphs can exceed a frame on a
@@ -319,7 +315,7 @@ class CanvasInk {
 
   cacheKey(item) {
     const s = item.sprite;
-    return item.airway ? `${s.key}:${item.arrow}:${item.active}` : s.key;
+    return item.airway ? `${s.key}:${item.active}` : s.key;
   }
 
   prepare(item, frameTick) {

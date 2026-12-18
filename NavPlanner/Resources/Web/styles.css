@@ -13,6 +13,8 @@
   --muted: #9badc2;
   --accent: #54bdff;
   --accent-strong: #38bdf8;
+  --input-focus-border: var(--accent-strong);
+  --input-focus-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-strong) 26%, transparent);
   --accent-2: #ffd166;
   --success: #48d597;
   --route-blue: #a76cff;
@@ -84,6 +86,8 @@ html[data-theme-mode="day"] {
   --muted: #647684;
   --accent: #247da2;
   --accent-strong: #0c62a9;
+  --input-focus-border: #0c62a9;
+  --input-focus-shadow: 0 0 0 2px rgba(12, 98, 169, 0.22);
   --accent-2: #a36e18;
   --success: #2f836f;
   --route-blue: #5d5fb0;
@@ -155,6 +159,8 @@ html[data-theme="night"][data-dark-map-enabled="false"] {
     --muted: #647684;
     --accent: #247da2;
     --accent-strong: #0c62a9;
+    --input-focus-border: #0c62a9;
+    --input-focus-shadow: 0 0 0 2px rgba(12, 98, 169, 0.22);
     --accent-2: #a36e18;
     --success: #2f836f;
     --route-blue: #5d5fb0;
@@ -235,7 +241,7 @@ body {
   scrollbar-color: rgba(4, 54, 104, 0.34) rgba(255, 255, 255, 0.035);
 }
 
-input,
+input:not([type="range"], [type="checkbox"], [type="radio"]),
 textarea {
   -webkit-user-select: text;
   user-select: text;
@@ -256,6 +262,7 @@ svg,
 .query-flight-card,
 .settings-card,
 .telemetry-floating-control,
+.telemetry-hud-strip,
 .telemetry-panel,
 .waypoint-chip,
 .etops-pill-group {
@@ -569,6 +576,18 @@ html[data-dark-map-active="true"] #map {
   gap: 8px;
   width: min(440px, calc(100vw - 24px));
   pointer-events: none;
+}
+
+body[data-telemetry-active="true"] #globalToastHost,
+body[data-telemetry-active="true"] .global-toast-host {
+  top: max(54px, calc(env(safe-area-inset-top) + 42px));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #globalToastHost,
+  .global-toast-host {
+    transition: top 0.18s ease;
+  }
 }
 
 .global-toast {

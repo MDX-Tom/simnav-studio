@@ -54,11 +54,20 @@ export function registerPlanPage(context) {
     });
   }
   if (typeof addCustomWaypoint === "function") {
-    (elements.customWaypointAddButton || document.getElementById("customWaypointAddBtn"))
+    (elements.addCustomCoordBtn || document.getElementById("addCustomCoordBtn"))
       ?.addEventListener("click", () => Promise.resolve(addCustomWaypoint()).catch(onError));
   }
   if (typeof clearAvoidFixes === "function") {
-    (elements.clearAvoidFixesButton || document.getElementById("clearAvoidFixesBtn"))
-      ?.addEventListener("click", () => Promise.resolve(clearAvoidFixes()).catch(onError));
+    const clearButton = document.querySelector("[data-avoid-clear]");
+    if (clearButton) {
+      clearButton.addEventListener("click", () => Promise.resolve(clearAvoidFixes()).catch(onError));
+    } else {
+      (elements.waypointAvoidList || document.getElementById("waypointAvoidList"))
+        ?.addEventListener("click", (event) => {
+          if (event.target instanceof Element && event.target.closest("[data-avoid-clear]")) {
+            Promise.resolve(clearAvoidFixes()).catch(onError);
+          }
+        });
+    }
   }
 }
