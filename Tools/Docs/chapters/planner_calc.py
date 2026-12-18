@@ -106,8 +106,8 @@ CHAPTER = {
                     (
                         "单向与同分确定性",
                         "Direction &amp; Tie-Break",
-                        "建图严格按 <code>route_identifier + seqno</code> 分段并遵守 PMDG <code>direction_restriction</code>（单向航段仅建合法方向边）；优先队列引入确定性 key tie-break，保证跨平台、冷/热缓存结果逐字节一致，不会在同长度路径间随机抖动。",
-                        "Graph partitioning follows <code>route_identifier + seqno</code> and honors PMDG <code>direction_restriction</code> (one-way edges only in the legal direction). Deterministic heap tie-breaks ensure byte-identical cold and warm routes across macOS, Linux, and Windows.",
+                        "建图严格按 <code>route_identifier + seqno</code> 分段并遵守 PMDG <code>direction_restriction</code>（单向航段仅建合法方向边）；输出计划航段时，<code>legRelativeAirwayDirection</code> 与 <code>combineAirwayLegDirections</code> 将数据库限制换算为相对当前航段行进方向的语义值——<code>F</code>（顺向单行）、<code>B</code>（逆向单行）、<code>U</code>（无限制双向）、<code>mixed</code>（跨多子段混合限制）或未知（<code>nil</code>/空，前端绝不臆断为双向 <code>↔</code>）；优先队列引入确定性 key tie-break，保证跨平台、冷/热缓存结果逐字节一致，不会在同长度路径间随机抖动。",
+                        "Graph partitioning follows <code>route_identifier + seqno</code> and honors PMDG <code>direction_restriction</code> (one-way edges only in the legal direction). Planned leg payloads convert raw database restrictions relative to traversal direction via <code>legRelativeAirwayDirection</code> and <code>combineAirwayLegDirections</code> into <code>F</code> (forward one-way), <code>B</code> (reverse one-way), <code>U</code> (unrestricted bidirectional), <code>mixed</code> (multi-segment mixed restrictions), or unknown (<code>nil</code>/empty—never promoted to bidirectional <code>↔</code> in popups). Deterministic heap tie-breaks ensure byte-identical cold and warm routes across macOS, Linux, and Windows.",
                     ),
                     (
                         "连续与重复航路合并",
@@ -195,7 +195,7 @@ CHAPTER = {
                     [
                         ("计算维度", "Calculation Aspect"),
                         ("本地核心实现（断网 100% 可用）", "Local-First Behavior (100% Offline)"),
-                        ("v122 拓展与精度细节", "v122 Extensions &amp; Precision Details"),
+                        ("v122–v125 拓展与精度细节", "v122–v125 Extensions &amp; Precision Details"),
                     ],
                     [
                         [
@@ -205,18 +205,18 @@ CHAPTER = {
                         ],
                         [
                             ("<strong>Cost Index 与阶梯爬升</strong>", "<strong>Cost Index &amp; Step Climbs</strong>"),
-                            ("自动计算 TOC/TOD、爬升率质量衰减与恒定下降率（0–4000 fpm）；支持 ZFW/燃油双滑块（逻辑像素对齐，误差 ≤ 0.015 px）", "Computes TOC/TOD, weight-adjusted climb rate, and constant descent (0–4000 fpm); zoom-invariant sliders (≤ 0.015 px error)"),
-                            (f"{role('v122', 'v122', 'v122')} 引入 <strong>Cost Index（CI）</strong> 经济巡航调节、自动阶梯爬升建议，以及可按航段点选编辑的<strong>交互式阶梯高度覆盖</strong>", f"{role('v122', 'v122', 'v122')} Adds <strong>Cost Index (CI)</strong> cruise adjustment, automatic step-climb hints, and interactive per-segment <strong>step-altitude overrides</strong>"),
+                            ("自动计算 TOC/TOD、爬升率质量衰减与恒定下降率（0–4000 fpm）；统一 ZFW/燃油滑块交互与视觉高度及键盘 <code>focus-visible</code> 样式", "Computes TOC/TOD, weight-adjusted climb rate, and constant descent (0–4000 fpm); unified ZFW/fuel slider track &amp; hit height plus consistent keyboard <code>focus-visible</code> rings"),
+                            (f"{role('v122', 'v122–v125', 'v122–v125')} <strong>Cost Index（CI）</strong>通过 <code>commitCostIndexValue</code> 仅在真实提交值变化时重算 Mach——未修改失焦或清空失焦均回填当前 CI 并保留手调 Mach；<strong>交互式阶梯高度覆盖</strong>仅作用于含巡航段的航段（<code>cruiseEligibleLegKeys</code>），并受动态爬升/下降包线（<code>climbSlopeAtAlt</code> / <code>descentSlopeAtAlt</code>）、地形 +1,500 ft 净空、升限与程序限制约束，完整保留真实爬升与下降过渡而非把整段拉平为巡航高度", f"{role('v122', 'v122–v125', 'v122–v125')} <strong>Cost Index (CI)</strong> uses <code>commitCostIndexValue</code> to recompute Mach only on a genuine committed change—unchanged or empty blur normalizes the field while preserving manual Mach. Interactive <strong>step-altitude overrides</strong> apply only to cruise-eligible legs (<code>cruiseEligibleLegKeys</code>) and obey dynamic climb/descent slopes (<code>climbSlopeAtAlt</code> / <code>descentSlopeAtAlt</code>), terrain +1,500 ft clearance, ceiling, and procedure limits—preserving real climb/descent ramps instead of flattening an entire leg"),
                         ],
                         [
                             ("<strong>燃油与 ALTN 备降油</strong>", "<strong>Fuel &amp; ALTN Trip Fuel</strong>"),
                             ("紧凑双栏 SimBrief <code>PLANNED FUEL</code>（<code>TRIP / CONT 15 MIN / ALTN / FINRES / MINIMUM T/OFF / EXTRA / TAXI / BLOCK</code>），支持 <code>lb/kg</code> 与 <code>inHg/hPa</code> 切换", "Compact SimBrief <code>PLANNED FUEL</code> sheet with <code>lb/kg</code> and <code>inHg/hPa</code> toggles"),
-                            (f"{role('v122', 'v122', 'v122')} 设置 <code>ALTN</code> 后按真实大圆距离重算备降油与时间；新增一键<strong>补齐最低起飞油（Fill Min T/Off Fuel）</strong>", f"{role('v122', 'v122', 'v122')} Computes real great-circle <code>ALTN</code> fuel &amp; time when an alternate is set, plus one-click <strong>Fill Min Takeoff Fuel</strong>"),
+                            (f"{role('v122', 'v122–v125', 'v122–v125')} 设置 <code>ALTN</code> 后按真实大圆距离重算备降油与时间；集成全宽 <strong>补齐最低起飞油（<code>fillMinimumTakeoffFuel</code>）</strong>从当前输入重新建模，最多迭代 12 轮求解计入燃油增重反馈（<code>weightRatio</code>）的自洽起飞油并在提示成功前复核最终剖面零缺口，若受重量/油箱上限约束无可行解则如实提示剩余缺口；<code>.simnav</code> 往返保留合法 <code>0</code> 燃油、兼容 <code>runways/selectedRunways</code> 并在首轮建图保留导入的阶梯覆盖", f"{role('v122', 'v122–v125', 'v122–v125')} Computes real great-circle <code>ALTN</code> fuel &amp; time when an alternate is set. The integrated <strong>Fill Min Takeoff Fuel (<code>fillMinimumTakeoffFuel</code>)</strong> solver rebuilds from current inputs and iterates up to 12 passes accounting for carried-fuel weight feedback (<code>weightRatio</code>), verifying zero shortfall before reporting success—or reporting the exact remaining shortfall when weight/tank limits bind. <code>.simnav</code> round-trips preserve valid zero fuel, normalize <code>runways/selectedRunways</code>, and retain imported step overrides across initial profile creation"),
                         ],
                         [
                             ("<strong>三段式 OFP SVG 与跟飞</strong>", "<strong>3-Band OFP SVG &amp; Sync</strong>"),
                             ("上层 FL/hPa + 局部 Procedure <code>+ / − / B / exact</code> 约束符号；中层独立地形面积带；底层独立 Windy 降水带；<code>viewBox</code> 严锁真实布局尺寸（轴比 1.000）", "Top FL/hPa + local procedure caps; middle dedicated terrain band; bottom Windy rain band; aspect-locked SVG <code>viewBox</code> (ratio 1.000)"),
-                            (f"{role('v122', 'v122', 'v122')} 实时跟飞或离线演示飞行激活时，剖面实时渲染飞机位置标记与距 TOD 剩余海里数", f"{role('v122', 'v122', 'v122')} Live telemetry or offline demo playback projects the live aircraft marker and distance-to-TOD directly onto the profile"),
+                            (f"{role('v122', 'v122–v125', 'v122–v125')} 与地图顶部 HUD 共用 <code>projectTelemetryOntoRoute()</code> 沿航路进度解算：演示模式直接读取累计里程，实时遥测综合航向、上一位置连续性与段距离消除往返/重叠航路歧义，两处统一输出一致的飞机位置与距 TOD 剩余海里数，并在位置过期时同步退出活跃态", f"{role('v122', 'v122–v125', 'v122–v125')} Shares <code>projectTelemetryOntoRoute()</code> with the map HUD: Demo mode uses cumulative progress directly while Live mode disambiguates overlapping or out-and-back legs via heading alignment, prior continuity, and segment distance—driving identical aircraft progress and distance-to-TOD everywhere, and clearing live state cleanly on position expiry"),
                         ],
                     ],
                 ),

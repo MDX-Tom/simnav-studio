@@ -10,7 +10,7 @@
   <a href="https://github.com/MDX-Tom/simnav-studio/stargazers"><img src="https://img.shields.io/github/stars/MDX-Tom/simnav-studio?logo=github&label=Stars" alt="GitHub Stars" /></a>
   <img src="https://img.shields.io/badge/Platforms-iOS%20%7C%20macOS%20%7C%20Local%20Web-475569" alt="iOS, macOS, and Local Web" />
   <img src="https://img.shields.io/badge/Swift-6.1%2B%20(SwiftPM%205.10%20%7C%20Xcode%205.0%20mode)-F05138?logo=swift&logoColor=white" alt="Swift 6.1+ (SwiftPM 5.10, Xcode Swift 5.0 language mode)" />
-  <img src="https://img.shields.io/badge/Archive-v0.1.2%20%7C%20Source%20v122-0F766E" alt="Archive v0.1.2 | Current source v122" />
+  <img src="https://img.shields.io/badge/Archive-v0.1.2%20%7C%20Source%20v128-0F766E" alt="Archive v0.1.2 | Current source v128" />
 </p>
 
 <p>
@@ -58,7 +58,7 @@ SimNav Studio is a local-first planning desk for flight simulation, delivered as
 The Apple Apps use a SwiftUI shell around the shared Web workspace; Local Web serves that exact same `NavPlanner/Resources/Web/` tree over localhost. Both transports call the same Swift planner and database runtime, so there is no second UI or business backend to synchronize. Apple data remains in the App sandbox, while Local Web uses its own data root.
 
 > [!NOTE]
-> **Current source vs. historical archive:** The active development tree (`navplanner-resource-version` v117–v122) includes continuous floating-point camera zooming, MapLibre vector basemaps (`Topo Vector` / `Aero`, Protomaps v4 / OpenMapTiles offline vector packages, and native dark aviation vector styles with shared Terrarium DEM contours/hillshade), hybrid Canvas/SVG/packed-airway rendering, Local Web security/concurrency hardening, and v122 flight-simulation workflow extensions (MSFS/X-Plane/PMDG/GPX/GeoJSON/`.simnav` exchange, visual waypoint editing & avoid fixes, live METAR/TAF & runway wind components, SimBrief OFP import, ALTN/ETOPS/OAT-ISA/Cost Index/step-climb/custom performance packs, ±50 NM offline corridors, loopback Moving Map telemetry & demo flight, and Apple Shortcuts). Historical `releases/release-0.1.2` packages represent the earlier v0.1.2 snapshot archived under its own manifest and checksums, not the latest source tree.
+> **Current source vs. historical archive:** The active development tree (`navplanner-resource-version`: `20261218-icons-v128`, covering v117–v128) includes continuous floating-point camera zooming (with target-accumulating 160 ms zoom glide and interrupted-glide lifecycle handling), MapLibre vector basemaps (`Topo Vector` retaining roads/buildings vs. Light/Dark `Aero` suppressing 8 clutter source-layer categories + 28 explicit layer IDs, semantic terrain ordering beneath water/aeroways, genuine base-tile readiness, strict offline failure recovery, and offline Protomaps v4 / OpenMapTiles dark vector styles with shared Terrarium DEM), hybrid Canvas/SVG/packed-airway rendering (with inline one-way airway darts clearing badges and leg-relative planned airway directions), Local Web security/concurrency hardening, flight-simulation workflows (6-format exchange & lossless `.simnav`, visual waypoint editing & avoid fixes, live METAR/TAF & runway winds, SimBrief OFP import, ALTN/ETOPS, self-consistent Fill Min Fuel, climb/descent-preserving step-altitude envelopes, CI/OAT-ISA/custom performance packs, antimeridian/polar-guarded ±50 NM corridors, bottom-right EFB Moving Map with slim top-center HUD, Aviation Magenta trail, true `gs/20` 3-min vector, position-freshness expiry, transactional loopback UDP/HTTP sync & shared along-route TOD, and Apple Shortcuts), new Porcelain & Obsidian ILS+PAPI app icon lineup (Style 1 default `E3-2B`, Style 2 `E3-2D`, Style 3 `E3-2E`, plus archived Style 4 & backup Style 5 masters), plus iOS/mobile viewport, bezel- & Home-Indicator-safe compact bottom dock, slim sheet handle, rotation, and `NavPlannerSchemeHandler` lifecycle hardening. Automated/headless verification gates track this tree while physical-hardware and live-network acceptance remain separate pre-release steps. Historical `releases/release-0.1.0`, `release-0.1.1`, and `release-0.1.2` archives remain untouched under their own manifests and checksums and do not reflect the latest source tree.
 
 | Formal platform | Delivery | Current source status |
 |---|---|---|
@@ -82,8 +82,8 @@ The Apple Apps use a SwiftUI shell around the shared Web workspace; Local Web se
 | 🧭 | **Local route planning & visual editing** | Build and draw routes, leave Route blank for full auto-planning or insert `***` for segments, swap airports, set an alternate (`ALTN`), edit waypoint order or custom lat/lon fixes (e.g. `5030N/02000W`), insert / `DCT` / avoid fixes directly from map popups, and toggle ETOPS 60/120/180 rings. |
 | 📤 | **Simulator exchange & SimBrief** | Copy standard route strings in one click; import and export MSFS `.pln`, X-Plane `.fms`, PMDG `.rte`, GPX, GeoJSON, and `.simnav` workspace bundles; optionally import a SimBrief OFP by Pilot ID or launch routes via Apple Shortcuts (`AppIntents`). |
 | 🛬 | **Airports, procedures & METAR/TAF** | Browse runways, frequencies, `SID`, `STAR`, and `APPROACH` paths (RF / AF arcs, missed approaches, holding geometry), enhanced with optional live METAR/TAF cards and runway headwind/crosswind hints that degrade silently offline. |
-| 🗺️ | **Layered map & Moving Map** | Toggle basemaps, route types, procedures, FR24 tracks, nav overlays, and ETOPS rings; undo, redo, or clear drawings; follow simulator flights via loopback `127.0.0.1` UDP (X-Plane `DATA` / JSON), HTTP push, or built-in offline demo playback with trail and profile sync. |
-| 📐 | **Flight calculation desk** | Configure aircraft, weights, fuel, cruise, Cost Index, step-climb hints, interactive step-altitude overrides, real upper-air OAT/ISA temperatures, ALTN fuel, one-click minimum takeoff fuel fill, and custom importable JSON aircraft performance packs. |
+| 🗺️ | **Layered map & Moving Map** | Toggle basemaps, route types, procedures, FR24 tracks, nav overlays (with one-way airway directional darts), and ETOPS rings; undo, redo, or clear drawings; follow simulator flights via loopback `127.0.0.1` UDP (X-Plane `DATA` / JSON), HTTP push, or built-in offline demo playback with slim HUD, Aviation Magenta trail, `gs/20` 3-min vector, and shared along-route TOD sync. |
+| 📐 | **Flight calculation desk** | Configure aircraft, weights, fuel, cruise, Cost Index (preserving manual Mach on unchanged blur), step-climb hints, climb/descent-preserving step-altitude overrides, real upper-air OAT/ISA temperatures, ALTN fuel, self-consistent one-click minimum takeoff fuel fill, and custom importable JSON aircraft performance packs. |
 | 📡 | **FR24 track comparison** | Query first through the shared backend. Only if FR24 requests verification, open the App-owned WebKit session on Apple/macOS Local Web or a private Chromium session on Windows/Linux Local Web; Local Web syncs and closes it automatically. Download, draw, and match tracks without an official API credential; Apple file pickers import GPX; Local Web also imports FR24 CSV and KML. |
 | 💾 | **Offline maps, vector dark & corridors** | Import or download PMTiles (Protomaps v4 & OpenMapTiles with native dark aviation vector styles), MBTiles, SQLite tile stores, legacy Web `tiles/`, and ±50 NM route corridor packs (tiles + Terrarium DEM + offline weather snapshots). |
 | 🗄️ | **Local navigation databases** | Import `.s3db`, `.sqlite`, `.sqlite3`, or `.db`, switch databases, remove unused copies, and restore the bundled database. |
@@ -220,7 +220,7 @@ Downloaded tracks are cached locally as GPX, playback JSON, and metadata. Query 
 
 **Choose a base map**
 
-In **Settings → Map Selection → Online Map Source**, keep ArcGIS (default) or select **Topo Vector** for relief and contours or **Aero** for fewer ground details. Both vector styles use OpenFreeMap, require WebGL, and support native dark aviation vector styling alongside offline Protomaps v4 / OpenMapTiles vector packages.
+In **Settings → Map Selection → Online Map Source**, keep ArcGIS (default) or select **Topo Vector** for relief, contours, and ground roads/buildings, or **Aero** for an aviation-focused light/dark palette that suppresses 8 clutter source-layer categories and 28 explicit layer IDs. Both vector styles use OpenFreeMap, require WebGL, order terrain semantically beneath water and aeroways, and support native dark aviation vector styling alongside offline Protomaps v4 / OpenMapTiles vector packages.
 
 On high-density screens, **Map Clarity Offset 0** shows an available preview while finer raster tiles load, unless the browser reports Data Saver. Choose **−1** to reduce traffic. **+1** and **+2** request higher levels up to the source limit. These settings change image detail, not the map scale or the size of route labels.
 
@@ -235,8 +235,8 @@ Online map cache and offline packages are managed separately. Clearing the onlin
 
 **Moving Map telemetry & `.simnav` workspace bundles**
 
-1. Tap the compact **Follow / Telemetry** pill on the map to start **Live Telemetry** (polling `/api/telemetry/state`), launch a 100% offline **Demo Flight** along the active route (with speed multiplier and pause), or toggle camera follow.
-2. In **Settings → Simulator Telemetry**, optionally enable the loopback-only (`127.0.0.1`, off by default) UDP listener (default port `49003`) for X-Plane `DATA` binary packets or UTF-8 JSON packets, or push JSON updates over authenticated local HTTP (`POST /api/telemetry/update`).
+1. Tap the bottom-right **Track / Moving Map** button above the zoom controls to open its non-shifting popover, start **Live Telemetry** (polling `/api/telemetry/state` with separate position-freshness expiry), launch a 100% offline **Demo Flight** along the active route (with speed multiplier and pause), or toggle camera follow (with 20% look-ahead and drag auto-unlock / 1-tap recenter via the top-center slim HUD).
+2. In **Settings → Simulator Telemetry** (or directly inside the Moving Map popover, which syncs transactionally with Settings), optionally enable the loopback-only (`127.0.0.1`, off by default) UDP listener (default port `49003`) for X-Plane `DATA` binary packets or UTF-8 JSON packets, or push JSON updates over authenticated local HTTP (`POST /api/telemetry/update`).
 3. In **Settings → Workspace Backup** (or Plan's exchange drawer), export and restore complete `.simnav` workspace snapshots (airports, route, avoid fixes, procedures, aircraft, and calculation inputs).
 
 **Navigation databases**
@@ -434,8 +434,8 @@ ephemeral authenticated host relay. Normal Query, history, and playback requests
 backend without a browser data page or a second FR24 backend. Chromium fallback keeps its randomized
 DevTools port on private loopback; only the private relay can reach it in Docker mode. The historical v0.1.2
 archive was generated from its own earlier reviewed commit; rebuilding from the
-current source tree produces a new release candidate reflecting v117–v122
-improvements.
+current source tree produces a new release candidate reflecting v117–v128
+(`20261218-icons-v128`) improvements.
 
 The browser does not execute Swift itself: each launcher starts a loopback HTTP
 process. Hummingbird 2.22.0 is used on macOS/Linux but does not support Windows,
@@ -544,7 +544,7 @@ The Web package includes the exact release-selected navigation database shipped 
 activates a private copy on first launch. It contains no user map, track, FR24 session, cache, or token;
 import additional data you are permitted to use from the browser. The historical
 v0.1.2 archive was verified against its own manifest and checksums; current
-source packaging validates the latest v117–v122 modules and transports.
+source packaging validates the latest v117–v128 (`20261218-icons-v128`) modules and transports.
 
 </details>
 
@@ -585,7 +585,7 @@ Tools/LocalWeb/audit_web_release.sh /tmp/SimNav-Web-check --docker-smoke
 - Replace `database/e_dfd_PMDG_release.s3db` with the latest release database; verify its AIRAC, `PRAGMA quick_check`, bundled SHA-256 parity, and compatibility in both the IPA and DMG.
 - Confirm licensing and distribution rights for the bundled example database, imported navigation databases, offline map packages, and basemap sources.
 - Update version, build number, display name, signing, app icon, and alternate-icon metadata.
-- Test iPhone compact width, iPhone landscape, iPad portrait, and iPad landscape.
+- Test on physical iPhone/iPad hardware (portrait, landscape, safe-area dock, focus/keyboard zoom lock) and macOS before public release; automated/headless suites and simulator runs do not replace physical-device or live-network acceptance.
 - Verify airplane-mode launch, airport search, airport detail, route planning (including custom coordinates and avoid fixes), procedure drawing, nav-overlay rendering, offline maps (including native dark vector styles and ±50 NM corridor caching), `.pln`/`.fms`/`.rte`/`.gpx`/`.geojson`/`.simnav` exchange, offline demo flight / loopback telemetry, and silent offline fallback for METAR/TAF and SimBrief.
 - Verify Apple/macOS Local Web App-owned WebKit and Windows/Linux private-browser FR24 sessions, Cloudflare handling, route query, playback download, GPX/CSV/KML import, profile, failed-download, drawing, matching, sharing, and cache paths.
 - Verify all three Web launchers, native Windows SwiftNIO artifact smoke when included, both HTTP transports, Docker loopback publication, data-volume persistence, exact IPA/DMG/Web database parity, and the absence of user data.

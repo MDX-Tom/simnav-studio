@@ -27,8 +27,8 @@ CHAPTER = {
     "short_en": "Overview",
     "title_zh": "第 1 册 · 产品全景与核心工作流",
     "title_en": "Vol. 1 · Product Overview & Core Workflows",
-    "summary_zh": "SimNav Studio 本地优先设计理念、三端正式交付矩阵、五步核心工作流实景对照、v122 源码与历史 v0.1.2 归档边界及安全声明。",
-    "summary_en": "Local-first philosophy, tri-platform delivery matrix, five-step workflow visual walkthrough, active v122 source vs. archived v0.1.2 boundary, and safety disclaimer.",
+    "summary_zh": "SimNav Studio 本地优先设计理念、三端正式交付矩阵、五步核心工作流实景对照、v125 源码与历史 v0.1.2 归档边界及安全声明。",
+    "summary_en": "Local-first philosophy, tri-platform delivery matrix, five-step workflow visual walkthrough, active v125 source vs. archived v0.1.2 boundary, and safety disclaimer.",
     "sections": [
         {
             "id": "sec-01",
@@ -227,8 +227,8 @@ CHAPTER = {
             "num": "04",
             "kicker_zh": "04 · 当前源码树 vs 历史归档边界",
             "kicker_en": "04 · Active Source Tree vs. Historical Archive",
-            "title_zh": "精确区分源码 v122 与历史发布 v0.1.2",
-            "title_en": "Distinguishing Active Source v122 from Archived v0.1.2",
+            "title_zh": "精确区分源码 v125 与历史发布 v0.1.2",
+            "title_en": "Distinguishing Active Source v125 from Archived v0.1.2",
             "body": "\n".join([
                 p_bi(
                     "SimNav Studio 严格区分<strong>当前源码审计</strong>、<strong>历史归档复核</strong>与<strong>构建全新发布候选</strong>三类操作，防止新周期或新能力回溯污染既有发行记录。",
@@ -237,24 +237,24 @@ CHAPTER = {
                 table(
                     [
                         ("维度", "Dimension"),
-                        ("当前源码开发树（<code>v117–v122</code>）", "Active Source Tree (<code>v117–v122</code>)"),
-                        ("历史归档（<code>releases/release-0.1.2</code>）", "Historical Archive (<code>releases/release-0.1.2</code>)"),
+                        ("当前源码开发树（<code>v117–v125</code>）", "Active Source Tree (<code>v117–v125</code>)"),
+                        ("历史归档（<code>releases/release-0.1.0..0.1.2</code>）", "Historical Archives (<code>releases/release-0.1.0..0.1.2</code>)"),
                     ],
                     [
                         [
                             ("资源版本标记", "Resource Version"),
-                            ("<code>navplanner-resource-version = 20261216-feature-expansion-v122</code>", "<code>navplanner-resource-version = 20261216-feature-expansion-v122</code>"),
-                            ("封存当时提交的 manifest 与 SHA-256 校验清单", "Frozen under its release-time manifest and SHA-256 sums"),
+                            ("<code>navplanner-resource-version = 20261218-icons-v128</code>", "<code>navplanner-resource-version = 20261218-icons-v128</code>"),
+                            ("封存各自发布提交的 manifest 与 SHA-256 校验清单", "Frozen under each release's manifest and SHA-256 sums"),
                         ],
                         [
                             ("地图与矢量内核", "Map &amp; Vector Kernel"),
-                            ("连续浮点相机、<code>cover→detail→refine</code> 渐进栅格、OpenFreeMap &amp; 离线 Protomaps v4 / OpenMapTiles 原生暗色矢量、<code>SNM1</code> 52B 航路、Canvas+SVG+CanvasInk 混合渲染", "Continuous camera, <code>cover→detail→refine</code> raster, OpenFreeMap &amp; offline Protomaps v4 / OpenMapTiles native dark vector, <code>SNM1</code> 52B airways, hybrid Canvas+SVG+CanvasInk"),
-                            ("早期已审查快照，不包含后续 v117–v122 内核升级", "Earlier reviewed snapshot prior to v117–v122 kernel upgrades"),
+                            ("连续浮点相机与目标累积 160 ms 按钮缩放滑行（含中断滑行单次 <code>zoomend</code> 收敛与连击控件穿透）、<code>cover→detail→refine</code> 渐进栅格、OpenFreeMap <code>Topo Vector</code>（保留道路/建筑）与日/夜统一 <code>Aero</code>（屏蔽 8 类杂项源图层 + 28 个显式 ID）、语义水系/机场地形排序、真实基础瓦片就绪判定与严格离线故障恢复、离线 Protomaps v4 / OpenMapTiles 原生暗色矢量、<code>SNM1</code> 52B 航路 + 自动避让徽标的单向飞镖箭头 + 航段相对计划航路方向、跨日界线/极区保护走廊", "Continuous camera with target-accumulating 160 ms zoom glide (single-<code>zoomend</code> interruption &amp; rapid-click control passthrough), <code>cover→detail→refine</code> raster, OpenFreeMap <code>Topo Vector</code> (retaining roads/buildings) vs. Light/Dark <code>Aero</code> (suppressing 8 source-layer categories + 28 explicit IDs), semantic water/aeroway terrain ordering, genuine base-tile readiness &amp; strict offline recovery, offline Protomaps v4 / OpenMapTiles dark vector, <code>SNM1</code> 52B airways + badge-clearing one-way darts + leg-relative planned airway directions, and antimeridian/polar-guarded corridors"),
+                            ("早期已审查快照，不包含后续 v117–v125 内核升级", "Earlier reviewed snapshots prior to v117–v125 kernel upgrades"),
                         ],
                         [
-                            ("模拟飞行工作流", "Flight-Sim Extensions"),
-                            ("6 格式航路交换、SimBrief OFP、METAR/TAF 跑道风、ALTN/ETOPS/CI/阶梯爬升/自定义性能包、±50 NM 走廊、回环跟飞与离线演示、Apple Shortcuts", "6-format exchange, SimBrief OFP, METAR/TAF runway winds, ALTN/ETOPS/CI/step-climb/custom perf packs, ±50 NM corridors, loopback telemetry &amp; demo flight, Apple Shortcuts"),
-                            ("保持只读归档，不自动覆盖；用 <code>verify_archive.py</code> 离线核验", "Preserved read-only; verified offline via <code>verify_archive.py</code>"),
+                            ("模拟飞行、端侧体验与验证边界", "Flight-Sim, Mobile UX &amp; Verification Scope"),
+                            ("6 格式交换与无损 <code>.simnav</code>、SimBrief OFP、METAR/TAF 跑道风、自洽一键补齐最低起飞油、保留爬升/下降包线的阶梯高度覆盖、未改动 CI 失焦保留手调 Mach、右下角 EFB 跟飞（独立位置新鲜度、品红尾迹、<code>gs/20</code> 真 3 分钟预测向量、事务化 UDP 同步、HTTP/<code>bridge</code> 识别与共享沿航路 TOD）、Apple Shortcuts、iOS 三层零自动缩放锁与分场景表单字号策略、WebGL 上浮层移除 <code>backdrop-filter</code>、全安全区贴底导航栏、弹窗打开零漂移抽屉缩放、旋屏页签同步与 <code>NavPlannerSchemeHandler</code> 三队列/序列化生命周期加固；当前源码以自动化/无头测试守卫，真机硬件与实网验收仍待公开发布前另行完成", "6-format exchange &amp; lossless <code>.simnav</code>, SimBrief OFP, METAR/TAF runway winds, self-consistent Fill Min Fuel solver, climb/descent-preserving step-altitude envelopes, unchanged-CI blur preserving manual Mach, bottom-right EFB Moving Map (separate position freshness, Aviation Magenta trail, true <code>gs/20</code> 3-min vector, transactional UDP sync, HTTP/<code>bridge</code> detection &amp; shared along-route TOD), Apple Shortcuts, 3-layer iOS zoom lock &amp; documented mobile form sizing, iOS/mobile <code>backdrop-filter</code> removal over WebGL, full safe-area flush bottom dock, popup-open zero-drift sheet resize, rotation tab reconciliation, and <code>NavPlannerSchemeHandler</code> 3-queue serialized lifecycle hardening; guarded by automated/headless gates with physical-hardware &amp; live-network acceptance pending prior to public release"),
+                            ("保持只读归档，严禁覆盖；用 <code>verify_archive.py</code> 离线核验", "Preserved read-only and never overwritten; verified offline via <code>verify_archive.py</code>"),
                         ],
                     ],
                 ),

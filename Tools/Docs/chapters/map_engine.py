@@ -77,10 +77,10 @@ CHAPTER = {
                             ("开启 Dark Mode Map 时自动切至 <code>arcgis-dark</code>，绝不对图面施加反色滤镜", "Switches to <code>arcgis-dark</code> when Dark Mode Map is enabled; no CSS invert"),
                         ],
                         [
-                            (f"<code>Topo Vector</code> / <code>Aero</code> {role('v122', '原生暗色矢量', 'Native Dark Vector')}", f"<code>Topo Vector</code> / <code>Aero</code> {role('v122', 'Native Dark Vector', 'Native Dark Vector')}"),
+                            (f"<code>Topo Vector</code> / <code>Aero</code> {role('v122', 'v123–v125 矢量', 'v123–v125 Vector')}", f"<code>Topo Vector</code> / <code>Aero</code> {role('v122', 'v123–v125 Vector', 'v123–v125 Vector')}"),
                             ("OpenFreeMap MVT 矢量（需 WebGL）", "OpenFreeMap MVT vector (WebGL)"),
                             ("矢量连续超采", "Continuous vector"),
-                            ("由 <code>buildOnlineVectorStyle</code> 原地切换为低眩光暗色航空矢量样式，保留 <code>dem-shared</code> 山影/等高线", "Switches in place via <code>buildOnlineVectorStyle</code> to low-glare dark aviation vector styling with <code>dem-shared</code> relief"),
+                            ("由 <code>buildOnlineVectorStyle</code> + <code>getVectorTerrainPaintSpec</code> 统一驱动日/夜样式并明确区分两种模式：<strong><code>Aero</code></strong> 屏蔽 <strong>8 类杂项源图层</strong>（<code>transportation</code>、<code>transportation_name</code>、<code>building</code>、<code>poi</code>、<code>park</code>、<code>landuse</code>、<code>aerodrome_label</code>、<code>housenumber</code>）与 <strong>28 个显式图层 ID</strong>，聚焦无缝水系、柔和国界与 z9+ 跑道；<strong><code>Topo Vector</code></strong> 则保留道路与建筑几何并配低干扰地形配色。二者均借 <code>resolveVectorTerrainInsertionIds</code> 按语义将山影/等高线严格插在最早可见 <code>water/waterway/aeroway</code> 图层之前、将等高线标注插在标签层之前", "Driven by <code>buildOnlineVectorStyle</code> &amp; <code>getVectorTerrainPaintSpec</code> with an explicit split between modes: <strong><code>Aero</code></strong> suppresses <strong>8 clutter source-layer categories</strong> (<code>transportation</code>, <code>transportation_name</code>, <code>building</code>, <code>poi</code>, <code>park</code>, <code>landuse</code>, <code>aerodrome_label</code>, <code>housenumber</code>) plus <strong>28 explicit layer ID patterns</strong> for clean water, subtle borders, and z9+ runways, whereas <strong><code>Topo Vector</code></strong> retains road and building geometry alongside topographic relief. Both call <code>resolveVectorTerrainInsertionIds</code> to place hillshade/contours semantically before the earliest visible <code>water/waterway/aeroway</code> layer and contour labels before label layers"),
                         ],
                         [
                             ("<code>terrain_terrarium</code>", "<code>terrain_terrarium</code>"),
@@ -143,8 +143,8 @@ CHAPTER = {
                     (
                         "连续相机内核",
                         "camera.js",
-                        "滚轮、触控板与双指捏合绕同一未取整的浮点锚点连续变焦，每帧仅调用一次 Leaflet 触摸预览并在空闲或手势交接时提交；滚轮停下不提前打断鼠标按住拖动，双指松开一指后剩余单指无缝交还原拖动处理器；保留非 pinch 最终提交防止离线图停留在旧级别。所有对 Leaflet 1.9 内部钩子的依赖均集中在本文件内。",
-                        "Wheel, trackpad, and pinch gestures zoom continuously around one unrounded anchor, invoking Leaflet's touch preview once per frame and committing on idle or handoff. Wheel stop never aborts a held mouse drag, releasing one finger of a pinch hands off cleanly to single-finger pan, and non-pinch final commits always fire so offline maps never stick at an old level. All Leaflet 1.9 internal hooks stay isolated in this single adapter.",
+                        "滚轮、触控板与双指捏合绕同一未取整的浮点锚点连续变焦，每帧仅调用一次 Leaflet 触摸预览并在空闲或手势交接时提交；滚轮停下不提前打断鼠标按住拖动，双指松开一指后剩余单指无缝交还原拖动处理器，且双指捏合通过 <code>isInteractiveMapSurfaceTarget</code> 严格要求两根触点均落在地图交互画布内（拒绝侧栏/滑块 + 地图的跨区误触）；地图捕获阶段的连击（<code>detail &gt; 1</code>）抑制先排除交互控件，确保快速连续点击 <code>+/−</code> 按钮完整送达缩放累积器；保留非 pinch 最终提交防止离线图停留在旧级别。所有对 Leaflet 1.9 内部钩子的依赖均集中在本文件内。",
+                        "Wheel, trackpad, and pinch gestures zoom continuously around one unrounded anchor, invoking Leaflet's touch preview once per frame and committing on idle or handoff. Wheel stop never aborts a held mouse drag, releasing one finger of a pinch hands off cleanly to single-finger pan, and pinch detection enforces <code>isInteractiveMapSurfaceTarget</code> on both touches so sidebar/slider + map touches never hijack pinch zoom. The map container's capture-phase rapid-click (<code>detail &gt; 1</code>) suppression excludes interactive controls first so rapid <code>+/−</code> clicks reach the zoom accumulator cleanly, and non-pinch final commits always fire so offline maps never stick at an old level. All Leaflet 1.9 internal hooks stay isolated in this single adapter.",
                     ),
                     (
                         "渐进栅格替换",
@@ -170,16 +170,22 @@ CHAPTER = {
                 interpret(
                     [
                         (
-                            "缩放级差公式",
-                            "Zoom Formula",
-                            "Leaflet 在 z0 定义世界尺寸为 <strong>256 px</strong>，而 MapLibre GL 定义为 <strong>512 px</strong>，因此 <code>connectVectorCamera</code> 恒定维持 <code>GL z = Leaflet z − 1</code>。帧间残差以瞬时 CSS <code>translate3d / scale</code> 补偿，并在 GL <code>render</code> 事件与隐藏态归零；局部缩放动画桥接至连续 <code>flyTo</code>，消除传统 250 ms 叠加层滞后。",
-                            "Because Leaflet uses a <strong>256 px</strong> world at z0 while MapLibre GL uses <strong>512 px</strong>, <code>connectVectorCamera</code> enforces <code>GL z = Leaflet z − 1</code>. Sub-frame residuals are compensated via instantaneous CSS <code>translate3d / scale</code> and zeroed on GL <code>render</code> or hide, bridging animated zooms cleanly without 250 ms overlay lag.",
+                            "缩放级差与中断滑行",
+                            "Zoom Formula &amp; Glide Lifecycle",
+                            "Leaflet 在 z0 定义世界尺寸为 <strong>256 px</strong>，而 MapLibre GL 定义为 <strong>512 px</strong>，因此 <code>connectVectorCamera</code> 恒定维持 <code>GL z = Leaflet z − 1</code>。帧间残差以瞬时 CSS <code>translate3d / scale</code> 补偿，并在 GL <code>render</code> 事件与隐藏态归零；按钮缩放（<code>+/−</code>）与双击缩放桥接至目标累积式 <strong>160 ms</strong> 三次缓出滑行，避免连续点击触发 <code>_stop()</code>/<code>zoomend</code> 风暴并消除传统 250 ms 叠加层滞后。若滑行途中被拖拽或平移打断，<code>cancelGlide</code> 严格收敛已开始的缩放状态并精确触发单次 <code>zoomend</code>，防止 Leaflet <code>worldCopyJump</code> 世界宽度记账与下游消费者遗漏缩放结束事件。",
+                            "Because Leaflet uses a <strong>256 px</strong> world at z0 while MapLibre GL uses <strong>512 px</strong>, <code>connectVectorCamera</code> enforces <code>GL z = Leaflet z − 1</code>. Sub-frame residuals are compensated via instantaneous CSS <code>translate3d / scale</code> and zeroed on GL <code>render</code> or hide; button (<code>+/−</code>) and double-click zooms bridge to a target-accumulating <strong>160 ms</strong> cubic ease-out glide—preventing rapid-tap <code>_stop()</code>/<code>zoomend</code> storms and eliminating 250 ms overlay lag. When dragging or panning interrupts an active glide, <code>cancelGlide</code> closes the in-progress zoom cleanly with a single <code>zoomend</code> so Leaflet's <code>worldCopyJump</code> bookkeeping and listeners never lose sync.",
                         ),
                         (
-                            "原地暗色矢量",
-                            "In-Place Dark Vector",
-                            f"{role('v122', 'v122 升级', 'v122 Upgrade')} 在线 OpenFreeMap（<code>Topo Vector</code> / <code>Aero</code>）由 <code>buildOnlineVectorStyle</code> 在开启暗色地图时就地应用低眩光深石板航空配色；离线 <strong>Protomaps v4</strong> 与 <strong>OpenMapTiles</strong> 矢量包由 <code>buildOfflineVectorStyle</code> 读取后端 <code>vector_schema</code> 与 <code>vector_layers</code> 自动适配样式并同样支持原地暗色切换，<strong>不再将离线矢量包强踢回在线栅格底图</strong>。",
-                            f"{role('v122', 'v122 Upgrade', 'v122 Upgrade')} Online OpenFreeMap styles (<code>Topo Vector</code> / <code>Aero</code>) switch in place via <code>buildOnlineVectorStyle</code> to low-glare slate aviation palettes. Offline <strong>Protomaps v4</strong> and <strong>OpenMapTiles</strong> vector packs build schema-aware light/dark styles via <code>buildOfflineVectorStyle</code> using backend <code>vector_schema</code> &amp; <code>vector_layers</code>—never forcing offline vector packs back onto online rasters.",
+                            "Aero vs Topo 矢量分化与语义排序",
+                            "Aero vs. Topo Styling &amp; Semantic Ordering",
+                            f"{role('v122', 'v123–v125 升级', 'v123–v125 Upgrade')} 在线 OpenFreeMap 由 <code>buildOnlineVectorStyle</code> 与 <code>getVectorTerrainPaintSpec</code> 明确分化两种模式：<strong><code>Aero</code></strong> 通过 8 类 <code>AERO_SUPPRESSED_SOURCE_LAYERS</code>（<code>transportation</code>、<code>transportation_name</code>、<code>building</code>、<code>poi</code>、<code>park</code>、<code>landuse</code>、<code>aerodrome_label</code>、<code>housenumber</code>）与 28 个 <code>AERO_SUPPRESSED_LAYER_IDS</code> 隐藏地面道路、建筑、POI 与杂项标签，提供统一 ICAO/Jeppesen 日间与低眩光夜间配色；<strong><code>Topo Vector</code></strong> 保留道路与建筑几何以便地貌对照。地形插入点由 <code>resolveVectorTerrainInsertionIds</code> 按 <code>source-layer</code> 与图层语义定位最早可见 <code>water/waterway/aeroway</code>（并单独定位标签层插入等高线标注），不再脆弱依赖硬编码单图源 ID。离线 <strong>Protomaps v4</strong> 与 <strong>OpenMapTiles</strong> 矢量包由 <code>buildOfflineVectorStyle</code> 原地切换日/夜样式，默认省略远程字体模板。",
+                            f"{role('v122', 'v123–v125 Upgrade', 'v123–v125 Upgrade')} Online OpenFreeMap differentiates two explicit paths in <code>buildOnlineVectorStyle</code> &amp; <code>getVectorTerrainPaintSpec</code>: <strong><code>Aero</code></strong> hides clutter via 8 <code>AERO_SUPPRESSED_SOURCE_LAYERS</code> categories (<code>transportation</code>, <code>transportation_name</code>, <code>building</code>, <code>poi</code>, <code>park</code>, <code>landuse</code>, <code>aerodrome_label</code>, <code>housenumber</code>) plus 28 explicit <code>AERO_SUPPRESSED_LAYER_IDS</code> for a unified light/dark ICAO/Jeppesen palette, while <strong><code>Topo Vector</code></strong> retains road and building geometry. Terrain insertion uses <code>resolveVectorTerrainInsertionIds</code> to locate the earliest visible semantic <code>water/waterway/aeroway</code> layer (and places contour labels separately before semantic labels) instead of relying on brittle hardcoded IDs. Offline <strong>Protomaps v4</strong> and <strong>OpenMapTiles</strong> packs switch themes in place via <code>buildOfflineVectorStyle</code> without pulling remote glyphs unless explicitly configured.",
+                        ),
+                        (
+                            "真实基础瓦片就绪与严格离线恢复",
+                            "Genuine Tile Readiness &amp; Strict Offline Recovery",
+                            "因为 MapLibre <code>areTilesLoaded()</code> 在瓦片缓存为空或仅含错误瓦片时也会返回 <code>true</code>，前端新增 <code>hasLoadedBaseVectorTiles()</code> 验证至少存在处于 <code>state === \"loaded\"</code> 的基础矢量瓦片（或已渲染基础要素），才允许移除旧栅格兜底；同源样式切换通过 <code>vectorStylesShareBaseSource()</code> 尽量保留兼容图源。当处于 <strong>Offline</strong> 模式且发生离线矢量故障或持久 WebGL 上下文丢失时，<code>handleOfflineTerrainUnavailable({ preserveSettingsMode: true })</code> 严格保持离线状态并提示本地恢复路径，绝不在设置仍显示离线时暗中挂载在线 ArcGIS 栅格底图。",
+                            "Because MapLibre's <code>areTilesLoaded()</code> returns <code>true</code> even when the tile cache is empty or contains only errored tiles, <code>hasLoadedBaseVectorTiles()</code> verifies at least one genuinely <code>state === \"loaded\"</code> base vector tile (or rendered base feature) before retiring the fallback raster, and <code>vectorStylesShareBaseSource()</code> preserves compatible base sources across palette swaps. On offline vector failure or persistent WebGL context loss, <code>handleOfflineTerrainUnavailable({ preserveSettingsMode: true })</code> stays strictly offline with a local recovery prompt instead of silently mounting online ArcGIS tiles while Settings reports Offline.",
                         ),
                         (
                             "共享地形源",
@@ -188,8 +194,8 @@ CHAPTER = {
                             "Hillshade and contour lines share one Terrarium source (<code>dem-shared</code>). <code>createTerrainSource</code> injects an <code>installTerrainFetch</code> Worker bootstrap that detects <code>QUEUED/PENDING</code> placeholders and backs off per <code>X-Map-Retry-After-Ms</code> so transparent tiles never decode as bogus sea-level elevation spikes.",
                         ),
                     ],
-                    "矢量内核三大关键不变量",
-                    "Three Critical Vector-Runtime Invariants",
+                    "矢量内核四大关键不变量",
+                    "Four Critical Vector-Runtime Invariants",
                 ),
             ]),
         },
@@ -213,9 +219,9 @@ CHAPTER = {
                     ],
                     [
                         [
-                            ("底层线网几何", "Base Line Geometry"),
-                            ("<code>map/navigation.js</code>（单底层 Canvas）", "<code>map/navigation.js</code> (single base Canvas)"),
-                            ("绘制航路、跑道与 ILS 线；画布总像素预算 iOS <strong>7.5M px</strong>、桌面/Web <strong>12M px</strong>；平移优先位移父容器", "Draws airways, runways, and ILS; pixel cap <strong>7.5M px</strong> on iOS and <strong>12M px</strong> on desktop/Web; panning shifts parent container first"),
+                            ("底层线网与单向箭头", "Base Lines &amp; One-Way Darts"),
+                            ("<code>map/navigation.js</code> + <code>map/airways.js</code>（单底层 Canvas）", "<code>map/navigation.js</code> + <code>map/airways.js</code> (single base Canvas)"),
+                            ("绘制航路、跑道、ILS 线与两阶段合批单向航路实心飞镖箭头（<code>strokeArrows()</code>，支持 <code>SNM1</code>/JSON，自常规 z6.5 / 选中 z4.5 启用）；通过 <code>recordPlacedAirwayBadge</code> 与空间栅格读取实际最终徽标边界并施加 <code>badgeClearancePx</code> 避让间距（发生碰撞时移位或省略，杜绝短航段箭头压在徽标之下）；计划航路弹窗完整承接 Swift 返回的航段相对方向（<code>F / B / U / mixed</code> / 未知，不再把缺失元数据误显为双向 <code>↔</code>）；画布像素预算 iOS <strong>7.5M px</strong>、桌面/Web <strong>12M px</strong>", "Draws airways, runways, ILS, and two-pass batched one-way directional darts (<code>strokeArrows()</code> across <code>SNM1</code>/JSON, activating at z6.5 normal / z4.5 selected). Reads final placed badge bounds via <code>recordPlacedAirwayBadge</code> and a spatial grid with <code>badgeClearancePx</code> padding—shifting or omitting colliding darts instead of drawing beneath badges. Planned-route popups preserve leg-relative airway directions from Swift (<code>F / B / U / mixed</code> / unknown) without promoting missing metadata to bidirectional <code>↔</code>; canvas pixel cap <strong>7.5M px</strong> on iOS and <strong>12M px</strong> on desktop/Web"),
                         ],
                         [
                             ("导航符号图层", "Navigation Symbols"),
@@ -356,8 +362,8 @@ CHAPTER = {
                     ],
                 ),
                 inbrief(
-                    f"{role('v122', 'v122 航路走廊包', 'v122 Route Corridors')} 当工作台存在活动航路时，离线下载弹窗可直接调用 <code>shared/route-exchange.js</code> 的 <code>computeRouteCorridorBounds(points, 50)</code>，按整条航线自动框选 <strong>±50 NM 航路走廊</strong>（含跨日界线安全处理），并允许一键勾选<strong>同步预热沿线 Terrarium DEM z10 瓦片</strong>与<strong>保存离线气象快照</strong>，让长途断网飞行也能拥有完整底图、地形剖面与高空风温参考。",
-                    f"{role('v122', 'v122 Corridors', 'v122 Corridors')} With an active route, the offline download modal calls <code>computeRouteCorridorBounds(points, 50)</code> from <code>shared/route-exchange.js</code> to frame a <strong>±50 NM route corridor</strong> (antimeridian-safe) and optionally pre-cache along-route Terrarium DEM z10 tiles plus an offline weather snapshot for completely disconnected flights.",
+                    f"{role('v122', 'v122–v125 航路走廊包', 'v122–v125 Route Corridors')} 当工作台存在活动航路时，离线下载弹窗可直接调用 <code>shared/route-exchange.js</code> 的 <code>computeRouteCorridorBounds(points, 50)</code>，沿航段连续解缠绕经度以框选 <strong>±50 NM 航路走廊</strong>：跨 ±180° 日界线航路自动拆分为东西两个有效非环绕 <code>candidateBoxes</code>（避免误选 359° 全球框），超出 Web Mercator ±85.0511° 边界时显式标记 <code>polarClipped</code>，而整条航线位于极区之外时标记 <code>polarUnsupported</code> 并给出清晰提示而非返回坍缩的 <code>south = north = 85</code>；同时支持一键预热沿线 Terrarium DEM z10 瓦片与保存离线气象快照。",
+                    f"{role('v122', 'v122–v125 Corridors', 'v122–v125 Corridors')} With an active route, the offline download modal calls <code>computeRouteCorridorBounds(points, 50)</code> in <code>shared/route-exchange.js</code>, unwrapping longitudes sequentially to frame a <strong>±50 NM route corridor</strong>: antimeridian-crossing routes split into two non-wrapping west/east <code>candidateBoxes</code> (avoiding 359° global selections), routes exceeding Web Mercator ±85.0511° flag <code>polarClipped</code>, and routes lying entirely outside Mercator limits report <code>polarUnsupported</code> explicitly instead of collapsed <code>south = north = 85</code> bounds—paired with optional Terrarium DEM z10 pre-caching and offline weather snapshots.",
                 ),
             ]),
         },
