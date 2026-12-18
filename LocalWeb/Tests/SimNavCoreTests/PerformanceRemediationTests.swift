@@ -481,19 +481,33 @@ final class PerformanceRemediationTests: XCTestCase {
                     with: expectedData
                 ) as? [String: Any]
             )
+            let validDirections = Set(["F", "B", "U", "mixed"])
+            for leg in (cold["legs"] as? [[String: Any]]) ?? [] {
+                if navString(leg["type"]) == "airway" {
+                    let direction = try XCTUnwrap(leg["direction"] as? String, "Airway leg missing direction for \(id)")
+                    XCTAssertTrue(validDirections.contains(direction), "Unexpected airway leg direction '\(direction)' for \(id)")
+                } else {
+                    XCTAssertNil(leg["direction"], "Non-airway leg should not carry direction for \(id)")
+                }
+            }
+            let coldBaselineComparable = strippingAirwayLegDirections(cold)
             #if os(macOS)
             let canonicalExpectedData = try JSONSerialization.data(
                 withJSONObject: expected,
                 options: [.prettyPrinted, .sortedKeys]
             )
+            let coldComparableData = try JSONSerialization.data(
+                withJSONObject: coldBaselineComparable,
+                options: [.prettyPrinted, .sortedKeys]
+            )
+            XCTAssertEqual(coldComparableData, canonicalExpectedData, "Track-match payload changed for \(id)")
             let coldData = try JSONSerialization.data(
                 withJSONObject: cold,
                 options: [.prettyPrinted, .sortedKeys]
             )
-            XCTAssertEqual(coldData, canonicalExpectedData, "Track-match payload changed for \(id)")
             #endif
             XCTAssertNil(
-                jsonMismatch(actual: cold, expected: expected),
+                jsonMismatch(actual: coldBaselineComparable, expected: expected),
                 "Track-match payload changed for \(id)"
             )
 
@@ -511,14 +525,21 @@ final class PerformanceRemediationTests: XCTestCase {
             let warmMilliseconds = Double(
                 DispatchTime.now().uptimeNanoseconds - warmStartedAt
             ) / 1_000_000
+            let warmBaselineComparable = strippingAirwayLegDirections(warm)
             #if os(macOS)
             let warmData = try JSONSerialization.data(
                 withJSONObject: warm,
                 options: [.prettyPrinted, .sortedKeys]
             )
-            XCTAssertEqual(warmData, canonicalExpectedData)
+            XCTAssertEqual(warmData, coldData)
+            let warmComparableData = try JSONSerialization.data(
+                withJSONObject: warmBaselineComparable,
+                options: [.prettyPrinted, .sortedKeys]
+            )
+            XCTAssertEqual(warmComparableData, canonicalExpectedData)
             #endif
-            XCTAssertNil(jsonMismatch(actual: warm, expected: expected))
+            XCTAssertNil(jsonMismatch(actual: warm, expected: cold))
+            XCTAssertNil(jsonMismatch(actual: warmBaselineComparable, expected: expected))
             XCTAssertLessThan(warmMilliseconds, 200)
             XCTAssertEqual(service.lastTrackMatchPerformancePayload()["cache_hit"] as? Bool, true)
             timingRecords.append([
@@ -536,6 +557,19 @@ final class PerformanceRemediationTests: XCTestCase {
         print("TRACK_MATCH_TIMINGS_BEGIN")
         print(String(decoding: timingData, as: UTF8.self))
         print("TRACK_MATCH_TIMINGS_END")
+    }
+
+    private func strippingAirwayLegDirections(_ payload: [String: Any]) -> [String: Any] {
+        var copy = payload
+        if let legs = payload["legs"] as? [[String: Any]] {
+            copy["legs"] = legs.map { leg -> [String: Any] in
+                guard navString(leg["type"]) == "airway" else { return leg }
+                var stripped = leg
+                stripped.removeValue(forKey: "direction")
+                return stripped
+            }
+        }
+        return copy
     }
 
     private func workspaceRoot() -> URL {

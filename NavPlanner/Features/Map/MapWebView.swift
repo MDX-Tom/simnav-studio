@@ -64,6 +64,9 @@ struct MapWebView: UIViewRepresentable {
         configuration.userContentController.add(context.coordinator.scriptHandler, name: "navplanner")
         configuration.userContentController.add(context.coordinator.scriptHandler, name: "simnavBridge")
         configuration.allowsInlineMediaPlayback = true
+#if os(iOS)
+        configuration.ignoresViewportScaleLimits = false
+#endif
 
         let webView = WKWebView(frame: .zero, configuration: configuration)
         context.coordinator.webView = webView
@@ -225,6 +228,7 @@ struct MapWebView: UIViewRepresentable {
         private var hasFinishedInitialLoad = false
         private var pendingShortcutRoute: (departure: String, arrival: String)?
         var locksOuterScroll = false
+        private var isResettingOuterZoom = false
         private var macFormControlIsActive = false
 
         private enum DocumentPickerPurpose {
@@ -1108,6 +1112,18 @@ struct MapWebView: UIViewRepresentable {
             }
             scrollView.verticalScrollIndicatorInsets = .zero
             scrollView.horizontalScrollIndicatorInsets = .zero
+        }
+
+        func scrollViewDidZoom(_ scrollView: UIScrollView) {
+            guard locksOuterScroll, !isResettingOuterZoom else { return }
+            if scrollView.zoomScale != 1.0 {
+                isResettingOuterZoom = true
+                defer { isResettingOuterZoom = false }
+                scrollView.setZoomScale(1.0, animated: false)
+            }
+            if scrollView.contentOffset != .zero {
+                scrollView.setContentOffset(.zero, animated: false)
+            }
         }
 
         func viewForZooming(in scrollView: UIScrollView) -> UIView? {

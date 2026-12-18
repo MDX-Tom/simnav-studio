@@ -895,14 +895,18 @@ final class PlannerService: @unchecked Sendable {
                     for point in airway.points.dropFirst() {
                         appendRoutePoint(point, to: &points, legs: &legs, preferredType: nil)
                     }
-                    legs.append([
+                    var airwayLeg: [String: Any] = [
                         "type": "airway",
                         "name": token,
                         "entry": airway.entry,
                         "exit": airway.exit,
                         "count": airway.points.count,
                         "distance_nm": pathLengthNM(airway.points)
-                    ])
+                    ]
+                    if let direction = airway.direction {
+                        airwayLeg["direction"] = direction
+                    }
+                    legs.append(airwayLeg)
                     hasExpandedRouteContext = true
                     index += 2
                     continue
@@ -1342,12 +1346,14 @@ final class PlannerService: @unchecked Sendable {
         let to: String
         let distanceNM: Double
         let airway: String
+        let direction: String?
     }
 
     private struct AirwayChainFix {
         let ident: String
         let point: [String: Any]
         let directionRestriction: String
+        let normalizedDirection: String?
     }
 
     private struct AirwayGraph {
@@ -2576,8 +2582,12 @@ final class PlannerService: @unchecked Sendable {
            routeDistanceNM(last, star.endpoint) > 0.5 {
             legs.append(directLeg(from: last, to: star.endpoint))
         }
-        legs = mergeRepeatedAirwayLegs(legs).filter {
+        let graph = try? buildAirwayGraph(database: database)
+        legs = mergeRepeatedAirwayLegs(legs, graph: graph).filter {
             navString($0["entry"]) != navString($0["exit"])
+        }
+        if let graph {
+            legs = annotateAirwayLegDirections(legs, graph: graph)
         }
         let points = try pointsFromLegs(legs, database: database)
         return RoutePath(
@@ -2610,6 +2620,16 @@ final class PlannerService: @unchecked Sendable {
                 } else {
                     legs[0]["entry"] = endpointIdent
                     legs[0]["distance_nm"] = pathLengthNM(Array(segment.points[endpointIndex...]))
+                    if let trimmedSegment = try expandAirway(
+                        navString(legs[0]["name"]),
+                        entry: endpointIdent,
+                        exit: navString(legs[0]["exit"]),
+                        database: database
+                    ) {
+                        legs[0]["direction"] = trimmedSegment.direction
+                    } else {
+                        legs[0]["direction"] = nil
+                    }
                 }
                 legs = legs.filter { navString($0["entry"]) != navString($0["exit"]) }
                 let points = try pointsFromLegs(legs, database: database)
@@ -2986,7 +3006,10 @@ final class PlannerService: @unchecked Sendable {
         }
 
         guard changed else { return matched }
-        let mergedLegs = mergeRepeatedAirwayLegs(legs)
+        let mergedLegs = annotateAirwayLegDirections(
+            mergeRepeatedAirwayLegs(legs, graph: graph),
+            graph: graph
+        )
         let points = try pointsFromLegs(mergedLegs, database: database)
         return RoutePath(
             points: points,
@@ -3017,6 +3040,7 @@ final class PlannerService: @unchecked Sendable {
             var replacement = leg
             replacement["entry"] = endpointIdent
             replacement["distance_nm"] = pathLengthNM(airway.points)
+            replacement["direction"] = airway.direction
             legs = Array(legs[index...])
             legs[0] = replacement
             legs = legs.filter { navString($0["entry"]) != navString($0["exit"]) }
@@ -3121,6 +3145,9 @@ final class PlannerService: @unchecked Sendable {
             }
         }
 
+        if let graph = try? buildAirwayGraph(database: database) {
+            trimmedLegs = annotateAirwayLegDirections(trimmedLegs, graph: graph)
+        }
         let points = try pointsFromLegs(trimmedLegs, database: database)
         return RoutePath(
             points: points,
@@ -3138,6 +3165,7 @@ final class PlannerService: @unchecked Sendable {
         let endpointIdent = navString(endpoint["ident"])
         var aligned = leg
         aligned["exit"] = endpointIdent
+        aligned["direction"] = nil
         guard !priorLegs.isEmpty,
               navString(leg["type"]) == "airway",
               navString(priorLegs[priorLegs.count - 1]["type"]) == "airway",
@@ -3169,9 +3197,11 @@ final class PlannerService: @unchecked Sendable {
             }
             var previous = priorLegs[priorLegs.count - 1]
             previous["exit"] = pointIdent
+            previous["direction"] = nil
             priorLegs[priorLegs.count - 1] = previous
             aligned["entry"] = pointIdent
             aligned["exit"] = endpointIdent
+            aligned["direction"] = nil
             return aligned
         }
         return aligned
@@ -3710,15 +3740,19 @@ final class PlannerService: @unchecked Sendable {
                     guard !startIdent.isEmpty, !endIdent.isEmpty, startIdent != endIdent else {
                         continue
                     }
+                    var singleLeg: [String: Any] = [
+                        "type": "airway",
+                        "name": airway,
+                        "entry": startIdent,
+                        "exit": endIdent,
+                        "distance_nm": pathLengthNM(segmentPoints)
+                    ]
+                    if let direction = airwayDirectionForNodePath(nodePath, airway: airway, graph: graph) {
+                        singleLeg["direction"] = direction
+                    }
                     let route = RoutePath(
                         points: points,
-                        legs: [[
-                            "type": "airway",
-                            "name": airway,
-                            "entry": startIdent,
-                            "exit": endIdent,
-                            "distance_nm": pathLengthNM(segmentPoints)
-                        ]],
+                        legs: [singleLeg],
                         routeDisplay: "\(startIdent) \(airway) \(endIdent)"
                     )
                     if best == nil || score < best!.scoreNM {
@@ -3883,6 +3917,7 @@ final class PlannerService: @unchecked Sendable {
             }
         }
 
+        let hasDirectionColumn = airwaysTableHasDirectionRestrictionColumn(database: database)
         var nodes: [String: [String: Any]] = [:]
         var adjacency: [String: [GraphEdge]] = [:]
         var nodeAirways: [String: Set<String>] = [:]
@@ -3907,10 +3942,15 @@ final class PlannerService: @unchecked Sendable {
                         let restriction = navString(row["direction_restriction"])
                             .trimmingCharacters(in: .whitespacesAndNewlines)
                             .uppercased()
+                        let normalizedDirection = Self.normalizedAirwayRestriction(
+                            restriction,
+                            hasDirectionColumn: hasDirectionColumn
+                        )
                         chain.append(AirwayChainFix(
                             ident: ident,
                             point: airwayPoint(from: row),
-                            directionRestriction: restriction
+                            directionRestriction: restriction,
+                            normalizedDirection: normalizedDirection
                         ))
                     }
                     guard let key = graphKey(row: row) else {
@@ -3946,13 +3986,17 @@ final class PlannerService: @unchecked Sendable {
                     let restriction = navString(row["direction_restriction"])
                         .trimmingCharacters(in: .whitespacesAndNewlines)
                         .uppercased()
+                    let normalizedDirection = Self.normalizedAirwayRestriction(
+                        restriction,
+                        hasDirectionColumn: hasDirectionColumn
+                    )
                     if restriction == "F" {
-                        adjacency[previousKey, default: []].append(GraphEdge(to: key, distanceNM: distance, airway: airway))
+                        adjacency[previousKey, default: []].append(GraphEdge(to: key, distanceNM: distance, airway: airway, direction: "F"))
                     } else if restriction == "B" {
-                        adjacency[key, default: []].append(GraphEdge(to: previousKey, distanceNM: distance, airway: airway))
+                        adjacency[key, default: []].append(GraphEdge(to: previousKey, distanceNM: distance, airway: airway, direction: "F"))
                     } else {
-                        adjacency[previousKey, default: []].append(GraphEdge(to: key, distanceNM: distance, airway: airway))
-                        adjacency[key, default: []].append(GraphEdge(to: previousKey, distanceNM: distance, airway: airway))
+                        adjacency[previousKey, default: []].append(GraphEdge(to: key, distanceNM: distance, airway: airway, direction: normalizedDirection))
+                        adjacency[key, default: []].append(GraphEdge(to: previousKey, distanceNM: distance, airway: airway, direction: normalizedDirection))
                     }
                     nodeAirways[previousKey, default: []].insert(airway)
                     nodeAirways[key, default: []].insert(airway)
@@ -4203,36 +4247,58 @@ final class PlannerService: @unchecked Sendable {
         }
         var legs: [[String: Any]] = []
         var currentAirway = edgeAirways[0]
+        var entryIndex = 0
         var entryKey = nodePath[0]
         for index in 1..<edgeAirways.count {
             let airway = edgeAirways[index]
             if airway != currentAirway {
-                let exitKey = nodePath[index]
+                let clampedExitIndex = min(index, nodePath.count - 1)
+                let exitKey = nodePath[clampedExitIndex]
                 let entryIdent = navString(graph.nodes[entryKey]?["ident"])
                 let exitIdent = navString(graph.nodes[exitKey]?["ident"])
                 if !entryIdent.isEmpty, entryIdent != exitIdent {
-                    legs.append([
+                    var leg: [String: Any] = [
                         "type": "airway",
                         "name": currentAirway,
                         "entry": entryIdent,
                         "exit": exitIdent
-                    ])
+                    ]
+                    if clampedExitIndex > entryIndex,
+                       let direction = airwayDirectionForNodePath(
+                        Array(nodePath[entryIndex...clampedExitIndex]),
+                        airway: currentAirway,
+                        graph: graph
+                       ) {
+                        leg["direction"] = direction
+                    }
+                    legs.append(leg)
                 }
                 currentAirway = airway
-                entryKey = nodePath[index]
+                entryIndex = clampedExitIndex
+                entryKey = nodePath[clampedExitIndex]
             }
         }
+        let lastIndex = nodePath.count - 1
         let entryIdent = navString(graph.nodes[entryKey]?["ident"])
-        let exitIdent = navString(graph.nodes[nodePath[nodePath.count - 1]]?["ident"])
+        let exitIdent = navString(graph.nodes[nodePath[lastIndex]]?["ident"])
         if !entryIdent.isEmpty, entryIdent != exitIdent {
-            legs.append([
+            var leg: [String: Any] = [
                 "type": "airway",
                 "name": currentAirway,
                 "entry": entryIdent,
                 "exit": exitIdent
-            ])
+            ]
+            if lastIndex > entryIndex,
+               let direction = airwayDirectionForNodePath(
+                Array(nodePath[entryIndex...lastIndex]),
+                airway: currentAirway,
+                graph: graph
+               ) {
+                leg["direction"] = direction
+            }
+            legs.append(leg)
         }
-        return mergeRepeatedAirwayLegs(mergeContinuingAirwayLegs(legs, graph: graph))
+        return mergeRepeatedAirwayLegs(mergeContinuingAirwayLegs(legs, graph: graph), graph: graph)
     }
 
     private func mergeContinuingAirwayLegs(_ legs: [[String: Any]], graph: AirwayGraph) -> [[String: Any]] {
@@ -4244,9 +4310,16 @@ final class PlannerService: @unchecked Sendable {
                navString(current["type"]) == "airway",
                navString(previous["exit"]) == navString(current["entry"]),
                airwayCanContinueThrough(previous: previous, current: current, graph: graph) {
-                previous["exit"] = navString(current["exit"])
+                let combinedExit = navString(current["exit"])
+                previous["exit"] = combinedExit
                 previous["count"] = nil
                 previous["distance_nm"] = nil
+                previous["direction"] = resolveAirwayLegDirection(
+                    airway: navString(previous["name"]),
+                    entry: navString(previous["entry"]),
+                    exit: combinedExit,
+                    graph: graph
+                )
                 merged[merged.count - 1] = previous
                 continue
             }
@@ -4345,7 +4418,7 @@ final class PlannerService: @unchecked Sendable {
         return best?.points
     }
 
-    private func mergeRepeatedAirwayLegs(_ legs: [[String: Any]]) -> [[String: Any]] {
+    private func mergeRepeatedAirwayLegs(_ legs: [[String: Any]], graph: AirwayGraph? = nil) -> [[String: Any]] {
         var merged: [[String: Any]] = []
         var index = 0
         while index < legs.count {
@@ -4357,6 +4430,9 @@ final class PlannerService: @unchecked Sendable {
             }
 
             var lookahead = index + 1
+            var wasMerged = false
+            var bridgedOtherAirway = false
+            var combinedDirections: [String?] = [current["direction"] as? String]
             while lookahead < legs.count,
                   navString(legs[lookahead]["type"]) == "airway",
                   navString(legs[lookahead]["name"]) == navString(current["name"]),
@@ -4364,6 +4440,8 @@ final class PlannerService: @unchecked Sendable {
                 current["exit"] = navString(legs[lookahead]["exit"])
                 current["count"] = nil
                 current["distance_nm"] = nil
+                combinedDirections.append(legs[lookahead]["direction"] as? String)
+                wasMerged = true
                 lookahead += 1
             }
             while lookahead + 1 < legs.count,
@@ -4374,7 +4452,23 @@ final class PlannerService: @unchecked Sendable {
                 current["exit"] = navString(legs[lookahead + 1]["exit"])
                 current["count"] = nil
                 current["distance_nm"] = nil
+                wasMerged = true
+                bridgedOtherAirway = true
                 lookahead += 2
+            }
+            if wasMerged {
+                if let graph {
+                    current["direction"] = resolveAirwayLegDirection(
+                        airway: navString(current["name"]),
+                        entry: navString(current["entry"]),
+                        exit: navString(current["exit"]),
+                        graph: graph
+                    )
+                } else if bridgedOtherAirway {
+                    current["direction"] = nil
+                } else {
+                    current["direction"] = Self.combineAirwayLegDirections(combinedDirections)
+                }
             }
             if navString(current["entry"]) != navString(current["exit"]) {
                 merged.append(current)
@@ -4528,7 +4622,7 @@ final class PlannerService: @unchecked Sendable {
 
         let simplifyStartedAt = DispatchTime.now().uptimeNanoseconds
         let simplifiedLegs = try simplifyMatchedTrackLegs(
-            mergeRepeatedAirwayLegs(legs),
+            mergeRepeatedAirwayLegs(legs, graph: graph),
             trackPoints: trackPoints,
             graph: graph,
             database: database,
@@ -4539,13 +4633,17 @@ final class PlannerService: @unchecked Sendable {
         let smoothedLegs = try smoothMatchedTrackZigzagLegs(
             simplifiedLegs,
             trackPoints: trackPoints,
+            graph: graph,
             database: database,
             context: context
         )
         context.record("smooth", startedAt: smoothStartedAt)
-        let mergedLegs = mergeRepeatedAirwayLegs(smoothedLegs).filter {
-            navString($0["entry"]) != navString($0["exit"])
-        }
+        let mergedLegs = annotateAirwayLegDirections(
+            mergeRepeatedAirwayLegs(smoothedLegs, graph: graph).filter {
+                navString($0["entry"]) != navString($0["exit"])
+            },
+            graph: graph
+        )
         guard !mergedLegs.isEmpty else {
             throw plannerError("No legal airway path could be built from the imported trajectory.")
         }
@@ -4638,7 +4736,7 @@ final class PlannerService: @unchecked Sendable {
                 }
             }
 
-            simplified = mergeRepeatedAirwayLegs(nextPass)
+            simplified = mergeRepeatedAirwayLegs(nextPass, graph: graph)
         }
 
         return simplified
@@ -4647,6 +4745,7 @@ final class PlannerService: @unchecked Sendable {
     private func smoothMatchedTrackZigzagLegs(
         _ legs: [[String: Any]],
         trackPoints: [TrackPoint],
+        graph: AirwayGraph,
         database: SQLiteDatabase,
         context: TrackMatchContext
     ) throws -> [[String: Any]] {
@@ -4717,7 +4816,7 @@ final class PlannerService: @unchecked Sendable {
                 }
             }
 
-            smoothed = mergeRepeatedAirwayLegs(nextPass)
+            smoothed = mergeRepeatedAirwayLegs(nextPass, graph: graph)
         }
 
         return smoothed.filter { navString($0["entry"]) != navString($0["exit"]) }
@@ -4869,13 +4968,16 @@ final class PlannerService: @unchecked Sendable {
                         continue
                     }
                     let distance = pathLengthNM(points)
-                    let leg = [
+                    var leg: [String: Any] = [
                         "type": "airway",
                         "name": airway,
                         "entry": entry,
                         "exit": exit,
                         "distance_nm": distance
-                    ] as [String: Any]
+                    ]
+                    if let direction = airwayDirectionForNodePath(nodePath, airway: airway, graph: graph) {
+                        leg["direction"] = direction
+                    }
                     if best == nil || distance < best!.distanceNM {
                         best = (distance, leg)
                     }
@@ -4986,6 +5088,10 @@ final class PlannerService: @unchecked Sendable {
                navString(previous["name"]) == navString(leg["name"]),
                navString(previous["exit"]) == navString(leg["entry"]) {
                 previous["exit"] = navString(leg["exit"])
+                previous["direction"] = Self.combineAirwayLegDirections([
+                    previous["direction"] as? String,
+                    leg["direction"] as? String
+                ])
                 legs[legs.count - 1] = previous
                 return
             }
@@ -5456,10 +5562,181 @@ final class PlannerService: @unchecked Sendable {
         return nil
     }
 
+    static func normalizedAirwayRestriction(
+        _ raw: String,
+        hasDirectionColumn: Bool
+    ) -> String? {
+        let token = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if token == "F" || token == "B" {
+            return token
+        }
+        if token == "U" || (token.isEmpty && hasDirectionColumn) {
+            return "U"
+        }
+        return nil
+    }
+
+    static func legRelativeAirwayDirection(
+        dbRestriction: String?,
+        traversingForwardInChain: Bool
+    ) -> String? {
+        guard let dbRestriction else { return nil }
+        switch dbRestriction.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() {
+        case "F":
+            return traversingForwardInChain ? "F" : "B"
+        case "B":
+            return traversingForwardInChain ? "B" : "F"
+        case "U":
+            return "U"
+        default:
+            return nil
+        }
+    }
+
+    static func combineAirwayLegDirections(_ directions: [String?]) -> String? {
+        guard !directions.isEmpty else { return nil }
+        var hasUnknown = false
+        var distinct = Set<String>()
+        for direction in directions {
+            guard let direction, !direction.isEmpty else {
+                hasUnknown = true
+                continue
+            }
+            if direction == "mixed" {
+                return "mixed"
+            }
+            distinct.insert(direction)
+        }
+        if distinct.isEmpty {
+            return nil
+        }
+        if hasUnknown {
+            return "mixed"
+        }
+        if distinct.count == 1, let only = distinct.first {
+            return only
+        }
+        return "mixed"
+    }
+
+    private func airwaysTableHasDirectionRestrictionColumn(database: SQLiteDatabase) -> Bool {
+        guard let columns = try? database.rows(sql: "pragma table_info(tbl_enroute_airways)") else {
+            return false
+        }
+        return columns.contains { navString($0["name"]).lowercased() == "direction_restriction" }
+    }
+
+    private func airwayDirectionForNodePath(
+        _ nodePath: [String],
+        airway: String,
+        graph: AirwayGraph
+    ) -> String? {
+        guard nodePath.count >= 2 else { return nil }
+        let airwayKey = airway.uppercased()
+        var segmentDirections: [String?] = []
+        segmentDirections.reserveCapacity(nodePath.count - 1)
+        for index in 0..<(nodePath.count - 1) {
+            let fromKey = nodePath[index]
+            let toKey = nodePath[index + 1]
+            let bestEdge = (graph.adjacency[fromKey] ?? [])
+                .filter { $0.to == toKey && $0.airway == airwayKey }
+                .min { $0.distanceNM < $1.distanceNM }
+            segmentDirections.append(bestEdge?.direction)
+        }
+        return Self.combineAirwayLegDirections(segmentDirections)
+    }
+
+    private func resolveAirwayLegDirection(
+        airway: String,
+        entry: String,
+        exit: String,
+        graph: AirwayGraph
+    ) -> String? {
+        let airwayKey = airway.uppercased()
+        let entryKey = entry.uppercased()
+        let exitKey = exit.uppercased()
+        guard entryKey != exitKey else { return nil }
+        if let chains = graph.airwayChains[airwayKey] {
+            for chain in chains {
+                let entryIndices = chain.indices.filter { chain[$0].ident == entryKey }
+                let exitIndices = chain.indices.filter { chain[$0].ident == exitKey }
+                guard !entryIndices.isEmpty, !exitIndices.isEmpty else { continue }
+                for start in entryIndices {
+                    for end in exitIndices where start != end {
+                        if start < end {
+                            let allowed = ((start + 1)...end).allSatisfy { chain[$0].directionRestriction != "B" }
+                            guard allowed else { continue }
+                            let dirs = ((start + 1)...end).map {
+                                Self.legRelativeAirwayDirection(
+                                    dbRestriction: chain[$0].normalizedDirection,
+                                    traversingForwardInChain: true
+                                )
+                            }
+                            return Self.combineAirwayLegDirections(dirs)
+                        } else {
+                            let allowed = ((end + 1)...start).allSatisfy { chain[$0].directionRestriction != "F" }
+                            guard allowed else { continue }
+                            let dirs = ((end + 1)...start).map {
+                                Self.legRelativeAirwayDirection(
+                                    dbRestriction: chain[$0].normalizedDirection,
+                                    traversingForwardInChain: false
+                                )
+                            }
+                            return Self.combineAirwayLegDirections(dirs)
+                        }
+                    }
+                }
+            }
+        }
+        let entryKeys = graph.nodesByIdent[entryKey] ?? []
+        let exitKeys = graph.nodesByIdent[exitKey] ?? []
+        for startKey in entryKeys where graph.nodeAirways[startKey]?.contains(airwayKey) == true {
+            for endKey in exitKeys where graph.nodeAirways[endKey]?.contains(airwayKey) == true {
+                if let nodePath = singleAirwayNodePath(
+                    airway: airwayKey,
+                    startKey: startKey,
+                    endKey: endKey,
+                    graph: graph
+                ), nodePath.count >= 2 {
+                    return airwayDirectionForNodePath(nodePath, airway: airwayKey, graph: graph)
+                }
+            }
+        }
+        return nil
+    }
+
+    private func annotateAirwayLegDirections(
+        _ legs: [[String: Any]],
+        graph: AirwayGraph,
+        overwriteExisting: Bool = false
+    ) -> [[String: Any]] {
+        legs.map { leg in
+            guard navString(leg["type"]) == "airway" else { return leg }
+            if !overwriteExisting,
+               let existing = leg["direction"] as? String,
+               !existing.isEmpty {
+                return leg
+            }
+            var updated = leg
+            if let direction = resolveAirwayLegDirection(
+                airway: navString(leg["name"]),
+                entry: navString(leg["entry"]),
+                exit: navString(leg["exit"]),
+                graph: graph
+            ) {
+                updated["direction"] = direction
+            } else {
+                updated["direction"] = nil
+            }
+            return updated
+        }
+    }
+
     private struct AirwayExpansion {
         let entry: String
         let exit: String
         let points: [[String: Any]]
+        let direction: String?
     }
 
     private func airwayExists(_ airway: String, database: SQLiteDatabase) throws -> Bool {
@@ -5493,7 +5770,7 @@ final class PlannerService: @unchecked Sendable {
             return nil
         }
 
-        func expand(in chain: [AirwayChainFix], enforceDirection: Bool) -> [[String: Any]]? {
+        func expand(in chain: [AirwayChainFix], enforceDirection: Bool) -> (points: [[String: Any]], direction: String?)? {
             let entryIndices = chain.indices.filter { chain[$0].ident == entryKey }
             let exitIndices = chain.indices.filter { chain[$0].ident == exitKey }
             guard !entryIndices.isEmpty, !exitIndices.isEmpty else { return nil }
@@ -5512,7 +5789,23 @@ final class PlannerService: @unchecked Sendable {
                         ? chain[start...end].map(\.point)
                         : chain[end...start].reversed().map(\.point)
                     if !slice.isEmpty {
-                        return slice
+                        let segmentDirections: [String?]
+                        if start < end {
+                            segmentDirections = ((start + 1)...end).map {
+                                Self.legRelativeAirwayDirection(
+                                    dbRestriction: chain[$0].normalizedDirection,
+                                    traversingForwardInChain: true
+                                )
+                            }
+                        } else {
+                            segmentDirections = ((end + 1)...start).map {
+                                Self.legRelativeAirwayDirection(
+                                    dbRestriction: chain[$0].normalizedDirection,
+                                    traversingForwardInChain: false
+                                )
+                            }
+                        }
+                        return (slice, Self.combineAirwayLegDirections(segmentDirections))
                     }
                 }
             }
@@ -5521,7 +5814,12 @@ final class PlannerService: @unchecked Sendable {
 
         for chain in chains {
             if let segment = expand(in: chain, enforceDirection: true) {
-                return AirwayExpansion(entry: entryKey, exit: exitKey, points: segment)
+                return AirwayExpansion(
+                    entry: entryKey,
+                    exit: exitKey,
+                    points: segment.points,
+                    direction: segment.direction
+                )
             }
         }
         return nil
@@ -5703,6 +6001,7 @@ final class PlannerService: @unchecked Sendable {
         if !index.hasAirways {
             var airways: [OverlayAirway] = []
             var previous: [String: Any]?
+            let hasDirectionColumn = airwaysTableHasDirectionRestrictionColumn(database: database)
             // Preserve the old ordering, including the tie-breakers for duplicate fixes.
             try database.scan(sql: """
                 select route_identifier, seqno, waypoint_identifier, waypoint_latitude, waypoint_longitude,
@@ -5727,10 +6026,14 @@ final class PlannerService: @unchecked Sendable {
                 if max(previousLat, currentLat) >= 60, abs(displayLon - previousLon) > 20 { return }
                 let distance = greatCircleNM(lat1: previousLat, lon1: previousLon, lat2: currentLat, lon2: currentLon)
                 guard distance > 0, distance <= 800 else { return }
+                let direction = Self.normalizedAirwayRestriction(
+                    navString(row["direction_restriction"]),
+                    hasDirectionColumn: hasDirectionColumn
+                ) ?? ""
                 airways.append(OverlayAirway(
                     name: navString(row["route_identifier"]), from: navString(previous["waypoint_identifier"]),
                     to: navString(row["waypoint_identifier"]), lat1: previousLat, lon1: previousLon,
-                    lat2: currentLat, lon2: displayLon, direction: navString(row["direction_restriction"]),
+                    lat2: currentLat, lon2: displayLon, direction: direction,
                     area: navString(row["area_code"])
                 ))
             }

@@ -20,8 +20,46 @@ final class NavPlannerSchemeHandler: NSObject, WKURLSchemeHandler {
         queue.maxConcurrentOperationCount = 4
         return queue
     }()
+    private let networkOperationQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "com.navplanner.web-bridge.network"
+        queue.qualityOfService = .userInitiated
+        queue.maxConcurrentOperationCount = 4
+        return queue
+    }()
+    private final class SchemeTaskContext: @unchecked Sendable {
+        enum State {
+            case running
+            case stopped
+            case completed
+        }
+
+        private let lock = NSLock()
+        private var state: State = .running
+
+        var isRunning: Bool {
+            lock.withLock { state == .running }
+        }
+
+        func markStopped() {
+            lock.withLock {
+                if state == .running {
+                    state = .stopped
+                }
+            }
+        }
+
+        func beginTerminalCallback() -> Bool {
+            lock.withLock {
+                guard state == .running else { return false }
+                state = .completed
+                return true
+            }
+        }
+    }
+
     private let lock = NSLock()
-    private var stoppedTasks = Set<ObjectIdentifier>()
+    private var activeContexts: [ObjectIdentifier: SchemeTaskContext] = [:]
     init(plannerService: PlannerService, mapStore: MapStore) {
         let onlineTileCache = SimNavOnlineTileCache()
         let fr24Service = FR24Service(browserFetcher: FR24BrowserFetch.shared)
@@ -38,32 +76,69 @@ final class NavPlannerSchemeHandler: NSObject, WKURLSchemeHandler {
 
     func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
         let taskID = ObjectIdentifier(urlSchemeTask as AnyObject)
-        _ = lock.withLock {
-            stoppedTasks.remove(taskID)
+        let context = SchemeTaskContext()
+        let request = urlSchemeTask.request
+        let previousContext = lock.withLock { () -> SchemeTaskContext? in
+            let existing = activeContexts[taskID]
+            activeContexts[taskID] = context
+            return existing
         }
+        previousContext?.markStopped()
 
-        guard let url = urlSchemeTask.request.url else {
-            deliver(response: jsonResponse(["error": "Invalid URL"], statusCode: 400), to: urlSchemeTask)
+        guard let url = request.url else {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                guard context.beginTerminalCallback() else {
+                    self.unregisterContext(context, for: taskID)
+                    return
+                }
+                self.unregisterContext(context, for: taskID)
+                urlSchemeTask.didFailWithError(URLError(.badURL))
+            }
             return
         }
 
-        let targetQueue = isHeavyRequest(url) ? heavyOperationQueue : lightOperationQueue
+        let targetQueue = operationQueue(for: url)
         targetQueue.addOperation { [weak self] in
             guard let self else { return }
-            guard !self.consumeStoppedTask(taskID) else { return }
-            let response = self.response(for: url, request: urlSchemeTask.request, taskID: taskID)
-            self.deliver(response: response, to: urlSchemeTask)
+            guard context.isRunning else {
+                self.unregisterContext(context, for: taskID)
+                return
+            }
+            let response = self.response(for: url, request: request, context: context)
+            guard context.isRunning else {
+                self.unregisterContext(context, for: taskID)
+                return
+            }
+            self.deliver(
+                response: response,
+                requestURL: url,
+                to: urlSchemeTask,
+                taskID: taskID,
+                context: context
+            )
         }
     }
 
-    private func isHeavyRequest(_ url: URL) -> Bool {
-        let encodedPath = percentEncodedPath(for: url)
-        let normalized = normalizedAPIPath(encodedPath)
-        return normalized.hasPrefix("/route/")
-            || normalized.hasPrefix("/fr24/")
-            || normalized.hasPrefix("/databases/")
-            || normalized.hasPrefix("/offline-maps/download")
-            || normalized.hasPrefix("/offline-maps/import")
+    private func operationQueue(for url: URL) -> OperationQueue {
+        let normalized = normalizedAPIPath(percentEncodedPath(for: url))
+        if isNetworkRequest(normalizedPath: normalized) {
+            return networkOperationQueue
+        }
+        return isHeavyRequest(normalizedPath: normalized) ? heavyOperationQueue : lightOperationQueue
+    }
+
+    private func isNetworkRequest(normalizedPath: String) -> Bool {
+        normalizedPath.hasPrefix("/weather/")
+            || normalizedPath.hasPrefix("/simbrief/")
+    }
+
+    private func isHeavyRequest(normalizedPath: String) -> Bool {
+        normalizedPath.hasPrefix("/route/")
+            || normalizedPath.hasPrefix("/fr24/")
+            || normalizedPath.hasPrefix("/databases/")
+            || normalizedPath.hasPrefix("/offline-maps/download")
+            || normalizedPath.hasPrefix("/offline-maps/import")
     }
 
     private func percentEncodedPath(for url: URL) -> String {
@@ -72,33 +147,33 @@ final class NavPlannerSchemeHandler: NSObject, WKURLSchemeHandler {
 
     func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {
         let taskID = ObjectIdentifier(urlSchemeTask as AnyObject)
-        _ = lock.withLock {
-            stoppedTasks.insert(taskID)
+        let context = lock.withLock {
+            activeContexts.removeValue(forKey: taskID)
         }
+        context?.markStopped()
     }
 
     private func response(
         for url: URL,
         request: URLRequest,
-        taskID: ObjectIdentifier? = nil
+        context: SchemeTaskContext
     ) -> SchemeResponse {
         let encodedPath = percentEncodedPath(for: url)
         switch url.host {
         case "app":
             if encodedPath == "/api" || encodedPath.hasPrefix("/api/") {
-                return apiResponse(for: url, request: request, taskID: taskID)
+                return apiResponse(for: url, request: request, context: context)
             }
             return appResourceResponse(for: url)
         case "api":
-            return apiResponse(for: url, request: request, taskID: taskID)
+            return apiResponse(for: url, request: request, context: context)
         case "tiles":
             let runtimeRequest = RuntimeRequest(urlRequest: request, pathOverride: encodedPath)
             guard runtimeRouter.canHandle(runtimeRequest) else {
                 return jsonResponse(["error": "Tile API not found"], statusCode: 404)
             }
-            let cancelled = { [weak self] in
-                guard let self, let taskID else { return false }
-                return self.isStoppedTask(taskID)
+            let cancelled = { [context] in
+                !context.isRunning
             }
             return schemeResponse(from: runtimeRouter.handle(
                 runtimeRequest,
@@ -119,16 +194,15 @@ final class NavPlannerSchemeHandler: NSObject, WKURLSchemeHandler {
     private func apiResponse(
         for url: URL,
         request: URLRequest,
-        taskID: ObjectIdentifier? = nil
+        context: SchemeTaskContext
     ) -> SchemeResponse {
         let path = normalizedAPIPath(percentEncodedPath(for: url))
         let runtimeRequest = RuntimeRequest(urlRequest: request, pathOverride: path)
         guard runtimeRouter.canHandle(runtimeRequest) else {
             return jsonResponse(["error": "API not found"], statusCode: 404)
         }
-        let cancelled = { [weak self] in
-            guard let self, let taskID else { return false }
-            return self.isStoppedTask(taskID)
+        let cancelled = { [context] in
+            !context.isRunning
         }
         return schemeResponse(from: runtimeRouter.handle(
             runtimeRequest,
@@ -186,63 +260,121 @@ final class NavPlannerSchemeHandler: NSObject, WKURLSchemeHandler {
         return path
     }
 
-    private func deliverChunk(_ stream: RuntimeFileBody, to task: WKURLSchemeTask, id: ObjectIdentifier) {
+    private func deliverChunk(
+        _ stream: RuntimeFileBody,
+        to task: WKURLSchemeTask,
+        taskID: ObjectIdentifier,
+        context: SchemeTaskContext
+    ) {
         lightOperationQueue.addOperation { [weak self] in
-            guard let self, !self.consumeStoppedTask(id) else { return }
+            guard let self else { return }
+            guard context.isRunning else {
+                self.unregisterContext(context, for: taskID)
+                return
+            }
             let chunk = Result { try stream.nextChunk() }
-            DispatchQueue.main.async {
-                guard !self.consumeStoppedTask(id) else { return }
+            guard context.isRunning else {
+                self.unregisterContext(context, for: taskID)
+                return
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                guard context.isRunning else {
+                    self.unregisterContext(context, for: taskID)
+                    return
+                }
                 switch chunk {
                 case .success(let data?):
                     task.didReceive(data)
-                    self.deliverChunk(stream, to: task, id: id)
-                case .success(nil): task.didFinish()
-                case .failure(let error): task.didFailWithError(error)
+                    guard context.isRunning else {
+                        self.unregisterContext(context, for: taskID)
+                        return
+                    }
+                    self.deliverChunk(stream, to: task, taskID: taskID, context: context)
+                case .success(nil):
+                    guard context.beginTerminalCallback() else {
+                        self.unregisterContext(context, for: taskID)
+                        return
+                    }
+                    self.unregisterContext(context, for: taskID)
+                    task.didFinish()
+                case .failure(let error):
+                    guard context.beginTerminalCallback() else {
+                        self.unregisterContext(context, for: taskID)
+                        return
+                    }
+                    self.unregisterContext(context, for: taskID)
+                    task.didFailWithError(error)
                 }
             }
         }
     }
 
-    private func deliver(response: SchemeResponse, to task: WKURLSchemeTask) {
-        let taskID = ObjectIdentifier(task as AnyObject)
-        DispatchQueue.main.async {
-            guard !self.consumeStoppedTask(taskID) else { return }
+    private func deliver(
+        response: SchemeResponse,
+        requestURL: URL,
+        to task: WKURLSchemeTask,
+        taskID: ObjectIdentifier,
+        context: SchemeTaskContext
+    ) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            guard context.isRunning else {
+                self.unregisterContext(context, for: taskID)
+                return
+            }
             var headers = response.headers
             if !response.mimeType.isEmpty && response.statusCode != 204 {
                 headers["Content-Type"] = response.mimeType
             }
-            guard let url = task.request.url,
-                  let httpResponse = HTTPURLResponse(
-                    url: url,
-                    statusCode: response.statusCode,
-                    httpVersion: "HTTP/1.1",
-                    headerFields: headers
-                  ) else {
+            guard let httpResponse = HTTPURLResponse(
+                url: requestURL,
+                statusCode: response.statusCode,
+                httpVersion: "HTTP/1.1",
+                headerFields: headers
+            ) else {
+                guard context.beginTerminalCallback() else {
+                    self.unregisterContext(context, for: taskID)
+                    return
+                }
+                self.unregisterContext(context, for: taskID)
                 task.didFailWithError(URLError(.badURL))
                 return
             }
+            guard context.isRunning else {
+                self.unregisterContext(context, for: taskID)
+                return
+            }
             task.didReceive(httpResponse)
+            guard context.isRunning else {
+                self.unregisterContext(context, for: taskID)
+                return
+            }
             if !response.data.isEmpty {
                 task.didReceive(response.data)
+                guard context.isRunning else {
+                    self.unregisterContext(context, for: taskID)
+                    return
+                }
             }
             if let stream = response.fileBody {
-                self.deliverChunk(stream, to: task, id: taskID)
+                self.deliverChunk(stream, to: task, taskID: taskID, context: context)
             } else {
+                guard context.beginTerminalCallback() else {
+                    self.unregisterContext(context, for: taskID)
+                    return
+                }
+                self.unregisterContext(context, for: taskID)
                 task.didFinish()
             }
         }
     }
 
-    private func isStoppedTask(_ taskID: ObjectIdentifier) -> Bool {
+    private func unregisterContext(_ context: SchemeTaskContext, for taskID: ObjectIdentifier) {
         lock.withLock {
-            stoppedTasks.contains(taskID)
-        }
-    }
-
-    @discardableResult
-    private func consumeStoppedTask(_ taskID: ObjectIdentifier) -> Bool {
-        lock.withLock {
-            stoppedTasks.remove(taskID) != nil
+            if activeContexts[taskID] === context {
+                activeContexts.removeValue(forKey: taskID)
+            }
         }
     }
 

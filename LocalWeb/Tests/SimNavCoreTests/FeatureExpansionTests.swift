@@ -442,6 +442,288 @@ final class FeatureExpansionTests: XCTestCase {
         XCTAssertTrue(omtLayers.isSuperset(of: ["water", "transportation", "place", "landcover"]))
     }
 
+    // 5. P1-02: Planned airway leg direction preservation (F, B, U, mixed, nil for DCT/unknown)
+    func testPlannedAirwayLegDirectionPreservation() throws {
+        let dbURL = root.appendingPathComponent("airway-directions.sqlite")
+        try createSQLite(dbURL, sql: """
+        CREATE TABLE tbl_header(current_airac TEXT, revision TEXT);
+        INSERT INTO tbl_header VALUES ('9999', 'dir-test');
+        CREATE TABLE tbl_airports(airport_identifier TEXT, airport_name TEXT, area_code TEXT, iata_ata_designator TEXT,
+                                  airport_ref_latitude REAL, airport_ref_longitude REAL);
+        INSERT INTO tbl_airports VALUES
+            ('ZAAA', 'Alpha', 'ZZ', 'AAA', 40.0, 116.0),
+            ('ZBBB', 'Bravo', 'ZZ', 'BBB', 40.0, 118.0),
+            ('ZCCC', 'Charlie', 'ZZ', 'CCC', 40.0, 114.0),
+            ('ZDDD', 'Delta', 'ZZ', 'DDD', 42.0, 116.0),
+            ('ZEEE', 'Echo', 'ZZ', 'EEE', 38.0, 116.0);
+        CREATE TABLE tbl_runways(airport_identifier TEXT, runway_identifier TEXT);
+        CREATE TABLE tbl_enroute_waypoints(waypoint_identifier TEXT, waypoint_name TEXT, waypoint_type TEXT, area_code TEXT,
+                                           waypoint_usage TEXT, waypoint_latitude REAL, waypoint_longitude REAL);
+        INSERT INTO tbl_enroute_waypoints VALUES
+            ('HUR', 'Huairou', '', 'ZZ', '', 40.0, 116.0),
+            ('DOTRA', 'Dotra', '', 'ZZ', '', 40.0, 118.0),
+            ('OSUBA', 'Osuba', '', 'ZZ', '', 40.0, 114.0),
+            ('BUMDU', 'Bumdu', '', 'ZZ', '', 42.0, 116.0),
+            ('MID1', 'Mid1', '', 'ZZ', '', 39.0, 116.0),
+            ('END1', 'End1', '', 'ZZ', '', 38.0, 116.0);
+        CREATE TABLE tbl_enroute_airways(route_identifier TEXT, seqno INTEGER, waypoint_identifier TEXT, waypoint_latitude REAL,
+                                         waypoint_longitude REAL, direction_restriction TEXT, outbound_course REAL,
+                                         inbound_course REAL, area_code TEXT, icao_code TEXT, route_type TEXT);
+        INSERT INTO tbl_enroute_airways VALUES
+            ('B334', 1, 'HUR', 40.0, 116.0, '', 90, 90, 'ZZ', 'ZZ', 'H'),
+            ('B334', 2, 'DOTRA', 40.0, 118.0, 'F', 90, 90, 'ZZ', 'ZZ', 'H'),
+            ('W49', 1, 'HUR', 40.0, 116.0, '', 270, 270, 'ZZ', 'ZZ', 'H'),
+            ('W49', 2, 'OSUBA', 40.0, 114.0, 'B', 270, 270, 'ZZ', 'ZZ', 'H'),
+            ('W64', 1, 'HUR', 40.0, 116.0, '', 0, 0, 'ZZ', 'ZZ', 'H'),
+            ('W64', 2, 'BUMDU', 42.0, 116.0, '', 0, 0, 'ZZ', 'ZZ', 'H'),
+            ('M1', 1, 'HUR', 40.0, 116.0, '', 180, 180, 'ZZ', 'ZZ', 'H'),
+            ('M1', 2, 'MID1', 39.0, 116.0, 'F', 180, 180, 'ZZ', 'ZZ', 'H'),
+            ('M1', 3, 'END1', 38.0, 116.0, '', 180, 180, 'ZZ', 'ZZ', 'H');
+        CREATE TABLE tbl_vhfnavaids(vor_identifier TEXT, vor_name TEXT, vor_latitude REAL, vor_longitude REAL);
+        CREATE TABLE tbl_enroute_ndbnavaids(ndb_identifier TEXT, ndb_name TEXT, ndb_latitude REAL, ndb_longitude REAL);
+        """)
+
+        let planner = PlannerService(dataStore: LocalDataStore(databaseURL: dbURL))
+
+        // 1. Manual F one-way airway: B334 HUR -> DOTRA => direction == "F"
+        let manualF = planner.routeResolvePayload(departure: "ZAAA", arrival: "ZBBB", route: "HUR B334 DOTRA")
+        XCTAssertNil(manualF["error"])
+        let manualFLeg = try XCTUnwrap((manualF["legs"] as? [[String: Any]])?.first { ($0["type"] as? String) == "airway" })
+        XCTAssertEqual(manualFLeg["name"] as? String, "B334")
+        XCTAssertEqual(manualFLeg["entry"] as? String, "HUR")
+        XCTAssertEqual(manualFLeg["exit"] as? String, "DOTRA")
+        XCTAssertEqual(manualFLeg["direction"] as? String, "F")
+
+        // Illegal reverse on F one-way airway is rejected
+        let illegalReverseF = planner.routeResolvePayload(departure: "ZBBB", arrival: "ZAAA", route: "DOTRA B334 HUR")
+        XCTAssertNotNil(illegalReverseF["error"])
+
+        // 2. Manual DB-B one-way airway flown legally OSUBA -> HUR => leg-relative direction == "F" (from->to)
+        let manualB = planner.routeResolvePayload(departure: "ZCCC", arrival: "ZAAA", route: "OSUBA W49 HUR")
+        XCTAssertNil(manualB["error"])
+        let manualBLeg = try XCTUnwrap((manualB["legs"] as? [[String: Any]])?.first { ($0["type"] as? String) == "airway" })
+        XCTAssertEqual(manualBLeg["name"] as? String, "W49")
+        XCTAssertEqual(manualBLeg["entry"] as? String, "OSUBA")
+        XCTAssertEqual(manualBLeg["exit"] as? String, "HUR")
+        XCTAssertEqual(manualBLeg["direction"] as? String, "F")
+
+        // Illegal forward on DB-B one-way airway is rejected
+        let illegalForwardB = planner.routeResolvePayload(departure: "ZAAA", arrival: "ZCCC", route: "HUR W49 OSUBA")
+        XCTAssertNotNil(illegalForwardB["error"])
+
+        // 3. Manual explicitly unrestricted bidirectional airway => direction == "U" in both directions
+        for (dep, arr, route) in [
+            ("ZAAA", "ZDDD", "HUR W64 BUMDU"),
+            ("ZDDD", "ZAAA", "BUMDU W64 HUR")
+        ] {
+            let manualU = planner.routeResolvePayload(departure: dep, arrival: arr, route: route)
+            XCTAssertNil(manualU["error"])
+            let manualULeg = try XCTUnwrap((manualU["legs"] as? [[String: Any]])?.first { ($0["type"] as? String) == "airway" })
+            XCTAssertEqual(manualULeg["name"] as? String, "W64")
+            XCTAssertEqual(manualULeg["direction"] as? String, "U")
+        }
+
+        // 4. Multi-segment mixed airway (F + U) => direction == "mixed"
+        let manualMixed = planner.routeResolvePayload(departure: "ZAAA", arrival: "ZEEE", route: "HUR M1 END1")
+        XCTAssertNil(manualMixed["error"])
+        let manualMixedLeg = try XCTUnwrap((manualMixed["legs"] as? [[String: Any]])?.first { ($0["type"] as? String) == "airway" })
+        XCTAssertEqual(manualMixedLeg["name"] as? String, "M1")
+        XCTAssertEqual(manualMixedLeg["direction"] as? String, "mixed")
+
+        // 5. Direct leg carries nil direction (never fabricated as bidirectional)
+        let manualDCT = planner.routeResolvePayload(departure: "ZAAA", arrival: "ZDDD", route: "HUR DCT BUMDU")
+        XCTAssertNil(manualDCT["error"])
+        let directLeg = try XCTUnwrap((manualDCT["legs"] as? [[String: Any]])?.first { ($0["type"] as? String) == "direct" })
+        XCTAssertNil(directLeg["direction"])
+
+        // 6. Auto-planned routes preserve F, DB-B (flown OSUBA -> HUR as F), U, and mixed
+        let autoF = planner.routeResolvePayload(departure: "ZAAA", arrival: "ZBBB", route: "")
+        let autoFLeg = try XCTUnwrap((autoF["legs"] as? [[String: Any]])?.first { ($0["type"] as? String) == "airway" })
+        XCTAssertEqual(autoFLeg["name"] as? String, "B334")
+        XCTAssertEqual(autoFLeg["direction"] as? String, "F")
+
+        let autoB = planner.routeResolvePayload(departure: "ZCCC", arrival: "ZAAA", route: "")
+        let autoBLeg = try XCTUnwrap((autoB["legs"] as? [[String: Any]])?.first { ($0["type"] as? String) == "airway" })
+        XCTAssertEqual(autoBLeg["name"] as? String, "W49")
+        XCTAssertEqual(autoBLeg["entry"] as? String, "OSUBA")
+        XCTAssertEqual(autoBLeg["exit"] as? String, "HUR")
+        XCTAssertEqual(autoBLeg["direction"] as? String, "F")
+
+        let autoU = planner.routeResolvePayload(departure: "ZAAA", arrival: "ZDDD", route: "")
+        let autoULeg = try XCTUnwrap((autoU["legs"] as? [[String: Any]])?.first { ($0["type"] as? String) == "airway" })
+        XCTAssertEqual(autoULeg["name"] as? String, "W64")
+        XCTAssertEqual(autoULeg["direction"] as? String, "U")
+
+        let autoMixed = planner.routeResolvePayload(departure: "ZAAA", arrival: "ZEEE", route: "")
+        let autoMixedLeg = try XCTUnwrap((autoMixed["legs"] as? [[String: Any]])?.first { ($0["type"] as? String) == "airway" })
+        XCTAssertEqual(autoMixedLeg["name"] as? String, "M1")
+        XCTAssertEqual(autoMixedLeg["direction"] as? String, "mixed")
+
+        // 7. Background overlay preserves F, raw seqno B (HUR -> OSUBA => B), and explicit U (W64)
+        let overlay = planner.navOverlayPayload(south: 37, west: 113, north: 43, east: 119, zoom: 8)
+        let overlayAirways = try XCTUnwrap(overlay["airways"] as? [[String: Any]])
+        let b334Overlay = try XCTUnwrap(overlayAirways.first { ($0["name"] as? String) == "B334" })
+        XCTAssertEqual(b334Overlay["direction"] as? String, "F")
+        let w49Overlay = try XCTUnwrap(overlayAirways.first { ($0["name"] as? String) == "W49" })
+        XCTAssertEqual(w49Overlay["from"] as? String, "HUR")
+        XCTAssertEqual(w49Overlay["to"] as? String, "OSUBA")
+        XCTAssertEqual(w49Overlay["direction"] as? String, "B")
+        let w64Overlay = try XCTUnwrap(overlayAirways.first { ($0["name"] as? String) == "W64" })
+        XCTAssertEqual(w64Overlay["direction"] as? String, "U")
+
+        // 8. Direction helper semantics for F, B, U, mixed, and unknown (nil)
+        XCTAssertEqual(PlannerService.legRelativeAirwayDirection(dbRestriction: "F", traversingForwardInChain: true), "F")
+        XCTAssertEqual(PlannerService.legRelativeAirwayDirection(dbRestriction: "F", traversingForwardInChain: false), "B")
+        XCTAssertEqual(PlannerService.legRelativeAirwayDirection(dbRestriction: "B", traversingForwardInChain: true), "B")
+        XCTAssertEqual(PlannerService.legRelativeAirwayDirection(dbRestriction: "B", traversingForwardInChain: false), "F")
+        XCTAssertEqual(PlannerService.legRelativeAirwayDirection(dbRestriction: "U", traversingForwardInChain: true), "U")
+        XCTAssertEqual(PlannerService.legRelativeAirwayDirection(dbRestriction: "U", traversingForwardInChain: false), "U")
+        XCTAssertNil(PlannerService.legRelativeAirwayDirection(dbRestriction: nil, traversingForwardInChain: true))
+        XCTAssertEqual(PlannerService.combineAirwayLegDirections(["B", "B"]), "B")
+        XCTAssertEqual(PlannerService.combineAirwayLegDirections(["F", "B"]), "mixed")
+        XCTAssertEqual(PlannerService.combineAirwayLegDirections(["F", "U"]), "mixed")
+        XCTAssertNil(PlannerService.combineAirwayLegDirections([nil, nil]))
+
+        // 9. Database without direction_restriction column keeps planned leg direction nil (unknown)
+        let noColDB = root.appendingPathComponent("airway-no-dir-col.sqlite")
+        try createSQLite(noColDB, sql: """
+        CREATE TABLE tbl_header(current_airac TEXT, revision TEXT);
+        INSERT INTO tbl_header VALUES ('9999', 'no-dir');
+        CREATE TABLE tbl_airports(airport_identifier TEXT, airport_name TEXT, area_code TEXT, iata_ata_designator TEXT,
+                                  airport_ref_latitude REAL, airport_ref_longitude REAL);
+        INSERT INTO tbl_airports VALUES ('ZAAA', 'Alpha', 'ZZ', 'AAA', 40.0, 116.0), ('ZDDD', 'Delta', 'ZZ', 'DDD', 42.0, 116.0);
+        CREATE TABLE tbl_runways(airport_identifier TEXT, runway_identifier TEXT);
+        CREATE TABLE tbl_enroute_waypoints(waypoint_identifier TEXT, waypoint_name TEXT, waypoint_type TEXT, area_code TEXT,
+                                           waypoint_usage TEXT, waypoint_latitude REAL, waypoint_longitude REAL);
+        INSERT INTO tbl_enroute_waypoints VALUES ('HUR', 'Huairou', '', 'ZZ', '', 40.0, 116.0), ('BUMDU', 'Bumdu', '', 'ZZ', '', 42.0, 116.0);
+        CREATE TABLE tbl_enroute_airways(route_identifier TEXT, seqno INTEGER, waypoint_identifier TEXT, waypoint_latitude REAL,
+                                         waypoint_longitude REAL, area_code TEXT, icao_code TEXT, route_type TEXT);
+        INSERT INTO tbl_enroute_airways VALUES ('W64', 1, 'HUR', 40.0, 116.0, 'ZZ', 'ZZ', 'H'), ('W64', 2, 'BUMDU', 42.0, 116.0, 'ZZ', 'ZZ', 'H');
+        CREATE TABLE tbl_vhfnavaids(vor_identifier TEXT, vor_name TEXT, vor_latitude REAL, vor_longitude REAL);
+        CREATE TABLE tbl_enroute_ndbnavaids(ndb_identifier TEXT, ndb_name TEXT, ndb_latitude REAL, ndb_longitude REAL);
+        """)
+        let noColPlanner = PlannerService(dataStore: LocalDataStore(databaseURL: noColDB))
+        let unknownDirRoute = noColPlanner.routeResolvePayload(departure: "ZAAA", arrival: "ZDDD", route: "HUR W64 BUMDU")
+        let unknownDirLeg = try XCTUnwrap((unknownDirRoute["legs"] as? [[String: Any]])?.first { ($0["type"] as? String) == "airway" })
+        XCTAssertNil(unknownDirLeg["direction"], "Missing direction_restriction column must yield nil (unknown), not U")
+
+        // 10. Real release DB cross-check (B334 HUR->DOTRA = F, W49 OSUBA->HUR = F, W64 HUR->BUMDU = U)
+        var workspace = URL(fileURLWithPath: #filePath)
+        for _ in 0..<4 { workspace.deleteLastPathComponent() }
+        let releaseDB = workspace.appendingPathComponent("database/e_dfd_PMDG_release.s3db")
+        if FileManager.default.fileExists(atPath: releaseDB.path) {
+            let realPlanner = PlannerService(dataStore: LocalDataStore(databaseURL: releaseDB))
+            let b334 = realPlanner.routeResolvePayload(departure: "ZBAA", arrival: "ZSPD", route: "HUR B334 DOTRA")
+            let b334Leg = try XCTUnwrap((b334["legs"] as? [[String: Any]])?.first { ($0["type"] as? String) == "airway" })
+            XCTAssertEqual(b334Leg["direction"] as? String, "F")
+
+            let w49 = realPlanner.routeResolvePayload(departure: "ZSPD", arrival: "ZBAA", route: "OSUBA W49 HUR")
+            let w49Leg = try XCTUnwrap((w49["legs"] as? [[String: Any]])?.first { ($0["type"] as? String) == "airway" })
+            XCTAssertEqual(w49Leg["direction"] as? String, "F")
+
+            let w64 = realPlanner.routeResolvePayload(departure: "ZBAA", arrival: "ZSPD", route: "HUR W64 BUMDU")
+            let w64Leg = try XCTUnwrap((w64["legs"] as? [[String: Any]])?.first { ($0["type"] as? String) == "airway" })
+            XCTAssertEqual(w64Leg["direction"] as? String, "U")
+        }
+    }
+
+    // 6. P1-03 & P2-03: TelemetryService position freshness separation, expiry, and nullable metrics
+    func testTelemetryServicePositionFreshnessExpiryAndNullableMetrics() throws {
+        let clock = TelemetryTestClock(Date(timeIntervalSince1970: 1_800_000_000))
+        let telemetry = TelemetryService(staleTimeout: 15, now: { clock.current })
+
+        // Initial idle state: inactive, not connected, not stale, null position timestamps/age
+        let initial = telemetry.statePayload()
+        XCTAssertEqual(initial["active"] as? Bool, false)
+        XCTAssertEqual(initial["connected"] as? Bool, false)
+        XCTAssertEqual(initial["stale"] as? Bool, false)
+        XCTAssertEqual(initial["positionFresh"] as? Bool, false)
+        XCTAssertTrue(initial["positionUpdatedAt"] is NSNull)
+        XCTAssertTrue(initial["positionAgeSeconds"] is NSNull)
+
+        // Bridge update with coordinates only must keep missing altitude/gs/heading/vs as null (not 0)
+        let bridgeState = telemetry.updateFromBridge(["lat": 40.08, "lon": 116.58])
+        XCTAssertEqual(bridgeState["source"] as? String, "bridge")
+        XCTAssertEqual(bridgeState["active"] as? Bool, true)
+        XCTAssertEqual(bridgeState["connected"] as? Bool, true)
+        XCTAssertEqual(bridgeState["stale"] as? Bool, false)
+        XCTAssertEqual(bridgeState["positionFresh"] as? Bool, true)
+        let firstPositionUpdatedAt = try XCTUnwrap(bridgeState["positionUpdatedAt"] as? String)
+        XCTAssertEqual(try XCTUnwrap(bridgeState["positionAgeSeconds"] as? Double), 0.0, accuracy: 0.01)
+        XCTAssertTrue(bridgeState["altitude_ft"] is NSNull)
+        XCTAssertTrue(bridgeState["heading_deg"] is NSNull)
+        XCTAssertTrue(bridgeState["ground_speed_kt"] is NSNull)
+        XCTAssertTrue(bridgeState["vertical_speed_fpm"] is NSNull)
+        XCTAssertEqual((bridgeState["trail"] as? [[Double]])?.count, 1)
+
+        // Advance +10s and ingest X-Plane speed-only & heading-only packets (no group 20 lat/lon):
+        // packet updated_at advances, but positionUpdatedAt MUST NOT refresh!
+        clock.advance(by: 10)
+        telemetry.ingestUDPPacket(makeXPlaneGroupsPacket([(3, [-999, -999, -999, 265])]))
+        telemetry.ingestUDPPacket(makeXPlaneGroupsPacket([(17, [-999, -999, 180, 180])]))
+        let afterPartial = telemetry.statePayload()
+        XCTAssertEqual(afterPartial["active"] as? Bool, true)
+        XCTAssertEqual(afterPartial["connected"] as? Bool, true)
+        XCTAssertEqual(afterPartial["stale"] as? Bool, false)
+        XCTAssertEqual(afterPartial["positionFresh"] as? Bool, true)
+        XCTAssertEqual(afterPartial["positionUpdatedAt"] as? String, firstPositionUpdatedAt)
+        XCTAssertNotEqual(afterPartial["updated_at"] as? String, firstPositionUpdatedAt)
+        XCTAssertEqual(try XCTUnwrap(afterPartial["positionAgeSeconds"] as? Double), 10.0, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(afterPartial["ground_speed_kt"] as? Double), 265.0, accuracy: 0.1)
+        XCTAssertEqual(try XCTUnwrap(afterPartial["heading_deg"] as? Double), 180.0, accuracy: 0.1)
+        XCTAssertTrue(afterPartial["altitude_ft"] is NSNull)
+        XCTAssertTrue(afterPartial["vertical_speed_fpm"] is NSNull)
+        XCTAssertEqual((afterPartial["trail"] as? [[Double]])?.count, 1, "Non-position packets must not append trail points")
+
+        // Advance +6s (16s since last position > 15s TTL) and send another speed-only packet:
+        // updated_at is fresh (0s), yet position is stale => active == false, connected == false, stale == true!
+        clock.advance(by: 6)
+        telemetry.ingestUDPPacket(makeXPlaneGroupsPacket([(3, [-999, -999, -999, 270])]))
+        let staleAfterSpeedOnly = telemetry.statePayload()
+        XCTAssertEqual(staleAfterSpeedOnly["positionUpdatedAt"] as? String, firstPositionUpdatedAt)
+        XCTAssertEqual(try XCTUnwrap(staleAfterSpeedOnly["positionAgeSeconds"] as? Double), 16.0, accuracy: 0.01)
+        XCTAssertEqual(staleAfterSpeedOnly["positionFresh"] as? Bool, false)
+        XCTAssertEqual(staleAfterSpeedOnly["stale"] as? Bool, true)
+        XCTAssertEqual(staleAfterSpeedOnly["connected"] as? Bool, false)
+        XCTAssertEqual(staleAfterSpeedOnly["active"] as? Bool, false, "Stale position must NEVER advertise active=true")
+
+        // Fresh X-Plane position packet restores active/connected/positionFresh and updates positionUpdatedAt
+        clock.advance(by: 1)
+        telemetry.ingestUDPPacket(makeXPlaneGroupsPacket([(20, [40.20, 116.70, -999, -999])]))
+        let recovered = telemetry.statePayload()
+        XCTAssertEqual(recovered["active"] as? Bool, true)
+        XCTAssertEqual(recovered["connected"] as? Bool, true)
+        XCTAssertEqual(recovered["stale"] as? Bool, false)
+        XCTAssertEqual(recovered["positionFresh"] as? Bool, true)
+        XCTAssertNotEqual(recovered["positionUpdatedAt"] as? String, firstPositionUpdatedAt)
+        XCTAssertEqual(try XCTUnwrap(recovered["positionAgeSeconds"] as? Double), 0.0, accuracy: 0.01)
+        XCTAssertTrue(recovered["altitude_ft"] is NSNull)
+
+        // Silence past TTL expires telemetry cleanly
+        clock.advance(by: 16)
+        let expired = telemetry.statePayload()
+        XCTAssertEqual(expired["active"] as? Bool, false)
+        XCTAssertEqual(expired["connected"] as? Bool, false)
+        XCTAssertEqual(expired["stale"] as? Bool, true)
+        XCTAssertEqual(expired["positionFresh"] as? Bool, false)
+        XCTAssertEqual(try XCTUnwrap(expired["positionAgeSeconds"] as? Double), 16.0, accuracy: 0.01)
+
+        // Explicit zero metrics on HTTP bridge stay 0.0 (not confused with missing null)
+        let zeroMetrics = telemetry.updateFromBridge([
+            "lat": 0.0,
+            "lon": 0.0,
+            "altitude_ft": 0.0,
+            "heading_deg": 0.0,
+            "ground_speed_kt": 0.0,
+            "vertical_speed_fpm": 0.0
+        ])
+        XCTAssertEqual(zeroMetrics["active"] as? Bool, true)
+        XCTAssertEqual(try XCTUnwrap(zeroMetrics["altitude_ft"] as? Double), 0.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(zeroMetrics["heading_deg"] as? Double), 0.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(zeroMetrics["ground_speed_kt"] as? Double), 0.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(zeroMetrics["vertical_speed_fpm"] as? Double), 0.0, accuracy: 0.001)
+    }
+
     // MARK: - Helpers
 
     private func makeMinimalPMTilesV3(metadataJSON: Data) -> Data {
@@ -498,16 +780,9 @@ final class FeatureExpansionTests: XCTestCase {
         return file
     }
 
-    private func makeXPlaneDATAPacket(
-        lat: Float,
-        lon: Float,
-        altitudeFt: Float,
-        headingDeg: Float,
-        groundSpeedKt: Float,
-        verticalSpeedFpm: Float
-    ) -> Data {
+    private func makeXPlaneGroupsPacket(_ groups: [(Int32, [Float])]) -> Data {
         var packet = Data([0x44, 0x41, 0x54, 0x41, 0x00]) // "DATA\0"
-        func appendGroup(_ index: Int32, _ values: [Float]) {
+        for (index, values) in groups {
             var leIndex = UInt32(bitPattern: index).littleEndian
             withUnsafeBytes(of: &leIndex) { packet.append(contentsOf: $0) }
             for i in 0..<8 {
@@ -516,11 +791,23 @@ final class FeatureExpansionTests: XCTestCase {
                 withUnsafeBytes(of: &bits) { packet.append(contentsOf: $0) }
             }
         }
-        appendGroup(3, [-999, -999, -999, groundSpeedKt])
-        appendGroup(4, [-999, -999, verticalSpeedFpm])
-        appendGroup(17, [-999, -999, headingDeg, headingDeg])
-        appendGroup(20, [lat, lon, altitudeFt, -999])
         return packet
+    }
+
+    private func makeXPlaneDATAPacket(
+        lat: Float,
+        lon: Float,
+        altitudeFt: Float,
+        headingDeg: Float,
+        groundSpeedKt: Float,
+        verticalSpeedFpm: Float
+    ) -> Data {
+        makeXPlaneGroupsPacket([
+            (3, [-999, -999, -999, groundSpeedKt]),
+            (4, [-999, -999, verticalSpeedFpm]),
+            (17, [-999, -999, headingDeg, headingDeg]),
+            (20, [lat, lon, altitudeFt, -999])
+        ])
     }
 
 #if canImport(Darwin) || canImport(Glibc)
@@ -547,6 +834,27 @@ final class FeatureExpansionTests: XCTestCase {
         XCTAssertEqual(sent, payload.count)
     }
 #endif
+}
+
+private final class TelemetryTestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var date: Date
+
+    init(_ initial: Date) {
+        self.date = initial
+    }
+
+    var current: Date {
+        lock.lock()
+        defer { lock.unlock() }
+        return date
+    }
+
+    func advance(by seconds: TimeInterval) {
+        lock.lock()
+        date = date.addingTimeInterval(seconds)
+        lock.unlock()
+    }
 }
 
 private final class FeatureExpansionURLProtocol: URLProtocol {

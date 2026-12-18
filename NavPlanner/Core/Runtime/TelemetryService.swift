@@ -26,6 +26,7 @@ public final class TelemetryService: @unchecked Sendable {
         var groundSpeedKt: Double?
         var verticalSpeedFpm: Double?
         var updatedAt: Date?
+        var positionUpdatedAt: Date?
         var trail: [[Double]] = []
     }
 
@@ -130,6 +131,12 @@ public final class TelemetryService: @unchecked Sendable {
 
     private let lock = NSLock()
     private let configLock = NSLock()
+    private let formatterLock = NSLock()
+    private let iso8601Formatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
     private let staleTimeout: TimeInterval
     private let now: @Sendable () -> Date
     private var snapshot = Snapshot()
@@ -155,9 +162,9 @@ public final class TelemetryService: @unchecked Sendable {
 
     public func statePayload() -> [String: Any] {
         lock.lock()
-        let payload = buildStatePayloadLocked(error: nil)
+        let state = captureStateLocked()
         lock.unlock()
-        return payload
+        return buildStatePayload(from: state, error: nil)
     }
 
     public func configure(
@@ -170,11 +177,12 @@ public final class TelemetryService: @unchecked Sendable {
 
         if let port, !Self.isValidPort(port) {
             lock.lock()
-            let payload = buildStatePayloadLocked(
+            let state = captureStateLocked()
+            lock.unlock()
+            return buildStatePayload(
+                from: state,
                 error: "UDP port must be between \(Self.minimumUDPPort) and \(Self.maximumUDPPort)."
             )
-            lock.unlock()
-            return payload
         }
 
         var sessionToStop: AnyObject?
@@ -244,9 +252,9 @@ public final class TelemetryService: @unchecked Sendable {
         }
 
         lock.lock()
-        let payload = buildStatePayloadLocked(error: configError)
+        let state = captureStateLocked()
         lock.unlock()
-        return payload
+        return buildStatePayload(from: state, error: configError)
     }
 
     public func updateFromBridge(_ payload: [String: Any]) -> [String: Any] {
@@ -273,18 +281,18 @@ public final class TelemetryService: @unchecked Sendable {
             groundSpeedKt: groundSpeedKt,
             verticalSpeedFpm: verticalSpeedFpm
         )
-        applyUpdate(update, source: "bridge")
+        applyUpdate(update, source: "bridge", replaceMissingFields: true)
         return statePayload()
     }
 
     public func ingestUDPPacket(_ data: Data) {
         guard !data.isEmpty, data.count <= Self.maxUDPPacketBytes else { return }
         if let update = Self.parseXPlaneDATAPacket(data), update.hasAnyValue {
-            applyUpdate(update, source: "udp")
+            applyUpdate(update, source: "udp", replaceMissingFields: false)
             return
         }
         if let update = Self.parseJSONPacket(data), update.hasAnyValue {
-            applyUpdate(update, source: "udp")
+            applyUpdate(update, source: "udp", replaceMissingFields: true)
         }
     }
 
@@ -305,28 +313,56 @@ public final class TelemetryService: @unchecked Sendable {
 #endif
     }
 
-    private func applyUpdate(_ update: ParsedUpdate, source: String) {
+    private func applyUpdate(
+        _ update: ParsedUpdate,
+        source: String,
+        replaceMissingFields: Bool
+    ) {
         let timestamp = now()
         lock.lock()
+        let previousSessionExpired: Bool
+        if let previousUpdatedAt = snapshot.updatedAt {
+            previousSessionExpired = timestamp.timeIntervalSince(previousUpdatedAt) > staleTimeout
+        } else {
+            previousSessionExpired = false
+        }
         snapshot.source = source
+        let hasFreshPosition: Bool
         if let lat = update.lat, let lon = update.lon, Self.isValidCoordinate(lat: lat, lon: lon) {
             snapshot.lat = lat
             snapshot.lon = lon
+            snapshot.positionUpdatedAt = timestamp
+            hasFreshPosition = true
+        } else {
+            hasFreshPosition = false
         }
-        if let altitudeFt = update.altitudeFt {
-            snapshot.altitudeFt = altitudeFt
-        }
-        if let headingDeg = update.headingDeg {
-            snapshot.headingDeg = Self.normalizedHeading(headingDeg)
-        }
-        if let groundSpeedKt = update.groundSpeedKt {
-            snapshot.groundSpeedKt = groundSpeedKt
-        }
-        if let verticalSpeedFpm = update.verticalSpeedFpm {
-            snapshot.verticalSpeedFpm = verticalSpeedFpm
+        if replaceMissingFields {
+            snapshot.altitudeFt = update.altitudeFt
+            snapshot.headingDeg = update.headingDeg.map(Self.normalizedHeading)
+            snapshot.groundSpeedKt = update.groundSpeedKt
+            snapshot.verticalSpeedFpm = update.verticalSpeedFpm
+        } else {
+            if previousSessionExpired && hasFreshPosition {
+                snapshot.altitudeFt = nil
+                snapshot.headingDeg = nil
+                snapshot.groundSpeedKt = nil
+                snapshot.verticalSpeedFpm = nil
+            }
+            if let altitudeFt = update.altitudeFt {
+                snapshot.altitudeFt = altitudeFt
+            }
+            if let headingDeg = update.headingDeg {
+                snapshot.headingDeg = Self.normalizedHeading(headingDeg)
+            }
+            if let groundSpeedKt = update.groundSpeedKt {
+                snapshot.groundSpeedKt = groundSpeedKt
+            }
+            if let verticalSpeedFpm = update.verticalSpeedFpm {
+                snapshot.verticalSpeedFpm = verticalSpeedFpm
+            }
         }
         snapshot.updatedAt = timestamp
-        if let lat = snapshot.lat, let lon = snapshot.lon {
+        if hasFreshPosition, let lat = snapshot.lat, let lon = snapshot.lon {
             appendTrailPointLocked(lat: lat, lon: lon, altitudeFt: snapshot.altitudeFt ?? 0)
         }
         lock.unlock()
@@ -349,31 +385,52 @@ public final class TelemetryService: @unchecked Sendable {
         }
     }
 
-    private func buildStatePayloadLocked(error: String?) -> [String: Any] {
+    private struct CapturedState {
+        let snapshot: Snapshot
+        let listening: Bool
+        let udpPort: Int
+    }
+
+    private func captureStateLocked() -> CapturedState {
+        CapturedState(snapshot: snapshot, listening: listening, udpPort: udpPort)
+    }
+
+    private func formatISO8601(_ date: Date) -> String {
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
+        return iso8601Formatter.string(from: date)
+    }
+
+    private func buildStatePayload(from state: CapturedState, error: String?) -> [String: Any] {
         let currentDate = now()
-        let hasPosition = snapshot.lat != nil && snapshot.lon != nil
-        let isRecent: Bool
-        if let updatedAt = snapshot.updatedAt {
-            isRecent = currentDate.timeIntervalSince(updatedAt) <= staleTimeout
+        let snapshot = state.snapshot
+        let hasPosition = snapshot.lat != nil && snapshot.lon != nil && snapshot.positionUpdatedAt != nil
+        let positionAgeSeconds: Double?
+        let positionFresh: Bool
+        if hasPosition, let positionUpdatedAt = snapshot.positionUpdatedAt {
+            let rawAge = currentDate.timeIntervalSince(positionUpdatedAt)
+            positionAgeSeconds = (max(0.0, rawAge) * 1000).rounded() / 1000
+            positionFresh = rawAge <= staleTimeout
         } else {
-            isRecent = false
+            positionAgeSeconds = nil
+            positionFresh = false
         }
-        let connected = hasPosition && isRecent
-        let updatedAtString: Any
-        if let updatedAt = snapshot.updatedAt {
-            let formatter = ISO8601DateFormatter()
-            formatter.formatOptions = [.withInternetDateTime]
-            updatedAtString = formatter.string(from: updatedAt)
-        } else {
-            updatedAtString = NSNull()
-        }
+        let stale = hasPosition && !positionFresh
+        let connected = hasPosition && positionFresh
+        let active = connected
+        let updatedAtString: Any = snapshot.updatedAt.map { formatISO8601($0) } ?? NSNull()
+        let positionUpdatedAtString: Any = snapshot.positionUpdatedAt.map { formatISO8601($0) } ?? NSNull()
+        let positionAgeValue: Any = positionAgeSeconds ?? NSNull()
 
         var payload: [String: Any] = [
-            "active": connected,
+            "active": active,
             "connected": connected,
+            "stale": stale,
+            "positionFresh": positionFresh,
+            "position_fresh": positionFresh,
             "source": snapshot.source,
-            "listening": listening,
-            "udp_port": udpPort,
+            "listening": state.listening,
+            "udp_port": state.udpPort,
             "lat": snapshot.lat ?? NSNull(),
             "lon": snapshot.lon ?? NSNull(),
             "altitude_ft": snapshot.altitudeFt ?? NSNull(),
@@ -381,6 +438,10 @@ public final class TelemetryService: @unchecked Sendable {
             "ground_speed_kt": snapshot.groundSpeedKt ?? NSNull(),
             "vertical_speed_fpm": snapshot.verticalSpeedFpm ?? NSNull(),
             "updated_at": updatedAtString,
+            "positionUpdatedAt": positionUpdatedAtString,
+            "position_updated_at": positionUpdatedAtString,
+            "positionAgeSeconds": positionAgeValue,
+            "position_age_seconds": positionAgeValue,
             "trail": snapshot.trail
         ]
         if let error {
