@@ -46,13 +46,15 @@ final class PackageBoundaryTests: XCTestCase {
         let styles = try String(contentsOf: webRoot.appendingPathComponent("styles.css"), encoding: .utf8)
         let calculate = try String(contentsOf: webRoot.appendingPathComponent("pages/calculate.js"), encoding: .utf8)
 
-        XCTAssertTrue(html.contains(#"href="/app-icons/style2-day-medium.png""#))
+        XCTAssertTrue(html.contains(#"href="/app-icons/style1-day-medium.png""#))
+        XCTAssertFalse(html.contains("data-app-icon-style=\"style4\""))
+        XCTAssertFalse(html.contains("data-app-icon-style=\"style5\""))
         XCTAssertTrue(html.contains(#"id="darkMapToggle" type="checkbox""#))
         XCTAssertFalse(html.contains(#"id="darkMapToggle" type="checkbox" checked"#))
         XCTAssertTrue(app.contains(#"darkMapEnabled: savedDarkMapEnabled === "true""#))
         XCTAssertTrue(app.contains(#"providerKey: "arcgis-dark""#))
-        XCTAssertTrue(app.contains(#"? migrated : "style2-day-medium""#))
-        XCTAssertTrue(runtime.contains(#"iconChoice || "style2-day-medium""#))
+        XCTAssertTrue(app.contains(#"? migrated : "style1-day-medium""#))
+        XCTAssertTrue(runtime.contains(#"iconChoice || "style1-day-medium""#))
 
         // The Local Web source package intentionally excludes the UIKit shell,
         // Xcode project, and asset catalog. Validate those Apple-only defaults
@@ -75,13 +77,25 @@ final class PackageBoundaryTests: XCTestCase {
                 encoding: .utf8
             )
 
-            XCTAssertTrue(appEnvironment.contains(#"else { return "style2-day-medium" }"#))
-            XCTAssertTrue(appEnvironment.contains(#""style2-day-medium": (nil, "风格2 · 日间默认")"#))
+            XCTAssertTrue(appEnvironment.contains(#"else { return "style1-day-medium" }"#))
+            XCTAssertTrue(appEnvironment.contains(#""style1-day-medium": (nil, "风格1 · 日间默认")"#))
+            XCTAssertTrue(appEnvironment.contains(#""style2-day-medium": ("AppIconStyle2DayMedium""#))
             XCTAssertTrue(appEnvironment.contains(#""style3-day-medium": ("AppIconStyle3DayMedium""#))
-            XCTAssertTrue(primaryIcon.contains(#"style2-day-medium-ios-marketing-1024.png"#))
+            XCTAssertFalse(appEnvironment.contains("style4"))
+            XCTAssertFalse(appEnvironment.contains("style5"))
+            XCTAssertTrue(primaryIcon.contains(#"style1-day-medium-ios-marketing-1024.png"#))
             XCTAssertTrue(FileManager.default.fileExists(atPath: style3DefaultIcon.path))
+            XCTAssertTrue(project.contains("AppIconStyle2DayMedium"))
             XCTAssertTrue(project.contains("AppIconStyle3DayMedium"))
-            XCTAssertFalse(project.contains("AppIconStyle2DayMedium"))
+            XCTAssertFalse(project.contains("AppIconStyle1DayMedium"))
+            for archiveStyle in [4, 5] {
+                for suffix in ["day", "night"] {
+                    let archiveURL = workspaceRoot.appendingPathComponent(
+                        "Tools/Icon/Sources/style\(archiveStyle)-\(suffix)-appstore-master.png"
+                    )
+                    XCTAssertTrue(FileManager.default.fileExists(atPath: archiveURL.path))
+                }
+            }
         }
 
         XCTAssertTrue(zoom.contains(#"window.location.protocol === "http:""#))

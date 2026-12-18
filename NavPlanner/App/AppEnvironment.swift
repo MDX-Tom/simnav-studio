@@ -12,7 +12,7 @@ private let legacyAppIconChoices: [String: String] = [
 ]
 
 private func normalizedAppIconChoice(_ choice: String?) -> String {
-    guard let choice, !choice.isEmpty else { return "style2-day-medium" }
+    guard let choice, !choice.isEmpty else { return "style1-day-medium" }
     if let migrated = legacyAppIconChoices[choice] {
         return migrated
     }
@@ -20,7 +20,7 @@ private func normalizedAppIconChoice(_ choice: String?) -> String {
     let variants = ["day-high", "day-medium", "day-soft", "night-high", "night-medium", "night-soft"]
     return styles.contains { style in variants.contains { choice == "\(style)-\($0)" } }
         ? choice
-        : "style2-day-medium"
+        : "style1-day-medium"
 }
 
 @MainActor
@@ -70,13 +70,13 @@ final class AppEnvironment: ObservableObject {
     func setAppIconChoice(_ choice: String, completion: @escaping ([String: Any]) -> Void) {
         let iconOptions: [String: (iconName: String?, label: String)] = [
             "style1-day-high": ("AppIconStyle1DayHigh", "风格1 · 日间高饱和"),
-            "style1-day-medium": ("AppIconStyle1DayMedium", "风格1 · 日间默认"),
+            "style1-day-medium": (nil, "风格1 · 日间默认"),
             "style1-day-soft": ("AppIconStyle1DaySoft", "风格1 · 日间柔和"),
             "style1-night-high": ("AppIconStyle1NightHigh", "风格1 · 夜间高饱和"),
             "style1-night-medium": ("AppIconStyle1NightMedium", "风格1 · 夜间默认"),
             "style1-night-soft": ("AppIconStyle1NightSoft", "风格1 · 夜间柔和"),
             "style2-day-high": ("AppIconStyle2DayHigh", "风格2 · 日间高饱和"),
-            "style2-day-medium": (nil, "风格2 · 日间默认"),
+            "style2-day-medium": ("AppIconStyle2DayMedium", "风格2 · 日间默认"),
             "style2-day-soft": ("AppIconStyle2DaySoft", "风格2 · 日间柔和"),
             "style2-night-high": ("AppIconStyle2NightHigh", "风格2 · 夜间高饱和"),
             "style2-night-medium": ("AppIconStyle2NightMedium", "风格2 · 夜间默认"),

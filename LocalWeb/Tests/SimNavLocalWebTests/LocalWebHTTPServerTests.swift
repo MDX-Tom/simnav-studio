@@ -148,7 +148,7 @@ final class LocalWebHTTPServerTests: XCTestCase {
             let version = try XCTUnwrap(sourceHTML.range(of: #"navplanner-resource-version" content="[0-9]{8}-[a-z0-9-]+-v[0-9]+""#, options: .regularExpression))
             XCTAssertTrue(html.contains(sourceHTML[version]))
             XCTAssertFalse(html.contains("20260828-unused-code-cleanup-v114"))
-            XCTAssertTrue(html.contains(#"href="/app-icons/style2-day-medium.png""#))
+            XCTAssertTrue(html.contains(#"href="/app-icons/style1-day-medium.png""#))
             XCTAssertTrue(html.contains(#"id="darkMapToggle" type="checkbox""#))
             XCTAssertFalse(html.contains(#"id="darkMapToggle" type="checkbox" checked"#))
 
