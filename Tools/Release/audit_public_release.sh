@@ -74,9 +74,10 @@ search_app_text_qi() {
   local pattern="$1"
   shift
   if command -v rg >/dev/null 2>&1; then
-    rg -i -q -- "$pattern" "$@" \
+    rg -i -q \
       --glob '*.html' --glob '*.js' --glob '*.css' --glob '*.json' \
-      --glob '*.md' --glob '*.txt' --glob '*.xml'
+      --glob '*.md' --glob '*.txt' --glob '*.xml' \
+      -- "$pattern" "$@"
   else
     grep -rqiE \
       --include='*.html' --include='*.js' --include='*.css' --include='*.json' \
@@ -89,7 +90,7 @@ search_metadata_qi() {
   local pattern="$1"
   local dir="$2"
   if command -v rg >/dev/null 2>&1; then
-    rg -q -i -- "$pattern" "$dir" --glob '*.json' --glob '*.md' --glob '*.txt'
+    rg -q -i --glob '*.json' --glob '*.md' --glob '*.txt' -- "$pattern" "$dir"
   else
     grep -rqiE --include='*.json' --include='*.md' --include='*.txt' -- "$pattern" "$dir"
   fi
@@ -332,10 +333,16 @@ if search_app_text_qi \
   "$IOS_APP" "$MAC_APP"; then
   echo "Public application text resources contain an account email address." >&2
   exit 5
+elif [ "$?" -ne 1 ]; then
+  echo "Could not scan public application text resources." >&2
+  exit 5
 fi
 
 if search_metadata_qi 'Authority=Apple Development|TeamIdentifier=[A-Z0-9]|ProvisionedDevice|ProfileName=|/Users/[^/]+/|/home/[^/]+/|[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}' "$RELEASE_DIR"; then
   echo "Public release metadata contains signing identity or account information." >&2
+  exit 5
+elif [ "$?" -ne 1 ]; then
+  echo "Could not scan public release metadata." >&2
   exit 5
 fi
 

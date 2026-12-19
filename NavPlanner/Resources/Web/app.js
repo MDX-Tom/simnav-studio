@@ -42,6 +42,7 @@ const savedLanguageMode = readLocalStorageValue("navplannerLanguageMode");
 const savedMapSourceMode = readLocalStorageValue("navplannerMapSourceMode");
 const savedOnlineMapProvider = readLocalStorageValue("navplannerOnlineMapProvider");
 const savedMapTileZoomOffset = readLocalStorageValue("navplannerMapTileZoomOffset");
+const savedMapOverlayDensity = Number(readLocalStorageValue("navplannerMapOverlayDensity"));
 const savedWeightUnit = readLocalStorageValue("navplannerWeightUnit");
 const savedPressureUnit = readLocalStorageValue("navplannerPressureUnit");
 const savedSimBriefUsername = readLocalStorageValue("navplannerSimBriefUsername") || "";
@@ -71,6 +72,7 @@ const LEGACY_APP_ICON_CHOICES = Object.freeze({
 const MAP_SOURCE_MODES = new Set(["online", "offline"]);
 const VECTOR_BASE_MAP_TYPES = new Set(["vector", "aero"]);
 const MAP_TILE_ZOOM_OFFSETS = new Set([-1, 0, 1, 2]);
+const MAP_OVERLAY_DENSITIES = [-2, -1, 0, 1, 2];
 const WEIGHT_UNITS = new Set(["lb", "kg"]);
 const PRESSURE_UNITS = new Set(["in", "hpa"]);
 const ONLINE_TILE_BASE_SIZE = 256;
@@ -82,6 +84,7 @@ const LOCAL_SETTING_KEYS = Object.freeze([
   "navplannerMapSourceMode",
   "navplannerOnlineMapProvider",
   "navplannerMapTileZoomOffset",
+  "navplannerMapOverlayDensity",
   "navplannerUIZoomLevel",
   "navplannerWeightUnit",
   "navplannerPressureUnit",
@@ -405,6 +408,7 @@ const state = {
   baseMap: normalizeMapSourceMode(savedMapSourceMode) === "offline" ? "offline" : "terrain",
   onlineMapProvider: normalizeOnlineMapProvider(savedOnlineMapProvider),
   mapTileZoomOffset: normalizeMapTileZoomOffset(savedMapTileZoomOffset),
+  mapOverlayDensity: MAP_OVERLAY_DENSITIES.includes(savedMapOverlayDensity) ? savedMapOverlayDensity : 0,
   weightUnit: normalizeWeightUnit(savedWeightUnit),
   pressureUnit: normalizePressureUnit(savedPressureUnit),
   mapOverlayVisibility: {
@@ -469,7 +473,7 @@ const state = {
   telemetryDemoLastTickMs: 0,
   telemetryDemoTrail: [],
   telemetryPollTimer: 0,
-  telemetryPollInFlight: false,
+  telemetryPollInFlight: 0,
   telemetryDemoTimer: 0,
   telemetryLastFollowPanAt: 0,
   telemetryLastCalcSyncAt: 0,
@@ -1061,6 +1065,7 @@ const elements = {
   mapTileZoomOffsetSliderFrame: document.querySelector("#mapTileZoomOffsetSliderFrame"),
   mapTileZoomOffsetInput: document.querySelector("#mapTileZoomOffsetInput"),
   mapTileZoomOffsetValue: document.querySelector("#mapTileZoomOffsetValue"),
+  settingsOverlayDensity: document.querySelector("#settingsOverlayDensity"),
   mapTileZoomOffsetScaleLabels: document.querySelectorAll("[data-zoom-offset-value]"),
   onlineMapSettingsPanel: document.querySelector("#onlineMapSettingsPanel"),
   offlineMapSettingsPanel: document.querySelector("#offlineMapSettingsPanel"),
@@ -1466,7 +1471,8 @@ function updateMapHeightBand(node = map.getContainer()) {
   }
   const height = node.clientHeight || 0;
   if (height > 0) {
-    const heightBand = height < 220 ? "tight" : (height < 310 ? "compact" : "normal");
+    const toolbarHeight = document.documentElement.dataset.mobileLayout === "true" ? 310 : 404;
+    const heightBand = height < 220 ? "tight" : (height < toolbarHeight ? "compact" : "normal");
     if (node.dataset.mapHeightBand !== heightBand) {
       node.dataset.mapHeightBand = heightBand;
     }
@@ -2779,7 +2785,7 @@ function hideVectorMap() {
   pendingVectorLoad = null;
   if (map.options.maxZoom !== undefined) map.setMaxZoom(undefined);
   const wasOfflineVectorStyle = vectorMapStyleMode.startsWith("offline:");
-  if (vectorMap && (!vectorHasTiles || !vectorMapStyleReady || wasOfflineVectorStyle)) {
+  if (vectorMap && (!vectorHasTiles || !vectorMapStyleReady || wasOfflineVectorStyle || currentMapSourceMode() === "offline")) {
     vectorMapStyleMode = "";
     vectorMapStyleReady = false;
     vectorHasTiles = false;
@@ -2803,6 +2809,9 @@ function hideVectorMap() {
  * 输出：无返回值；更新 Leaflet 底图图层。
  */
 function setRasterBaseLayer(type) {
+  // With no installed package there is no tile layer to bound the camera.
+  // Keep the same limit as the vector and online maps for local overlays.
+  if (!type && map.options.maxZoom === undefined) map.setMaxZoom(20);
   Object.entries(baseLayers).forEach(([layerType, layer]) => {
     const shouldShow = layerType === type;
     const isShown = map.hasLayer(layer);
@@ -3097,12 +3106,14 @@ function refreshActiveMapAttributionLanguage() {
 }
 
 /**
- * 功能：当离线地形暂无可用资源时回退到地形图并给出可操作提示。
+ * 功能：离线资源不可用时，保留用户明确选择的离线模式并提示如何恢复。
  * 输入：openManager 表示是否自动打开离线资源管理器。
  * 输出：无返回值；更新底图、控件和状态栏。
  */
 function handleOfflineTerrainUnavailable({ openManager = false, preserveSettingsMode = false, messageKey = "offline.unavailable" } = {}) {
-  if (state.baseMap === "offline") {
+  // Settings switches mode before setBaseMap checks the catalogue. The
+  // previously mounted layer can still be an online raster or vector here.
+  if (preserveSettingsMode || state.baseMap === "offline") {
     if (preserveSettingsMode) {
       // Stay strictly offline when the user selected Offline mode; never
       // silently mount online ArcGIS tiles while Settings still says Offline.
@@ -3147,7 +3158,7 @@ function ensureNativeDarkMapSelection({ persist = true, preserveOffline = false 
     syncMapThemeAttributes();
     return false;
   }
-  if (state.baseMap === "offline" && activeOfflineResource()?.kind === "vector") {
+  if (currentMapSourceMode() === "offline" && state.baseMap === "offline" && activeOfflineResource()?.kind !== "raster") {
     syncMapThemeAttributes();
     updateMapTypeOptionState();
     return false;
@@ -3203,8 +3214,18 @@ function setBaseMap(type, { preserveSettingsMode = false, openManagerWhenUnavail
   if (!BASE_MAPS[type]) {
     return false;
   }
+  if (type === "offline" && state.offlineMapStatus && !hasActiveOfflineDisplayResource(state.offlineMapStatus)) {
+    const noInstalledOfflineMaps = !hasOfflineResources(state.offlineMapStatus);
+    handleOfflineTerrainUnavailable({
+      openManager: openManagerWhenUnavailable && noInstalledOfflineMaps,
+      preserveSettingsMode,
+      messageKey: noInstalledOfflineMaps ? "offline.notInstalledPrompt" : "offline.unavailable",
+    });
+    return false;
+  }
   const candidateProvider = VECTOR_BASE_MAP_TYPES.has(type) ? type : state.onlineMapProvider;
-  if (nativeDarkMapRequested() && !supportsNativeDarkBaseMap(type, candidateProvider)) {
+  if (nativeDarkMapRequested() && (type !== "offline" || state.offlineMapStatus)
+      && !supportsNativeDarkBaseMap(type, candidateProvider)) {
     const previousSignature = onlineMapTileLayerSignature();
     ensureNativeDarkMapSelection({ persist });
     if (previousSignature !== onlineMapTileLayerSignature()
@@ -3230,15 +3251,6 @@ function setBaseMap(type, { preserveSettingsMode = false, openManagerWhenUnavail
     syncMapThemeAttributes();
     updateMapTypeOptionState();
     return true;
-  }
-  if (type === "offline" && state.offlineMapStatus && !hasActiveOfflineDisplayResource(state.offlineMapStatus)) {
-    const noInstalledOfflineMaps = !hasOfflineResources(state.offlineMapStatus);
-    handleOfflineTerrainUnavailable({
-      openManager: openManagerWhenUnavailable && noInstalledOfflineMaps,
-      preserveSettingsMode,
-      messageKey: noInstalledOfflineMaps ? "offline.notInstalledPrompt" : "offline.unavailable",
-    });
-    return false;
   }
   state.offlineSelectionRequested = type === "offline";
   state.baseMap = type;
@@ -3411,12 +3423,59 @@ function updateMapOverlayControlLabels() {
     button.setAttribute("aria-label", label);
   });
   updateEtopsControlUi();
+  updateOverlayDensityControls();
+}
+
+function signedDensity(level) {
+  return level > 0 ? `+${level}` : String(level);
+}
+
+function installOverlayDensityOptions(group) {
+  group.innerHTML = MAP_OVERLAY_DENSITIES.map(level => `
+    <label>
+      <input type="radio" name="${group.id}" value="${level}" data-overlay-density="${level}" />
+      <span>${signedDensity(level)}</span>
+    </label>
+  `).join("");
+  group.addEventListener("change", event => {
+    const level = Number(event.target.value);
+    if (!MAP_OVERLAY_DENSITIES.includes(level) || level === state.mapOverlayDensity) return;
+    state.mapOverlayDensity = level;
+    writeLocalStorageValue("navplannerMapOverlayDensity", String(level));
+    updateOverlayDensityControls();
+    invalidateNavLayout();
+  });
+}
+
+function updateOverlayDensityControls() {
+  const level = state.mapOverlayDensity;
+  const defaultLabel = `0 (${t("map.zoomOffsetDefault")})`;
+  document.querySelectorAll("input[data-overlay-density]").forEach(input => {
+    input.checked = Number(input.value) === level;
+    if (input.value === "0") input.setAttribute("aria-label", defaultLabel);
+  });
+  const toggle = mapOverlayControlContainer.querySelector("#overlayDensityToggle");
+  const value = level === 0 ? defaultLabel : signedDensity(level);
+  toggle.title = `${t("map.overlay.density")}: ${value}`;
+  toggle.setAttribute("aria-label", toggle.title);
+  toggle.dataset.level = level === 0 ? "" : signedDensity(level);
+}
+
+function setOverlayDensityOpen(open) {
+  const toggle = mapOverlayControlContainer.querySelector("#overlayDensityToggle");
+  const panel = mapOverlayControlContainer.querySelector("#overlayDensityPopover");
+  panel.hidden = !open;
+  toggle.setAttribute("aria-expanded", String(open));
 }
 
 function applyMapOverlayVisibility() {
   map.getContainer().dataset.overlayBaseMap = isMapOverlayVisible("baseMap") ? "visible" : "hidden";
   setLayerGroupVisible(autoRouteLayerGroup, isMapOverlayVisible("route"));
-  navigation.setVisibility(state.mapOverlayVisibility);
+  const navVisibilityChanged = navigation.setVisibility(state.mapOverlayVisibility);
+  if (navVisibilityChanged && state.appInitialized) {
+    // Hide immediately, then let the remaining groups use the freed space.
+    invalidateNavLayout();
+  }
   setLayerGroupVisible(manualRouteLayerGroup, isMapOverlayVisible("manualRoute"));
   Object.values(procedureLayerGroups).forEach((group) => {
     setLayerGroupVisible(group, isMapOverlayVisible("procedures"));
@@ -3448,7 +3507,7 @@ function toggleMapOverlay(key) {
   if (toggledPlan || (state.procedureOverview && key === "procedures")) {
     // Leaflet recreates the marker children when re-adding their group.
     scheduleRouteLabelRender();
-    invalidateNavLayout();
+    if (key !== "route") invalidateNavLayout();
   }
 }
 
@@ -3621,15 +3680,13 @@ function createMapOverlayControl() {
     });
 
     const etopsWrap = L.DomUtil.create("div", "map-overlay-etops-wrap", container);
-    etopsWrap.style.position = "relative";
     const etopsToggle = L.DomUtil.create("button", "map-overlay-toggle map-overlay-etops is-hidden", etopsWrap);
     etopsToggle.id = "etopsToggleBtn";
     etopsToggle.type = "button";
     etopsToggle.setAttribute("aria-haspopup", "true");
     etopsToggle.setAttribute("aria-expanded", "false");
     etopsToggle.innerHTML = etopsIconMarkup();
-    etopsToggle.addEventListener("click", (event) => {
-      event.stopPropagation();
+    etopsToggle.addEventListener("click", () => {
       state.etopsPopoverOpen = !state.etopsPopoverOpen;
       updateEtopsControlUi();
     });
@@ -3653,6 +3710,25 @@ function createMapOverlayControl() {
       state.etopsPopoverOpen = false;
       updateEtopsControlUi();
     });
+
+    const density = L.DomUtil.create("div", "map-overlay-density-wrap", container);
+    density.innerHTML = `
+      <button id="overlayDensityToggle" type="button" class="map-overlay-toggle" aria-expanded="false" aria-controls="overlayDensityPopover">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M3 5h3m5 0h10M3 12h10m5 0h3M3 19h5m5 0h8" />
+          <circle cx="8.5" cy="5" r="2.5" /><circle cx="15.5" cy="12" r="2.5" /><circle cx="10.5" cy="19" r="2.5" />
+        </svg>
+      </button>
+      <div id="overlayDensityPopover" hidden>
+        <strong id="mapOverlayDensityTitle" data-i18n="map.overlay.density"></strong>
+        <div id="mapOverlayDensity" class="overlay-density-options" role="radiogroup" aria-labelledby="mapOverlayDensityTitle"></div>
+      </div>
+    `;
+    const densityPanel = density.querySelector("#overlayDensityPopover");
+    density.querySelector("#overlayDensityToggle").addEventListener("click", () => {
+      setOverlayDensityOpen(densityPanel.hidden);
+    });
+    installOverlayDensityOptions(density.querySelector("#mapOverlayDensity"));
 
     updateMapOverlayControlLabels();
     updateMapOverlayControlState();
@@ -5320,7 +5396,7 @@ function stopTelemetry({ silent = false } = {}) {
     state.telemetryDemoTimer = 0;
   }
   clearTelemetryExpiryTimer();
-  state.telemetryPollInFlight = false;
+  state.telemetryPollInFlight = 0;
   state.telemetryMode = "off";
   state.telemetryDemoPaused = false;
   state.telemetryDemoProgressNm = 0;
@@ -5341,11 +5417,16 @@ function stopTelemetry({ silent = false } = {}) {
 
 async function pollLiveTelemetryOnce() {
   if (state.telemetryMode !== "live" || state.telemetryPollInFlight) return;
-  state.telemetryPollInFlight = true;
   const reqConfigGen = state.telemetryConfigGen || 0;
   const reqSeq = ++state.telemetryStateSeq;
+  state.telemetryPollInFlight = reqSeq;
+  // A previous Live session may resolve (or fail) after a stop and restart.
+  // Neither its position nor its cleanup belongs to the new poll.
+  const isCurrent = () => state.telemetryPollInFlight === reqSeq
+    && state.telemetryConfigGen === reqConfigGen && reqSeq >= state.telemetryAppliedStateSeq;
   try {
     const res = await fetch(apiResourceUrl("/api/telemetry/state"), runtime.authorizeFetchOptions());
+    if (!isCurrent()) return;
     if (!res.ok) {
       state.telemetryConsecutivePollFailures = (state.telemetryConsecutivePollFailures || 0) + 1;
       if (state.telemetryMode === "live" && (state.liveTelemetry?.active || state.liveTelemetry?.connected || state.telemetryServerState?.connected)) {
@@ -5354,12 +5435,10 @@ async function pollLiveTelemetryOnce() {
       return;
     }
     const payload = await res.json();
-    if (state.telemetryMode !== "live" || !payload || typeof payload !== "object") return;
-    if (reqConfigGen === (state.telemetryConfigGen || 0) && reqSeq >= (state.telemetryAppliedStateSeq || 0)) {
-      state.telemetryAppliedStateSeq = reqSeq;
-      applyTelemetryServerPayload(payload, { preserveDraftWhenStopped: true });
-      updateTelemetrySettingsUi();
-    }
+    if (!isCurrent() || !payload || typeof payload !== "object") return;
+    state.telemetryAppliedStateSeq = reqSeq;
+    applyTelemetryServerPayload(payload, { preserveDraftWhenStopped: true });
+    updateTelemetrySettingsUi();
     const lat = parseNullableNumber(payload.lat);
     const lon = parseNullableNumber(payload.lon);
     const hasCoords = lat !== null && lon !== null;
@@ -5403,12 +5482,13 @@ async function pollLiveTelemetryOnce() {
       updateTelemetryUi();
     }
   } catch (_) {
+    if (!isCurrent()) return;
     state.telemetryConsecutivePollFailures = (state.telemetryConsecutivePollFailures || 0) + 1;
     if (state.telemetryMode === "live" && (state.liveTelemetry?.active || state.liveTelemetry?.connected || state.telemetryServerState?.connected)) {
       markLiveTelemetryStale({ reason: "poll_exception" });
     }
   } finally {
-    state.telemetryPollInFlight = false;
+    if (state.telemetryPollInFlight === reqSeq) state.telemetryPollInFlight = 0;
   }
 }
 
@@ -6113,6 +6193,8 @@ async function resetAllSettingsAndCaches() {
     setMapSourceMode("online", { persist: false });
     state.baseMap = "terrain";
     state.mapTileZoomOffset = 0;
+    state.mapOverlayDensity = 0;
+    setOverlayDensityOpen(false);
     state.themeMode = "system";
     state.darkMapEnabled = false;
     state.uiZoomLevel = 0;
@@ -11826,7 +11908,7 @@ function createNavLabelCollisionLayout(bounds, zoom, roundedZoom) {
     height: mapSize.y,
     origin,
     scale: 2 ** zoom,
-    ...chartDetail(roundedZoom, mapSize),
+    ...chartDetail(roundedZoom, mapSize, state.mapOverlayDensity),
     routeIdentifiers,
     routeAirways,
     accepted: 0,
@@ -12604,7 +12686,12 @@ async function buildNavOverlay(payload, fetchBounds, roundedZoom, drawVersion) {
   const dark = document.documentElement.dataset.darkMapActive === 'true';
   const sprites = layout ? navigation.prepareSprites(layout.compact, layout.airwayHeight, dark) : null;
   const airways = new AirwayLines(payload, zoom, viewBounds);
-  const scene = { vector, dark, airways, sprites, labels: [], symbols: [], runways: [], ils: [] };
+  // Use this scene's final label objects for dart clearance. A retained
+  // segment can appear in several viewports; it doesn't own their badges.
+  const badges = [];
+  airways.setBadges(badges);
+  const density = state.mapOverlayDensity;
+  const scene = { vector, dark, density, airways, sprites, labels: [], symbols: [], runways: [], ils: [] };
   // A wider query changes the database's per-region point selection and
   // airway repeat phase. A pan must not evict a fix under the user's finger.
   // Retain the overlapping on-screen items only, never the old scene itself.
@@ -12654,8 +12741,10 @@ async function buildNavOverlay(payload, fetchBounds, roundedZoom, drawVersion) {
       sprites.canvasInk.prepare(item);
     }
     scene.labels.push(item);
-    if (group === 'route') counts.airwayLabels++;
-    else if (group === 'terminalWaypoints') counts.terminalLabels++;
+    if (group === 'route') {
+      badges.push(item);
+      counts.airwayLabels++;
+    } else if (group === 'terminalWaypoints') counts.terminalLabels++;
     else if (group === 'otherWaypoints') counts.pointLabels++;
     else counts.mainLabels++;
   }
@@ -12702,9 +12791,12 @@ async function buildNavOverlay(payload, fetchBounds, roundedZoom, drawVersion) {
     // For z6/7 where even line selection can be capped, retain a badge
     // only when its underlying segment still exists in the incoming data.
     const segmentKey = row => `${row.name}:${row.from}:${row.to}:${row.path[0][0]}:${row.path[0][1]}`;
-    const segments = new Set();
+    const segments = new Map();
     await runPhase('overlap', async () => {
-      await buildNavOverlayChunked(airways.rows.length, budget, i => segments.add(segmentKey(airways.rows[i])));
+      await buildNavOverlayChunked(airways.rows.length, budget, i => {
+        const row = airways.rows[i];
+        segments.set(segmentKey(row), row);
+      });
       await buildNavOverlayChunked(prior.symbols.length, budget, i => {
         const item = prior.symbols[i];
         if (!inside(item.latlng)) return;
@@ -12718,16 +12810,18 @@ async function buildNavOverlay(payload, fetchBounds, roundedZoom, drawVersion) {
       });
       await buildNavOverlayChunked(prior.labels.length, budget, i => {
         const { type, text, group, point, airway, latlng, nominal, symbolType, placement } = prior.labels[i];
-        if (!inside(latlng) || (airway && !segments.has(segmentKey(airway)))) return;
+        if (!inside(latlng)) return;
+        const segment = airway && segments.get(segmentKey(airway));
+        if (airway && !segment) return;
         const source = nominal || latlng;
-        label(source.lat, source.lng, text, type, group, point, airway, symbolType, placement);
+        label(source.lat, source.lng, text, type, group, point, segment, symbolType, placement);
         retainedLabels.add(labelKey(type, text, source.lat, source.lng));
       });
     });
   }
 
   function addAirwayLabel(airway, lat, lon) {
-    label(lat, lon, airway.name, 'airway', 'route', null, airway);
+    if (isMapOverlayVisible('route')) label(lat, lon, airway.name, 'airway', 'route', null, airway);
   }
   await runPhase('airways', () => buildNavOverlayChunked(airways.length, budget, i => airways.add(i, addAirwayLabel)));
   counts.airways = airways.indices.length;
@@ -12760,6 +12854,7 @@ async function buildNavOverlay(payload, fetchBounds, roundedZoom, drawVersion) {
   });
 
   function addPoint(item, type, category, group) {
+    if (group && !isMapOverlayVisible(group)) return;
     if (item.lat < viewBounds.south || item.lat > viewBounds.north) return;
     for (const offset of worldOffsets) {
       const lng = Number(item.lon) + offset;
@@ -12815,7 +12910,7 @@ async function buildNavOverlay(payload, fetchBounds, roundedZoom, drawVersion) {
     await buildNavOverlayChunked(placements.length, budget, i => finishNavLabel(layout, scene.labels[i], placements[i]));
   });
   const stats = { accepted: layout?.accepted || 0, rejected: layout?.rejected || 0, buffered: 0, counts: { ...layout?.counts }, zoom };
-  const metrics = { generation: drawVersion, cancelled: false, frameBudgetMs: budget.ms, phases, counts };
+  const metrics = { generation: drawVersion, density, cancelled: false, frameBudgetMs: budget.ms, phases, counts };
   await runPhase('swap', () => {
     assertNavOverlayDrawCurrent(drawVersion);
     const visible = currentMapBounds();
@@ -12831,7 +12926,7 @@ async function buildNavOverlay(payload, fetchBounds, roundedZoom, drawVersion) {
   });
   metrics.totalMs = performance.now() - start;
   if (fringe.length && layout) {
-    // 可见区标签已经立刻上屏；视口外缓冲区标签改为 swap 后的闲时分帧续建，仅刷新 labels 表面不重绘 lines。
+    // Only repaint linework if the deferred labels add new dart obstacles.
     window.requestAnimationFrame(async () => {
       try {
         assertNavOverlayDrawCurrent(drawVersion);
@@ -12839,6 +12934,7 @@ async function buildNavOverlay(payload, fetchBounds, roundedZoom, drawVersion) {
         const fringeStart = performance.now();
         const fringeBudget = { version: drawVersion, ms: 4, deadline: fringeStart + 4 };
         const beforeCount = scene.labels.length;
+        const beforeBadges = badges.length;
         fringe.sort((a, b) => a.rank - b.rank);
         await buildNavOverlayChunked(fringe.length, fringeBudget, i => placeLabel(fringe[i]));
         assertNavOverlayDrawCurrent(drawVersion);
@@ -12847,6 +12943,7 @@ async function buildNavOverlay(payload, fetchBounds, roundedZoom, drawVersion) {
         phases.fringe = performance.now() - fringeStart;
         metrics.totalMs = performance.now() - start;
         if (scene.labels.length > beforeCount && navigation.frame) {
+          if (badges.length > beforeBadges && airways.directed.length) navigation.paintGeometry(navigation.frame);
           navigation.paintItems?.(navigation.labels, scene.labels, navigation.frame);
           navigation.focusItem?.(0);
         }
@@ -19436,6 +19533,12 @@ document.addEventListener("keydown", (event) => {
       closeEtopsPopover();
       return;
     }
+    if (!document.getElementById("overlayDensityPopover").hidden) {
+      event.preventDefault();
+      setOverlayDensityOpen(false);
+      document.getElementById("overlayDensityToggle").focus({ preventScroll: true });
+      return;
+    }
     if (state.telemetryPanelOpen) {
       event.preventDefault();
       const wasInsidePanel = Boolean(active instanceof Element && active.closest("#telemetryPanel"));
@@ -19534,13 +19637,21 @@ elements.manualInput.addEventListener("focus", () => {
   elements.alternateResults?.classList.add("hidden");
 });
 
+// Capture first: Leaflet and the floating controls can stop click bubbling.
+document.addEventListener("click", (event) => {
+  const target = event.target instanceof Element ? event.target : null;
+  if (!document.getElementById("overlayDensityPopover").hidden && !target?.closest(".map-overlay-density-wrap")) {
+    setOverlayDensityOpen(false);
+  }
+  if (state.etopsPopoverOpen && !target?.closest(".map-overlay-etops-wrap")) {
+    closeEtopsPopover();
+  }
+}, true);
+
 document.addEventListener("click", (event) => {
   const target = event.target instanceof Element ? event.target : null;
   if (!target?.closest(".search-wrap")) {
     hideSearchResults();
-  }
-  if (state.etopsPopoverOpen && !target?.closest(".map-overlay-etops-wrap")) {
-    closeEtopsPopover();
   }
   if (state.telemetryPanelOpen && !target?.closest(".telemetry-floating-control, .telemetry-hud-strip")) {
     setTelemetryPanelOpen(false);
@@ -19613,6 +19724,7 @@ window.navplannerPerformanceProbe = Object.freeze({
  * 输出：Promise，解析为函数处理结果。
  */
 async function init() {
+  installOverlayDensityOptions(elements.settingsOverlayDensity);
   applyLanguageMode(state.languageMode, { persist: false, refresh: false });
   applyThemeMode(state.themeMode, { persist: false, preserveOffline: true });
   if (currentMapSourceMode() === "online") {

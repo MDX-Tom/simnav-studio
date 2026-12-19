@@ -408,6 +408,98 @@ html[data-mobile-layout="true"] #map {
   stroke-dasharray: 2 2;
 }
 
+#overlayDensityToggle {
+  position: relative;
+}
+
+#overlayDensityToggle[aria-expanded="true"] {
+  color: var(--map-ctrl-color-hover);
+  border-color: currentColor;
+}
+
+#overlayDensityToggle:not([data-level=""])::after {
+  content: attr(data-level);
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  padding: 2px 3px;
+  border-radius: 6px;
+  background: #0c5896;
+  color: white;
+  font-size: 9px;
+  font-weight: 750;
+  line-height: 1;
+}
+
+#overlayDensityPopover {
+  position: absolute;
+  bottom: 0;
+  left: calc(100% + 8px);
+  width: min(238px, calc(100cqw - 100% - 64px));
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: var(--panel-raised);
+  color: var(--text);
+  box-shadow: var(--shadow-soft);
+  font-size: 13px;
+}
+
+#overlayDensityPopover strong {
+  display: block;
+  margin: 0 2px 7px;
+}
+
+/* Both the map and Settings use native radios, including arrow-key navigation. */
+.overlay-density-options {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--border-soft);
+  border-radius: 11px;
+  background: var(--panel-soft);
+}
+
+.overlay-density-options label {
+  position: relative;
+}
+
+.overlay-density-options input {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.overlay-density-options span {
+  display: grid;
+  place-items: center;
+  min-height: 34px;
+  border-radius: 8px;
+  color: var(--text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.overlay-density-options input:hover + span {
+  background: var(--border-soft);
+}
+
+.overlay-density-options input:checked + span {
+  background: var(--accent-strong);
+  color: var(--bg);
+}
+
+.overlay-density-options input:focus-visible + span {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 1px;
+}
+
 .offline-map-modal {
   position: fixed;
   inset: 0;
@@ -1766,10 +1858,10 @@ html[data-mobile-layout="true"] #map .leaflet-control-zoom a {
 
 #etopsPopover {
   position: absolute;
-  left: 44px;
-  top: 0;
+  left: calc(100% + 8px);
+  bottom: 40px;
   z-index: 900;
-  min-width: 196px;
+  width: min(196px, calc(100cqw - 100% - 64px));
   padding: 9px 10px;
   border: 1px solid rgba(84, 189, 255, 0.3);
   border-radius: 13px;
@@ -3211,12 +3303,15 @@ html[data-mobile-layout="true"] #map[data-map-height-band="compact"] .track-hist
 html #map[data-map-height-band="compact"] #telemetryHudStrip,
 html #map[data-map-height-band="compact"] .telemetry-hud-strip {
   top: 6px;
-  max-width: calc(100% - 176px);
+  /* Center in the gap between the two-column layers and three history buttons. */
+  left: calc(50% - 14px);
+  max-width: calc(100% - 198px);
 }
 
 html[data-mobile-layout="true"] #map[data-map-height-band="compact"] #telemetryHudStrip,
 html[data-mobile-layout="true"] #map[data-map-height-band="compact"] .telemetry-hud-strip {
-  max-width: calc(100% - 142px);
+  left: calc(50% - 16px);
+  max-width: calc(100% - 166px);
 }
 
 html #map[data-map-height-band="compact"] #telemetryPanel,
@@ -3233,7 +3328,7 @@ html body[data-mobile-keyboard="open"] #map .leaflet-top.leaflet-left .leaflet-c
 
 html #map[data-map-height-band="tight"] .map-overlay-control,
 html body[data-mobile-keyboard="open"] #map .map-overlay-control {
-  grid-template-columns: repeat(2, auto);
+  grid-template-columns: repeat(3, auto);
   gap: 4px;
   margin-top: 0 !important;
 }
@@ -3252,10 +3347,22 @@ html body[data-mobile-keyboard="open"] #map .map-overlay-toggle svg {
 }
 
 html #map[data-map-height-band="tight"] #etopsPopover,
-html body[data-mobile-keyboard="open"] #map #etopsPopover {
+html body[data-mobile-keyboard="open"] #map #etopsPopover,
+html #map[data-map-height-band="tight"] #overlayDensityPopover,
+html body[data-mobile-keyboard="open"] #map #overlayDensityPopover {
   left: calc(100% + 6px);
-  top: auto;
-  bottom: 0;
+  top: min(72px, 50cqh - 4px);
+  bottom: auto;
+  transform: translateY(-50%);
+  padding: 6px;
+  width: min(220px, calc(100cqw - 100% - 22px));
+}
+
+@container map-viewport (max-height: 150px) {
+  #mapOverlayDensityTitle {
+    position: absolute;
+    clip-path: inset(50%);
+  }
 }
 
 html #map[data-map-height-band="tight"] .leaflet-top.leaflet-right .leaflet-control,
@@ -3386,7 +3493,8 @@ html:not([data-mobile-layout="true"]) body[data-mobile-keyboard="open"] #map .le
 html #map[data-map-height-band="tight"] #telemetryHudStrip,
 html body[data-mobile-keyboard="open"] #map #telemetryHudStrip {
   top: 4px;
-  max-width: calc(100% - 134px);
+  left: calc(50% - 3px);
+  max-width: calc(100% - 188px);
 }
 
 html #map[data-map-height-band="tight"] #telemetryPanel,
@@ -3398,6 +3506,13 @@ html body[data-mobile-keyboard="open"] #map #telemetryPanel {
 }
 
 /* Width-aware HUD degradation keyed off actual #map width rather than viewport */
+@container map-viewport (max-width: 323px) {
+  #map:not([data-map-height-band="normal"]) .telemetry-hud-metrics,
+  body[data-mobile-keyboard="open"] #map .telemetry-hud-metrics {
+    display: none;
+  }
+}
+
 html #map[data-map-width-band="compact"] .telemetry-hud-wide,
 html #map[data-map-width-band="narrow"] .telemetry-hud-wide {
   display: none !important;

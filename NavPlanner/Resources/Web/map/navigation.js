@@ -415,7 +415,7 @@ export class NavigationLayer {
   setVisibility(flags) {
     const { route, otherWaypoints, terminalWaypoints } = flags;
     const old = this.visibility;
-    if (route === old.route && otherWaypoints === old.otherWaypoints && terminalWaypoints === old.terminalWaypoints) return;
+    if (route === old.route && otherWaypoints === old.otherWaypoints && terminalWaypoints === old.terminalWaypoints) return false;
     this.visibility = { route, otherWaypoints, terminalWaypoints };
     if (this.scene && this.frame) {
       this.paintGeometry(this.frame);
@@ -424,6 +424,7 @@ export class NavigationLayer {
       this.paintHover();
       this.focusItem(0);
     }
+    return true;
   }
 
   select(name) {
@@ -516,7 +517,7 @@ export class NavigationLayer {
   }
 
   paintGeometry(frame) {
-    const { airways, runways, ils, vector, dark, sprites } = this.scene;
+    const { airways, runways, ils, vector, dark, sprites, density = 0 } = this.scene;
     const zoom = this.map.getZoom();
     const showAirways = this.visibility.route !== false && airways.indices.length;
     if (!showAirways && !runways.length && !ils.length) {
@@ -530,11 +531,15 @@ export class NavigationLayer {
       ctx.setLineDash([]);
       const detail = Math.max(0, Math.min(1, (zoom - 5) / 3));
       ctx.lineWidth = 0.95 + 0.55 * detail;
-      ctx.globalAlpha = (vector ? 0.35 : 0.25) + 0.34 * detail;
+      // At world scale the packed network has no point labels. Vary its
+      // visual weight without breaking any airway or removing a hit target.
+      const overview = Math.max(0, Math.min(1, 6 - zoom));
+      ctx.globalAlpha = ((vector ? 0.35 : 0.25) + 0.34 * detail) * (1 + 0.24 * density * overview);
       ctx.strokeStyle = dark ? '#8bcfff' : vector ? '#176d9f' : this.colors.airway;
       const airwayFrame = {
         ...frame,
         zoom,
+        overlayDensity: density,
         vector: Boolean(vector),
         halo: sprites?.halo || (dark ? '#101d2d' : '#ffffff'),
       };

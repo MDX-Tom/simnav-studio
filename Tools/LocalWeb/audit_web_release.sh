@@ -82,9 +82,10 @@ search_tree_text_qi() {
   local pattern="$1"
   local root="$2"
   if command -v rg >/dev/null 2>&1; then
-    rg -q -i -- "${pattern}" "${root}" \
+    rg -q -i \
       --glob '*.json' --glob '*.md' --glob '*.txt' \
-      --glob '*.ps1' --glob '*.sh' --glob '*.swift'
+      --glob '*.ps1' --glob '*.sh' --glob '*.swift' \
+      -- "${pattern}" "${root}"
   else
     grep -rqiE \
       --include='*.json' --include='*.md' --include='*.txt' \
@@ -238,6 +239,9 @@ fi
 if search_tree_text_qi '/Users/[^/]+/|/home/[^/]+/|[A-Z]:\\Users\\[^\\]+\\|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY' \
     "${package_dir}"; then
   echo "Web package contains a developer path or private-key marker." >&2
+  exit 3
+elif [[ $? -ne 1 ]]; then
+  echo "Could not scan Web package text files." >&2
   exit 3
 fi
 

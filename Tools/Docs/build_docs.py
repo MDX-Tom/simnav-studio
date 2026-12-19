@@ -323,7 +323,7 @@ def render_portal(svgs: dict[str, str]) -> str:
   <section class="portal-hero">
     <p class="kicker">
       <span>{bi("SIMNAV STUDIO · 工程与架构技术文档", "SIMNAV STUDIO · TECHNICAL DOCUMENTATION")}</span>
-      <span>{bi("源码 v125 · 历史归档 v0.1.2 · 零依赖离线直开", "Source v125 · Archive v0.1.2 · Zero-Dep Offline")}</span>
+      <span>{bi("源码 v129 · 历史归档 v0.1.2 · 零依赖离线直开", "Source v129 · Archive v0.1.2 · Zero-Dep Offline")}</span>
     </p>
     <h1>{bi("SimNav Studio 技术手册", "SimNav Studio Technical Manual")}</h1>
     <p class="subtitle">{bi(

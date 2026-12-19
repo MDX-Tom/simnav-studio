@@ -11,7 +11,7 @@
       })();
     </script>
     <meta name="simnav-write-token" content="__SIMNAV_WRITE_TOKEN__" />
-    <meta name="navplanner-resource-version" content="20261218-icons-v128" />
+    <meta name="navplanner-resource-version" content="20261218-density-v129" />
     <title>SimNav Studio</title>
     <link data-simnav-runtime-icon="true" rel="icon" href="/app-icons/style1-day-medium.png" />
     <script>
@@ -963,6 +963,13 @@
               <div class="helper-text" data-i18n="offline.settingsHint">离线地图从本机 Application Support/NavPlanner/MapOffline 读取，可在这里启用、删除、下载和查看下载进度。</div>
             </div>
             <div class="helper-text" data-i18n="settings.mapSelectionHint">在线地图作为增强底图；离线地图读取本机资源，断网时本地航路、程序和 nav-overlay 仍可使用。</div>
+            <div class="map-zoom-offset-control">
+              <div class="settings-row">
+                <strong id="overlayDensityTitle" data-i18n="map.overlay.density">叠加层密度</strong>
+              </div>
+              <div id="settingsOverlayDensity" class="overlay-density-options" role="radiogroup" aria-labelledby="overlayDensityTitle" aria-describedby="overlayDensityHint"></div>
+              <div id="overlayDensityHint" class="helper-text" data-i18n="settings.overlayDensityHint">负档减少航点、标注和方向箭头，正档显示更多。0 为默认值，不改变地图比例尺或已规划航路。</div>
+            </div>
           </div>
 
           <div class="settings-card">

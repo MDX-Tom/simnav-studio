@@ -156,8 +156,35 @@ try {
   assert.equal(results.hiddenPaths, 0);
   assert.ok(results.missingPressure && !results.staleWeather && results.wind === 0);
   assert.ok(results.terrainBefore > 0 && results.routePoints === 30 && results.restored === 30);
+  const recovery = await page.evaluate(async () => {
+    const { state, map, baseLayers } = await import('/app.js');
+    const fetchBefore = window.fetch;
+    const pending = [];
+    window.fetch = (resource, options) => {
+      if (String(resource).endsWith('/telemetry/state')) return new Promise(resolve => pending.push(resolve));
+      return fetchBefore(resource, options);
+    };
+    const mode = name => document.querySelector(`[data-telemetry-mode="${name}"]`).click();
+    const position = lat => Response.json({ connected: true, active: true, lat, lon: 104 });
+    mode('live');
+    mode('off');
+    mode('live');
+    pending[1](position(28));
+    await new Promise(requestAnimationFrame);
+    pending[0](position(19));
+    await new Promise(requestAnimationFrame);
+    const latitude = state.liveTelemetry?.lat;
+    mode('off');
+    window.fetch = fetchBefore;
+    // Even when the empty catalogue is known before the click, switching
+    // offline must detach the previously visible online tile layer.
+    state.offlineMapStatus = { resources: [] };
+    document.querySelector('[data-map-source-choice="offline"]').click();
+    return { latitude, base: state.baseMap, online: map.hasLayer(baseLayers.terrain), maxZoom: map.getMaxZoom() };
+  });
+  assert.deepEqual(recovery, { latitude: 28, base: 'offline', online: false, maxZoom: 20 });
   assert.deepEqual(errors, []);
-  console.log({ races, results });
+  console.log({ races, results, recovery });
 } finally {
   await browser.close();
 }

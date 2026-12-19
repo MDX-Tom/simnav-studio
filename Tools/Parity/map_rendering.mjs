@@ -195,6 +195,37 @@ async function verifyFrankfurt(page) {
   assert.ok(levels[12].ilsNames >= 6);
 }
 
+// The last Frankfurt view is a dense z9 chart. Changing the spacing must
+// rebuild from the same payload, not preserve the old pan's retained points.
+async function verifyOverlayDensity(page) {
+  const baseline = await page.evaluate(measureLettering);
+  const camera = () => page.evaluate(() => {
+    const { map, state } = window.app;
+    return [map.getCenter().lat, map.getCenter().lng, map.getZoom(), state.navOverlayPayload.generation];
+  });
+  const before = await camera();
+  assert.ok(await page.isChecked('#settingsOverlayDensity input[value="0"]'));
+  await page.tap('#overlayDensityToggle');
+  const counts = [];
+  for (const level of [-2, -1, 0, 1, 2]) {
+    await page.tap(`#mapOverlayDensity input[value="${level}"]`);
+    await page.waitForFunction(value => window.app.state.navOverlayBuildMetrics?.density === value, level);
+    assert.ok(await page.isChecked(`#settingsOverlayDensity input[value="${level}"]`));
+    const ink = await page.evaluate(measureLettering);
+    assert.ok(!ink.missed && ink.maxError < 1 && ink.glyphs === ink.expected);
+    if (level === 0) assert.equal(ink.visible, baseline.visible);
+    if (counts.length) assert.ok(ink.visible > counts.at(-1));
+    counts.push(ink.visible);
+  }
+  await page.keyboard.press('Escape');
+  assert.ok(await page.isHidden('#overlayDensityPopover'));
+  await page.evaluate(() => document.querySelector('#settingsOverlayDensity input[value="0"]').click());
+  await page.waitForFunction(() => window.app.state.navOverlayBuildMetrics?.density === 0);
+  assert.ok(await page.isChecked('#mapOverlayDensity input[value="0"]'));
+  assert.deepEqual(await camera(), before);
+  console.log(JSON.stringify({ densityLabels: counts }));
+}
+
 async function verifyPhone() {
   const page = await mapPage({ viewport: { width: 440, height: 956 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true });
   // Same map area as the two Beijing reports, retaining Local Web's UI zoom.
@@ -265,6 +296,7 @@ async function verifyPhone() {
   console.log(JSON.stringify({ phoneHeld: held.held }));
   assert.ok(held.passed && held.held.airwayAnchors.samples > 0);
   await verifyFrankfurt(page);
+  await verifyOverlayDensity(page);
   await checkCallouts(page);
   await page.close();
 }

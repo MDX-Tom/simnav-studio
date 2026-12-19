@@ -27,8 +27,8 @@ CHAPTER = {
     "short_en": "Overview",
     "title_zh": "第 1 册 · 产品全景与核心工作流",
     "title_en": "Vol. 1 · Product Overview & Core Workflows",
-    "summary_zh": "SimNav Studio 本地优先设计理念、三端正式交付矩阵、五步核心工作流实景对照、v125 源码与历史 v0.1.2 归档边界及安全声明。",
-    "summary_en": "Local-first philosophy, tri-platform delivery matrix, five-step workflow visual walkthrough, active v125 source vs. archived v0.1.2 boundary, and safety disclaimer.",
+    "summary_zh": "SimNav Studio 本地优先设计理念、三端正式交付矩阵、五步核心工作流实景对照、v129 源码与历史 v0.1.2 归档边界及安全声明。",
+    "summary_en": "Local-first philosophy, tri-platform delivery matrix, five-step workflow visual walkthrough, active v129 source vs. archived v0.1.2 boundary, and safety disclaimer.",
     "sections": [
         {
             "id": "sec-01",
@@ -210,8 +210,8 @@ CHAPTER = {
                 ),
                 h3_bi("工作流 05 · Settings：离线地图、±50 NM 走廊、跟飞遥测与导航数据库", "Workflow 05 · Settings: Offline Maps, ±50 NM Corridors, Telemetry & Databases"),
                 p_bi(
-                    f"{role('core', '本地核心', 'Local Core')} {role('security', '隔离管理', 'Isolated Domains')} 在 <strong>Settings</strong> 页统管五大本地资源：切换在线栅格/矢量底图（含原生暗色航空矢量与 Offset 清晰度）、导入或按当前航路一键框选 <strong>±50 NM 航路走廊离线包</strong>（可选同步缓存沿线 DEM 与离线气象快照）、管理 PMDG 兼容导航数据库（导入校验/切换/恢复内置库）、配置仅监听 <code>127.0.0.1</code> 的模拟器 UDP 遥测（默认端口 <code>49003</code>）以及导出/恢复 <code>.simnav</code> 工作空间快照。",
-                    f"{role('core', 'Local Core', 'Local Core')} {role('security', 'Isolated Domains', 'Isolated Domains')} <strong>Settings</strong> manages all local domains independently: switch online raster/vector basemaps (including native dark aviation vector styles and clarity offsets), import or frame <strong>±50 NM route corridor packs</strong> (optionally pre-caching along-route DEM &amp; weather snapshots), import/switch/restore PMDG-compatible SQLite nav databases, configure the loopback-only (<code>127.0.0.1:49003</code>) simulator UDP receiver, and back up/restore <code>.simnav</code> workspaces.",
+                    f"{role('core', '本地核心', 'Local Core')} {role('security', '隔离管理', 'Isolated Domains')} 在 <strong>Settings</strong> 页统管五大本地资源：切换在线栅格/矢量底图（含原生暗色航空矢量与 Offset 清晰度）、调节在线与离线地图共用的五档叠加层密度、导入或按当前航路一键框选 <strong>±50 NM 航路走廊离线包</strong>（可选同步缓存沿线 DEM 与离线气象快照）、管理 PMDG 兼容导航数据库（导入校验/切换/恢复内置库）、配置仅监听 <code>127.0.0.1</code> 的模拟器 UDP 遥测（默认端口 <code>49003</code>）以及导出/恢复 <code>.simnav</code> 工作空间快照。",
+                    f"{role('core', 'Local Core', 'Local Core')} {role('security', 'Isolated Domains', 'Isolated Domains')} <strong>Settings</strong> manages all local domains independently: switch online raster/vector basemaps (including native dark aviation vector styles and clarity offsets), choose one of five overlay densities for both online and offline maps, import or frame <strong>±50 NM route corridor packs</strong> (optionally pre-caching along-route DEM &amp; weather snapshots), import/switch/restore PMDG-compatible SQLite nav databases, configure the loopback-only (<code>127.0.0.1:49003</code>) simulator UDP receiver, and back up/restore <code>.simnav</code> workspaces.",
                 ),
                 workflow_pair(
                     "05-settings",
@@ -227,8 +227,8 @@ CHAPTER = {
             "num": "04",
             "kicker_zh": "04 · 当前源码树 vs 历史归档边界",
             "kicker_en": "04 · Active Source Tree vs. Historical Archive",
-            "title_zh": "精确区分源码 v125 与历史发布 v0.1.2",
-            "title_en": "Distinguishing Active Source v125 from Archived v0.1.2",
+            "title_zh": "精确区分源码 v129 与历史发布 v0.1.2",
+            "title_en": "Distinguishing Active Source v129 from Archived v0.1.2",
             "body": "\n".join([
                 p_bi(
                     "SimNav Studio 严格区分<strong>当前源码审计</strong>、<strong>历史归档复核</strong>与<strong>构建全新发布候选</strong>三类操作，防止新周期或新能力回溯污染既有发行记录。",
@@ -237,19 +237,19 @@ CHAPTER = {
                 table(
                     [
                         ("维度", "Dimension"),
-                        ("当前源码开发树（<code>v117–v125</code>）", "Active Source Tree (<code>v117–v125</code>)"),
+                        ("当前源码开发树（<code>v117–v129</code>）", "Active Source Tree (<code>v117–v129</code>)"),
                         ("历史归档（<code>releases/release-0.1.0..0.1.2</code>）", "Historical Archives (<code>releases/release-0.1.0..0.1.2</code>)"),
                     ],
                     [
                         [
                             ("资源版本标记", "Resource Version"),
-                            ("<code>navplanner-resource-version = 20261218-icons-v128</code>", "<code>navplanner-resource-version = 20261218-icons-v128</code>"),
+                            ("<code>navplanner-resource-version = 20261218-density-v129</code>", "<code>navplanner-resource-version = 20261218-density-v129</code>"),
                             ("封存各自发布提交的 manifest 与 SHA-256 校验清单", "Frozen under each release's manifest and SHA-256 sums"),
                         ],
                         [
                             ("地图与矢量内核", "Map &amp; Vector Kernel"),
                             ("连续浮点相机与目标累积 160 ms 按钮缩放滑行（含中断滑行单次 <code>zoomend</code> 收敛与连击控件穿透）、<code>cover→detail→refine</code> 渐进栅格、OpenFreeMap <code>Topo Vector</code>（保留道路/建筑）与日/夜统一 <code>Aero</code>（屏蔽 8 类杂项源图层 + 28 个显式 ID）、语义水系/机场地形排序、真实基础瓦片就绪判定与严格离线故障恢复、离线 Protomaps v4 / OpenMapTiles 原生暗色矢量、<code>SNM1</code> 52B 航路 + 自动避让徽标的单向飞镖箭头 + 航段相对计划航路方向、跨日界线/极区保护走廊", "Continuous camera with target-accumulating 160 ms zoom glide (single-<code>zoomend</code> interruption &amp; rapid-click control passthrough), <code>cover→detail→refine</code> raster, OpenFreeMap <code>Topo Vector</code> (retaining roads/buildings) vs. Light/Dark <code>Aero</code> (suppressing 8 source-layer categories + 28 explicit IDs), semantic water/aeroway terrain ordering, genuine base-tile readiness &amp; strict offline recovery, offline Protomaps v4 / OpenMapTiles dark vector, <code>SNM1</code> 52B airways + badge-clearing one-way darts + leg-relative planned airway directions, and antimeridian/polar-guarded corridors"),
-                            ("早期已审查快照，不包含后续 v117–v125 内核升级", "Earlier reviewed snapshots prior to v117–v125 kernel upgrades"),
+                            ("早期已审查快照，不包含后续 v117–v129 内核升级", "Earlier reviewed snapshots prior to v117–v129 kernel upgrades"),
                         ],
                         [
                             ("模拟飞行、端侧体验与验证边界", "Flight-Sim, Mobile UX &amp; Verification Scope"),

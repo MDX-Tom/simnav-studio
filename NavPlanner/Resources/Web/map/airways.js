@@ -14,24 +14,6 @@ export function decodeAirways(buffer) {
   return { packed: { data, count, words }, generation: data.getUint32(8, true) };
 }
 
-const rowToAirways = new WeakMap();
-let pendingChartBadges = null;
-
-export function bindChartBadgeSource(badgeMap) {
-  pendingChartBadges = badgeMap instanceof Map ? badgeMap : null;
-}
-
-export function recordPlacedAirwayBadge(layout, item, badge) {
-  if (layout?.airwayBadges instanceof Map) {
-    layout.airwayBadges.set(item, badge);
-  }
-  const owner = item?.airway && rowToAirways.get(item.airway);
-  if (owner) {
-    owner.placedBadges.set(item, badge);
-    owner.releaseWorld();
-  }
-}
-
 // Use Leaflet's zoom-zero projection once, then scale world pixels for every
 // camera frame. The two endpoints are already unwrapped in the shared core.
 export class AirwayLines {
@@ -59,17 +41,7 @@ export class AirwayLines {
     this.selected = [];
     this.selectedDirected = [];
     this.selectedName = null;
-    this.placedBadges = new Map();
-    this.chartBadges = pendingChartBadges;
-    pendingChartBadges = null;
     this.explicitBadges = null;
-    if (!this.packed && Array.isArray(this.rows)) {
-      for (const row of this.rows) {
-        if (row && typeof row === 'object' && !Array.isArray(row)) {
-          rowToAirways.set(row, this);
-        }
-      }
-    }
   }
 
   setBadges(badges) {
@@ -370,23 +342,9 @@ export class AirwayLines {
       for (const badge of this.explicitBadges) insertWorldBadge(badge);
     }
 
-    const seen = new Set();
-    if (this.chartBadges instanceof Map) {
-      for (const [key, badge] of this.chartBadges) {
-        seen.add(key);
-        insertWorldBadge(badge);
-      }
-    }
-    if (this.placedBadges.size) {
-      for (const [key, badge] of this.placedBadges) {
-        if (seen.has(key)) continue;
-        insertWorldBadge(badge);
-      }
-    }
-
     // Fallback for isolated standalone callers that invoke strokeArrows() on
     // labeled rows without running label-layout or passing frame.badgeRects.
-    if (!hasExplicitRects && !hasExplicitBadges && !this.chartBadges && !this.placedBadges.size && !this.packed) {
+    if (!hasExplicitRects && !hasExplicitBadges && !this.packed) {
       const xy = this.xy;
       const first = Math.ceil(((left - clipMaxX) / scale - this.maxX) / 256);
       const last = Math.floor(((left + clipMaxX) / scale - this.minX) / 256);
@@ -412,12 +370,17 @@ export class AirwayLines {
   strokeArrows(ctx, frame, indices, selected) {
     if (!indices?.length) return;
     const zoom = Number.isFinite(frame.zoom) ? frame.zoom : Math.log2(frame.scale || 1);
-    if (selected ? zoom < 4.5 : zoom < 6.5) return;
+    const density = selected ? 0 : frame.overlayDensity ?? 0;
+    const minZoom = density > 0 ? 4 : 6.5;
+    if (selected ? zoom < 4.5 : zoom < minZoom) return;
 
     const { scale, left, top, width, height } = frame;
-    const minLenPx = selected ? 18 : (zoom < 8 ? 38 : zoom < 10 ? 30 : 24);
+    // At overview zooms only long segments have room for a readable dart.
+    const spacing = 0.8 ** density;
+    const baseMinLen = zoom < 6.5 ? 80 : zoom < 8 ? 38 : zoom < 10 ? 30 : 24;
+    const minLenPx = selected ? 18 : Math.max(22, baseMinLen * spacing);
     const endPadPx = selected ? 12 : 16;
-    const cadencePx = zoom < 9 ? 145 : zoom < 12 ? 125 : 110;
+    const cadencePx = (zoom < 9 ? 145 : zoom < 12 ? 125 : 110) * spacing;
     const badgeClearPadPx = Number.isFinite(frame.badgeClearancePx) ? frame.badgeClearancePx : 5;
 
     let tipFwd;

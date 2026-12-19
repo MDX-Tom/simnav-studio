@@ -184,8 +184,8 @@ CHAPTER = {
                         (
                             "真实基础瓦片就绪与严格离线恢复",
                             "Genuine Tile Readiness &amp; Strict Offline Recovery",
-                            "因为 MapLibre <code>areTilesLoaded()</code> 在瓦片缓存为空或仅含错误瓦片时也会返回 <code>true</code>，前端新增 <code>hasLoadedBaseVectorTiles()</code> 验证至少存在处于 <code>state === \"loaded\"</code> 的基础矢量瓦片（或已渲染基础要素），才允许移除旧栅格兜底；同源样式切换通过 <code>vectorStylesShareBaseSource()</code> 尽量保留兼容图源。当处于 <strong>Offline</strong> 模式且发生离线矢量故障或持久 WebGL 上下文丢失时，<code>handleOfflineTerrainUnavailable({ preserveSettingsMode: true })</code> 严格保持离线状态并提示本地恢复路径，绝不在设置仍显示离线时暗中挂载在线 ArcGIS 栅格底图。",
-                            "Because MapLibre's <code>areTilesLoaded()</code> returns <code>true</code> even when the tile cache is empty or contains only errored tiles, <code>hasLoadedBaseVectorTiles()</code> verifies at least one genuinely <code>state === \"loaded\"</code> base vector tile (or rendered base feature) before retiring the fallback raster, and <code>vectorStylesShareBaseSource()</code> preserves compatible base sources across palette swaps. On offline vector failure or persistent WebGL context loss, <code>handleOfflineTerrainUnavailable({ preserveSettingsMode: true })</code> stays strictly offline with a local recovery prompt instead of silently mounting online ArcGIS tiles while Settings reports Offline.",
+                            "因为 MapLibre <code>areTilesLoaded()</code> 在瓦片缓存为空或仅含错误瓦片时也会返回 <code>true</code>，前端新增 <code>hasLoadedBaseVectorTiles()</code> 验证至少存在处于 <code>state === \"loaded\"</code> 的基础矢量瓦片（或已渲染基础要素），才允许移除旧栅格兜底；同源样式切换通过 <code>vectorStylesShareBaseSource()</code> 尽量保留兼容图源。选择<strong>离线地图</strong>时，若无可用地图包，立即卸载原在线底图，保留本地导航叠加层并提示管理离线资源。离线矢量故障或 WebGL 上下文持续丢失时也保持离线。",
+                            "Because MapLibre's <code>areTilesLoaded()</code> returns <code>true</code> even when the tile cache is empty or contains only errored tiles, <code>hasLoadedBaseVectorTiles()</code> verifies at least one genuinely <code>state === \"loaded\"</code> base vector tile (or rendered base feature) before retiring the fallback raster, and <code>vectorStylesShareBaseSource()</code> preserves compatible base sources across palette swaps. Choosing <strong>Offline</strong> with no usable package detaches the previous online basemap, keeps local navigation overlays and offers offline map management. Offline vector failures and persistent WebGL context loss also stay offline.",
                         ),
                         (
                             "共享地形源",
@@ -221,7 +221,7 @@ CHAPTER = {
                         [
                             ("底层线网与单向箭头", "Base Lines &amp; One-Way Darts"),
                             ("<code>map/navigation.js</code> + <code>map/airways.js</code>（单底层 Canvas）", "<code>map/navigation.js</code> + <code>map/airways.js</code> (single base Canvas)"),
-                            ("绘制航路、跑道、ILS 线与两阶段合批单向航路实心飞镖箭头（<code>strokeArrows()</code>，支持 <code>SNM1</code>/JSON，自常规 z6.5 / 选中 z4.5 启用）；通过 <code>recordPlacedAirwayBadge</code> 与空间栅格读取实际最终徽标边界并施加 <code>badgeClearancePx</code> 避让间距（发生碰撞时移位或省略，杜绝短航段箭头压在徽标之下）；计划航路弹窗完整承接 Swift 返回的航段相对方向（<code>F / B / U / mixed</code> / 未知，不再把缺失元数据误显为双向 <code>↔</code>）；画布像素预算 iOS <strong>7.5M px</strong>、桌面/Web <strong>12M px</strong>", "Draws airways, runways, ILS, and two-pass batched one-way directional darts (<code>strokeArrows()</code> across <code>SNM1</code>/JSON, activating at z6.5 normal / z4.5 selected). Reads final placed badge bounds via <code>recordPlacedAirwayBadge</code> and a spatial grid with <code>badgeClearancePx</code> padding—shifting or omitting colliding darts instead of drawing beneath badges. Planned-route popups preserve leg-relative airway directions from Swift (<code>F / B / U / mixed</code> / unknown) without promoting missing metadata to bidirectional <code>↔</code>; canvas pixel cap <strong>7.5M px</strong> on iOS and <strong>12M px</strong> on desktop/Web"),
+                            ("绘制航路、跑道、ILS 线与两阶段合批单向航路实心飞镖箭头（<code>strokeArrows()</code>，支持 <code>SNM1</code>/JSON，自默认 z6.5 / 选中 z4.5 启用）；通过 <code>AirwayLines.setBadges()</code> 与空间栅格读取当前场景的最终徽标边界并施加 <code>badgeClearancePx</code> 避让间距（发生碰撞时移位或省略，杜绝短航段箭头压在徽标之下）；计划航路弹窗完整承接 Swift 返回的航段相对方向（<code>F / B / U / mixed</code> / 未知，不再把缺失元数据误显为双向 <code>↔</code>）；画布像素预算 iOS <strong>7.5M px</strong>、桌面/Web <strong>12M px</strong>", "Draws airways, runways, ILS, and two-pass batched one-way directional darts (<code>strokeArrows()</code> across <code>SNM1</code>/JSON, activating at z6.5 by default / z4.5 selected). Reads final placed badge bounds from the current scene via <code>AirwayLines.setBadges()</code> and a spatial grid with <code>badgeClearancePx</code> padding—shifting or omitting colliding darts instead of drawing beneath badges. Planned-route popups preserve leg-relative airway directions from Swift (<code>F / B / U / mixed</code> / unknown) without promoting missing metadata to bidirectional <code>↔</code>; canvas pixel cap <strong>7.5M px</strong> on iOS and <strong>12M px</strong> on desktop/Web"),
                         ],
                         [
                             ("导航符号图层", "Navigation Symbols"),
@@ -244,6 +244,15 @@ CHAPTER = {
                             ("按 <code>32 MiB / (pageW × pageH × 4 × ratio²)</code> 严格限定图集页数上限，跨主题/DPR 自动重建", "Strictly caps glyph atlas pages to <code>32 MiB</code> total RGBA bytes; rebuilds cleanly on theme or DPR change"),
                         ],
                     ],
+                ),
+                h3_bi("叠加层密度：五档调节", "Overlay Density: Five Levels"),
+                p_bi(
+                    "点击地图左侧工具栏底部的滑杆图标，或打开<strong>设置 → 地图选择 → 叠加层密度</strong>。<code>−2 / −1</code> 减少航点、文字和方向箭头，<code>0</code> 保留默认布局，<code>+1 / +2</code> 显示更多。两个入口同步，本机偏好键为 <code>navplannerMapOverlayDensity</code>。重置设置或读到无效值时恢复 <code>0</code>。",
+                    "Use the sliders button at the bottom of the left map toolbar or <strong>Settings → Map Selection → Overlay density</strong>. <code>−2 / −1</code> reduce fixes, labels and direction arrows, <code>0</code> retains the default layout, and <code>+1 / +2</code> show more. Both controls share <code>navplannerMapOverlayDensity</code> in local storage. A reset or invalid value restores <code>0</code>.",
+                ),
+                p_bi(
+                    "切档复用当前视口的导航数据，重新排布可见图层，不改变地理缩放、投影、符号大小、已规划航路或程序。<code>chartDetail()</code> 按 <code>0.75ⁿ</code> 调节航点、标注和同名航路徽标间距，同时保留近场最小间距和文字避让规则。世界概览下航路网始终完整，通过线条深浅区分密度，正档从 z4 起可在长航段显示单向箭头。稀疏区域或已达到最小间距时，相邻档位的数量可能相同。",
+                    "Changing levels reuses the current viewport data and lays out visible layers again without changing zoom, projection, symbol size, planned routes or procedures. <code>chartDetail()</code> scales spacing between fixes, labels and repeated airway badges by <code>0.75ⁿ</code>, retaining close-up spacing floors and text collision checks. The overview preserves all airway lines, varying their visual weight and allowing arrows on long one-way segments from z4 at positive levels. Adjacent levels may look alike in sparse areas or at the spacing floor.",
                 ),
                 h3_bi("z6–z12 单调要素分层与标签避让规则（label-layout.js）", "z6–z12 Monotonic Staging & Label Avoidance (label-layout.js)"),
                 table(
@@ -274,12 +283,12 @@ CHAPTER = {
                         ],
                         [
                             ("<strong>≥ z12</strong>", "<strong>≥ z12</strong>"),
-                            ("展开 <strong>ILS 频率/标识详情</strong> 并解除区域航点间距限制，展示完整近场精细航图", "Expands <strong>ILS identifiers</strong> and lifts regional fix spacing caps for full terminal chart detail"),
+                            ("显示 <strong>ILS 标识</strong>，保留最小航点间距以避免重合", "Shows <strong>ILS identifiers</strong> while retaining minimum fix spacing to limit duplication"),
                         ],
                     ],
                     note=(
-                        "避让与命中不变量：导航点本体永不移动，仅标签可试排相邻方位；航路徽标仅沿所属航段投影滑动并避开字框与符号中心；主要导航文字最多允许 15% 重叠（普通背景标签按 60% 重叠阈拒绝），程序卡片始终保留并取最小代价方位；点击与键盘焦点永远绑定当前可见要素。",
-                        "Avoidance &amp; hit invariants: waypoint symbols never move—only labels probe neighbor slots; airway badges slide strictly along their projected segment; primary nav text caps overlap at 15% (background labels reject above 60%); procedure cards are always kept at minimum-cost placement; pointer/keyboard hits always match visible elements.",
+                        "避让与命中不变量：导航点本体永不移动，仅标签可试排相邻方位；航路徽标仅沿所属航段投影滑动并避开字框与符号中心；主要导航文字最多允许 15% 重叠（背景文字与其他文字或计划航路碰撞即避让），程序卡片始终保留并取最小代价方位；点击与键盘焦点永远绑定当前可见要素。",
+                        "Avoidance &amp; hit invariants: waypoint symbols never move—only labels probe neighbor slots; airway badges slide strictly along their projected segment; primary nav text caps overlap at 15% (background text avoids other text and the planned route); procedure cards are always kept at minimum-cost placement; pointer/keyboard hits always match visible elements.",
                     ),
                 ),
             ]),
