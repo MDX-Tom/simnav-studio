@@ -22,7 +22,7 @@ mkdir -p "$OUT_BASE"
 RUN_DIR="$(mktemp -d "$OUT_BASE/readme-XXXXXX")"
 DERIVED_DATA_DIR="${NAVPLANNER_SCREENSHOT_DERIVED_DATA:-$RUN_DIR/DerivedData}"
 APP_PATH="$DERIVED_DATA_DIR/Build/Products/Debug-iphonesimulator/NavPlanner.app"
-BUNDLE_ID="com.mdxtom.simnavstudio"
+BUNDLE_ID="${NAVPLANNER_SCREENSHOT_BUNDLE_ID:-com.mdxtom.simnavstudio}"
 MEDIA_DIR="$RUN_DIR/Media/workflows"
 LOG_DIR="$RUN_DIR/screenshot-logs"
 RAW_DIR="$RUN_DIR/screenshot-raw"
@@ -73,7 +73,7 @@ workflow_config() {
       printf '%s' '{"mobileTab":"query","detailTab":"query","mobilePanelMapRatio":27,"syntheticFR24Track":{"pointCount":480,"fitBounds":false,"reportMetrics":true},"detailScrollTarget":"#fr24ProfileCard","detailScrollOffset":18}'
       ;;
     settings)
-      printf '%s' '{"mobileTab":"settings","detailTab":"settings","mobilePanelMapRatio":27,"settingsMapSource":"offline","detailScrollTarget":".map-selection-card","detailScrollOffset":18}'
+      printf '%s' '{"mobileTab":"settings","detailTab":"settings","mobilePanelMapRatio":27,"settingsMapSource":"online","detailScrollTarget":".map-selection-card","detailScrollOffset":18}'
       ;;
     *)
       printf '未知 workflow：%s\n' "$workflow" >&2
@@ -98,6 +98,8 @@ build_debug_config() {
       name: $name,
       languageMode: $language,
       themeMode: $theme,
+      darkMapEnabled: ($theme == "night"),
+      expectedInitialProvider: "aero",
       departure: "LGAV",
       arrival: "EDDM",
       buildRoute: true,
@@ -300,7 +302,7 @@ if [[ "${NAVPLANNER_SKIP_SCREENSHOT_BUILD:-0}" != "1" ]]; then
     -configuration Debug \
     -sdk iphonesimulator \
     -destination "platform=iOS Simulator,id=$IPHONE_UDID" \
-    -derivedDataPath "$DERIVED_DATA_DIR" \
+    -derivedDataPath "$DERIVED_DATA_DIR" PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
     build >"$LOG_DIR/xcodebuild.log"
 fi
 

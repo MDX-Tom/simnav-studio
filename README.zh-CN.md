@@ -10,7 +10,7 @@
   <a href="https://github.com/MDX-Tom/simnav-studio/stargazers"><img src="https://img.shields.io/github/stars/MDX-Tom/simnav-studio?logo=github&label=Stars" alt="GitHub Stars" /></a>
   <img src="https://img.shields.io/badge/平台-iOS%20%7C%20macOS%20%7C%20Local%20Web-475569" alt="iOS、macOS 与 Local Web" />
   <img src="https://img.shields.io/badge/Swift-6.1%2B%20(SwiftPM%205.10%20%7C%20Xcode%205.0%20模式)-F05138?logo=swift&logoColor=white" alt="Swift 6.1+（SwiftPM 5.10，Xcode Swift 5.0 语言模式）" />
-  <img src="https://img.shields.io/badge/归档-v0.1.2%20%7C%20当前源码%20v131-0F766E" alt="历史归档 v0.1.2 | 当前源码 v131" />
+  <a href="https://github.com/MDX-Tom/simnav-studio/releases/tag/SimNav-Studio_1.0.0"><img src="https://img.shields.io/badge/正式版-v1.0.0-0F766E" alt="SimNav Studio v1.0.0 · Build 4" /></a>
 </p>
 
 <p>
@@ -58,7 +58,7 @@ SimNav Studio 是一款本地优先的模拟飞行规划工作台，正式提供
 Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完全相同的 `NavPlanner/Resources/Web/` 工作区。两种 transport 都调用同一个 Swift 规划与数据库 runtime，因此不需要维护第二套 UI 或业务后端。Apple 数据保存在 App 沙盒内，Local Web 使用独立数据根。
 
 > [!NOTE]
-> **当前源码状态与历史归档区分：** 当前源码开发树（`navplanner-resource-version`：`20261219-aero-v131`，涵盖 v117–v131）包含连续浮点相机缩放（含目标累积 160 ms 缩放滑行与中断滑行生命周期收敛）、MapLibre 矢量底图（保留道路/建筑的 `地形矢量` 与屏蔽 8 类杂项源图层 + 28 个显式图层 ID 的日/夜统一 `航空图 Aero`、水系/机场语义排序、真实基础瓦片就绪判定、严格离线故障恢复，以及离线 Protomaps v4 / OpenMapTiles 暗色矢量与共享 Terrarium DEM）、按连续缩放比例和可见投影航段稳定绘制航路编号，修复长航段标签缺失、航路端点检索关联与弹窗命中，并在 WebContent 重载后恢复当前工作区；Canvas/SVG/压缩航路混合渲染（含自动避让徽标的单向航路飞镖箭头与按航段方向保留的计划航路方向）、Local Web 安全与并发加固、模拟飞行拓展工作流（6 格式交换与无损 `.simnav`、可视化航路点编辑与绕飞排除、实时 METAR/TAF 与跑道风、SimBrief OFP 导入、ALTN/ETOPS、自洽一键补齐最低起飞油、保留爬升/下降包线的阶梯高度覆盖、CI/OAT-ISA/自定义性能包、跨日界线与极区保护的 ±50 NM 走廊包、右下角 EFB 跟飞 + 顶部精简 HUD + 品红尾迹 + `gs/20` 真 3 分钟预测向量 + 独立位置新鲜度过期 + 事务化回环 UDP/HTTP 同步与共享沿航路 TOD、Apple Shortcuts）、全新白瓷/黑曜 ILS+PAPI 应用图标体系（风格 1 默认 `E3-2B`、风格 2 `E3-2D`、风格 3 `E3-2E`，另归档风格 4 与备份风格 5 母版），以及 iOS/移动端视口防缩放、防圆角遮挡紧凑贴底导航栏、精简抽屉把手行、旋屏页签同步与 `NavPlannerSchemeHandler` 生命周期加固。自动化/无头门禁用于持续守卫当前源码树，真机硬件与实网验收仍作为独立的发布前步骤。历史归档 `releases/release-0.1.0`、`release-0.1.1` 与 `release-0.1.2` 均保持原样，仅以各自 manifest 与校验清单为准，不代表当前源码树。
+> **[下载 SimNav Studio v1.0](https://github.com/MDX-Tom/simnav-studio/releases/tag/SimNav-Studio_1.0.0)**（1.0.0，Build 4） · 提供 iPhone / iPad 侧载包、Mac 通用安装映像和 Local Web 压缩包。三端使用相同的 AIRAC 2608 / 1 示例库和 `20261220-release-v132` 界面资源。首次启动默认使用航空矢量图；升级保留已选图源。安装前请核对 `SHA256SUMS.txt`。
 
 | 正式平台 | 交付形式 | 当前源码状态 |
 |---|---|---|
@@ -94,11 +94,11 @@ Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完�
 
 <table align="center" width="80%">
   <tr>
-    <td align="center"><strong>亮色 · iPhone 17 Pro 竖屏</strong><br /><img alt="iPhone 亮色主题下预览按跑道筛选的 EDDM STAR 总览" src="Media/workflows/zh-Hans/day/02-procedure-iphone.webp" height="272" /></td>
+    <td align="center"><strong>亮色 · iPhone 18 Pro Max 竖屏</strong><br /><img alt="iPhone 亮色主题下预览按跑道筛选的 EDDM STAR 总览" src="Media/workflows/zh-Hans/day/02-procedure-iphone.webp" height="272" /></td>
     <td align="center"><strong>亮色 · iPad Pro 13 英寸横屏</strong><br /><img alt="iPad 亮色主题下预览按跑道筛选的 EDDM STAR 总览" src="Media/workflows/zh-Hans/day/02-procedure-ipad.webp" height="272" /></td>
   </tr>
   <tr>
-    <td align="center"><strong>暗色 · iPhone 17 Pro 竖屏</strong><br /><img alt="iPhone 暗色主题下预览按跑道筛选的 EDDM STAR 总览" src="Media/workflows/zh-Hans/night/02-procedure-iphone.webp" height="272" /></td>
+    <td align="center"><strong>暗色 · iPhone 18 Pro Max 竖屏</strong><br /><img alt="iPhone 暗色主题下预览按跑道筛选的 EDDM STAR 总览" src="Media/workflows/zh-Hans/night/02-procedure-iphone.webp" height="272" /></td>
     <td align="center"><strong>暗色 · iPad Pro 13 英寸横屏</strong><br /><img alt="iPad 暗色主题下预览按跑道筛选的 EDDM STAR 总览" src="Media/workflows/zh-Hans/night/02-procedure-ipad.webp" height="272" /></td>
   </tr>
 </table>
@@ -192,9 +192,9 @@ Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完�
 3. 只有 FR24 实际要求验证时，才手动打开 **FR24 验证页**并正常完成 FR24 / Cloudflare 验证。Apple 与 macOS Local Web 使用 App 自有 WebKit 会话，不启动 Edge、Chrome 或用户默认浏览器；Windows/Linux Local Web 才从实际环境选择私有 Chrome/Chromium/Edge 会话。Local Web 随后自动同步并关闭验证页；schedule、history 和 playback 继续由共享 Swift 后端处理，不再创建浏览器数据页。
 4. 下载并绘制轨迹、导入 GPX（Local Web 还支持账户授权导出的 FR24 CSV/KML）、查看高度 / 速度剖面，或把当前轨迹拟合到本地航路引擎。
 
-尚未起飞的航班会使用深灰色计划卡片显示。由于 FR24 此时还没有实际 playback，SimNav Studio 会明确提示这一限制，并可使用本地自动规划器以虚线绘制计划预览；该虚线不会被表述为实际飞行轨迹或 FR24 filed route。
+尚未起飞的航班会使用深灰色计划卡片显示。由于 FR24 此时还没有实际 playback，SimNav Studio 会明确提示这一限制，并可使用本地自动规划器以虚线绘制计划预览；虚线不是实际航迹或申报航路。预览不改变当前计划，无法确认任一机场时会提示缺失的代码，不会借用其他机场。
 
-若已加载航班的实际起降机场与计划页不同，Query 会在拟合前把实际机场同步回 Plan。对于终端采样充分、跑道判断可靠的轨迹，系统会先匹配完整的 SID / STAR / Approach，再以 Procedure 边界为端点拟合中间航路。
+若已加载航班的实际起降机场与计划页不同，Query 会先确认两端机场，拟合成功后再更新计划。对于终端采样充分、跑道判断可靠的轨迹，系统会先匹配完整的 SID / STAR / Approach，再以 Procedure 边界为端点拟合中间航路。
 
 下载轨迹会以 GPX、playback JSON 和 metadata 缓存在本机。Query 可检索缓存、绘制或拟合缓存轨迹、分享 GPX、收藏重要轨迹、打开缓存目录，并清理未收藏的下载记录。
 
@@ -309,8 +309,8 @@ Procedure 或 ILS 表）时，仅对应功能不可用。自定义数据库的�
     <th align="center">iPad/macOS</th>
   </tr>
   <tr>
-    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="Media/workflows/zh-Hans/night/05-settings-iphone.webp" /><source media="(prefers-color-scheme: light)" srcset="Media/workflows/zh-Hans/day/05-settings-iphone.webp" /><img alt="在 iPhone 上管理离线地图和本地设置" src="Media/workflows/zh-Hans/day/05-settings-iphone.webp" height="313" /></picture></td>
-    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="Media/workflows/zh-Hans/night/05-settings-ipad.webp" /><source media="(prefers-color-scheme: light)" srcset="Media/workflows/zh-Hans/day/05-settings-ipad.webp" /><img alt="在 iPad 上管理离线地图和导航数据库" src="Media/workflows/zh-Hans/day/05-settings-ipad.webp" height="313" /></picture></td>
+    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="Media/workflows/zh-Hans/night/05-settings-iphone.webp" /><source media="(prefers-color-scheme: light)" srcset="Media/workflows/zh-Hans/day/05-settings-iphone.webp" /><img alt="在 iPhone 上选择航空图与叠加层密度" src="Media/workflows/zh-Hans/day/05-settings-iphone.webp" height="313" /></picture></td>
+    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="Media/workflows/zh-Hans/night/05-settings-ipad.webp" /><source media="(prefers-color-scheme: light)" srcset="Media/workflows/zh-Hans/day/05-settings-ipad.webp" /><img alt="在 iPad 上选择航空图与叠加层密度" src="Media/workflows/zh-Hans/day/05-settings-ipad.webp" height="313" /></picture></td>
   </tr>
 </table>
 
@@ -418,7 +418,7 @@ Windows/Linux 仅在该显式操作中从实际环境选择隔离的 Chrome/Chro
 通过仅绑定 Compose 私有网关的 relay 连接，Windows 通过一次性随机 token 的宿主 relay 连接。
 验证页自动同步后关闭；普通 Query、历史和 playback 请求直接由共享 Swift 后端处理，无需官方
 API 或第二套 FR24 后端。
-历史 v0.1.2 归档由更早的已审查源码 commit 生成；基于当前源码树重新打包将产出包含 v117–v131（`20261219-aero-v131`）改进的新候选版本。
+v1.0 的 Web ZIP 与 Apple 应用共享同一套 v132 界面和规划内核。
 
 浏览器本身并不执行 Swift；各平台启动器会先启动一个只监听回环地址的 HTTP 进程。
 Hummingbird 2.22.0 用于 macOS/Linux，但它不支持 Windows，因此 Windows `.exe` 在同一
@@ -517,7 +517,7 @@ Docker 中以 Hummingbird transport 构建同一个 Swift 核心。Docker 模式
 FR24 业务仍只在共享 Swift core 实现。所有容器端口都只发布到 `127.0.0.1`；stop 脚本既能处理已记录
 的原生进程，也能停止 Docker，并保留 Local Web 数据根 / 命名 volume。ZIP 内的版本化根目录自动携带并
 启用与 IPA/DMG 完全同 SHA-256 的 release 导航数据库，但不携带用户地图、轨迹、会话、
-缓存或 token；用户仍可从浏览器导入自己有权使用的数据。历史 v0.1.2 归档以自身 manifest 与校验清单核验；当前源码打包与审计覆盖最新 v117–v131（`20261219-aero-v131`）拆分模块与双 HTTP transport。
+缓存或 token；用户仍可从浏览器导入自己有权使用的数据。历史归档仍按各自的清单和校验值独立核验。
 
 </details>
 
@@ -541,7 +541,7 @@ swift build --product simnav-local-web --force-resolved-versions
 # 以下为私有数据验证：2608/1 完整轨迹回归、2603/n3 夹具与指定发布库
 SIMNAV_REQUIRE_FULL_DATABASE=1 swift test --force-resolved-versions
 python3 Tools/Parity/run_all_parity.py
-python3 Tools/Release/verify_archive.py releases/release-0.1.2
+python3 Tools/Release/verify_archive.py releases/release-1.0.0
 python3 Tools/Docs/audit_docs.py
 Tools/LocalWeb/package_web_release.sh --output /tmp/SimNav-Web-check
 Tools/LocalWeb/audit_web_release.sh /tmp/SimNav-Web-check --docker-smoke

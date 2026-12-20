@@ -561,106 +561,60 @@ with open(manifest_path, "w", encoding="utf-8") as handle:
     json.dump(manifest, handle, ensure_ascii=False, indent=2)
     handle.write("\n")
 
-notes = f"""## 🚀 {product_name} v{version}
+windows_zh = "已内置 x86_64 原生服务和运行库。" if web_windows_native == "True" else "此包使用 Docker Desktop 运行 Windows 版服务，请先启动 Docker Desktop。"
+windows_en = "The native x86_64 server and runtime DLLs are included." if web_windows_native == "True" else "This package uses Docker Desktop on Windows. Start Docker Desktop first."
+
+notes = f"""## {product_name} v{version} · Build {build_number}
+
+**仅供模拟飞行使用 · For flight simulation only**
 
 ### 中文
 
-✨ v{version} 延续 SimNav Studio 的单一 Web UI 与 Swift 业务核心，并集中修复 Local Web 的 FR24、发布封包、缩放和计算页交互。
+在计划页输入起降机场，留空航路即可自动规划。想试试新版地图，可以从 `LGAV` 飞往 `EDDM`，在到达机场选择 `RW08R`，点击 STAR 标题查看进场程序。
 
-### 本版本更新内容
+#### 从 v0.1.2 升级后有哪些变化？
 
-- 📡 **FR24 单击即下载并绘制**：轨迹通过共享 `FR24Service` 下载后立即校验和绘制；起降机场先即时回填、再分别解析，即使一侧详情失败也不会丢失另一侧，当前轨迹可直接拟合。
-- 🧵 **内置验证页与数据请求分离**：查询、下载和历史直接复用 App 的共享 FR24 后端，不创建浏览器数据页；只有用户点击「打开 FR24 验证页」时才显示窗口。macOS 使用 App 自有 WebKit，不启动 Edge/Chrome；Windows/Linux 从实际环境选择私有 Chrome/Chromium/Edge fallback。完成验证后自动同步并关闭。
-- 📦 **版本化 Web 解压目录**：`web-bundle/SimNav-Studio-{version}-web.zip` 解压后的唯一根目录为 `SimNav-Studio-{version}-web/`，内含 macOS、Windows、Linux 启动器。
-- 🔍 **Local Web 新缩放基线**：旧 level 0（90%）的 92%，即 82.8%，成为新的 level 0 / 100% 基线；Apple 平台缩放基线保持不变。
-- ↔️ **桌面右侧栏加宽**：Local Web 非 compact 三栏布局的右侧详情栏由 350px 增至 385px（110%）。
-- 🎚️ **计算页滑块精确对齐**：thumb、进度轨道与刻度全部改用同一布局像素坐标系，在所有平台及 `-1 / 0 / +1 / +2` UI 缩放等级下保持一致。
+- **地图与标注**：首次启动默认使用航空矢量图 Aero。已有图源和离线模式保持不变。地图工具栏和设置页可同步调节五档叠加层密度（−2 至 +2，默认 0）。支持连续缩放、原生暗色矢量样式和 ±50 NM 航路走廊离线包。
+- **航路与程序**：长航段中点移出屏幕后，编号仍可沿可见部分排布。修复同名航点的错误航路关联、部分跨洋航路断开和快速切换机场后的视口偏移。支持方向箭头、可视化航路点编辑、自定义坐标、绕飞、备降与 ETOPS。
+- **计算和跟飞**：查看飞行剖面、最低起飞油量、成本指数和阶梯高度，结合 METAR / TAF 及跑道风分量进行模拟。支持离线演示飞行、X-Plane 数据、回环遥测和三分钟预测向量。
+- **导入与复盘**：支持 SimBrief OFP 导入，以及 `.pln`、`.fms`、`.rte`、`.gpx`、`.geojson`、`.simnav` 交换。FR24 未起飞航班的虚线仅为本地预览，不是实际航迹或申报航路；机场缺失时不再借用原计划的机场。
+- **跨设备体验**：更新图标、分段调节按钮、手机抽屉和 iPad 横竖屏布局。Apple 应用与 Local Web 共用同一套界面和规划内核。仓库中的 `docs/index.html` 可离线打开中英文技术手册。
 
-主要能力：
+#### 下载与安装
 
-  * 🌐 **Local Web 第三正式平台**：macOS、Windows、Linux 使用同一套网页资源、Swift 业务核心和 runtime router；平台脚本只在本机回环地址启动服务，并自动启用与 Apple 工件完全相同的 release 导航数据库。
-  * 🧭 **本地航路规划**：支持手动航路、整条航路自动规划，以及使用 `***` 自动规划航点之间的单段航路。
-  * 🛬 **机场与程序查看**：查看跑道、通信频率、 `SID`、 `STAR`、 `APPROACH`，并绘制 RF / AF 弧线、复飞段和等待航线几何。
-  * 🗺️ **多图层地图工作区**：统一查看底图、航路、程序、FR24 轨迹、航点、导航台、跑道、ILS 和 airway 标签，支持绘制撤销与重做。
-  * 📐 **飞行剖面与燃油计算**：配置机型、重量、燃油、巡航、下降、天气和 QNH，查看风、地形、地速 / 垂直速度剖面及 SimBrief 风格燃油估算。
-  * 📡 **FR24 轨迹对照**：先在后台查询航班或 flightId，仅在 FR24 实际要求时手动打开并同步验证会话；支持下载和导入 GPX、缓存轨迹，并将实际轨迹拟合回本地航路。
-  * 💾 **离线地图与导航数据库**：管理 PMTiles、MBTiles、SQLite 瓦片资源，导入 PMDG 风格 SQLite 导航数据库，并在核心功能上保持离线可用。
-  * 🎨 **可选 App 图标样式**：提供多组日间 / 夜间图标样式，并在 iPhone、iPad 与 Mac Catalyst 间保持选择状态。
-
-🪪 产品正式名称为 **SimNav Studio**，桌面图标短名称为 **SimNav**；内部 Xcode 工程和 `NavPlanner` scheme 继续保留原名称，以兼容现有源码与工具链。
-
-🛠️ 本版本同时完成了本地优先 Swift 服务层、WKWebView 地图工作区、程序优先的轨迹拟合、按住手势下的地图覆盖层对齐，以及 public-safe 发布封包流程。公开源码与个人签名配置分离，发布候选包含独立审计、SHA-256 校验和与双语说明。
-
-📊 v{version} 发布候选的自动门禁结果：
-
-| 门禁 | 结果 |
+| 平台 | 下载文件与使用方法 |
 | --- | --- |
-| Release 数据库 | `PRAGMA quick_check` 通过 · AIRAC `{database_airac}` · revision `{database_revision}` |
-| iOS / iPadOS IPA | arm64 · 未签名 · 无证书、TeamIdentifier 或 provisioning profile |
-| Mac Catalyst App | arm64 + x86_64 universal · ad-hoc 签名 · 无 Developer ID / notarization |
-| Local Web | macOS / Windows / Linux · 单一 UI 与 Swift 核心 · localhost 容器 smoke 通过 |
-| Web / Database / PrivacyInfo bundle parity | 通过 |
-| DMG、IPA 结构与 SHA-256 审计 | 通过 |
+| iPhone / iPad | `{ipa_filename}` · 未签名的 arm64 侧载包。请通过 AltStore、SideStore、Sideloadly 等工具使用自己的 Apple 账号重新签名。 |
+| Mac | `{dmg_filename}` · 打开磁盘映像，将应用拖入“应用程序”。同时支持 Apple Silicon 和 Intel，仅作 ad-hoc 签名，未经 Developer ID 签名或公证。 |
+| Local Web | `{web_zip_filename}` · 解压后运行 `run-macos.command`、`run-windows.ps1` 或 `run-linux.sh`。Windows：{windows_zh}Linux 需要 Docker 和 Compose v2。默认地址为 `http://127.0.0.1:8010`。 |
 
-📌 上述自动门禁只证明源码、封包结构和资源一致性；实际启动、设备安装、FR24 会话、地图交互与完整工作流仍应按发布前检查清单进行人工验证。
+三个下载包均内置 AIRAC **{database_airac} / {database_revision}** 示例库。GitHub 自动生成的 Source code 压缩包不含数据库。请使用 `SHA256SUMS.txt` 中对应文件名的校验值核对下载。在线底图、气象、FR24 和 SimBrief 依赖外部服务；首次加载在线矢量图失败时将临时回退到栅格图。
 
-📦 公开工件：
+---
 
-  * `SimNav-Studio-{version}-unsigned.ipa`：iPhone / iPad 侧载包。必须由 AltStore、SideStore、Sideloadly 或其他可信工具使用安装者自己的 Apple Account 重新签名。
-  * `SimNav-Studio-{version}-catalyst-adhoc.dmg`：Mac Catalyst 通用包，仅 ad-hoc 签名，未 notarize；不提供 Developer ID / Gatekeeper 公开分发信任。
-  * `web-bundle/{web_zip_filename}`：Local Web 正式平台 ZIP，解压根目录为 `{web_root_dirname}/`，内含与 IPA/DMG 相同 SHA-256 的 `app/NavPlanner/Resources/Database/navdata.sqlite`。macOS/Linux 使用 Hummingbird 与同一 Swift 核心；Windows 包含经宿主 smoke 的原生 SwiftNIO `.exe` 时直接运行且不启动 Linux/WSL/Docker，未包含时使用 Docker Desktop fallback。三者都只发布到 `127.0.0.1`。
-  * `SHA256SUMS.txt`：仅列出 iOS IPA、macOS DMG 和 Web ZIP 三个公开下载工件的校验和；ZIP 内的包级清单仍用于解压后自检。
-
-
-* * *
 ### English
 
-✨ v{version} keeps SimNav Studio on its single Web UI and Swift business core while focusing on Local Web FR24, packaging, scaling, and calculation-page interaction fixes.
+Enter a departure and destination in Plan and leave the route blank to start. For a quick tour, plan `LGAV` to `EDDM`, select runway `RW08R` at the destination, then tap the STAR heading to compare arrivals.
 
-### What's New in v{version}
+#### Changes since v0.1.2
 
-- 📡 **One-click FR24 download and draw**: after the shared `FR24Service` returns a track, the UI validates and draws it immediately. Departure and arrival are filled first and then resolved independently, so the current track remains ready to match even if one detail lookup fails.
-- 🧵 **Built-in verification separated from data requests**: query, download, and history reuse the App's shared FR24 backend without browser data pages. A window appears only after an explicit **Open FR24 verification page** click. macOS uses App-owned WebKit without launching Edge/Chrome; Windows/Linux select a private Chrome/Chromium/Edge fallback from the actual environment. It then syncs and closes automatically.
-- 📦 **Versioned Web extraction root**: `web-bundle/SimNav-Studio-{version}-web.zip` extracts to the single `SimNav-Studio-{version}-web/` root containing the macOS, Windows, and Linux launchers.
-- 🔍 **New Local Web scaling baseline**: 92% of the former level-0 90% scale—82.8% effective—becomes the new level 0 / 100%; Apple platform baselines stay unchanged.
-- ↔️ **Wider desktop detail sidebar**: the Local Web non-compact three-column detail panel grows from 350px to 385px (110%).
-- 🎚️ **Calculation sliders stay aligned**: thumb, progress track, and ticks now share one layout-pixel coordinate system across every platform and `-1 / 0 / +1 / +2` UI zoom level.
+- **Maps and labels:** Aero is the default vector map on first launch. Upgrades keep your selected source and offline mode. Adjust overlay density in the map toolbar or Settings (−2 to +2, default 0). Use continuous zoom, native dark vector styles and offline corridors extending 50 NM either side of the route.
+- **Routing and procedures:** Long airway legs can keep a badge on the visible section even when the midpoint is offscreen. Fixes cover distant namesakes, broken oceanic segments and route framing after airport changes. Edit fixes visually, enter coordinates, avoid fixes, inspect airway directions or plan alternates and ETOPS.
+- **Calculation and moving map:** Review the flight profile, minimum fuel, cost index, step altitudes, METAR / TAF and runway winds. Follow an offline demo, X-Plane data or loopback telemetry with a three-minute prediction vector.
+- **Exchange and replay:** Import a SimBrief OFP or exchange `.pln`, `.fms`, `.rte`, `.gpx`, `.geojson` and `.simnav` files. A dashed line for a scheduled FR24 flight is a local preview, not a flown or filed route. Missing endpoints are no longer borrowed from your plan.
+- **Across devices:** New app icons, matching segmented controls, a compact phone sheet and adaptive iPad layouts. The Apple apps and Local Web share one UI and planner. Open `docs/index.html` from the repository for the offline English/Chinese manual.
 
-Key capabilities:
+#### Downloads and installation
 
-  * 🌐 **Local Web as the third formal platform**: macOS, Windows, and Linux use the same Web resources, Swift business core, and runtime router; platform launchers bind only to loopback and automatically activate the exact release database used by the Apple artifacts.
-  * 🧭 **Local route planning**: support manual routes, full-route auto-planning, and `***` segment auto-planning between fixes.
-  * 🛬 **Airport and procedure inspection**: inspect runways, frequencies, `SID`, `STAR`, and `APPROACH` paths, including RF / AF arcs, missed approaches, and holding geometry.
-  * 🗺️ **Layered map workspace**: view basemaps, routes, procedures, FR24 tracks, waypoints, navaids, runways, ILS, and airway labels with undo / redo for drawn tracks.
-  * 📐 **Flight profiles and fuel**: configure aircraft, weight, fuel, cruise, descent, weather, and QNH, then review wind, terrain, ground-speed / vertical-speed profiles, and a SimBrief-style fuel estimate.
-  * 📡 **FR24 track comparison**: query flights or a flightId in the background first, opening and syncing verification only when FR24 requests it; download or import GPX, cache tracks, and match actual tracks back to local route data.
-  * 💾 **Offline maps and navigation databases**: manage PMTiles, MBTiles, and SQLite tile resources, import PMDG-style SQLite navigation databases, and keep core workflows available offline.
-  * 🎨 **Selectable app-icon styles**: provide multiple day / night icon styles and preserve the selected style across iPhone, iPad, and Mac Catalyst.
-
-🪪 The product is branded **SimNav Studio** and uses **SimNav** as its short display name. The internal Xcode project and `NavPlanner` scheme retain their original names for source and tooling compatibility.
-
-🛠️ This release also completes the local-first Swift service layer, WKWebView map workspace, procedure-first track matching, held-gesture map-overlay alignment, and public-safe packaging workflow. Public source and personal signing configuration are separated, while release candidates include an independent audit, SHA-256 checksums, and bilingual notes.
-
-📊 Automated gates for the v{version} release candidate:
-
-| Gate | Result |
+| Platform | File and instructions |
 | --- | --- |
-| Release database | `PRAGMA quick_check` passed · AIRAC `{database_airac}` · revision `{database_revision}` |
-| iOS / iPadOS IPA | arm64 · unsigned · no certificate, TeamIdentifier, or provisioning profile |
-| Mac Catalyst app | universal arm64 + x86_64 · ad-hoc signed · no Developer ID / notarization |
-| Local Web | macOS / Windows / Linux · single UI and Swift core · localhost container smoke passed |
-| Web / database / PrivacyInfo bundle parity | passed |
-| DMG, IPA structure, and SHA-256 audit | passed |
+| iPhone / iPad | `{ipa_filename}` · Unsigned arm64 sideload package. Re-sign with your own Apple account using AltStore, SideStore, Sideloadly or a similar tool. |
+| Mac | `{dmg_filename}` · Open the disk image and drag the app to Applications. Universal Apple Silicon / Intel; ad-hoc signed, not Developer ID signed or notarized. |
+| Local Web | `{web_zip_filename}` · Extract and run `run-macos.command`, `run-windows.ps1` or `run-linux.sh`. Windows: {windows_en} Linux requires Docker and Compose v2. Default address: `http://127.0.0.1:8010`. |
 
-📌 These automated gates cover source, package structure, and resource parity. Manual validation is still required for launch, device installation, FR24 sessions, map interaction, and the complete end-to-end workflow.
+All three downloads include the same AIRAC **{database_airac} / {database_revision}** sample database. GitHub's automatic source archives do not include it. Match the downloaded filename to its digest in `SHA256SUMS.txt`. Online maps, weather, FR24 and SimBrief depend on external services. If the online vector map cannot load, the app temporarily falls back to raster tiles.
 
-📦 Public artifacts:
-
-  * `SimNav-Studio-{version}-unsigned.ipa`: iPhone / iPad sideload package. It must be re-signed with the installer's own Apple Account through AltStore, SideStore, Sideloadly, or another trusted tool.
-  * `SimNav-Studio-{version}-catalyst-adhoc.dmg`: universal Mac Catalyst package, ad-hoc signed and not notarized; it does not provide Developer ID / Gatekeeper public-distribution trust.
-  * `web-bundle/{web_zip_filename}`: the formal Local Web deployment ZIP. It extracts to `{web_root_dirname}/` and includes `app/NavPlanner/Resources/Database/navdata.sqlite` with the same SHA-256 as the IPA/DMG copy. macOS/Linux use Hummingbird with the shared Swift core; Windows runs the host-smoked native SwiftNIO `.exe` directly without Linux/WSL/Docker when that bundle is included, and otherwise uses the Docker Desktop fallback. Every launcher publishes only to `127.0.0.1`.
-  * `SHA256SUMS.txt`: checksums for exactly the iOS IPA, macOS DMG, and Web ZIP download artifacts; the ZIP retains its package-level checksum list for post-extraction verification.
-
+**Database SHA-256 / 导航数据库校验值**: `{database_sha}`
 """
 with open(notes_path, "w", encoding="utf-8") as handle:
     handle.write(notes)

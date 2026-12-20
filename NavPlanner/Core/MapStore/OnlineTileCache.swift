@@ -466,7 +466,7 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
             let measured = diskUsage()
             lock.simNavWithLock {
                 if diskRevision == initialRevision {
-                    usage = measured
+                    self.usage = measured
                 }
             }
         }

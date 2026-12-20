@@ -25,8 +25,8 @@ CHAPTER = {
     "short_en": "Validation & Release",
     "title_zh": "第 7 册 · 验证矩阵、行为回归与公开发布流水线",
     "title_en": "Vol. 7 · Nine-Layer Validation & Public Release Pipeline",
-    "summary_zh": "从静态门禁、85 项 SwiftPM 单测、2608/1 全库、2603/n3 Core Parity 38 用例、Playwright 渲染/工作台与 v131 航路 / 面板交互压力回归、README 5 场景截图回归，到自动化/无头与真机验收边界、三端同库 SHA-256 封包及 RENAME_SWAP 原子发布。",
-    "summary_en": "Full nine-layer verification funnel (static lint, 85 SwiftPM tests, 2608/1 full DB, 2603/n3 38-case Core Parity, Playwright rendering/workbench & v131 airway / panel stress probes, 5-scene README screenshots), explicit automated/headless vs. physical-hardware acceptance boundaries, single-DB SHA-256 packaging, and RENAME_SWAP atomic publishing.",
+    "summary_zh": "从静态门禁、85 项 SwiftPM 单测、2608/1 全库、2603/n3 Core Parity 38 用例、Playwright 渲染/工作台与 v132 航路 / 面板交互压力回归、README 5 场景截图回归，到自动化/无头与真机验收边界、三端同库 SHA-256 封包及 RENAME_SWAP 原子发布。",
+    "summary_en": "Full nine-layer verification funnel (static lint, 85 SwiftPM tests, 2608/1 full DB, 2603/n3 38-case Core Parity, Playwright rendering/workbench & v132 airway / panel stress probes, 5-scene README screenshots), explicit automated/headless vs. physical-hardware acceptance boundaries, single-DB SHA-256 packaging, and RENAME_SWAP atomic publishing.",
     "sections": [
         {
             "id": "sec-01",
@@ -61,7 +61,7 @@ CHAPTER = {
                         [
                             ("<strong>L1 静态门禁</strong><br>（自动化）", "<strong>L1 Static Gates</strong><br>(Automated)"),
                             ("<code>node --check</code> (19 Web JS + 3 Parity MJS + 2 Docs JS)<br><code>plutil -lint</code> · <code>audit_docs.py</code> · <code>git diff --check</code>", "<code>node --check</code> (19 Web JS + 3 Parity MJS + 2 Docs JS)<br><code>plutil -lint</code> · <code>audit_docs.py</code> · <code>git diff --check</code>"),
-                            ("全量第一方 JS/MJS 语法、<code>translations.js</code> 中英键对齐、<code>map.html</code> 资源版本标记（<code>20261219-aero-v131</code>）、HTML 文档站 10 页 / 8 图零断链审计（CI 同步门禁）、Xcode <code>pbxproj</code> 与 <code>PrivacyInfo.xcprivacy</code> 合法性、零 <code>DEVELOPMENT_TEAM</code> 泄漏", "All first-party JS/MJS syntax, bilingual key parity, <code>map.html</code> resource version (<code>20261219-aero-v131</code>), 10-page / 8-figure HTML docs zero-broken-link audit (CI-enforced), <code>pbxproj</code>/<code>PrivacyInfo.xcprivacy</code> lint, zero leaked <code>DEVELOPMENT_TEAM</code>"),
+                            ("全量第一方 JS/MJS 语法、<code>translations.js</code> 中英键对齐、<code>map.html</code> 资源版本标记（<code>20261220-release-v132</code>）、HTML 文档站 10 页 / 8 图零断链审计（CI 同步门禁）、Xcode <code>pbxproj</code> 与 <code>PrivacyInfo.xcprivacy</code> 合法性、零 <code>DEVELOPMENT_TEAM</code> 泄漏", "All first-party JS/MJS syntax, bilingual key parity, <code>map.html</code> resource version (<code>20261220-release-v132</code>), 10-page / 8-figure HTML docs zero-broken-link audit (CI-enforced), <code>pbxproj</code>/<code>PrivacyInfo.xcprivacy</code> lint, zero leaked <code>DEVELOPMENT_TEAM</code>"),
                         ],
                         [
                             ("<strong>L2 公开 SwiftPM</strong><br>（自动化）", "<strong>L2 Public SwiftPM</strong><br>(Automated)"),
@@ -89,9 +89,9 @@ CHAPTER = {
                             ("2608/1 下测密集区拖动反向接滚轮、5,000 点轨迹、440×956 DPR 3 手机 SVG 首字 <code>getStartPositionOfChar</code> 核验、EDDF z7–12 分级及 z9 五档密度切换（核对标注数量、点击命中、比例尺与数据复用）、EDDM RW08R 10 张 STAR 卡片零重叠；<code>SIMNAV_VECTOR=1</code> 另验慕尼黑 z9 离线矢量 <code>GL z = Leaflet z − 1</code> 与原生暗色矢量", "Dense drag+wheel, 5k-point track, 440×956 DPR 3 SVG char placement, EDDF z7–12 staging and all five z9 density levels (label counts, hit testing, fixed camera, payload reuse), EDDM RW08R 10 STAR cards zero-overlap; <code>SIMNAV_VECTOR=1</code> verifies Munich z9 offline GL &amp; dark vector"),
                         ],
                         [
-                            ("<strong>L7 工作台与 v131 探针</strong><br>（无头 Playwright）", "<strong>L7 Workbench &amp; v131 Probes</strong><br>(Headless Playwright)"),
-                            ("<code>node Tools/Parity/workbench.mjs</code><br>+ 隔离 <code>v131</code> 航路/手势/面板压力回归", "<code>node Tools/Parity/workbench.mjs</code><br>+ isolated <code>v131</code> airway/gesture/panel stress probes"),
-                            ("五页联动、无库启动、手输/自动规划、CA1519 历史、计划预览缺失机场与清除竞态、Aero 默认值与重置回退、长航段标签/命中与面板尺寸收敛、天气故障恢复、跟飞重启后旧轮询隔离、无离线包时卸载在线底图、跨日界线、缓存清理 + v122–v131 全套（6 格式往返、L888 航段徽标/点击、五档缩放标签与投影命中、绕飞/坐标、ALTN/ETOPS、1 次点击自洽补齐最低起飞油、未改动/清空 CI 失焦保留手调 Mach、真实 <code>detail=1,2,3</code> 连击缩放累积、竖→横→竖页签同步、弹窗打开零漂移抽屉缩放、窄屏 HUD 与控件不重叠、统一分段按钮高度与键盘焦点）", "5-tab E2E, empty-DB launch, manual/auto plan, CA1519, missing preview endpoints and late responses after clearing, Aero defaults/reset/fallback, visible airway labels/hits and mobile-panel fit, weather fallback, late telemetry after restart, empty-catalog offline switch, antimeridian, cache clear + v122–v131 probes (6-format round-trip, viewport-clipped sparse-airway labels & popup hits, five-level continuous-zoom label count and projection hits, avoid/coords, ALTN/ETOPS, 1-click Fill Min Fuel convergence, unchanged/empty CI blur preserving manual Mach, real <code>detail=1,2,3</code> zoom accumulation, portrait→landscape→portrait tab reconciliation, popup-open zero-drift sheet resize, non-overlapping right-rail &amp; narrow HUD, matching segmented button heights &amp; keyboard focus)"),
+                            ("<strong>L7 工作台与 v132 探针</strong><br>（无头 Playwright）", "<strong>L7 Workbench &amp; v132 Probes</strong><br>(Headless Playwright)"),
+                            ("<code>node Tools/Parity/workbench.mjs</code><br>+ 隔离 <code>v132</code> 航路/手势/面板压力回归", "<code>node Tools/Parity/workbench.mjs</code><br>+ isolated <code>v132</code> airway/gesture/panel stress probes"),
+                            ("五页联动、无库启动、手输/自动规划、CA1519 历史、计划预览缺失机场与清除竞态、Aero 默认值与重置回退、长航段标签/命中与面板尺寸收敛、天气故障恢复、跟飞重启后旧轮询隔离、无离线包时卸载在线底图、跨日界线、缓存清理 + v122–v132 全套（6 格式往返、L888 航段徽标/点击、五档缩放标签与投影命中、绕飞/坐标、ALTN/ETOPS、1 次点击自洽补齐最低起飞油、未改动/清空 CI 失焦保留手调 Mach、真实 <code>detail=1,2,3</code> 连击缩放累积、竖→横→竖页签同步、弹窗打开零漂移抽屉缩放、窄屏 HUD 与控件不重叠、统一分段按钮高度与键盘焦点）", "5-tab E2E, empty-DB launch, manual/auto plan, CA1519, missing preview endpoints and late responses after clearing, Aero defaults/reset/fallback, visible airway labels/hits and mobile-panel fit, weather fallback, late telemetry after restart, empty-catalog offline switch, antimeridian, cache clear + v122–v132 probes (6-format round-trip, viewport-clipped sparse-airway labels & popup hits, five-level continuous-zoom label count and projection hits, avoid/coords, ALTN/ETOPS, 1-click Fill Min Fuel convergence, unchanged/empty CI blur preserving manual Mach, real <code>detail=1,2,3</code> zoom accumulation, portrait→landscape→portrait tab reconciliation, popup-open zero-drift sheet resize, non-overlapping right-rail &amp; narrow HUD, matching segmented button heights &amp; keyboard focus)"),
                         ],
                         [
                             ("<strong>L8 平台编译、真机与容器</strong><br>（无头构建 + 待真机验收）", "<strong>L8 Platforms, Hardware &amp; Docker</strong><br>(Headless Build + Pending Hardware)"),
@@ -109,8 +109,8 @@ CHAPTER = {
                     "warn",
                     "验证边界声明 · 自动化/无头门禁 vs 真机硬件验收",
                     "Validation Boundary · Automated/Headless Gates vs. Physical Hardware Acceptance",
-                    "L1–L7、无头 <code>xcodebuild</code> 编译及 Web 封包审计用于持续验证 <code>v131</code>（<code>20261219-aero-v131</code>）源码正确性，但<strong>不能替代真机硬件验收</strong>。公开发布前仍须在真实 iPhone / iPad 硬件上复核触摸缩放锁、软键盘焦点、紧凑圆角安全贴底栏与 iPad 横屏布局，在 Windows 宿主机完成原生 SwiftNIO 构建实测，并对真实上游 FR24、SimBrief 及 X-Plane / MSFS 遥测链路进行实网验证。iPhone 18 Pro Max 与 iPad Pro 13-inch 的模拟器测试不属于真机验收。历史截图与早期版本审计记录亦不可跨版本充当当前源码的真机放行证据。",
-                    "L1–L7, headless <code>xcodebuild</code> builds, and Web release packaging continuously guard <code>v131</code> (<code>20261219-aero-v131</code>) source correctness, but <strong>never substitute for physical-device acceptance</strong>. Prior to any public release, verify touch/auto-zoom locking, keyboard focus, compact bezel-safe dock geometry, and iPad landscape rotation on real iPhone/iPad hardware, run native Windows SwiftNIO host builds and the iPhone 18 Pro Max / iPad Pro 13-inch simulators (not physical-device certification), and exercise live upstream FR24, SimBrief, and X-Plane/MSFS telemetry. Historical screenshots and earlier-version audits cannot certify a newer source revision on physical hardware.",
+                    "L1–L7、无头 <code>xcodebuild</code> 编译及 Web 封包审计用于持续验证 <code>v132</code>（<code>20261220-release-v132</code>）源码正确性，但<strong>不能替代真机硬件验收</strong>。公开发布前仍须在真实 iPhone / iPad 硬件上复核触摸缩放锁、软键盘焦点、紧凑圆角安全贴底栏与 iPad 横屏布局，在 Windows 宿主机完成原生 SwiftNIO 构建实测，并对真实上游 FR24、SimBrief 及 X-Plane / MSFS 遥测链路进行实网验证。iPhone 18 Pro Max 与 iPad Pro 13-inch 的模拟器测试不属于真机验收。历史截图与早期版本审计记录亦不可跨版本充当当前源码的真机放行证据。",
+                    "L1–L7, headless <code>xcodebuild</code> builds, and Web release packaging continuously guard <code>v132</code> (<code>20261220-release-v132</code>) source correctness, but <strong>never substitute for physical-device acceptance</strong>. Prior to any public release, verify touch/auto-zoom locking, keyboard focus, compact bezel-safe dock geometry, and iPad landscape rotation on real iPhone/iPad hardware, run native Windows SwiftNIO host builds and the iPhone 18 Pro Max / iPad Pro 13-inch simulators (not physical-device certification), and exercise live upstream FR24, SimBrief, and X-Plane/MSFS telemetry. Historical screenshots and earlier-version audits cannot certify a newer source revision on physical hardware.",
                 ),
             ]),
         },
@@ -195,7 +195,7 @@ SIMNAV_ORIGIN=http://127.0.0.1:8010 node Tools/Parity/workbench.mjs
                         [("<code>02</code>", "<code>02</code>"), ("<strong>Airport / STAR</strong>", "<strong>Airport / STAR</strong>"), ("切至 EDDM，<strong>先选 RW08R</strong>，点 STAR 标题进入 10 条程序总览并按总览几何 fit（防跨国主线拉小机场）；iPhone 地图占 58%", "Switch to EDDM, select <strong>RW08R</strong>, tap STAR heading for 10-procedure overview, fit overview geometry; iPhone map 58%")],
                         [("<code>03</code>", "<code>03</code>"), ("<strong>Calculate</strong>", "<strong>Calculate</strong>"), ("选 A320-200，设 ZFW/燃油/FL370/M0.78/下降率，滚至航路剖面并强断言 SVG 横纵缩放比等比", "Select A320-200 at FL370 M0.78, scroll to route profile, assert 1:1 SVG axis aspect ratio")],
                         [("<code>04</code>", "<code>04</code>"), ("<strong>FR24</strong>", "<strong>FR24</strong>"), ("加载确定性 A3 802 / 480 点本地航迹，绘制并展示高度/速度剖面（同步断言 SVG 轴比）", "Load deterministic A3 802 / 480-point track, draw and display altitude/speed profile with aspect check")],
-                        [("<code>05</code>", "<code>05</code>"), ("<strong>Settings</strong>", "<strong>Settings</strong>"), ("打开 Settings 切换至离线地图子菜单，滚至离线地图管理卡片", "Open Settings offline-map submenu and scroll to offline map management card")],
+                        [("<code>05</code>", "<code>05</code>"), ("<strong>Settings</strong>", "<strong>Settings</strong>"), ("打开设置，核对航空图和叠加层密度选项", "Open Settings and check the Aero source and overlay density controls")],
                     ],
                 ),
             ]),
@@ -250,7 +250,7 @@ Tools/Release/build_public_release.sh
 
 # 2) 独立复跑某候选的严格公开审计 / 或只读复核历史归档
 Tools/Release/audit_public_release.sh releases/release-<version>
-python3 Tools/Release/verify_archive.py releases/release-0.1.2
+python3 Tools/Release/verify_archive.py releases/release-1.0.0
 
 # 3) 独立打包并 Docker 双传输（Hummingbird + 强制 SwiftNIO）审计 Web 候选
 Tools/LocalWeb/package_web_release.sh --output /tmp/SimNav-Web --build-macos-native \\

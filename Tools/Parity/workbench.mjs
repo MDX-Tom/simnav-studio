@@ -227,6 +227,10 @@ try {
     const missing = elements.fr24QueryStatus.textContent.includes('NGQ') && snapshot() === before;
     await app.matchFR24FlightTrack(flightKey('NGQ', 'Landed'));
     const protectedPlan = state.fr24TrackPayload === track && snapshot() === before && !routeRequests.length;
+    await app.downloadAndDrawFR24Track(flightKey('NGQ', 'Landed'));
+    const playback = state.fr24TrackPayload?.planned === false && state.fr24TrackPayload !== track
+      && state.fr24TrackPayload.track_points.length === 2 && elements.fr24QueryStatus.textContent.includes('NGQ')
+      && snapshot() === before && !routeRequests.length;
     await app.downloadAndDrawFR24Track(flightKey('MUC'));
     const valid = state.fr24TrackPayload?.planned && snapshot() === before &&
       /EDDF.*EDDM/.test(elements.fr24QueryStatus.textContent) && routeRequests.length === 1 &&
@@ -247,9 +251,9 @@ try {
     await pending;
     window.fetch = original;
     probe.delay = async () => {};
-    return { missing, protectedPlan, valid, cancelled: !state.fr24TrackPayload && snapshot() === before };
+    return { missing, protectedPlan, playback, valid, cancelled: !state.fr24TrackPayload && snapshot() === before };
   });
-  assert.deepEqual(previews, { missing: true, protectedPlan: true, valid: true, cancelled: true });
+  assert.deepEqual(previews, { missing: true, protectedPlan: true, playback: true, valid: true, cancelled: true });
   const recovery = await page.evaluate(async () => {
     const { state, map, baseLayers } = await import('/app.js');
     const fetchBefore = window.fetch;

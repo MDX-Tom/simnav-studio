@@ -403,7 +403,7 @@ final class AuditRemediationRegressionTests: XCTestCase {
             )
             // Let the first 8 workers enter startLoading() before flooding the rest of the queue.
             if x == 7 {
-                _ = EvictionOrderTileURLProtocol.waitForActiveWorkers(count: 8, timeout: 2.0)
+                XCTAssertTrue(EvictionOrderTileURLProtocol.waitForActiveWorkers(count: 8, timeout: 2.0))
             }
         }
 
@@ -453,43 +453,42 @@ private final class EvictionOrderTileURLProtocol: URLProtocol {
     static let tileData = Data(
         base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg=="
     )!
-    private static let lock = NSLock()
+    private static let gate = NSCondition()
     private static var gateOpen = false
-    private static var activeStarts = 0
-    private static var _requestedTileXs = Set<Int>()
-    private static let gateCondition = NSCondition()
+    private static var pending: [EvictionOrderTileURLProtocol] = []
+    private static var requested = Set<Int>()
 
     static var requestedTileXs: Set<Int> {
-        lock.lock()
-        defer { lock.unlock() }
-        return _requestedTileXs
+        gate.lock()
+        defer { gate.unlock() }
+        return requested
     }
 
     static func reset() {
-        gateCondition.lock()
+        gate.lock()
+        defer { gate.unlock() }
         gateOpen = false
-        activeStarts = 0
-        gateCondition.unlock()
-        lock.lock()
-        _requestedTileXs.removeAll()
-        lock.unlock()
+        pending.removeAll()
+        requested.removeAll()
     }
 
     static func waitForActiveWorkers(count: Int, timeout: TimeInterval) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
-        gateCondition.lock()
-        defer { gateCondition.unlock() }
-        while activeStarts < count && Date() < deadline {
-            gateCondition.wait(until: deadline)
+        gate.lock()
+        defer { gate.unlock() }
+        while pending.count < count {
+            if !gate.wait(until: deadline) { break }
         }
-        return activeStarts >= count
+        return pending.count >= count
     }
 
     static func releaseGate() {
-        gateCondition.lock()
+        gate.lock()
         gateOpen = true
-        gateCondition.broadcast()
-        gateCondition.unlock()
+        let waiting = pending
+        pending.removeAll()
+        gate.unlock()
+        waiting.forEach { $0.respond() }
     }
 
     override class func canInit(with request: URLRequest) -> Bool {
@@ -499,21 +498,22 @@ private final class EvictionOrderTileURLProtocol: URLProtocol {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        if let pathComponents = request.url?.pathComponents, pathComponents.count >= 4,
-           let x = Int(pathComponents[pathComponents.count - 2]) {
-            Self.lock.lock()
-            Self._requestedTileXs.insert(x)
-            Self.lock.unlock()
+        // FoundationNetworking can serialize protocol starts on the session
+        // queue. Hold responses, not that queue, while filling the cache.
+        Self.gate.lock()
+        if let url = request.url, let x = Int(url.deletingLastPathComponent().lastPathComponent) {
+            Self.requested.insert(x)
         }
-
-        Self.gateCondition.lock()
-        Self.activeStarts += 1
-        Self.gateCondition.broadcast()
-        while !Self.gateOpen {
-            Self.gateCondition.wait(until: Date().addingTimeInterval(0.1))
+        let ready = Self.gateOpen
+        if !ready {
+            Self.pending.append(self)
+            Self.gate.broadcast()
         }
-        Self.gateCondition.unlock()
+        Self.gate.unlock()
+        if ready { respond() }
+    }
 
+    private func respond() {
         let response = HTTPURLResponse(
             url: request.url!,
             statusCode: 200,
@@ -525,5 +525,9 @@ private final class EvictionOrderTileURLProtocol: URLProtocol {
         client?.urlProtocolDidFinishLoading(self)
     }
 
-    override func stopLoading() {}
+    override func stopLoading() {
+        Self.gate.lock()
+        Self.pending.removeAll { $0 === self }
+        Self.gate.unlock()
+    }
 }

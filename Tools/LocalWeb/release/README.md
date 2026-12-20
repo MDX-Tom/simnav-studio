@@ -1,10 +1,10 @@
-# SimNav Studio Local Web (v122)
+# SimNav Studio Local Web v1.0.0 (Build 4)
 
 **Core startup / 核心启动** — Docker fallback requires a running container engine and Compose v2. The optional FR24 browser verification bridge requires a local display/browser; if unavailable, local planning, offline maps, calculations, and telemetry remain fully operational. A previously running server is never forcefully restarted by the launchers.
 
 Docker 兜底方式需要运行中的容器引擎与 Compose v2；缺少桌面或兼容浏览器仅影响可选的 FR24 验证页，不影响本地规划、离线地图、计算与跟飞核心。启动器不会强制重启已运行的服务。
 
-Local Web is the third formal **SimNav Studio** platform alongside iOS/iPadOS and macOS. It serves the single canonical `app/NavPlanner/Resources/Web` workspace and compiles the same Swift core (`SimNavCore`, resource version `v122`) used by the Apple apps—there is no second frontend or backend implementation.
+Local Web is the third formal **SimNav Studio** platform alongside iOS/iPadOS and macOS. It serves the single canonical `app/NavPlanner/Resources/Web` workspace and compiles the same Swift core (`SimNavCore`, resource version `20261220-release-v132`) used by the Apple apps—there is no second frontend or backend implementation.
 
 ## Start / 启动
 
@@ -16,8 +16,9 @@ Open <http://127.0.0.1:8010>. Set `SIMNAV_WEB_PORT` before launching to choose a
 
 macOS 双击 `run-macos.command`；Windows 用 PowerShell 运行 `run-windows.ps1`（包含随包原生 SwiftNIO `.exe` 时直接本地运行，无需 Swift/WSL/Docker，缺失时回退 Docker Desktop）；Linux 运行 `./run-linux.sh`。默认访问 <http://127.0.0.1:8010>，仅限本机回环访问。
 
-## Highlights in v122 / v122 核心特性
+## Highlights / 核心特性
 
+- **Aero / 航空图**: the default vector map on first launch. Existing map preferences are preserved. Choose overlay density from −2 to +2 on the map or in Settings. 首次启动默认使用航空矢量图，升级保留已有图源；在地图或设置中选择五档叠加层密度，默认 0。
 - **Local-first route & procedure core**: automatic and `***` segment planning, custom lat/lon fixes (`5030N/02000W`), `avoid_fixes` visual exclusion, ETOPS 60/120/180 rings, ARINC 424 RF/AF procedures, and Procedure-First track matching.
 - **Simulator exchange & SimBrief**: bidirectional MSFS `.pln`, X-Plane `.fms`, PMDG `.rte`, GPX, GeoJSON, and `.simnav` workspace bundles, plus optional read-only SimBrief OFP import.
 - **Maps, native dark vectors & corridors**: continuous floating-point camera, OpenFreeMap `Topo Vector`/`Aero` & offline Protomaps v4/OpenMapTiles native dark aviation vector styles, and ±50 NM route corridor packs (tiles + Terrarium DEM + offline weather snapshots).

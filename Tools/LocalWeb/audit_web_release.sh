@@ -474,8 +474,14 @@ expected = {
 if any(payload.get(key) != value for key, value in expected.items()):
     raise SystemExit("Linux container did not activate the bundled release database on first launch")
 PY
-  curl --noproxy '*' --fail --silent "http://127.0.0.1:${smoke_port}/" \
-    | search_re_q 'SimNav Studio'
+  # Read the entire page before matching. A quiet search closes the pipe
+  # on the title, which otherwise intermittently makes curl exit with 23.
+  check_map_page() {
+    curl --noproxy '*' --fail --silent --show-error --output "${smoke_root}/map.html" \
+      "http://127.0.0.1:${smoke_port}/"
+    search_re_q 'SimNav Studio' "${smoke_root}/map.html"
+  }
+  check_map_page
   forbidden_status="$(curl --noproxy '*' --silent --output /dev/null --write-out '%{http_code}' \
     --header 'Host: example.invalid' "http://127.0.0.1:${smoke_port}/api/header")"
   if [[ "${forbidden_status}" != "403" ]]; then
@@ -581,8 +587,7 @@ PY
     echo "Portable SwiftNIO transport health smoke failed." >&2
     exit 4
   fi
-  curl --noproxy '*' --fail --silent "http://127.0.0.1:${smoke_port}/" \
-    | search_re_q 'SimNav Studio'
+  check_map_page
   nio_forbidden_status="$(curl --noproxy '*' --silent --output /dev/null --write-out '%{http_code}' \
     --header 'Host: example.invalid' "http://127.0.0.1:${smoke_port}/api/header")"
   if [[ "${nio_forbidden_status}" != "403" ]]; then

@@ -10,7 +10,7 @@
   <a href="https://github.com/MDX-Tom/simnav-studio/stargazers"><img src="https://img.shields.io/github/stars/MDX-Tom/simnav-studio?logo=github&label=Stars" alt="GitHub Stars" /></a>
   <img src="https://img.shields.io/badge/Platforms-iOS%20%7C%20macOS%20%7C%20Local%20Web-475569" alt="iOS, macOS, and Local Web" />
   <img src="https://img.shields.io/badge/Swift-6.1%2B%20(SwiftPM%205.10%20%7C%20Xcode%205.0%20mode)-F05138?logo=swift&logoColor=white" alt="Swift 6.1+ (SwiftPM 5.10, Xcode Swift 5.0 language mode)" />
-  <img src="https://img.shields.io/badge/Archive-v0.1.2%20%7C%20Source%20v131-0F766E" alt="Archive v0.1.2 | Current source v131" />
+  <a href="https://github.com/MDX-Tom/simnav-studio/releases/tag/SimNav-Studio_1.0.0"><img src="https://img.shields.io/badge/Release-v1.0.0-0F766E" alt="SimNav Studio v1.0.0 · Build 4" /></a>
 </p>
 
 <p>
@@ -58,7 +58,7 @@ SimNav Studio is a local-first planning desk for flight simulation, delivered as
 The Apple Apps use a SwiftUI shell around the shared Web workspace; Local Web serves that exact same `NavPlanner/Resources/Web/` tree over localhost. Both transports call the same Swift planner and database runtime, so there is no second UI or business backend to synchronize. Apple data remains in the App sandbox, while Local Web uses its own data root.
 
 > [!NOTE]
-> **Current source vs. historical archive:** The active development tree (`navplanner-resource-version`: `20261219-aero-v131`, covering v117–v131) includes continuous floating-point camera zooming (with target-accumulating 160 ms zoom glide and interrupted-glide lifecycle handling), MapLibre vector basemaps (`Topo Vector` retaining roads/buildings vs. Light/Dark `Aero` suppressing 8 clutter source-layer categories + 28 explicit layer IDs, semantic terrain ordering beneath water/aeroways, genuine base-tile readiness, strict offline failure recovery, and offline Protomaps v4 / OpenMapTiles dark vector styles with shared Terrarium DEM), hybrid Canvas/SVG/packed-airway rendering, stable viewport-clipped airway labels across fractional zoom, coordinate-correct airway search and route-popup hit targets, and in-memory restoration of the active workspace after a WebContent reload, Local Web security/concurrency hardening, flight-simulation workflows (6-format exchange & lossless `.simnav`, visual waypoint editing & avoid fixes, live METAR/TAF & runway winds, SimBrief OFP import, ALTN/ETOPS, self-consistent Fill Min Fuel, climb/descent-preserving step-altitude envelopes, CI/OAT-ISA/custom performance packs, antimeridian/polar-guarded ±50 NM corridors, bottom-right EFB Moving Map with slim top-center HUD, Aviation Magenta trail, true `gs/20` 3-min vector, position-freshness expiry, transactional loopback UDP/HTTP sync & shared along-route TOD, and Apple Shortcuts), new Porcelain & Obsidian ILS+PAPI app icon lineup (Style 1 default `E3-2B`, Style 2 `E3-2D`, Style 3 `E3-2E`, plus archived Style 4 & backup Style 5 masters), plus iOS/mobile viewport, bezel- & Home-Indicator-safe compact bottom dock, slim sheet handle, rotation, and `NavPlannerSchemeHandler` lifecycle hardening. Automated/headless verification gates track this tree while physical-hardware and live-network acceptance remain separate pre-release steps. Historical `releases/release-0.1.0`, `release-0.1.1`, and `release-0.1.2` archives remain untouched under their own manifests and checksums and do not reflect the latest source tree.
+> **[Download SimNav Studio v1.0](https://github.com/MDX-Tom/simnav-studio/releases/tag/SimNav-Studio_1.0.0)** (1.0.0, build 4) · Choose the iPhone/iPad sideload package, universal Mac disk image, or Local Web ZIP. All three include the same AIRAC 2608 / 1 sample database and `20261220-release-v132` UI. Aero is the default on first launch; upgrades keep your selected map. Verify your download against `SHA256SUMS.txt`.
 
 | Formal platform | Delivery | Current source status |
 |---|---|---|
@@ -94,11 +94,11 @@ The Apple Apps use a SwiftUI shell around the shared Web workspace; Local Web se
 
 <table align="center" width="80%">
   <tr>
-    <td align="center"><strong>Light · iPhone 17 Pro portrait</strong><br /><img alt="SimNav Studio light theme on iPhone previewing the runway-filtered EDDM STAR overview" src="Media/workflows/en/day/02-procedure-iphone.webp" height="272" /></td>
+    <td align="center"><strong>Light · iPhone 18 Pro Max portrait</strong><br /><img alt="SimNav Studio light theme on iPhone previewing the runway-filtered EDDM STAR overview" src="Media/workflows/en/day/02-procedure-iphone.webp" height="272" /></td>
     <td align="center"><strong>Light · iPad Pro 13-inch landscape</strong><br /><img alt="SimNav Studio light theme on iPad previewing the runway-filtered EDDM STAR overview" src="Media/workflows/en/day/02-procedure-ipad.webp" height="272" /></td>
   </tr>
   <tr>
-    <td align="center"><strong>Dark · iPhone 17 Pro portrait</strong><br /><img alt="SimNav Studio dark theme on iPhone previewing the runway-filtered EDDM STAR overview" src="Media/workflows/en/night/02-procedure-iphone.webp" height="272" /></td>
+    <td align="center"><strong>Dark · iPhone 18 Pro Max portrait</strong><br /><img alt="SimNav Studio dark theme on iPhone previewing the runway-filtered EDDM STAR overview" src="Media/workflows/en/night/02-procedure-iphone.webp" height="272" /></td>
     <td align="center"><strong>Dark · iPad Pro 13-inch landscape</strong><br /><img alt="SimNav Studio dark theme on iPad previewing the runway-filtered EDDM STAR overview" src="Media/workflows/en/night/02-procedure-ipad.webp" height="272" /></td>
   </tr>
 </table>
@@ -188,13 +188,13 @@ The calculation model is local-first and works offline. Online weather (Open-Met
 1. Fill departure and arrival airports in Plan, then open **Query**.
 2. Query up to 10 recent flights for the route, or search a flight number / flightId manually. Apple and Local Web first use the shared FR24 backend in the background; no official API credential is requested.
    If FR24 rejects an airport's preferred schedule code, the shared backend retries its equivalent IATA/ICAO candidates and keeps a successful departure or arrival branch instead of discarding the whole route result.
-   A manual flight-number search reads FR24's flight list directly, so departure and arrival may remain blank; actual airports from the selected record are filled before track matching.
+   A manual flight-number search reads FR24's flight list directly, so departure and arrival may remain blank; the selected record supplies the airports for matching.
 3. Only if FR24 actually requests verification, explicitly open **FR24 Verification** and complete the normal FR24 / Cloudflare check. Apple and macOS Local Web use an App-owned WebKit session, so they do not launch Edge, Chrome, or the user's default browser. Windows/Linux Local Web use a private Chrome/Chromium/Edge session selected from the actual environment. Local Web transfers the verified session and closes the page automatically. Schedule, history, and playback continue through the shared Swift backend rather than browser data tabs.
 4. Download and draw a track, import GPX (or an authorized FR24 CSV/KML export in Local Web), inspect altitude / speed profiles, or match the current track against the local route engine.
 
-Flights that have not departed are shown as deep-gray scheduled cards. Because FR24 has no actual playback for them yet, SimNav Studio clearly labels the limitation and can draw a dashed preview generated by the local auto-planner; the dashed line is not presented as an actual or filed FR24 track.
+Flights that have not departed are shown as deep-gray scheduled cards. Because FR24 has no actual playback for them yet, SimNav Studio clearly labels the limitation and can draw a dashed preview generated by the local auto-planner; the dashed line is neither an actual track nor a filed route. Previewing leaves your plan intact. If either airport is missing, the app reports the code instead of substituting another airport.
 
-When a loaded flight reports different actual airports, Query synchronizes them back to Plan before matching. For dense tracks with reliable terminal samples, matching identifies the complete SID / STAR / Approach first, then fits the enroute airway between procedure boundaries.
+When a loaded flight reports different actual airports, Query resolves both endpoints and updates Plan once matching succeeds. For dense tracks with reliable terminal samples, matching identifies the complete SID / STAR / Approach first, then fits the enroute airway between procedure boundaries.
 
 Downloaded tracks are cached locally as GPX, playback JSON, and metadata. Query can search the cache, draw or match cached tracks, share GPX, favorite important tracks, open the cache folder, and clear non-favorited downloads.
 
@@ -316,8 +316,8 @@ database.
     <th align="center">iPad/macOS</th>
   </tr>
   <tr>
-    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="Media/workflows/en/night/05-settings-iphone.webp" /><source media="(prefers-color-scheme: light)" srcset="Media/workflows/en/day/05-settings-iphone.webp" /><img alt="Manage offline maps and local settings on iPhone" src="Media/workflows/en/day/05-settings-iphone.webp" height="313" /></picture></td>
-    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="Media/workflows/en/night/05-settings-ipad.webp" /><source media="(prefers-color-scheme: light)" srcset="Media/workflows/en/day/05-settings-ipad.webp" /><img alt="Manage offline maps and the navigation database on iPad" src="Media/workflows/en/day/05-settings-ipad.webp" height="313" /></picture></td>
+    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="Media/workflows/en/night/05-settings-iphone.webp" /><source media="(prefers-color-scheme: light)" srcset="Media/workflows/en/day/05-settings-iphone.webp" /><img alt="Aero basemap and overlay density on iPhone" src="Media/workflows/en/day/05-settings-iphone.webp" height="313" /></picture></td>
+    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="Media/workflows/en/night/05-settings-ipad.webp" /><source media="(prefers-color-scheme: light)" srcset="Media/workflows/en/day/05-settings-ipad.webp" /><img alt="Aero basemap and overlay density on iPad" src="Media/workflows/en/day/05-settings-ipad.webp" height="313" /></picture></td>
   </tr>
 </table>
 
@@ -434,10 +434,7 @@ an isolated Chrome/Chromium/Edge fallback selected from the actual environment o
 verification action; Linux connects through a private Compose-gateway relay, while Windows uses an
 ephemeral authenticated host relay. Normal Query, history, and playback requests use the shared Swift
 backend without a browser data page or a second FR24 backend. Chromium fallback keeps its randomized
-DevTools port on private loopback; only the private relay can reach it in Docker mode. The historical v0.1.2
-archive was generated from its own earlier reviewed commit; rebuilding from the
-current source tree produces a new release candidate reflecting v117–v131
-(`20261219-aero-v131`) improvements.
+DevTools port on private loopback; only the private relay can reach it in Docker mode. The v1.0 Web ZIP shares the v132 UI and planning core with the Apple apps.
 
 The browser does not execute Swift itself: each launcher starts a loopback HTTP
 process. Hummingbird 2.22.0 is used on macOS/Linux but does not support Windows,
@@ -544,9 +541,7 @@ published only to `127.0.0.1`; stop scripts handle recorded native processes or 
 the Local Web data root / named volume.
 The Web package includes the exact release-selected navigation database shipped in the IPA/DMG and
 activates a private copy on first launch. It contains no user map, track, FR24 session, cache, or token;
-import additional data you are permitted to use from the browser. The historical
-v0.1.2 archive was verified against its own manifest and checksums; current
-source packaging validates the latest v117–v131 (`20261219-aero-v131`) modules and transports.
+import additional data you are permitted to use from the browser. Older archives retain their own manifests and checksums.
 
 </details>
 
@@ -570,7 +565,7 @@ swift build --product simnav-local-web --force-resolved-versions
 # Private-data checks: 2608/1 full track regression, 2603/n3 parity fixtures, and release-selected database
 SIMNAV_REQUIRE_FULL_DATABASE=1 swift test --force-resolved-versions
 python3 Tools/Parity/run_all_parity.py
-python3 Tools/Release/verify_archive.py releases/release-0.1.2
+python3 Tools/Release/verify_archive.py releases/release-1.0.0
 python3 Tools/Docs/audit_docs.py
 Tools/LocalWeb/package_web_release.sh --output /tmp/SimNav-Web-check
 Tools/LocalWeb/audit_web_release.sh /tmp/SimNav-Web-check --docker-smoke

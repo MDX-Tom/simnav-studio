@@ -13889,17 +13889,11 @@ function drawRoute(payload, options = {}) {
 
   // 自动适配必须覆盖完整航路点集；只使用 airway/direct 图层会漏掉位于
   // 主干两端之外的 SID / STAR / APPROACH 点，面板尺寸变化后尤为明显。
-  const completeRouteBounds = basePoints.map(latLngForPoint);
-  rememberRouteAutoFitLatLngs(completeRouteBounds);
+  rememberRouteAutoFitLatLngs(basePoints.map(latLngForPoint));
   if (options.fitBounds !== false) {
-    state.routeViewportIntent = "auto";
-    state.programmaticMapViewUntil = performance.now() + 1200;
-    // A phone's sheet and first label layout must use the final camera,
-    // not a frame from the previous airport's fly-to or GL zoom glide.
-    map.fitBounds(L.latLngBounds(completeRouteBounds), {
-      padding: routeAutoFitPadding(),
-      ...(isCompactPhoneMap() ? { animate: false } : {}),
-    });
+    // Resolve any in-flight airport fly-to or GL glide before laying out the
+    // new route. A subsequent manual zoom still uses the normal animation.
+    fitRememberedRouteBounds({ animate: false });
   }
   applyMapOverlayVisibility();
   scheduleRouteLabelRender();

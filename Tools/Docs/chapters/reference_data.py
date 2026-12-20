@@ -197,7 +197,7 @@ SIMNAV_ORIGIN=http://127.0.0.1:8010 node Tools/Parity/workbench.mjs""",
         "release build audit docker smoke verify archive ipa dmg web zip",
         """Tools/Release/build_public_release.sh
 Tools/Release/audit_public_release.sh releases/release-<version>
-python3 Tools/Release/verify_archive.py releases/release-0.1.2
+python3 Tools/Release/verify_archive.py releases/release-1.0.0
 Tools/LocalWeb/package_web_release.sh --output /tmp/SimNav-Web --build-macos-native
 Tools/LocalWeb/audit_web_release.sh /tmp/SimNav-Web --docker-smoke""",
     ),
