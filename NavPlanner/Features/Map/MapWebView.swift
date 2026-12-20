@@ -63,6 +63,9 @@ struct MapWebView: UIViewRepresentable {
 #endif
         configuration.userContentController.add(context.coordinator.scriptHandler, name: "navplanner")
         configuration.userContentController.add(context.coordinator.scriptHandler, name: "simnavBridge")
+        configuration.userContentController.addScriptMessageHandler(
+            context.coordinator.scriptHandler, contentWorld: .page, name: "workspace"
+        )
         configuration.allowsInlineMediaPlayback = true
 #if os(iOS)
         configuration.ignoresViewportScaleLimits = false
@@ -96,12 +99,15 @@ struct MapWebView: UIViewRepresentable {
             webView.isInspectable = true
         }
 #endif
-        if let htmlURL = Bundle.main.url(forResource: "map", withExtension: "html", subdirectory: "Web") {
-            webView.loadFileURL(htmlURL, allowingReadAccessTo: htmlURL.deletingLastPathComponent())
-        } else {
-            webView.load(URLRequest(url: URL(string: "navplanner://app/map.html")!))
-        }
+        _ = Self.loadMap(in: webView)
         return webView
+    }
+
+    private static func loadMap(in webView: WKWebView) -> WKNavigation? {
+        if let htmlURL = Bundle.main.url(forResource: "map", withExtension: "html", subdirectory: "Web") {
+            return webView.loadFileURL(htmlURL, allowingReadAccessTo: htmlURL.deletingLastPathComponent())
+        }
+        return webView.load(URLRequest(url: URL(string: "navplanner://app/map.html")!))
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {}
@@ -226,6 +232,7 @@ struct MapWebView: UIViewRepresentable {
         private weak var fr24VerificationController: FR24VerificationViewController?
         private var shortcutObserver: NSObjectProtocol?
         private var hasFinishedInitialLoad = false
+        private var recoveryNavigation: WKNavigation?
         private var pendingShortcutRoute: (departure: String, arrival: String)?
         var locksOuterScroll = false
         private var isResettingOuterZoom = false
@@ -463,9 +470,26 @@ struct MapWebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            recoveryNavigation = nil
             configureMacTextInput(in: webView)
             hasFinishedInitialLoad = true
             flushPendingShortcutRouteIfNeeded()
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            macFormControlIsActive = false
+            hasFinishedInitialLoad = false
+            guard recoveryNavigation == nil else { return }
+            NSLog("NavPlanner WebContent terminated; restoring the active in-memory workspace")
+            recoveryNavigation = webView.reload() ?? MapWebView.loadMap(in: webView)
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            if navigation === recoveryNavigation { recoveryNavigation = nil }
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            if navigation === recoveryNavigation { recoveryNavigation = nil }
         }
 
         func webView(

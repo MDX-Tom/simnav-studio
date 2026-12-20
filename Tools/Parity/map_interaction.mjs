@@ -13,6 +13,7 @@ async function run(width, height, offset, uiZoom = 0) {
   page.on('pageerror', error => { errors.push(error); console.error(error); });
   page.on('response', r => { if (r.status() >= 400) console.warn(r.status(), r.url()); });
   await page.addInitScript(({ offset, uiZoom }) => {
+    localStorage.setItem('navplannerOnlineMapProvider', 'arcgis');
     localStorage.setItem('navplannerUIZoomLevel', String(uiZoom));
     localStorage.setItem('navplannerMapTileZoomOffset', String(offset));
     const orig = window.fetch;

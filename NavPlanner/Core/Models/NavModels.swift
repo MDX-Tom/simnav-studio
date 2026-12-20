@@ -90,15 +90,11 @@ func navInt(_ value: Any?) -> Int? {
     case let value as Int64:
         return Int(exactly: value)
     case let value as Double:
-        guard value.isFinite, value >= Double(Int.min), value <= Double(Int.max) else { return nil }
-        return Int(value)
+        return Int(exactly: value.rounded(.towardZero))
     case let value as Float:
-        guard value.isFinite, value >= Float(Int.min), value <= Float(Int.max) else { return nil }
-        return Int(value)
+        return Int(exactly: value.rounded(.towardZero))
     case let value as NSNumber:
-        let d = value.doubleValue
-        guard d.isFinite, d >= Double(Int.min), d <= Double(Int.max) else { return nil }
-        return value.intValue
+        return Int(exactly: value.doubleValue.rounded(.towardZero))
     case let value as String:
         return Int(value.trimmingCharacters(in: .whitespacesAndNewlines))
     default:

@@ -13,7 +13,6 @@ export function registerSettingsPage(context) {
     resetAllSettingsAndCaches,
     applyThemeMode,
     applyDarkMapEnabled,
-    applyUIZoomLevel,
     applyLanguageMode,
     applyWeightUnit,
     applyPressureUnit,
@@ -21,7 +20,6 @@ export function registerSettingsPage(context) {
     applyAppIconChoice,
     applyMapSourceChoice,
     applyOnlineMapProvider,
-    applyMapTileZoomOffset,
     setStatus,
     setErrorStatus,
     exportWorkspace,
@@ -67,12 +65,6 @@ export function registerSettingsPage(context) {
   elements.darkMapToggle?.addEventListener("change", () => {
     applyDarkMapEnabled(elements.darkMapToggle.checked);
   });
-  elements.uiZoomInput?.addEventListener("input", () => {
-    applyUIZoomLevel(elements.uiZoomInput.value, { announce: false });
-  });
-  elements.uiZoomInput?.addEventListener("change", () => {
-    applyUIZoomLevel(elements.uiZoomInput.value, { announce: true });
-  });
   elements.languageChoiceButtons.forEach((button) => {
     button.addEventListener("click", () => applyLanguageMode(button.dataset.languageChoice));
   });
@@ -93,12 +85,6 @@ export function registerSettingsPage(context) {
   });
   elements.onlineMapProviderButtons.forEach((button) => {
     button.addEventListener("click", () => applyOnlineMapProvider(button.dataset.onlineMapProvider));
-  });
-  elements.mapTileZoomOffsetInput?.addEventListener("input", () => {
-    applyMapTileZoomOffset(elements.mapTileZoomOffsetInput.value, { announce: false });
-  });
-  elements.mapTileZoomOffsetInput?.addEventListener("change", () => {
-    applyMapTileZoomOffset(elements.mapTileZoomOffsetInput.value, { announce: true });
   });
   if (typeof exportWorkspace === "function") {
     (elements.settingsExportWorkspaceButton || document.getElementById("settingsExportWorkspaceBtn"))

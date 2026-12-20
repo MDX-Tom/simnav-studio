@@ -1,5 +1,5 @@
 // SNM1 is used only below z6. Keep the strings and doubles in the response
-// buffer until a click needs the original metadata. No per-segment JSON parse.
+// buffer until a click or a readable overview badge needs the metadata.
 export function decodeAirways(buffer) {
   if (!buffer || buffer.byteLength < 16) {
     throw new Error('Invalid navigation geometry');
@@ -17,7 +17,7 @@ export function decodeAirways(buffer) {
 // Use Leaflet's zoom-zero projection once, then scale world pixels for every
 // camera frame. The two endpoints are already unwrapped in the shared core.
 export class AirwayLines {
-  constructor(payload, zoom, bounds) {
+  constructor(payload, zoom, bounds, density = 0) {
     this.packed = payload.packed;
     this.rows = payload.airways || payload.airway_rows || [];
     this.length = this.packed?.count ?? this.rows.length;
@@ -34,7 +34,16 @@ export class AirwayLines {
     }
     this.bounds = bounds;
     this.cells = new Map();
-    this.cellScale = 2 ** zoom / 64;
+    this.scale = 2 ** zoom;
+    this.cellScale = this.scale / 64;
+    if (!this.packed || density > 0) {
+      this.labelBounds = L.bounds(
+        L.CRS.EPSG3857.latLngToPoint({ lat: bounds.north, lng: bounds.west }, 0),
+        L.CRS.EPSG3857.latLngToPoint({ lat: bounds.south, lng: bounds.east }, 0),
+      );
+      this.minLabelLength = Math.max(44, 76 * 0.76 ** density);
+      this.maxLabelGap = Math.min(360, 305 * 0.9 ** density);
+    }
     this.indices = [];
     this.minX = Infinity;
     this.maxX = -Infinity;
@@ -107,12 +116,34 @@ export class AirwayLines {
       this.dir[index] = dirCode;
       this.directed.push(index);
     }
-    if (!row?.label) return;
-    const [lat, lon] = row.label_at || [(lat1 + lat2) / 2, (lon1 + lon2) / 2];
-    if (lat < south || lat > north) return;
+    if (!addLabel || !this.labelBounds) return;
+    const length = a.distanceTo(b) * this.scale;
+    // The server samples rows by route order, not projected visibility.
+    // Keep its short-leg hints; give readable unsampled legs a chance too.
+    if (!length || (!row?.label && length < this.minLabelLength)) return;
+    const airway = this.detail(index);
+    if (!airway.name) return;
+    const divisions = Math.max(2, 2 ** Math.ceil(Math.log2(length / this.maxLabelGap)));
     for (let copy = first; copy <= last; copy++) {
-      const lng = lon + copy * 360;
-      if (lng >= west && lng <= east) addLabel(row, lat, lng);
+      const start = copy ? a.add([copy * 256, 0]) : a;
+      const end = copy ? b.add([copy * 256, 0]) : b;
+      // Dyadic subdivisions keep the same anchors on pan and add in-between
+      // ones on zoom. Clip before enumerating, even at airport zoom levels.
+      let low = 1;
+      let high = divisions - 1;
+      if (divisions > 2) {
+        const clipped = L.LineUtil.clipSegment(start, end, this.labelBounds);
+        if (!clipped) continue;
+        const step = start.distanceTo(end) / divisions;
+        low = Math.max(low, Math.ceil(start.distanceTo(clipped[0]) / step));
+        high = Math.min(high, Math.floor(start.distanceTo(clipped[1]) / step));
+      }
+      const delta = end.subtract(start);
+      for (let i = low; i <= high; i++) {
+        const world = start.add(delta.multiplyBy(i / divisions));
+        if (!this.labelBounds.contains(world)) continue;
+        addLabel(airway, world, delta, length, Math.min(i, divisions - i) / divisions);
+      }
     }
   }
 

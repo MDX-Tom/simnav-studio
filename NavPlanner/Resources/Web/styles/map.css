@@ -87,6 +87,12 @@ html[data-mobile-layout="true"] #map {
   will-change: transform;
 }
 
+/* Leaflet promotes every padded SVG to its own retina backing store. The
+   parent already moves as a unit; don't reserve those textures when idle. */
+#map:not(.is-map-moving) svg.leaflet-zoom-animated {
+  will-change: auto;
+}
+
 #map.is-map-moving .nav-pane,
 #map.is-map-moving .point-pane,
 #map.is-map-moving .route-hit-pane,
@@ -448,56 +454,6 @@ html[data-mobile-layout="true"] #map {
 #overlayDensityPopover strong {
   display: block;
   margin: 0 2px 7px;
-}
-
-/* Both the map and Settings use native radios, including arrow-key navigation. */
-.overlay-density-options {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 3px;
-  padding: 3px;
-  border: 1px solid var(--border-soft);
-  border-radius: 11px;
-  background: var(--panel-soft);
-}
-
-.overlay-density-options label {
-  position: relative;
-}
-
-.overlay-density-options input {
-  position: absolute;
-  inset: 0;
-  height: 100%;
-  margin: 0;
-  padding: 0;
-  opacity: 0;
-  cursor: pointer;
-}
-
-.overlay-density-options span {
-  display: grid;
-  place-items: center;
-  min-height: 34px;
-  border-radius: 8px;
-  color: var(--text);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  font-weight: 700;
-}
-
-.overlay-density-options input:hover + span {
-  background: var(--border-soft);
-}
-
-.overlay-density-options input:checked + span {
-  background: var(--accent-strong);
-  color: var(--bg);
-}
-
-.overlay-density-options input:focus-visible + span {
-  outline: 2px solid var(--accent-strong);
-  outline-offset: 1px;
 }
 
 .offline-map-modal {

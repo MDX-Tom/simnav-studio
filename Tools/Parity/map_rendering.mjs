@@ -13,6 +13,7 @@ async function mapPage(options) {
   const page = await browser.newPage(options);
   page.on('pageerror', error => errors.push(error.message));
   await page.addInitScript(() => {
+    localStorage.setItem('navplannerOnlineMapProvider', 'arcgis');
     const original = window.fetch;
     let texture;
     window.fetch = async (resource, init) => {
@@ -297,6 +298,25 @@ async function verifyPhone() {
   assert.ok(held.passed && held.held.airwayAnchors.samples > 0);
   await verifyFrankfurt(page);
   await verifyOverlayDensity(page);
+  const overview = await page.evaluate(async () => {
+    const { map, navigation, state, refreshNavOverlay, applyOverlayDensity } = window.app;
+    const counts = [];
+    applyOverlayDensity(2, { persist: false });
+    for (const zoom of [4, 5.49, 5.51, 6, 8.49, 8.51, 12]) {
+      map.setView([35.75, 93.75], zoom, { animate: false });
+      await refreshNavOverlay();
+      for (let i = 0; i < 180 && (state.navOverlayLabelStats?.zoom !== zoom ||
+          state.navOverlayBuildMetrics?.density !== 2); i++) await new Promise(requestAnimationFrame);
+      if (state.navOverlayLabelStats?.zoom !== zoom) throw new Error(`Unsettled z${zoom}`);
+      const hits = navigation.scene.labels.filter(item => item.drawn && item.airway
+        && map.getBounds().contains(item.latlng) && navigation.pick(map.latLngToContainerPoint(item.latlng))?.label === item);
+      counts.push({ zoom, hits: hits.length, l888: hits.some(item => item.text === 'L888') });
+    }
+    applyOverlayDensity(0, { persist: false });
+    return counts;
+  });
+  console.log(JSON.stringify({ overview }));
+  assert.ok(overview.every(view => view.hits > 0 && (view.zoom < 5 || view.l888)));
   await checkCallouts(page);
   await page.close();
 }

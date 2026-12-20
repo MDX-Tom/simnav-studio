@@ -24,8 +24,8 @@ CHAPTER = {
     "short_en": "Map Engine",
     "title_zh": "第 3 册 · 地图内核、矢量渲染与离线地图",
     "title_en": "Vol. 3 · Map Kernel, Vector Rendering & Offline Maps",
-    "summary_zh": "多源在线底图与 OnlineTileCache 384 队列 LRU、连续浮点相机与 cover→detail→refine 渐进栅格、MapLibre 矢量同步与原生暗色样式、Canvas/SVG/CanvasInk 混合叠加层、SNM1 52B 二进制航路与离线包/±50 NM 航路走廊。",
-    "summary_en": "Online basemaps & 384-slot OnlineTileCache LRU, continuous camera & cover→detail→refine raster pipeline, MapLibre vector sync & native dark aviation styles, hybrid Canvas/SVG/CanvasInk overlays, SNM1 52B airways, and offline formats & ±50 NM corridors.",
+    "summary_zh": "连续视口航路徽标、航路检索修正、多源在线底图与 OnlineTileCache 384 队列 LRU、连续浮点相机与 cover→detail→refine 渐进栅格、MapLibre 矢量同步与原生暗色样式、Canvas/SVG/CanvasInk 混合叠加层、SNM1 52B 二进制航路与离线包/±50 NM 航路走廊。",
+    "summary_en": "Viewport-clipped airway badges, section-safe airway lookup, online basemaps & 384-slot OnlineTileCache LRU, continuous camera & cover→detail→refine raster pipeline, MapLibre vector sync & native dark aviation styles, hybrid Canvas/SVG/CanvasInk overlays, SNM1 52B airways, and offline formats & ±50 NM corridors.",
     "sections": [
         {
             "id": "sec-01",
@@ -59,7 +59,7 @@ CHAPTER = {
                     ],
                     [
                         [
-                            ("<code>arcgis</code>（默认）", "<code>arcgis</code> (Default)"),
+                            ("<code>arcgis</code>", "<code>arcgis</code>"),
                             ("在线栅格 JPEG（双官方域名轮换）", "Online raster JPEG (dual official hosts)"),
                             ("z20", "z20"),
                             ("开启 Dark Mode Map 时切至原生 <code>arcgis-dark</code>（LOD 16，无 CSS 滤镜）", "Switches to native <code>arcgis-dark</code> (LOD 16, zero CSS filter)"),
@@ -77,7 +77,7 @@ CHAPTER = {
                             ("开启 Dark Mode Map 时自动切至 <code>arcgis-dark</code>，绝不对图面施加反色滤镜", "Switches to <code>arcgis-dark</code> when Dark Mode Map is enabled; no CSS invert"),
                         ],
                         [
-                            (f"<code>Topo Vector</code> / <code>Aero</code> {role('v122', 'v123–v125 矢量', 'v123–v125 Vector')}", f"<code>Topo Vector</code> / <code>Aero</code> {role('v122', 'v123–v125 Vector', 'v123–v125 Vector')}"),
+                            (f"<code>Topo Vector</code> / <code>Aero</code>（默认） {role('v122', 'v123–v125 矢量', 'v123–v125 Vector')}", f"<code>Topo Vector</code> / <code>Aero</code> (default) {role('v122', 'v123–v125 Vector', 'v123–v125 Vector')}"),
                             ("OpenFreeMap MVT 矢量（需 WebGL）", "OpenFreeMap MVT vector (WebGL)"),
                             ("矢量连续超采", "Continuous vector"),
                             ("由 <code>buildOnlineVectorStyle</code> + <code>getVectorTerrainPaintSpec</code> 统一驱动日/夜样式并明确区分两种模式：<strong><code>Aero</code></strong> 屏蔽 <strong>8 类杂项源图层</strong>（<code>transportation</code>、<code>transportation_name</code>、<code>building</code>、<code>poi</code>、<code>park</code>、<code>landuse</code>、<code>aerodrome_label</code>、<code>housenumber</code>）与 <strong>28 个显式图层 ID</strong>，聚焦无缝水系、柔和国界与 z9+ 跑道；<strong><code>Topo Vector</code></strong> 则保留道路与建筑几何并配低干扰地形配色。二者均借 <code>resolveVectorTerrainInsertionIds</code> 按语义将山影/等高线严格插在最早可见 <code>water/waterway/aeroway</code> 图层之前、将等高线标注插在标签层之前", "Driven by <code>buildOnlineVectorStyle</code> &amp; <code>getVectorTerrainPaintSpec</code> with an explicit split between modes: <strong><code>Aero</code></strong> suppresses <strong>8 clutter source-layer categories</strong> (<code>transportation</code>, <code>transportation_name</code>, <code>building</code>, <code>poi</code>, <code>park</code>, <code>landuse</code>, <code>aerodrome_label</code>, <code>housenumber</code>) plus <strong>28 explicit layer ID patterns</strong> for clean water, subtle borders, and z9+ runways, whereas <strong><code>Topo Vector</code></strong> retains road and building geometry alongside topographic relief. Both call <code>resolveVectorTerrainInsertionIds</code> to place hillshade/contours semantically before the earliest visible <code>water/waterway/aeroway</code> layer and contour labels before label layers"),
@@ -178,8 +178,8 @@ CHAPTER = {
                         (
                             "Aero vs Topo 矢量分化与语义排序",
                             "Aero vs. Topo Styling &amp; Semantic Ordering",
-                            f"{role('v122', 'v123–v125 升级', 'v123–v125 Upgrade')} 在线 OpenFreeMap 由 <code>buildOnlineVectorStyle</code> 与 <code>getVectorTerrainPaintSpec</code> 明确分化两种模式：<strong><code>Aero</code></strong> 通过 8 类 <code>AERO_SUPPRESSED_SOURCE_LAYERS</code>（<code>transportation</code>、<code>transportation_name</code>、<code>building</code>、<code>poi</code>、<code>park</code>、<code>landuse</code>、<code>aerodrome_label</code>、<code>housenumber</code>）与 28 个 <code>AERO_SUPPRESSED_LAYER_IDS</code> 隐藏地面道路、建筑、POI 与杂项标签，提供统一 ICAO/Jeppesen 日间与低眩光夜间配色；<strong><code>Topo Vector</code></strong> 保留道路与建筑几何以便地貌对照。地形插入点由 <code>resolveVectorTerrainInsertionIds</code> 按 <code>source-layer</code> 与图层语义定位最早可见 <code>water/waterway/aeroway</code>（并单独定位标签层插入等高线标注），不再脆弱依赖硬编码单图源 ID。离线 <strong>Protomaps v4</strong> 与 <strong>OpenMapTiles</strong> 矢量包由 <code>buildOfflineVectorStyle</code> 原地切换日/夜样式，默认省略远程字体模板。",
-                            f"{role('v122', 'v123–v125 Upgrade', 'v123–v125 Upgrade')} Online OpenFreeMap differentiates two explicit paths in <code>buildOnlineVectorStyle</code> &amp; <code>getVectorTerrainPaintSpec</code>: <strong><code>Aero</code></strong> hides clutter via 8 <code>AERO_SUPPRESSED_SOURCE_LAYERS</code> categories (<code>transportation</code>, <code>transportation_name</code>, <code>building</code>, <code>poi</code>, <code>park</code>, <code>landuse</code>, <code>aerodrome_label</code>, <code>housenumber</code>) plus 28 explicit <code>AERO_SUPPRESSED_LAYER_IDS</code> for a unified light/dark ICAO/Jeppesen palette, while <strong><code>Topo Vector</code></strong> retains road and building geometry. Terrain insertion uses <code>resolveVectorTerrainInsertionIds</code> to locate the earliest visible semantic <code>water/waterway/aeroway</code> layer (and places contour labels separately before semantic labels) instead of relying on brittle hardcoded IDs. Offline <strong>Protomaps v4</strong> and <strong>OpenMapTiles</strong> packs switch themes in place via <code>buildOfflineVectorStyle</code> without pulling remote glyphs unless explicitly configured.",
+                            f"{role('v122', 'v123–v125 升级', 'v123–v125 Upgrade')} 首次启动、图源偏好无效或重置设置时使用 <code>Aero</code>。既有选择与离线模式不变。在线矢量图加载失败时仅临时回退至 ArcGIS，不改写偏好。在线 OpenFreeMap 由 <code>buildOnlineVectorStyle</code> 与 <code>getVectorTerrainPaintSpec</code> 明确分化两种模式：<strong><code>Aero</code></strong> 通过 8 类 <code>AERO_SUPPRESSED_SOURCE_LAYERS</code>（<code>transportation</code>、<code>transportation_name</code>、<code>building</code>、<code>poi</code>、<code>park</code>、<code>landuse</code>、<code>aerodrome_label</code>、<code>housenumber</code>）与 28 个 <code>AERO_SUPPRESSED_LAYER_IDS</code> 隐藏地面道路、建筑、POI 与杂项标签，提供统一 ICAO/Jeppesen 日间与低眩光夜间配色；<strong><code>Topo Vector</code></strong> 保留道路与建筑几何以便地貌对照。地形插入点由 <code>resolveVectorTerrainInsertionIds</code> 按 <code>source-layer</code> 与图层语义定位最早可见 <code>water/waterway/aeroway</code>（并单独定位标签层插入等高线标注），不再脆弱依赖硬编码单图源 ID。离线 <strong>Protomaps v4</strong> 与 <strong>OpenMapTiles</strong> 矢量包由 <code>buildOfflineVectorStyle</code> 原地切换日/夜样式，默认省略远程字体模板。",
+                            f"{role('v122', 'v123–v125 Upgrade', 'v123–v125 Upgrade')} First launch, invalid source preferences and a settings reset select <code>Aero</code>. Existing choices and offline mode are preserved. Online vector failure falls back to ArcGIS without changing the saved preference. Online OpenFreeMap differentiates two explicit paths in <code>buildOnlineVectorStyle</code> &amp; <code>getVectorTerrainPaintSpec</code>: <strong><code>Aero</code></strong> hides clutter via 8 <code>AERO_SUPPRESSED_SOURCE_LAYERS</code> categories (<code>transportation</code>, <code>transportation_name</code>, <code>building</code>, <code>poi</code>, <code>park</code>, <code>landuse</code>, <code>aerodrome_label</code>, <code>housenumber</code>) plus 28 explicit <code>AERO_SUPPRESSED_LAYER_IDS</code> for a unified light/dark ICAO/Jeppesen palette, while <strong><code>Topo Vector</code></strong> retains road and building geometry. Terrain insertion uses <code>resolveVectorTerrainInsertionIds</code> to locate the earliest visible semantic <code>water/waterway/aeroway</code> layer (and places contour labels separately before semantic labels) instead of relying on brittle hardcoded IDs. Offline <strong>Protomaps v4</strong> and <strong>OpenMapTiles</strong> packs switch themes in place via <code>buildOfflineVectorStyle</code> without pulling remote glyphs unless explicitly configured.",
                         ),
                         (
                             "真实基础瓦片就绪与严格离线恢复",
@@ -220,8 +220,8 @@ CHAPTER = {
                     [
                         [
                             ("底层线网与单向箭头", "Base Lines &amp; One-Way Darts"),
-                            ("<code>map/navigation.js</code> + <code>map/airways.js</code>（单底层 Canvas）", "<code>map/navigation.js</code> + <code>map/airways.js</code> (single base Canvas)"),
-                            ("绘制航路、跑道、ILS 线与两阶段合批单向航路实心飞镖箭头（<code>strokeArrows()</code>，支持 <code>SNM1</code>/JSON，自默认 z6.5 / 选中 z4.5 启用）；通过 <code>AirwayLines.setBadges()</code> 与空间栅格读取当前场景的最终徽标边界并施加 <code>badgeClearancePx</code> 避让间距（发生碰撞时移位或省略，杜绝短航段箭头压在徽标之下）；计划航路弹窗完整承接 Swift 返回的航段相对方向（<code>F / B / U / mixed</code> / 未知，不再把缺失元数据误显为双向 <code>↔</code>）；画布像素预算 iOS <strong>7.5M px</strong>、桌面/Web <strong>12M px</strong>", "Draws airways, runways, ILS, and two-pass batched one-way directional darts (<code>strokeArrows()</code> across <code>SNM1</code>/JSON, activating at z6.5 by default / z4.5 selected). Reads final placed badge bounds from the current scene via <code>AirwayLines.setBadges()</code> and a spatial grid with <code>badgeClearancePx</code> padding—shifting or omitting colliding darts instead of drawing beneath badges. Planned-route popups preserve leg-relative airway directions from Swift (<code>F / B / U / mixed</code> / unknown) without promoting missing metadata to bidirectional <code>↔</code>; canvas pixel cap <strong>7.5M px</strong> on iOS and <strong>12M px</strong> on desktop/Web"),
+                            ("<code>map/navigation.js</code> + <code>map/airways.js</code>（密集线网单底层 Canvas）", "<code>map/navigation.js</code> + <code>map/airways.js</code> (dense geometry on one Canvas)"),
+                            ("绘制航路、跑道、ILS 线与两阶段合批单向航路实心飞镖箭头（<code>strokeArrows()</code>，支持 <code>SNM1</code>/JSON，自默认 z6.5 / 选中 z4.5 启用）；最终徽标边界经空间栅格供箭头避让。Mac Catalyst 的稀疏计划/程序与宽点击路径使用边界较小的 Leaflet SVG；高流量机场/导航点标记和全高密度航网维持自适应 Canvas/SVG，避免把每个点复制为独立高开销节点。", "Dense airway lines and high-volume airport/navigation symbols retain their adaptive Canvas/SVG renderers. On Mac Catalyst, sparse plan/procedure strokes and wide hit paths use bounded Leaflet SVG surfaces instead of oversized padded retina canvases."),
                         ],
                         [
                             ("导航符号图层", "Navigation Symbols"),
@@ -251,8 +251,13 @@ CHAPTER = {
                     "Use the sliders button at the bottom of the left map toolbar or <strong>Settings → Map Selection → Overlay density</strong>. <code>−2 / −1</code> reduce fixes, labels and direction arrows, <code>0</code> retains the default layout, and <code>+1 / +2</code> show more. Both controls share <code>navplannerMapOverlayDensity</code> in local storage. A reset or invalid value restores <code>0</code>.",
                 ),
                 p_bi(
-                    "切档复用当前视口的导航数据，重新排布可见图层，不改变地理缩放、投影、符号大小、已规划航路或程序。<code>chartDetail()</code> 按 <code>0.75ⁿ</code> 调节航点、标注和同名航路徽标间距，同时保留近场最小间距和文字避让规则。世界概览下航路网始终完整，通过线条深浅区分密度，正档从 z4 起可在长航段显示单向箭头。稀疏区域或已达到最小间距时，相邻档位的数量可能相同。",
-                    "Changing levels reuses the current viewport data and lays out visible layers again without changing zoom, projection, symbol size, planned routes or procedures. <code>chartDetail()</code> scales spacing between fixes, labels and repeated airway badges by <code>0.75ⁿ</code>, retaining close-up spacing floors and text collision checks. The overview preserves all airway lines, varying their visual weight and allowing arrows on long one-way segments from z4 at positive levels. Adjacent levels may look alike in sparse areas or at the spacing floor.",
+                    "切档复用当前视口的导航数据，重新排布可见图层，不改变地理缩放、投影、符号大小或已规划航路。<code>chartDetail()</code> 在连续缩放级别间插值屏幕间距，再应用 −2 至 +2 密度偏移。航段徽标按投影后的线段等距幂二分布并裁剪至视口内；即使数据库未提供标签候选或整段中点在屏外，长而可见的航段仍有稳定编号。平移/缩放时徽标、弹窗锚点、点击命中始终对应同一段航路。近场最小间距与文字碰撞仍受保护。",
+                    "Changing levels reuses current viewport data without changing the camera or route. <code>chartDetail()</code> interpolates screen spacing across fractional zoom levels, then applies the signed density offset. Projected airway segments receive dyadic, evenly spaced label candidates clipped to the viewport, so long visible legs remain labeled when the database supplies no hint or the whole-segment midpoint lies offscreen. Pan/zoom, visible badge, popup anchor and hit testing stay attached to the same segment; close-up spacing floors and text collisions remain guarded.",
+                ),
+                h3_bi("航路检索、断点与弹窗端点（v131）", "Airway Lookup, Section Breaks & Popup Endpoints (v131)"),
+                p_bi(
+                    "数据库可将长跨海航段的入航距离记在起点或终点；地图索引和规划器在两端核对该值，并以序号差的溢出安全运算、距离上限和极区跨缝守卫断开不连续子航段。航路端点的航线关联会校验真实坐标（包括日期线两侧的 ±180°），不再把远处同名点的航线挂到该点弹窗。搜索亦保留同类同名但坐标不同的结果。点击航段徽标会高亮并打开正确航段与区域详情。",
+                    "Databases attach published inbound distance to different ends of long oceanic segments; the map index and planner check both endpoints and apply overflow-safe sequence gaps, distance caps and polar-seam guards. Popup connections require the actual endpoint coordinates (including ±180° copies), avoiding route associations from distant same-name fixes. Search retains distinct coordinates with the same kind/name, and badge clicks open the correct segment and area detail.",
                 ),
                 h3_bi("z6–z12 单调要素分层与标签避让规则（label-layout.js）", "z6–z12 Monotonic Staging & Label Avoidance (label-layout.js)"),
                 table(
@@ -263,7 +268,7 @@ CHAPTER = {
                     [
                         [
                             ("<strong>&lt; z6</strong>", "<strong>&lt; z6</strong>"),
-                            ("仅加载航路骨干，使用 <code>airways=packed-v1</code> 52B 二进制协议；低倍多世界单次光栅化后平铺复用", "Airway backbone only via <code>airways=packed-v1</code> 52B binary protocol; single-world rasterization tiled across multi-world views"),
+                            ("使用 <code>airways=packed-v1</code> 52B 二进制协议；+1 / +2 档为可读航段增加稀疏编号，其他档仅显示航路骨干；低倍多世界单次光栅化后平铺复用", "Airway backbone via <code>airways=packed-v1</code> 52B binary protocol; +1 / +2 add sparse badges on readable legs; single-world rasterization tiled across multi-world views"),
                         ],
                         [
                             ("<strong>z6 – z8</strong>", "<strong>z6 – z8</strong>"),
@@ -302,8 +307,8 @@ CHAPTER = {
             "title_en": "52 Bytes per Segment: Zero Per-Row JSON Parsing Below z6",
             "body": "\n".join([
                 p_bi(
-                    "全球低缩放视图（<code>z &lt; 6</code>）可覆盖数万条航路航段。若以传统 JSON 对象数组序列化并由 JS 逐条解析，不仅传输体积庞大，还会引发显著 GC 停顿。<code>OverlayIndex.swift</code> 在 <code>/api/nav-overlay?airways=packed-v1</code> 下直接吐出小端二进制流 <code>SNM1</code>（<code>application/octet-stream</code>），前端 <code>map/airways.js</code> 通过 <code>DataView</code> 零拷贝读取坐标并仅在用户点击具体航段时才按索引查表组装详情对象。",
-                    "Global views below <code>z6</code> span tens of thousands of airway segments. Serializing and parsing per-segment JSON objects adds transfer overhead and GC churn. Under <code>airways=packed-v1</code>, <code>OverlayIndex.swift</code> emits a compact little-endian binary stream (<code>SNM1</code>) decoded zero-copy via <code>DataView</code> in <code>map/airways.js</code>; string metadata is hydrated lazily only when a user clicks a segment.",
+                    "全球低缩放视图（<code>z &lt; 6</code>）可覆盖数万条航路航段。若以传统 JSON 对象数组序列化并由 JS 逐条解析，不仅传输体积庞大，还会引发显著 GC 停顿。<code>OverlayIndex.swift</code> 在 <code>/api/nav-overlay?airways=packed-v1</code> 下直接吐出小端二进制流 <code>SNM1</code>（<code>application/octet-stream</code>），前端 <code>map/airways.js</code> 通过 <code>DataView</code> 零拷贝读取坐标并仅为可读编号候选和用户点选的航段按索引组装详情对象。",
+                    "Global views below <code>z6</code> span tens of thousands of airway segments. Serializing and parsing per-segment JSON objects adds transfer overhead and GC churn. Under <code>airways=packed-v1</code>, <code>OverlayIndex.swift</code> emits a compact little-endian binary stream (<code>SNM1</code>) decoded zero-copy via <code>DataView</code> in <code>map/airways.js</code>; string metadata is hydrated lazily only for readable badge candidates and clicked segments.",
                 ),
                 table(
                     [

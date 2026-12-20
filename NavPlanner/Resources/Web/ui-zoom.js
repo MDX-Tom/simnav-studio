@@ -2,11 +2,11 @@
   "use strict";
 
   const storageKey = "navplannerUIZoomLevel";
-  const allowedLevels = new Set([-1, 0, 1, 2]);
+  const allowedLevels = Object.freeze([-1, 0, 1, 2]);
 
   function normalizeLevel(value) {
     const parsed = Number.parseInt(String(value), 10);
-    return allowedLevels.has(parsed) ? parsed : 0;
+    return allowedLevels.includes(parsed) ? parsed : 0;
   }
 
   function factorForLevel(value) {
@@ -103,6 +103,7 @@
   window.SimNavUIZoom = Object.freeze({
     version: 1,
     storageKey,
+    allowedLevels,
     normalizeLevel,
     factorForLevel,
     apply,

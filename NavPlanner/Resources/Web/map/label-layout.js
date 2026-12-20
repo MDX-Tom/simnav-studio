@@ -76,16 +76,23 @@ const chartLevels = {
 const highZoomChartLevel = { labelWidth: 12, labelHeight: 8, pointGap: 3, repeat: 44 };
 
 export function chartDetail(zoom, size, density = 0) {
-  const base = chartLevels[zoom] || (zoom >= 12 ? highZoomChartLevel : undefined);
+  // Keep the integer presets but don't change every spacing threshold
+  // simultaneously when the data request crosses a half-zoom boundary.
+  const z = Math.max(6, Math.min(12, zoom));
+  const lower = chartLevels[Math.floor(z)] || highZoomChartLevel;
+  const upper = chartLevels[Math.ceil(z)] || highZoomChartLevel;
+  const mix = key => lower[key] + (upper[key] - lower[key]) * (z - Math.floor(z));
+  const pointGap = mix('pointGap');
   // Scale spacing, not the projection, glyphs or actual ink collision limits.
   // Keep the close-up chart's minimum separation even at +2.
-  const spacing = 0.75 ** density;
-  const level = base && {
-    labelWidth: Math.max(highZoomChartLevel.labelWidth, base.labelWidth * spacing),
-    labelHeight: Math.max(highZoomChartLevel.labelHeight, base.labelHeight * spacing),
-    pointGap: Math.max(highZoomChartLevel.pointGap, base.pointGap * spacing),
-    stationGap: Math.max(highZoomChartLevel.pointGap, Math.min(12, base.pointGap) * spacing),
-    repeat: Math.max(highZoomChartLevel.repeat, base.repeat * spacing),
+  const overviewSpacing = zoom < 6 ? 2 ** ((6 - zoom) * 0.45) : 1;
+  const spacing = 0.75 ** density * overviewSpacing;
+  const level = {
+    labelWidth: Math.max(highZoomChartLevel.labelWidth, mix('labelWidth') * spacing),
+    labelHeight: Math.max(highZoomChartLevel.labelHeight, mix('labelHeight') * spacing),
+    pointGap: Math.max(highZoomChartLevel.pointGap, pointGap * spacing),
+    stationGap: Math.max(highZoomChartLevel.pointGap, Math.min(12, pointGap) * spacing),
+    repeat: Math.max(highZoomChartLevel.repeat, mix('repeat') * spacing),
   };
   return {
     level,
@@ -162,6 +169,10 @@ export function placeCallout(index, point, width, height, gap, below, required =
     if (inView && required && dy === -height / 2) {
       top = Math.max(2, Math.min(top, index.height - height - 2));
     }
+    // An optional callout must fit, not just win against a more expensive
+    // collision. Keep offscreen look-ahead and required procedure cards intact.
+    if (inView && !required && (left < 1 || top < 1
+        || left + width > index.width - 1 || top + height > index.height - 1)) continue;
     const score = index.cost(left, top, width, height, inView, required ? 'required' : 'normal');
     if (score >= best) continue;
     best = score;

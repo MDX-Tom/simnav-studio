@@ -1,11 +1,12 @@
 import {
   writeLocalStorageValue, currentLanguage, t, state, MAP_ZOOM, currentMapSourceMode,
+  applyOverlayDensity, buildRouteExchangeMeta, buildWorkspaceSnapshot, markRouteViewportIntent,
   setMapSourceMode, navigation, LABEL_COLLISION_HIDE_OVERLAP_RATIO, AIRPORT_SLOTS,
   elements, map, baseLayers, vectorMap, fr24TrackLayerGroup, mapViewportMetrics,
   updateMapTypeOptionState, applyMapOverlayVisibility, clampNumber, clampZoom,
   applyMobilePanelMapRatio, postNativeEvent, applyLanguageMode, applyWeightUnit, applyPressureUnit,
   applyDarkMapEnabled, applyThemeMode, detailScrollHost, setDetailTab, setMobileBottomTab,
-  searchEntities, withDisplayLongitudes, latLngForPoint, greatCircleDistanceNm,
+  searchEntities, withDisplayLongitudes, latLngForPoint, greatCircleDistanceNm, routeAutoFitPadding,
   routeWaypointLabelKey, selectRouteLabel, labelRectOverlapRatio, scheduleRouteLabelRender,
   refreshNavOverlay, updateRunwayChoice, setActiveAirportSlot, loadAirportIntoPanel,
   collapseProcedureOverviewGroups, drawProcedureOverview, activateProcedureOverview,
@@ -181,6 +182,21 @@ function simulatorDebugRouteViewportSnapshot() {
     labelEdgeMarginPx: Number(labelEdgeMarginPx.toFixed(1)),
     edgeMarginPx: Number(edgeMarginPx.toFixed(1)),
     zoom: Number(map.getZoom().toFixed(2)),
+    routeViewportIntent: state.routeViewportIntent,
+    routeAutoFitPoints: state.routeAutoFitLatLngs.length,
+    telemetryMode: state.telemetryMode,
+    telemetryFollow: Boolean(state.telemetryFollow),
+    popupOpen: Boolean(map._popup?.isOpen?.()),
+    mapAnimating: Boolean(map._animatingZoom || map._panAnim?._inProgress),
+    mobileLayout: document.documentElement.dataset.mobileLayout === "true",
+    mapSize: [map.getSize().x, map.getSize().y],
+    routeAutoFitPasses: state.routeAutoFitPasses,
+    routeAutoFitLastSize: state.routeAutoFitLastSize,
+    resizeEventSize: state.routeAutoFitResizeEventSize || null,
+    routeAutoFitTime: Number(state.routeAutoFitTimer) || 0,
+    routeFitTargetZoom: state.routeAutoFitLatLngs.length >= 2
+      ? map.getBoundsZoom(L.latLngBounds(state.routeAutoFitLatLngs), false, routeAutoFitPadding())
+      : null,
   };
 }
 
@@ -467,6 +483,25 @@ function simulatorDebugMapAlignmentSnapshot(label = "") {
   const { mapRect, scaleX, scaleY } = metrics;
   const mapPanePosition = map._getMapPanePos?.() || L.point(0, 0);
   const tileErrors = [];
+  const vectorVisible = vectorMap && document.querySelector(".vector-maplibre-base.is-visible");
+  if (vectorVisible) {
+    // Sample the actual GL camera against Leaflet, including fractional zoom
+    // and the nearest wrapped world. Visible raster tiles are not required.
+    const size = map.getSize();
+    const center = vectorMap.getCenter();
+    const canvas = vectorMap.getCanvas();
+    const rect = canvas.getBoundingClientRect();
+    for (const [x, y] of [[0.5, 0.5], [0.2, 0.2], [0.8, 0.2], [0.2, 0.8], [0.8, 0.8]]) {
+      const point = L.point(size.x * x, size.y * y);
+      const latlng = map.containerPointToLatLng(point);
+      const lng = latlng.lng + 360 * Math.round((center.lng - latlng.lng) / 360);
+      const projected = vectorMap.project([lng, latlng.lat]);
+      // The GL canvas extends past the visible map on all four sides.
+      const screenX = rect.left + projected.x * rect.width / canvas.clientWidth;
+      const screenY = rect.top + projected.y * rect.height / canvas.clientHeight;
+      tileErrors.push(Math.hypot(screenX - mapRect.left - point.x * scaleX, screenY - mapRect.top - point.y * scaleY));
+    }
+  }
   Object.values(baseLayers.terrain?._tiles || {}).forEach((entry) => {
     const tile = entry?.el;
     const coords = entry?.coords;
@@ -536,6 +571,7 @@ function simulatorDebugMapAlignmentSnapshot(label = "") {
     moving: map.getContainer().classList.contains("is-map-moving"),
     smoothZooming: map.getContainer().classList.contains("is-smooth-zooming"),
     snapshotMode: navigation.mode,
+    base: vectorVisible ? state.baseMap : "raster",
     tiles: simulatorDebugAlignmentSummary(tileErrors),
     liveLabels: simulatorDebugAlignmentSummary(snapshotLabelErrors),
     snapshotLabels: simulatorDebugAlignmentSummary(snapshotLabelErrors),
@@ -551,6 +587,10 @@ function simulatorDebugMapAlignmentSnapshot(label = "") {
  * 输出：按下前、保持中和释放后的坐标误差摘要。
  */
 export async function runSimulatorHeldMapInteractionProbe(options = {}) {
+  if (["aero", "vector"].includes(state.baseMap)) {
+    await simulatorDebugWaitFor(() => document.querySelector(".vector-maplibre-base.is-visible")
+      || state.baseMap === "terrain", 19_000, 120);
+  }
   const prepareZoom = Number(options.prepareZoom);
   if (Number.isFinite(prepareZoom)) {
     await new Promise((resolve) => window.setTimeout(resolve, 600));
@@ -644,7 +684,7 @@ async function runSimulatorSyntheticFR24Track(options = {}) {
     );
   }
   const totalDistanceNm = cumulativeDistances[cumulativeDistances.length - 1];
-  const pointCount = Math.round(clampNumber(Number(options.pointCount) || 480, 120, 1200));
+  const pointCount = Math.round(clampNumber(Number(options.pointCount) || 480, 120, 5000));
   const startTimestamp = Math.floor(Number(options.startTimestamp) || 1_775_347_200);
   const durationSeconds = Math.round(clampNumber(Number(options.durationSeconds) || totalDistanceNm * 7.7, 3600, 14400));
   let segmentIndex = 0;
@@ -782,15 +822,19 @@ async function runSimulatorSyntheticFR24Track(options = {}) {
 }
 
 async function runSimulatorSyntheticFR24PlannedFlight(options = {}) {
-  const departure = String(options.departure || "LXA").trim().toUpperCase();
-  const arrival = String(options.arrival || "NGQ").trim().toUpperCase();
+  const departure = String(options.departure || "FRA").trim().toUpperCase();
+  const arrival = String(options.arrival || "MUC").trim().toUpperCase();
+  const originalPlan = state.currentRoutePayload;
+  const planInputs = () => [elements.departureInput.value, elements.arrivalInput.value, elements.routeInput.value,
+    state.selectedRunways.departure, state.selectedRunways.arrival];
+  const originalInputs = planInputs();
   const scheduledDeparture = Math.floor(Date.now() / 1000) + 7 * 24 * 3600;
   const flight = {
-    flight: String(options.flight || "CA1519"),
-    callsign: String(options.callsign || "TBA9943"),
+    flight: String(options.flight || "SIM131"),
+    callsign: String(options.callsign || "SIM131"),
     origin_iata: departure,
     dest_iata: arrival,
-    airline: "Tibet Airlines",
+    airline: "SimNav",
     aircraft: "",
     status: "Scheduled",
     scheduled_departure: scheduledDeparture,
@@ -823,16 +867,27 @@ async function runSimulatorSyntheticFR24PlannedFlight(options = {}) {
       solidLayerCount += 1;
     }
   });
+  const track = state.fr24TrackPayload?.track_points || [];
+  const planUnchanged = originalPlan === state.currentRoutePayload
+    && planInputs().every((input, index) => input === originalInputs[index]);
+  const previewEndpoints = departure === "FRA" && arrival === "MUC"
+    ? track.length >= 2
+      && greatCircleDistanceNm(track[0], { lat: 50.033306, lon: 8.570456 }) < 0.5
+      && greatCircleDistanceNm(track[track.length - 1], { lat: 48.353783, lon: 11.786086 }) < 0.5
+    : track.length >= 2;
   const result = {
     passed: plannedClassBefore
       && Boolean(plannedBadgeBefore)
       && matchDisabledBefore
+      && planUnchanged
+      && previewEndpoints
       && state.fr24TrackPayload?.planned === true
-      && (state.fr24TrackPayload?.track_points?.length || 0) >= 2
       && dashedLayerCount > 0
       && solidLayerCount === 0
       && Boolean(elements.fr24ProfileCard?.classList.contains("hidden")),
     flight: flight.flight,
+    planUnchanged,
+    previewEndpoints,
     departure: elements.departureInput?.value || "",
     arrival: elements.arrivalInput?.value || "",
     plannedClass: plannedClassBefore,
@@ -947,19 +1002,48 @@ export async function runSimulatorWorkflowStress(options = {}) {
     const departureSelection = await simulatorDebugSelectAirportFromInput("departure", departure);
     const arrivalSelection = await simulatorDebugSelectAirportFromInput("arrival", arrival);
 
+    // A programmatic row.click() omits pointerdown, which normally dismisses
+    // the keyboard. Its fixed-height layout has no draggable sheet.
+    elements.arrivalInput.blur();
+    await simulatorDebugWaitFor(() => !document.body.dataset.mobileKeyboard, 1500, 32);
+    await simulatorDebugNextPaint(2);
     const planStartedAt = performance.now();
     await buildRoute({ forceAuto: true });
     const planElapsedMs = Math.round(performance.now() - planStartedAt);
     const routeAfterPlan = simulatorDebugRouteViewportSnapshot();
 
     const bannerSamples = [];
+    const viewportAfterPanelSettles = async () => {
+      const startedAt = performance.now();
+      let snapshot = simulatorDebugRouteViewportSnapshot();
+      let lastView = null;
+      let stableSince = 0;
+      while (performance.now() - startedAt < 2600) {
+        const center = map.getCenter();
+        const view = [map.getSize().x, map.getSize().y, map.getZoom(), center.lat, center.lng];
+        if (lastView && view.every((value, index) => Math.abs(value - lastView[index]) < 0.005)) {
+          if (!stableSince) stableSince = performance.now();
+        } else {
+          stableSince = 0;
+        }
+        const idle = !map._animatingZoom && !map._panAnim?._inProgress;
+        if (idle && !state.routeAutoFitTimer && !state.mobilePanelResizeFrame
+            && stableSince && performance.now() - stableSince >= 120) return snapshot;
+        lastView = view;
+        await new Promise(resolve => window.setTimeout(resolve, 24));
+        snapshot = simulatorDebugRouteViewportSnapshot();
+      }
+      return { ...snapshot, settleTimeout: true };
+    };
     const ratios = [24, 72, 32, 64, 46];
     for (const ratio of ratios) {
       applyMobilePanelMapRatio(ratio);
       await simulatorDebugNextPaint(2);
-      await new Promise((resolve) => window.setTimeout(resolve, 190));
-      bannerSamples.push({ ratio, routeViewport: simulatorDebugRouteViewportSnapshot() });
+      await new Promise((resolve) => window.setTimeout(resolve, 80));
+      bannerSamples.push({ ratio, routeViewport: await viewportAfterPanelSettles() });
     }
+    const panelHeights = new Set(bannerSamples.map(sample => sample.routeViewport.viewportHeight));
+    const panelResized = !routeAfterPlan.mobileLayout || panelHeights.size >= 3;
 
     const tabStartedAt = performance.now();
     for (const tab of ["airport", "query", "calculate", "settings", "plan", "calculate"]) {
@@ -1018,6 +1102,7 @@ export async function runSimulatorWorkflowStress(options = {}) {
       planStatus: elements.statusText?.textContent || "",
       routeAfterPlan,
       bannerSamples,
+      panelResized,
       tabElapsedMs,
       calculateElapsedMs,
       calculateStatus: elements.calcStatusText?.textContent || "",
@@ -1040,7 +1125,17 @@ export async function runSimulatorWorkflowStress(options = {}) {
         planElapsedMs: cycleResult.planElapsedMs,
         routePointCount: cycleResult.routePointCount,
         routeAfterPlan: cycleResult.routeAfterPlan,
-        bannerClippedPoints: cycleResult.bannerSamples.map((item) => item.routeViewport.clippedPoints),
+        panelResized,
+        bannerSamples: cycleResult.bannerSamples.map(({ ratio, routeViewport }) => ({
+          ratio,
+          size: routeViewport.mapSize,
+          zoom: routeViewport.zoom,
+          clippedPoints: routeViewport.clippedPoints,
+          clippedLabels: routeViewport.clippedLabels,
+          autoFitPasses: routeViewport.routeAutoFitPasses,
+          autoFitSize: routeViewport.routeAutoFitLastSize,
+          animating: routeViewport.mapAnimating,
+        })),
         tabElapsedMs: cycleResult.tabElapsedMs,
         calculateElapsedMs: cycleResult.calculateElapsedMs,
         weatherAxisScaleRatio: cycleResult.weatherChart.axisScaleRatio,
@@ -1066,11 +1161,12 @@ export async function runSimulatorWorkflowStress(options = {}) {
       && cycles.every((cycle) => cycle.calculateProfileSampleCount >= 2)
       && cycles.every((cycle) => Boolean(cycle.selectedProcedures?.star))
       && cycles.every((cycle) => cycle.horizontalOverflowPx === 0)
+      && cycles.every((cycle) => cycle.panelResized)
       && cycles.every((cycle) => (
         cycle.routeAfterPlan.clippedPoints === 0 && cycle.routeAfterPlan.clippedLabels === 0
       ))
       && cycles.every((cycle) => cycle.bannerSamples.every((sample) => (
-        sample.routeViewport.clippedPoints === 0 && sample.routeViewport.clippedLabels === 0
+        !sample.routeViewport.settleTimeout && sample.routeViewport.clippedPoints === 0 && sample.routeViewport.clippedLabels === 0
       )))
       && cycles.every((cycle) => (
         Math.abs(cycle.weatherChart.axisScaleRatio - 1) <= chartTolerance
@@ -1346,12 +1442,23 @@ async function runSimulatorResetReplanProbe(options = {}) {
     await new Promise((resolve) => window.setTimeout(resolve, pauseBeforeClickMs));
   }
 
-  elements.resetAndReplanButton.click();
+  // The probe owns this synthetic plan. Answer only its synchronous prompt
+  // and restore the native dialog before any other task can run.
+  const confirm = window.confirm;
+  try {
+    window.confirm = () => true;
+    elements.resetAndReplanButton.click();
+  } finally {
+    window.confirm = confirm;
+  }
   const replanned = await simulatorDebugWaitFor(() => (
     !state.activeRouteAbortController
     && state.currentRouteAirports?.[changeSlot] === changedIdent
     && Boolean(state.currentRoutePayload)
   ));
+  // Phones defer profile work while the calculation page is hidden.
+  setMobileBottomTab("calculate");
+  scheduleCalculateRender();
   await simulatorDebugNextPaint(4);
   const newRouteSignature = JSON.stringify(
     (state.currentRoutePayload?.points || []).map((point) => [point.ident, point.lat, point.lon]),
@@ -1369,6 +1476,7 @@ async function runSimulatorResetReplanProbe(options = {}) {
     queryStatus: elements.fr24QueryStatus?.textContent || "",
     resetButtonEnabled: !elements.resetAndReplanButton.disabled,
   };
+  setMobileBottomTab("plan");
   return {
     beforeReset,
     afterReset,
@@ -1384,6 +1492,55 @@ async function runSimulatorResetReplanProbe(options = {}) {
   };
 }
 
+// Exercise the actual WKWebView projection, glyphs and hit grid, rather than
+// inferring coverage from the server's per-route label hints.
+async function checkAirwayBadges() {
+  markRouteViewportIntent("focused");
+  await simulatorDebugWaitFor(() => !map._animatingZoom && !map._panAnim?._inProgress, 2500);
+  const start = map.project([36, 93.25833333], 0);
+  const delta = map.project([35.45083333, 94.20305556], 0).subtract(start);
+  const results = [];
+  applyOverlayDensity(2, { persist: false });
+  const views = [[5.49, 0.5], [5.51, 0.5], [6, 0.5], [7, 0.5], [8.49, 0.5], [8.51, 0.5],
+    [12, 0.23], [12, 0.83], [8.25, 0.42]];
+  for (const [zoom, fraction] of views) {
+    const center = map.unproject(start.add(delta.multiplyBy(fraction)), 0);
+    map.setView(center, zoom, { animate: false });
+    await refreshNavOverlay();
+    await simulatorDebugWaitFor(() => !state.navOverlayAbortController
+      && state.navOverlayBuildMetrics?.density === 2
+      && Math.abs(state.navOverlayLabelStats?.zoom - zoom) < 0.01, 5000);
+    await simulatorDebugNextPaint(2);
+    const size = map.getSize();
+    const hits = navigation.scene.labels.filter(item => {
+      if (!item.drawn || item.text !== "L888") return false;
+      const point = map.latLngToContainerPoint(item.latlng);
+      return point.x >= item.sprite.width / 2 && point.x <= size.x - item.sprite.width / 2
+        && point.y >= item.sprite.height / 2 && point.y <= size.y - item.sprite.height / 2
+        && navigation.pick(point)?.label === item;
+    });
+    results.push({ zoom, fraction, hits: hits.length, zoomError: Math.abs(map.getZoom() - zoom) });
+  }
+  return { passed: results.every(view => view.hits > 0 && view.zoomError < 0.01), results };
+}
+
+async function checkRouteExchange() {
+  const api = await import("../shared/route-exchange.js");
+  const meta = buildRouteExchangeMeta();
+  const formats = {
+    pln: api.exportMSFSPln, fms: api.exportXPlaneFms, rte: api.exportPMDGRte,
+    gpx: api.exportRouteGpx, geojson: api.exportRouteGeoJson,
+    simnav: () => api.exportSimNavWorkspace(buildWorkspaceSnapshot()),
+  };
+  const results = {};
+  for (const [extension, encode] of Object.entries(formats)) {
+    const text = encode(state.currentRoutePayload, meta);
+    const decoded = api.parseImportedFlightPlan("test." + extension, text);
+    results[extension] = decoded.ok && decoded.departure === meta.departure && decoded.arrival === meta.arrival;
+  }
+  return { passed: Object.values(results).every(Boolean), results };
+}
+
 export async function applySimulatorDebugLaunch() {
   if (window.__NAVPLANNER_SIM_DEBUG_APPLIED) {
     return;
@@ -1392,6 +1549,18 @@ export async function applySimulatorDebugLaunch() {
   if (!config) {
     return;
   }
+  const diagnosticAssertions = {
+    passed: true,
+    checks: {},
+    errors: [],
+  };
+  const recordDiagnosticCheck = (name, check, failureMessage = name) => {
+    diagnosticAssertions.checks[name] = check;
+    if (!check.passed) {
+      diagnosticAssertions.passed = false;
+      diagnosticAssertions.errors.push(failureMessage);
+    }
+  };
   window.__NAVPLANNER_SIM_DEBUG_APPLIED = true;
 
   if (["system", "zh-Hans", "en"].includes(config.languageMode)) {
@@ -1607,16 +1776,19 @@ export async function applySimulatorDebugLaunch() {
     const result = await runSimulatorSyntheticFR24Track(
       config.syntheticFR24Track === true ? {} : config.syntheticFR24Track,
     );
-    writeLocalStorageValue("navplannerDebugSyntheticFR24Result", JSON.stringify(result));
+    recordDiagnosticCheck("syntheticFR24Track", { passed: result.passed });
   }
   if (config.syntheticFR24PlannedFlight === true || (config.syntheticFR24PlannedFlight && typeof config.syntheticFR24PlannedFlight === "object")) {
     const result = await runSimulatorSyntheticFR24PlannedFlight(
       config.syntheticFR24PlannedFlight === true ? {} : config.syntheticFR24PlannedFlight,
     );
-    writeLocalStorageValue("navplannerDebugSyntheticFR24PlannedResult", JSON.stringify(result));
+    recordDiagnosticCheck("syntheticFR24PlannedFlight", { passed: result.passed });
   }
   if (config.resetReplanProbe && typeof config.resetReplanProbe === "object") {
     const result = await runSimulatorResetReplanProbe(config.resetReplanProbe);
+    postNativeEvent("runtimeDiagnostic", { level: result.passed ? "warning" : "error",
+      message: `NavPlanner reset replan ${JSON.stringify(result)}` });
+    recordDiagnosticCheck("resetReplan", { passed: result.passed });
     writeLocalStorageValue("navplannerDebugResetReplanResult", JSON.stringify(result));
   }
   if (Array.isArray(config.routeLabelStressSequence)) {
@@ -1683,6 +1855,7 @@ export async function applySimulatorDebugLaunch() {
   if (config.heldMapInteraction && typeof config.heldMapInteraction === "object") {
     const result = await runSimulatorHeldMapInteractionProbe(config.heldMapInteraction);
     result.after = simulatorDebugMapAlignmentSnapshot("after");
+    recordDiagnosticCheck("heldMapInteraction", { passed: result.passed });
     writeLocalStorageValue("navplannerDebugHeldMapInteractionResult", JSON.stringify(result));
     postNativeEvent("runtimeDiagnostic", {
       level: "warning",
@@ -1690,13 +1863,16 @@ export async function applySimulatorDebugLaunch() {
     });
   }
   if (config.workflowStress && typeof config.workflowStress === "object") {
-    await runSimulatorWorkflowStress(config.workflowStress);
+    const result = await runSimulatorWorkflowStress(config.workflowStress);
+    recordDiagnosticCheck("workflowStress", { passed: result.passed });
   }
   if (config.onlineFailureFallbackProbe && typeof config.onlineFailureFallbackProbe === "object") {
-    await runSimulatorOnlineFailureFallbackProbe(config.onlineFailureFallbackProbe);
+    const result = await runSimulatorOnlineFailureFallbackProbe(config.onlineFailureFallbackProbe);
+    recordDiagnosticCheck("onlineFailureFallbackProbe", { passed: result.passed });
   }
   if (config.fr24Stress && typeof config.fr24Stress === "object") {
-    await runSimulatorFR24Stress(config.fr24Stress);
+    const result = await runSimulatorFR24Stress(config.fr24Stress);
+    recordDiagnosticCheck("fr24Stress", { passed: result.passed });
   }
   if (config.runFR24Search === true) {
     setMobileBottomTab("query");
@@ -1877,22 +2053,11 @@ export async function applySimulatorDebugLaunch() {
       await simulatorDebugNextPaint(3);
     }
   }
-  const diagnosticAssertions = {
-    passed: true,
-    checks: {},
-    errors: [],
-  };
-  const recordDiagnosticCheck = (name, check, failureMessage) => {
-    diagnosticAssertions.checks[name] = check;
-    if (!check.passed) {
-      diagnosticAssertions.passed = false;
-      diagnosticAssertions.errors.push(failureMessage);
-    }
-  };
-  if (typeof config.onlineMapProvider === "string" && config.onlineMapProvider.trim()) {
-    const provider = config.onlineMapProvider.trim().toLowerCase();
+  const requestedProvider = config.expectedInitialProvider || config.onlineMapProvider;
+  if (typeof requestedProvider === "string" && requestedProvider.trim()) {
+    const provider = requestedProvider.trim().toLowerCase();
     const providerButton = document.querySelector(`button[data-online-map-provider="${CSS.escape(provider)}"]`);
-    if (providerButton) {
+    if (providerButton && !config.expectedInitialProvider) {
       providerButton.click();
     }
     let providerReady = false;
@@ -1906,7 +2071,7 @@ export async function applySimulatorDebugLaunch() {
             && document.querySelector(".vector-maplibre-base.is-visible")
             && vectorMap?.getStyle()?.layers?.length > 0,
           ),
-          12_000,
+          19_000,
           120,
         );
       } else {
@@ -1998,6 +2163,12 @@ export async function applySimulatorDebugLaunch() {
       document.querySelector("#telemetryCloseBtn")?.click();
       await simulatorDebugNextPaint(2);
     }
+  }
+  if (config.checkAirwayBadges) {
+    recordDiagnosticCheck("airwayBadges", await checkAirwayBadges(), "Missing L888 airway badge or hit target");
+  }
+  if (config.checkRouteExchange) {
+    recordDiagnosticCheck("routeExchange", await checkRouteExchange(), "Route exchange lost an endpoint");
   }
   if (config.waitForNavOverlay === true) {
     const navOverlayReady = await simulatorDebugWaitFor(

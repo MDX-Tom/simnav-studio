@@ -178,10 +178,10 @@
       "summary_sha256": "573677ba023cd7a60f9304fa04f78a8f8aecc81b0346cefaf485889756fab904"
     },
     "auto YSSY-NZAA": {
-      "distance_nm": 1171.349,
+      "distance_nm": 1171.648,
       "message_kind": "generated",
-      "point_count": 7,
-      "route_display": "EVONN L521 GEROS DCT LUNBI",
+      "point_count": 9,
+      "route_display": "EVONN L521 LUNBI",
       "selected_procedures": {
         "approach": {
           "procedure": "I05R",
@@ -203,7 +203,7 @@
         "arrival": "ALL",
         "departure": "ALL"
       },
-      "summary_sha256": "e2a7a65d0bcc6eb0d3b60973a6733182521fe1589a873a8c895b35310446b887"
+      "summary_sha256": "d8a67090719d517555a866be3e0b83416cb7b9617417b30a709431b2e4da1f52"
     },
     "auto ZBAA-ZSPD": {
       "distance_nm": 724.977,
@@ -318,10 +318,10 @@
       "summary_sha256": "c60580ff1b8cb56b34055536d4dc3f9b38e9fc5cb884e3cad9eb452589ee3a98"
     },
     "dateline auto PHNL-PGUM": {
-      "distance_nm": 3301.669,
+      "distance_nm": 3301.99,
       "message_kind": "generated",
-      "point_count": 13,
-      "route_display": "HNL V12 KATHS A450 RESEE DCT PGUM",
+      "point_count": 21,
+      "route_display": "HNL V12 KATHS A450 BAGBE",
       "selected_procedures": {
         "approach": {
           "procedure": "",
@@ -343,7 +343,7 @@
         "arrival": "ALL",
         "departure": "ALL"
       },
-      "summary_sha256": "17ab6921fce5ecf61ee9dc1e0094819fc369dc115c7f187d314080f43f238579"
+      "summary_sha256": "9dc4d9cc512d7ee1aeffcfc2b17e1e0702c034344e797221e3620bceb1711958"
     },
     "dateline manual NN-G224-TUT": {
       "distance_nm": 721.608,

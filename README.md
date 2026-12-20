@@ -10,7 +10,7 @@
   <a href="https://github.com/MDX-Tom/simnav-studio/stargazers"><img src="https://img.shields.io/github/stars/MDX-Tom/simnav-studio?logo=github&label=Stars" alt="GitHub Stars" /></a>
   <img src="https://img.shields.io/badge/Platforms-iOS%20%7C%20macOS%20%7C%20Local%20Web-475569" alt="iOS, macOS, and Local Web" />
   <img src="https://img.shields.io/badge/Swift-6.1%2B%20(SwiftPM%205.10%20%7C%20Xcode%205.0%20mode)-F05138?logo=swift&logoColor=white" alt="Swift 6.1+ (SwiftPM 5.10, Xcode Swift 5.0 language mode)" />
-  <img src="https://img.shields.io/badge/Archive-v0.1.2%20%7C%20Source%20v129-0F766E" alt="Archive v0.1.2 | Current source v129" />
+  <img src="https://img.shields.io/badge/Archive-v0.1.2%20%7C%20Source%20v131-0F766E" alt="Archive v0.1.2 | Current source v131" />
 </p>
 
 <p>
@@ -58,7 +58,7 @@ SimNav Studio is a local-first planning desk for flight simulation, delivered as
 The Apple Apps use a SwiftUI shell around the shared Web workspace; Local Web serves that exact same `NavPlanner/Resources/Web/` tree over localhost. Both transports call the same Swift planner and database runtime, so there is no second UI or business backend to synchronize. Apple data remains in the App sandbox, while Local Web uses its own data root.
 
 > [!NOTE]
-> **Current source vs. historical archive:** The active development tree (`navplanner-resource-version`: `20261218-density-v129`, covering v117–v129) includes continuous floating-point camera zooming (with target-accumulating 160 ms zoom glide and interrupted-glide lifecycle handling), MapLibre vector basemaps (`Topo Vector` retaining roads/buildings vs. Light/Dark `Aero` suppressing 8 clutter source-layer categories + 28 explicit layer IDs, semantic terrain ordering beneath water/aeroways, genuine base-tile readiness, strict offline failure recovery, and offline Protomaps v4 / OpenMapTiles dark vector styles with shared Terrarium DEM), hybrid Canvas/SVG/packed-airway rendering (with inline one-way airway darts clearing badges and leg-relative planned airway directions), Local Web security/concurrency hardening, flight-simulation workflows (6-format exchange & lossless `.simnav`, visual waypoint editing & avoid fixes, live METAR/TAF & runway winds, SimBrief OFP import, ALTN/ETOPS, self-consistent Fill Min Fuel, climb/descent-preserving step-altitude envelopes, CI/OAT-ISA/custom performance packs, antimeridian/polar-guarded ±50 NM corridors, bottom-right EFB Moving Map with slim top-center HUD, Aviation Magenta trail, true `gs/20` 3-min vector, position-freshness expiry, transactional loopback UDP/HTTP sync & shared along-route TOD, and Apple Shortcuts), new Porcelain & Obsidian ILS+PAPI app icon lineup (Style 1 default `E3-2B`, Style 2 `E3-2D`, Style 3 `E3-2E`, plus archived Style 4 & backup Style 5 masters), plus iOS/mobile viewport, bezel- & Home-Indicator-safe compact bottom dock, slim sheet handle, rotation, and `NavPlannerSchemeHandler` lifecycle hardening. Automated/headless verification gates track this tree while physical-hardware and live-network acceptance remain separate pre-release steps. Historical `releases/release-0.1.0`, `release-0.1.1`, and `release-0.1.2` archives remain untouched under their own manifests and checksums and do not reflect the latest source tree.
+> **Current source vs. historical archive:** The active development tree (`navplanner-resource-version`: `20261219-aero-v131`, covering v117–v131) includes continuous floating-point camera zooming (with target-accumulating 160 ms zoom glide and interrupted-glide lifecycle handling), MapLibre vector basemaps (`Topo Vector` retaining roads/buildings vs. Light/Dark `Aero` suppressing 8 clutter source-layer categories + 28 explicit layer IDs, semantic terrain ordering beneath water/aeroways, genuine base-tile readiness, strict offline failure recovery, and offline Protomaps v4 / OpenMapTiles dark vector styles with shared Terrarium DEM), hybrid Canvas/SVG/packed-airway rendering, stable viewport-clipped airway labels across fractional zoom, coordinate-correct airway search and route-popup hit targets, and in-memory restoration of the active workspace after a WebContent reload, Local Web security/concurrency hardening, flight-simulation workflows (6-format exchange & lossless `.simnav`, visual waypoint editing & avoid fixes, live METAR/TAF & runway winds, SimBrief OFP import, ALTN/ETOPS, self-consistent Fill Min Fuel, climb/descent-preserving step-altitude envelopes, CI/OAT-ISA/custom performance packs, antimeridian/polar-guarded ±50 NM corridors, bottom-right EFB Moving Map with slim top-center HUD, Aviation Magenta trail, true `gs/20` 3-min vector, position-freshness expiry, transactional loopback UDP/HTTP sync & shared along-route TOD, and Apple Shortcuts), new Porcelain & Obsidian ILS+PAPI app icon lineup (Style 1 default `E3-2B`, Style 2 `E3-2D`, Style 3 `E3-2E`, plus archived Style 4 & backup Style 5 masters), plus iOS/mobile viewport, bezel- & Home-Indicator-safe compact bottom dock, slim sheet handle, rotation, and `NavPlannerSchemeHandler` lifecycle hardening. Automated/headless verification gates track this tree while physical-hardware and live-network acceptance remain separate pre-release steps. Historical `releases/release-0.1.0`, `release-0.1.1`, and `release-0.1.2` archives remain untouched under their own manifests and checksums and do not reflect the latest source tree.
 
 | Formal platform | Delivery | Current source status |
 |---|---|---|
@@ -220,11 +220,11 @@ Downloaded tracks are cached locally as GPX, playback JSON, and metadata. Query 
 
 **Choose a base map**
 
-In **Settings → Map Selection → Online Map Source**, keep ArcGIS (default) or select **Topo Vector** for relief, contours, and ground roads/buildings, or **Aero** for an aviation-focused light/dark palette that suppresses 8 clutter source-layer categories and 28 explicit layer IDs. Both vector styles use OpenFreeMap, require WebGL, order terrain semantically beneath water and aeroways, and support native dark aviation vector styling alongside offline Protomaps v4 / OpenMapTiles vector packages.
+**Aero** is the default online vector map on first launch and after a settings reset. It suppresses 8 clutter source-layer categories and 28 explicit layer IDs. In **Settings → Map Selection → Online Map Source**, choose **Topo Vector** to retain roads and buildings or select a raster map such as **ArcGIS**. Existing selections and offline mode are preserved. If the online vector map fails to load, ArcGIS temporarily takes over without replacing your saved choice. Both vector styles use OpenFreeMap, require WebGL, order terrain semantically beneath water and aeroways, and support native dark aviation vector styling alongside offline Protomaps v4 / OpenMapTiles vector packages.
 
-Use the sliders button at the bottom of the left map toolbar or **Settings → Map Selection → Overlay density**. Choose `-2`, `-1`, `0` (default), `+1`, or `+2` to show fewer or more fixes, labels, and direction arrows. Both controls update together and remember the choice locally. The map scale, basemap detail, and planned route stay unchanged.
+Use the sliders button at the bottom of the left map toolbar or **Settings → Map Selection → Overlay density**. Choose `-2`, `-1`, `0` (default), `+1`, or `+2` to show fewer or more fixes, labels, and direction arrows. Both controls update together and remember the choice locally. The camera, basemap detail, and planned route stay unchanged. UI zoom, raster clarity and overlay density use matching segmented controls with four, four and five choices respectively; adjustment buttons are 85% of their former height.
 
-On high-density screens, **Map Clarity Offset 0** shows an available preview while finer raster tiles load, unless the browser reports Data Saver. Choose **−1** to reduce traffic. **+1** and **+2** request higher levels up to the source limit. These settings change image detail, not the map scale or the size of route labels.
+The clarity setting appears only for raster sources. On high-density screens, **Map Clarity Offset 0** shows an available preview while finer raster tiles load, unless the browser reports Data Saver. Choose **−1** to reduce traffic. **+1** and **+2** request higher levels up to the source limit. Raster clarity changes image detail, not the map scale or the size of route labels. Airway badges remain attached to their visible segments while zooming and panning.
 
 **Offline maps & ±50 NM route corridors**
 
@@ -436,8 +436,8 @@ ephemeral authenticated host relay. Normal Query, history, and playback requests
 backend without a browser data page or a second FR24 backend. Chromium fallback keeps its randomized
 DevTools port on private loopback; only the private relay can reach it in Docker mode. The historical v0.1.2
 archive was generated from its own earlier reviewed commit; rebuilding from the
-current source tree produces a new release candidate reflecting v117–v129
-(`20261218-density-v129`) improvements.
+current source tree produces a new release candidate reflecting v117–v131
+(`20261219-aero-v131`) improvements.
 
 The browser does not execute Swift itself: each launcher starts a loopback HTTP
 process. Hummingbird 2.22.0 is used on macOS/Linux but does not support Windows,
@@ -546,7 +546,7 @@ The Web package includes the exact release-selected navigation database shipped 
 activates a private copy on first launch. It contains no user map, track, FR24 session, cache, or token;
 import additional data you are permitted to use from the browser. The historical
 v0.1.2 archive was verified against its own manifest and checksums; current
-source packaging validates the latest v117–v129 (`20261218-density-v129`) modules and transports.
+source packaging validates the latest v117–v131 (`20261219-aero-v131`) modules and transports.
 
 </details>
 

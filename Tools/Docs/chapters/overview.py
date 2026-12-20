@@ -27,8 +27,8 @@ CHAPTER = {
     "short_en": "Overview",
     "title_zh": "第 1 册 · 产品全景与核心工作流",
     "title_en": "Vol. 1 · Product Overview & Core Workflows",
-    "summary_zh": "SimNav Studio 本地优先设计理念、三端正式交付矩阵、五步核心工作流实景对照、v129 源码与历史 v0.1.2 归档边界及安全声明。",
-    "summary_en": "Local-first philosophy, tri-platform delivery matrix, five-step workflow visual walkthrough, active v129 source vs. archived v0.1.2 boundary, and safety disclaimer.",
+    "summary_zh": "SimNav Studio 本地优先设计理念、三端正式交付矩阵、五步核心工作流实景对照、v131 航路绘制改进源码与历史 v0.1.2 归档边界及安全声明。",
+    "summary_en": "Local-first philosophy, tri-platform delivery matrix, five-step workflow visual walkthrough, v131 airway rendering fixes, active v131 source vs. archived v0.1.2 boundary, and safety disclaimer.",
     "sections": [
         {
             "id": "sec-01",
@@ -227,8 +227,8 @@ CHAPTER = {
             "num": "04",
             "kicker_zh": "04 · 当前源码树 vs 历史归档边界",
             "kicker_en": "04 · Active Source Tree vs. Historical Archive",
-            "title_zh": "精确区分源码 v129 与历史发布 v0.1.2",
-            "title_en": "Distinguishing Active Source v129 from Archived v0.1.2",
+            "title_zh": "精确区分源码 v131 与历史发布 v0.1.2",
+            "title_en": "Distinguishing Active Source v131 from Archived v0.1.2",
             "body": "\n".join([
                 p_bi(
                     "SimNav Studio 严格区分<strong>当前源码审计</strong>、<strong>历史归档复核</strong>与<strong>构建全新发布候选</strong>三类操作，防止新周期或新能力回溯污染既有发行记录。",
@@ -237,19 +237,19 @@ CHAPTER = {
                 table(
                     [
                         ("维度", "Dimension"),
-                        ("当前源码开发树（<code>v117–v129</code>）", "Active Source Tree (<code>v117–v129</code>)"),
+                        ("当前源码开发树（<code>v117–v131</code>）", "Active Source Tree (<code>v117–v131</code>)"),
                         ("历史归档（<code>releases/release-0.1.0..0.1.2</code>）", "Historical Archives (<code>releases/release-0.1.0..0.1.2</code>)"),
                     ],
                     [
                         [
                             ("资源版本标记", "Resource Version"),
-                            ("<code>navplanner-resource-version = 20261218-density-v129</code>", "<code>navplanner-resource-version = 20261218-density-v129</code>"),
+                            ("<code>navplanner-resource-version = 20261219-aero-v131</code>", "<code>navplanner-resource-version = 20261219-aero-v131</code>"),
                             ("封存各自发布提交的 manifest 与 SHA-256 校验清单", "Frozen under each release's manifest and SHA-256 sums"),
                         ],
                         [
                             ("地图与矢量内核", "Map &amp; Vector Kernel"),
                             ("连续浮点相机与目标累积 160 ms 按钮缩放滑行（含中断滑行单次 <code>zoomend</code> 收敛与连击控件穿透）、<code>cover→detail→refine</code> 渐进栅格、OpenFreeMap <code>Topo Vector</code>（保留道路/建筑）与日/夜统一 <code>Aero</code>（屏蔽 8 类杂项源图层 + 28 个显式 ID）、语义水系/机场地形排序、真实基础瓦片就绪判定与严格离线故障恢复、离线 Protomaps v4 / OpenMapTiles 原生暗色矢量、<code>SNM1</code> 52B 航路 + 自动避让徽标的单向飞镖箭头 + 航段相对计划航路方向、跨日界线/极区保护走廊", "Continuous camera with target-accumulating 160 ms zoom glide (single-<code>zoomend</code> interruption &amp; rapid-click control passthrough), <code>cover→detail→refine</code> raster, OpenFreeMap <code>Topo Vector</code> (retaining roads/buildings) vs. Light/Dark <code>Aero</code> (suppressing 8 source-layer categories + 28 explicit IDs), semantic water/aeroway terrain ordering, genuine base-tile readiness &amp; strict offline recovery, offline Protomaps v4 / OpenMapTiles dark vector, <code>SNM1</code> 52B airways + badge-clearing one-way darts + leg-relative planned airway directions, and antimeridian/polar-guarded corridors"),
-                            ("早期已审查快照，不包含后续 v117–v129 内核升级", "Earlier reviewed snapshots prior to v117–v129 kernel upgrades"),
+                            ("早期已审查快照，不包含后续 v117–v131 内核升级", "Earlier reviewed snapshots prior to v117–v131 kernel upgrades"),
                         ],
                         [
                             ("模拟飞行、端侧体验与验证边界", "Flight-Sim, Mobile UX &amp; Verification Scope"),

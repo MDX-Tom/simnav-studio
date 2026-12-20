@@ -71,6 +71,7 @@ const LEGACY_APP_ICON_CHOICES = Object.freeze({
 });
 const MAP_SOURCE_MODES = new Set(["online", "offline"]);
 const VECTOR_BASE_MAP_TYPES = new Set(["vector", "aero"]);
+const DEFAULT_ONLINE_MAP_PROVIDER = "aero";
 const MAP_TILE_ZOOM_OFFSETS = new Set([-1, 0, 1, 2]);
 const MAP_OVERLAY_DENSITIES = [-2, -1, 0, 1, 2];
 const WEIGHT_UNITS = new Set(["lb", "kg"]);
@@ -423,6 +424,9 @@ const state = {
   currentRouteLayerKind: "route",
   routeViewportIntent: "none",
   routeAutoFitLatLngs: [],
+  routeAutoFitPasses: 0,
+  routeAutoFitLastSize: [0, 0],
+  routeAutoFitResizeEventSize: null,
   routeAutoFitTimer: 0,
   routeAutoFitVersion: 0,
   recentMapGestureUntil: 0,
@@ -445,6 +449,7 @@ const state = {
   languageMode: normalizeLanguageMode(savedLanguageMode),
   appIconChoice: normalizeAppIconChoice(savedAppIconChoice),
   databaseStatus: null,
+  scheduleWorkspaceSave: null,
   databaseListStatus: null,
   databaseItems: [],
   airportPayloads: {
@@ -573,7 +578,7 @@ function normalizeMapSourceMode(mode) {
 }
 
 function normalizeOnlineMapProvider(provider) {
-  return ONLINE_MAP_PROVIDER_KEYS.has(provider) ? provider : "arcgis";
+  return ONLINE_MAP_PROVIDER_KEYS.has(provider) ? provider : DEFAULT_ONLINE_MAP_PROVIDER;
 }
 
 function onlineBaseType() {
@@ -593,16 +598,6 @@ function normalizePressureUnit(value) {
   return PRESSURE_UNITS.has(value) ? value : "in";
 }
 
-function mapTileZoomOffsetLabel(value = state.mapTileZoomOffset) {
-  const normalized = normalizeMapTileZoomOffset(value);
-  return normalized > 0 ? `+${normalized}` : String(normalized);
-}
-
-function mapTileZoomOffsetProgress(value = state.mapTileZoomOffset) {
-  const normalized = normalizeMapTileZoomOffset(value);
-  return `${((normalized + 1) / 3) * 100}%`;
-}
-
 function currentMapSourceMode() {
   return normalizeMapSourceMode(state.mapSourceMode);
 }
@@ -617,7 +612,8 @@ function nativeDarkMapRequested() {
 
 function effectiveOnlineMapDescriptor(provider = state.onlineMapProvider) {
   // The bounds picker and raster fallback always need a real raster provider.
-  const providerKey = VECTOR_BASE_MAP_TYPES.has(provider) ? "arcgis" : normalizeOnlineMapProvider(provider);
+  const normalized = normalizeOnlineMapProvider(provider);
+  const providerKey = VECTOR_BASE_MAP_TYPES.has(normalized) ? "arcgis" : normalized;
   const config = ONLINE_MAP_PROVIDERS[providerKey];
   if (nativeDarkMapRequested() && config.nativeDark) {
     return Object.freeze({
@@ -677,7 +673,8 @@ function setMapSourceMode(mode, { persist = true } = {}) {
 }
 
 function currentOnlineMapProviderConfig(provider = state.onlineMapProvider) {
-  return VECTOR_BASE_MAP_TYPES.has(provider) ? BASE_MAPS[provider] : ONLINE_MAP_PROVIDERS[normalizeOnlineMapProvider(provider)];
+  const normalized = normalizeOnlineMapProvider(provider);
+  return VECTOR_BASE_MAP_TYPES.has(normalized) ? BASE_MAPS[normalized] : ONLINE_MAP_PROVIDERS[normalized];
 }
 
 function onlineMapTileUrl(provider = state.onlineMapProvider) {
@@ -1050,10 +1047,8 @@ const elements = {
   themeChoiceButtons: document.querySelectorAll("[data-theme-choice]"),
   darkMapToggle: document.querySelector("#darkMapToggle"),
   darkMapToggleState: document.querySelector("#darkMapToggleState"),
-  uiZoomSliderFrame: document.querySelector("#uiZoomSliderFrame"),
   uiZoomInput: document.querySelector("#uiZoomInput"),
   uiZoomValue: document.querySelector("#uiZoomValue"),
-  uiZoomScaleLabels: document.querySelectorAll("[data-ui-zoom-value]"),
   languageChoiceButtons: document.querySelectorAll("[data-language-choice]"),
   weightUnitButtons: document.querySelectorAll("[data-weight-unit-choice]"),
   pressureUnitButtons: document.querySelectorAll("[data-pressure-unit-choice]"),
@@ -1062,11 +1057,9 @@ const elements = {
   appIconPreviewImages: document.querySelectorAll("[data-app-icon-preview]"),
   mapSourceChoiceButtons: document.querySelectorAll("button[data-map-source-choice]"),
   onlineMapProviderButtons: document.querySelectorAll("button[data-online-map-provider]"),
-  mapTileZoomOffsetSliderFrame: document.querySelector("#mapTileZoomOffsetSliderFrame"),
   mapTileZoomOffsetInput: document.querySelector("#mapTileZoomOffsetInput"),
   mapTileZoomOffsetValue: document.querySelector("#mapTileZoomOffsetValue"),
   settingsOverlayDensity: document.querySelector("#settingsOverlayDensity"),
-  mapTileZoomOffsetScaleLabels: document.querySelectorAll("[data-zoom-offset-value]"),
   onlineMapSettingsPanel: document.querySelector("#onlineMapSettingsPanel"),
   offlineMapSettingsPanel: document.querySelector("#offlineMapSettingsPanel"),
   offlineMapSummaryTitle: document.querySelector("#offlineMapSummaryTitle"),
@@ -1196,9 +1189,9 @@ const map = L.map("map", {
   doubleClickZoom: false,
   zoomAnimation: true,
   markerZoomAnimation: true,
-  // Leaflet's Canvas renderer is fixed at 2×. Use resolution-independent
-  // paths for the small set of plan, procedure and track polylines at 3×.
-  preferCanvas: window.devicePixelRatio <= 2,
+  // Use vector paths for the sparse planning layers. Full-size retina
+  // backbuffers here compete with the dense chart and map tile surfaces.
+  preferCanvas: false,
   worldCopyJump: true,
 }).setView([28.6, 104.0], 4);
 
@@ -1387,11 +1380,20 @@ const navigation = new NavigationLayer(map, MAP_COLORS, item => {
   if (item.point) showNavPointPopup(normalizeOverlayPointDirections(item.point), item.latlng);
   else showAirwayPopupFromEvent(item.airway, { latlng: item.latlng });
 });
-const pointRenderer = isPhoneWorkbench()
-  ? L.svg({ pane: "pointPane", padding: 0.42 })
+// Keep high-volume navigation marks on the shared Canvas on desktop, and
+// use bounded SVG paths for sparse planned routes to avoid giant hit-layer
+// retina canvases on Mac Catalyst.
+const useMacPaths = isMacCompatibilityWorkbench();
+const pathPadding = useMacPaths ? 0.18 : 0.45;
+const pointRenderer = useMacPaths || isPhoneWorkbench()
+  ? L.svg({ pane: "pointPane", padding: useMacPaths ? 0.18 : 0.42 })
   : L.canvas({ pane: "pointPane", padding: 0.35 });
-const routeCanvasRenderer = L.canvas({ pane: "routePane", padding: 0.45 });
-const routeHitRenderer = L.canvas({ pane: "routeHitPane", padding: 0.25 });
+const routeRenderer = useMacPaths
+  ? L.svg({ pane: "routePane", padding: pathPadding })
+  : L.canvas({ pane: "routePane", padding: pathPadding });
+const routeHitRenderer = useMacPaths
+  ? L.svg({ pane: "routeHitPane", padding: 0.18 })
+  : L.canvas({ pane: "routeHitPane", padding: 0.25 });
 const originalRouteHitUpdate = routeHitRenderer._update;
 if (typeof originalRouteHitUpdate === "function") {
   routeHitRenderer._update = function updateRouteHitWhenIdle() {
@@ -1406,8 +1408,8 @@ if (typeof originalRouteHitUpdate === "function") {
     return originalRouteHitUpdate.call(this);
   };
 }
-const waypointHighlightRenderer = L.svg({ pane: "routePane", padding: 0.48 });
-const procedureOverviewRenderer = routeCanvasRenderer;
+const waypointHighlightRenderer = L.svg({ pane: "routePane", padding: pathPadding });
+const procedureOverviewRenderer = routeRenderer;
 const markerLayerGroup = L.layerGroup().addTo(map);
 const selectionHighlightLayerGroup = L.layerGroup().addTo(map);
 const labelLayerGroup = L.layerGroup().addTo(map);
@@ -1440,6 +1442,7 @@ zoomControl._refocusOnMap = function suppressTouchZoomRefocus(event) {
   return baseZoomRefocusOnMap?.call(this, event);
 };
 zoomControl.addTo(map);
+zoomControl.getContainer().addEventListener("click", () => markRouteViewportIntent("manual"), true);
 applyMapOverlayVisibility();
 
 /**
@@ -2667,7 +2670,8 @@ async function showVectorMap() {
     const archive = resource?.storage_layout === "pmtiles_v1" ? offlinePmtilesUrl(resource) : null;
     const [names, onlineStyle] = await Promise.all([
       loadVectorRuntime(resource, archive),
-      resource ? null : loadOnlineStyle(VECTOR_MAP_STYLE),
+      resource ? null : loadOnlineStyle(VECTOR_MAP_STYLE, () =>
+        currentMapSourceMode() === "online" && VECTOR_BASE_MAP_TYPES.has(state.baseMap)),
     ]);
     if (load !== pendingVectorLoad || !isVectorBaseMap()) return;
     const style = resource
@@ -2680,7 +2684,8 @@ async function showVectorMap() {
       return;
     }
     displayVectorStyle(style);
-  } catch {
+  } catch (error) {
+    if (load === pendingVectorLoad) console.warn("Vector map startup failed", error.message);
     vectorLoadFailed(load, resource ? "map.pmtilesRuntimeError" : "map.vectorBaseError");
   }
 }
@@ -2874,42 +2879,37 @@ function refreshOnlineBaseLayer({ bumpVersion = false } = {}) {
   }
 }
 
-function uiZoomLevelLabel(value = state.uiZoomLevel) {
-  const normalized = uiZoomRuntime.normalizeLevel(value);
-  return normalized > 0 ? `+${normalized}` : String(normalized);
+function signedLevel(level) {
+  return level > 0 ? `+${level}` : String(level);
+}
+
+function installLevelOptions(group, levels, onChange) {
+  group.innerHTML = Array.from(levels, level => `
+    <label>
+      <input type="radio" name="${group.id}" value="${level}" />
+      <span>${signedLevel(level)}</span>
+    </label>
+  `).join("");
+  group.addEventListener("change", event => onChange(Number(event.target.value)));
+}
+
+function syncLevelOptions(group, value) {
+  for (const radio of group.querySelectorAll("input")) {
+    radio.checked = Number(radio.value) === value;
+    if (radio.value === "0") radio.setAttribute("aria-label", `0 (${t("map.zoomOffsetDefault")})`);
+  }
 }
 
 function uiZoomPercentage(value = state.uiZoomLevel) {
   return Math.round(uiZoomRuntime.factorForLevel(value) * 100);
 }
 
-function uiZoomProgress(value = state.uiZoomLevel) {
-  const normalized = uiZoomRuntime.normalizeLevel(value);
-  return `${((normalized + 1) / 3) * 100}%`;
-}
-
 function updateUIZoomControl() {
-  const progress = uiZoomProgress();
-  if (elements.uiZoomInput) {
-    elements.uiZoomInput.value = String(state.uiZoomLevel);
-    elements.uiZoomInput.style.setProperty("--zoom-offset-progress", progress);
-  }
-  if (elements.uiZoomSliderFrame) {
-    elements.uiZoomSliderFrame.style.setProperty("--zoom-offset-progress", progress);
-    elements.uiZoomSliderFrame.dataset.zoomLevel = String(state.uiZoomLevel);
-  }
-  elements.uiZoomScaleLabels?.forEach((item) => {
-    item.classList.toggle(
-      "active",
-      Number.parseInt(item.dataset.uiZoomValue || "", 10) === state.uiZoomLevel,
-    );
+  syncLevelOptions(elements.uiZoomInput, state.uiZoomLevel);
+  elements.uiZoomValue.textContent = t("settings.uiZoomValue", {
+    level: signedLevel(state.uiZoomLevel),
+    percent: uiZoomPercentage(),
   });
-  if (elements.uiZoomValue) {
-    elements.uiZoomValue.textContent = t("settings.uiZoomValue", {
-      level: uiZoomLevelLabel(),
-      percent: uiZoomPercentage(),
-    });
-  }
 }
 
 function effectiveUIZoomScale() {
@@ -2958,30 +2958,18 @@ function applyUIZoomLevel(value, {
   }
   if (announce) {
     setStatus(t("settings.uiZoomChanged", {
-      level: uiZoomLevelLabel(normalized),
+      level: signedLevel(normalized),
       percent: uiZoomPercentage(normalized),
     }));
   }
 }
 
 function updateMapTileZoomOffsetControl() {
-  const label = mapTileZoomOffsetLabel();
-  if (elements.mapTileZoomOffsetInput) {
-    elements.mapTileZoomOffsetInput.value = String(state.mapTileZoomOffset);
-    elements.mapTileZoomOffsetInput.style.setProperty("--zoom-offset-progress", mapTileZoomOffsetProgress());
-  }
-  if (elements.mapTileZoomOffsetSliderFrame) {
-    elements.mapTileZoomOffsetSliderFrame.style.setProperty("--zoom-offset-progress", mapTileZoomOffsetProgress());
-    elements.mapTileZoomOffsetSliderFrame.dataset.offsetValue = String(state.mapTileZoomOffset);
-  }
-  elements.mapTileZoomOffsetScaleLabels?.forEach((item) => {
-    item.classList.toggle("active", Number.parseInt(item.dataset.zoomOffsetValue || "", 10) === state.mapTileZoomOffset);
+  const offset = state.mapTileZoomOffset;
+  syncLevelOptions(elements.mapTileZoomOffsetInput, offset);
+  elements.mapTileZoomOffsetValue.textContent = t("map.zoomOffsetValue", {
+    value: offset === 0 ? `0 (${t("map.zoomOffsetDefault")})` : signedLevel(offset),
   });
-  if (elements.mapTileZoomOffsetValue) {
-    elements.mapTileZoomOffsetValue.textContent = t("map.zoomOffsetValue", {
-      value: state.mapTileZoomOffset === 0 ? `${label} (${t("map.zoomOffsetDefault")})` : label,
-    });
-  }
 }
 
 function applyMapTileZoomOffset(value, { persist = true, announce = true } = {}) {
@@ -2997,7 +2985,7 @@ function applyMapTileZoomOffset(value, { persist = true, announce = true } = {})
   updateMapTileZoomOffsetControl();
   refreshOnlineBaseLayer({ bumpVersion: true });
   if (announce) {
-    setStatus(t("map.zoomOffsetChanged", { value: mapTileZoomOffsetLabel(normalized) }));
+    setStatus(t("map.zoomOffsetChanged", { value: signedLevel(normalized) }));
   }
 }
 
@@ -3024,7 +3012,7 @@ function updateMapTypeOptionState() {
   });
   elements.onlineMapSettingsPanel?.classList.toggle("hidden", currentMapSourceMode() !== "online");
   elements.offlineMapSettingsPanel?.classList.toggle("hidden", currentMapSourceMode() !== "offline");
-  elements.mapTileZoomOffsetInput.closest(".map-zoom-offset-control").classList.toggle("hidden", onlineBaseType() !== "terrain");
+  elements.mapTileZoomOffsetInput.closest(".level-control").classList.toggle("hidden", onlineBaseType() !== "terrain");
 }
 
 function updateMapTypeOptionLabels() {
@@ -3305,6 +3293,8 @@ function applyMapSourceChoice(mode) {
 function applyOnlineMapProvider(provider) {
   const normalized = normalizeOnlineMapProvider(provider);
   if (state.onlineMapProvider === normalized && currentMapSourceMode() === "online" && state.baseMap === onlineBaseType()) {
+    // An explicit click can accept a temporary fallback as the user's choice.
+    writeLocalStorageValue("navplannerOnlineMapProvider", normalized);
     return;
   }
   state.onlineMapProvider = normalized;
@@ -3426,39 +3416,23 @@ function updateMapOverlayControlLabels() {
   updateOverlayDensityControls();
 }
 
-function signedDensity(level) {
-  return level > 0 ? `+${level}` : String(level);
-}
-
-function installOverlayDensityOptions(group) {
-  group.innerHTML = MAP_OVERLAY_DENSITIES.map(level => `
-    <label>
-      <input type="radio" name="${group.id}" value="${level}" data-overlay-density="${level}" />
-      <span>${signedDensity(level)}</span>
-    </label>
-  `).join("");
-  group.addEventListener("change", event => {
-    const level = Number(event.target.value);
-    if (!MAP_OVERLAY_DENSITIES.includes(level) || level === state.mapOverlayDensity) return;
-    state.mapOverlayDensity = level;
-    writeLocalStorageValue("navplannerMapOverlayDensity", String(level));
-    updateOverlayDensityControls();
-    invalidateNavLayout();
-  });
+function applyOverlayDensity(level, { persist = true } = {}) {
+  if (!MAP_OVERLAY_DENSITIES.includes(level) || level === state.mapOverlayDensity) return;
+  state.mapOverlayDensity = level;
+  if (persist) writeLocalStorageValue("navplannerMapOverlayDensity", String(level));
+  updateOverlayDensityControls();
+  invalidateNavLayout();
 }
 
 function updateOverlayDensityControls() {
   const level = state.mapOverlayDensity;
-  const defaultLabel = `0 (${t("map.zoomOffsetDefault")})`;
-  document.querySelectorAll("input[data-overlay-density]").forEach(input => {
-    input.checked = Number(input.value) === level;
-    if (input.value === "0") input.setAttribute("aria-label", defaultLabel);
-  });
+  syncLevelOptions(elements.settingsOverlayDensity, level);
+  syncLevelOptions(mapOverlayControlContainer.querySelector("#mapOverlayDensity"), level);
   const toggle = mapOverlayControlContainer.querySelector("#overlayDensityToggle");
-  const value = level === 0 ? defaultLabel : signedDensity(level);
+  const value = level === 0 ? `0 (${t("map.zoomOffsetDefault")})` : signedLevel(level);
   toggle.title = `${t("map.overlay.density")}: ${value}`;
   toggle.setAttribute("aria-label", toggle.title);
-  toggle.dataset.level = level === 0 ? "" : signedDensity(level);
+  toggle.dataset.level = level === 0 ? "" : signedLevel(level);
 }
 
 function setOverlayDensityOpen(open) {
@@ -3683,7 +3657,7 @@ function createMapOverlayControl() {
     const etopsToggle = L.DomUtil.create("button", "map-overlay-toggle map-overlay-etops is-hidden", etopsWrap);
     etopsToggle.id = "etopsToggleBtn";
     etopsToggle.type = "button";
-    etopsToggle.setAttribute("aria-haspopup", "true");
+    etopsToggle.setAttribute("aria-controls", "etopsPopover");
     etopsToggle.setAttribute("aria-expanded", "false");
     etopsToggle.innerHTML = etopsIconMarkup();
     etopsToggle.addEventListener("click", () => {
@@ -3721,14 +3695,14 @@ function createMapOverlayControl() {
       </button>
       <div id="overlayDensityPopover" hidden>
         <strong id="mapOverlayDensityTitle" data-i18n="map.overlay.density"></strong>
-        <div id="mapOverlayDensity" class="overlay-density-options" role="radiogroup" aria-labelledby="mapOverlayDensityTitle"></div>
+        <div id="mapOverlayDensity" class="level-options" role="radiogroup" aria-labelledby="mapOverlayDensityTitle"></div>
       </div>
     `;
     const densityPanel = density.querySelector("#overlayDensityPopover");
     density.querySelector("#overlayDensityToggle").addEventListener("click", () => {
       setOverlayDensityOpen(densityPanel.hidden);
     });
-    installOverlayDensityOptions(density.querySelector("#mapOverlayDensity"));
+    installLevelOptions(density.querySelector("#mapOverlayDensity"), MAP_OVERLAY_DENSITIES, applyOverlayDensity);
 
     updateMapOverlayControlLabels();
     updateMapOverlayControlState();
@@ -3987,6 +3961,9 @@ function clearRouteDrawingState() {
   state.currentRouteLayerKind = "route";
   state.routeViewportIntent = "none";
   state.routeAutoFitLatLngs = [];
+  state.routeAutoFitPasses = 0;
+  state.routeAutoFitLastSize = [0, 0];
+  state.routeAutoFitResizeEventSize = null;
   cancelScheduledRouteAutoFit();
   state.lastRouteWasGenerated = false;
   state.lastGeneratedRouteDisplay = "";
@@ -4135,6 +4112,7 @@ function setDrawingHistoryStatus(message, isError = false) {
 }
 
 function clearAllMapDrawings(options = {}) {
+  cancelFR24CardOperations();
   const eventLike = options && typeof options === "object" && "target" in options;
   const recordHistory = eventLike ? true : options.recordHistory !== false;
   if (!drawingSnapshotHasContent(currentDrawingSnapshot())) {
@@ -4186,6 +4164,7 @@ function redoMapDrawing() {
 }
 
 function updateTrackHistoryControlState() {
+  state.scheduleWorkspaceSave?.();
   if (elements.fr24MatchImportedButton) {
     const canMatch = Boolean(
       state.fr24TrackPayload?.planned !== true
@@ -6189,7 +6168,11 @@ async function resetAllSettingsAndCaches() {
     invalidateDetailRefresh();
     state.mapCacheStatus = mapCachePayload;
     state.fr24CacheStatus = fr24CachePayload;
-    state.onlineMapProvider = "arcgis";
+    // Detach the previous source before resetting theme and cache state.
+    // The normal source switch below mounts the default with the final style.
+    hideVectorMap();
+    setRasterBaseLayer("");
+    state.onlineMapProvider = DEFAULT_ONLINE_MAP_PROVIDER;
     setMapSourceMode("online", { persist: false });
     state.baseMap = "terrain";
     state.mapTileZoomOffset = 0;
@@ -6226,15 +6209,9 @@ async function resetAllSettingsAndCaches() {
     applyAppIconChoice("style1-day-medium", { persist: false, notifyNative: true });
     updateMapTypeOptionLabels();
     updateMapTileZoomOffsetControl();
-    map.getContainer().dataset.baseMap = "terrain";
-    hideVectorMap();
-    clearActiveMapAttribution();
-    setRasterBaseLayer("terrain");
-    updateMapTypeOptionState();
-    applyMapOverlayVisibility();
     refreshOnlineBaseLayer({ bumpVersion: true });
-    map.invalidateSize({ pan: false });
-    invalidateNavLayout();
+    setBaseMap(onlineBaseType(), { persist: false });
+    applyMapOverlayVisibility();
     setStatus(t("settings.resetAllDone"), false, "success", { toast: true });
   } finally {
     if (button) {
@@ -8454,6 +8431,8 @@ function fitRememberedRouteBounds(options = {}) {
   }
   state.routeViewportIntent = "auto";
   state.programmaticMapViewUntil = performance.now() + 1200;
+  state.routeAutoFitPasses++;
+  state.routeAutoFitLastSize = [map.getSize().x, map.getSize().y];
   map.fitBounds(L.latLngBounds(state.routeAutoFitLatLngs), {
     padding: options.padding || routeAutoFitPadding(),
     animate: Boolean(options.animate),
@@ -8467,17 +8446,30 @@ function fitRememberedRouteBounds(options = {}) {
  * 功能：在移动 banner / 详情布局稳定后重新适配航路。
  * 边界：只有仍处于 auto 意图时执行；用户平移、缩放或进入局部预览后静默取消。
  */
+function hasAutoFitRouteIntent() {
+  return state.routeViewportIntent === "auto" && state.routeAutoFitLatLngs.length >= 2
+    && !map._popup?.isOpen() && !(state.telemetryMode !== "off" && state.telemetryFollow);
+}
+
+function canAutoFitRoute() {
+  return hasAutoFitRouteIntent()
+    && !map._animatingZoom && !map._panAnim?._inProgress;
+}
+
 function scheduleRouteAutoFitAfterLayout(delayMs = 150) {
-  if (state.routeViewportIntent !== "auto" || state.routeAutoFitLatLngs.length < 2) {
-    return;
-  }
+  if (!hasAutoFitRouteIntent()) return;
   cancelScheduledRouteAutoFit();
   const version = state.routeAutoFitVersion;
-  state.routeAutoFitTimer = window.setTimeout(() => {
+  const attempt = () => {
     state.routeAutoFitTimer = 0;
+    if (version !== state.routeAutoFitVersion || !hasAutoFitRouteIntent()) return;
+    if (!canAutoFitRoute()) {
+      state.routeAutoFitTimer = window.setTimeout(attempt, 32);
+      return;
+    }
     window.requestAnimationFrame(() => {
       window.requestAnimationFrame(() => {
-        if (version !== state.routeAutoFitVersion || state.routeViewportIntent !== "auto") {
+        if (version !== state.routeAutoFitVersion || !canAutoFitRoute()) {
           return;
         }
         map.invalidateSize({ animate: false, pan: false });
@@ -8485,10 +8477,11 @@ function scheduleRouteAutoFitAfterLayout(delayMs = 150) {
         scheduleRouteLabelRender();
       });
     });
-  }, Math.max(0, delayMs));
+  };
+  state.routeAutoFitTimer = window.setTimeout(attempt, Math.max(0, delayMs));
 }
 
-function syncMapAfterMobilePanelResize({ autoFit = false } = {}) {
+function syncMapAfterMobilePanelResize() {
   if (state.mobilePanelResizeFrame) {
     window.cancelAnimationFrame(state.mobilePanelResizeFrame);
     state.mobilePanelResizeFrame = 0;
@@ -8499,11 +8492,13 @@ function syncMapAfterMobilePanelResize({ autoFit = false } = {}) {
   }
   state.mobilePanelDeferredVectorResize = false;
   updateMapHeightBand(map.getContainer());
-  const prevSuppress = state.suppressRouteAutoFitOnResize;
-  if (!autoFit) {
-    state.suppressRouteAutoFitOnResize = true;
-    cancelScheduledRouteAutoFit();
+  const shouldRefitRoute = hasAutoFitRouteIntent();
+  if (shouldRefitRoute && (map._animatingZoom || map._panAnim?._inProgress)) {
+    map.stop();
   }
+  const prevSuppress = state.suppressRouteAutoFitOnResize;
+  state.suppressRouteAutoFitOnResize = true;
+  cancelScheduledRouteAutoFit();
   try {
     invalidateMapSizeWithoutDrift({ animate: false, pan: false });
     if (vectorMapResizeFrame) {
@@ -8519,18 +8514,25 @@ function syncMapAfterMobilePanelResize({ autoFit = false } = {}) {
   } finally {
     state.suppressRouteAutoFitOnResize = prevSuppress;
   }
-  if (autoFit) {
-    scheduleRouteAutoFitAfterLayout(120);
+  // Refit after the grid has committed its new size, never during the drag.
+  // Two animation frames avoid fitting against the old mobile sheet height.
+  // A manual camera, focused procedure or open popup retains its own anchor.
+  if (shouldRefitRoute && hasAutoFitRouteIntent() && isMobileWorkbenchLayout()) {
+    // Keep the immediate view usable and schedule a second fit after the CSS
+    // sheet transition/ResizeObserver tail has committed its final size.
+    fitRememberedRouteBounds({ animate: false });
+    scheduleRouteLabelRender();
+    scheduleRouteAutoFitAfterLayout(240);
   }
 }
 
-function scheduleMobilePanelMapResize({ autoFit = false } = {}) {
+function scheduleMobilePanelMapResize() {
   if (state.mobilePanelResizeFrame) {
     return;
   }
   state.mobilePanelResizeFrame = window.requestAnimationFrame(() => {
     state.mobilePanelResizeFrame = 0;
-    syncMapAfterMobilePanelResize({ autoFit });
+    syncMapAfterMobilePanelResize();
   });
 }
 
@@ -8621,7 +8623,7 @@ function applyMobilePanelMapRatio(value, options = {}) {
     delete document.body.dataset.mobilePanelDragging;
     delete document.body.dataset.mobilePanelPressing;
     applyMobilePanelStateDataset(ratio);
-    scheduleMobilePanelMapResize({ autoFit: Boolean(options.autoFit) });
+    scheduleMobilePanelMapResize();
   }
 }
 
@@ -8690,7 +8692,7 @@ function installMobilePanelDragHandle() {
       applyMobilePanelStateDataset(targetRatio);
       delete document.body.dataset.mobilePanelDragging;
       delete document.body.dataset.mobilePanelPressing;
-      syncMapAfterMobilePanelResize({ autoFit: false });
+      syncMapAfterMobilePanelResize();
     });
   };
   const cancelPendingDragFrame = () => {
@@ -8766,7 +8768,7 @@ function installMobilePanelDragHandle() {
     delete document.body.dataset.mobilePanelDragging;
     clearMobilePanelDragVariables();
     restoreMapDraggingAfterMobilePanelDrag();
-    syncMapAfterMobilePanelResize({ autoFit: false });
+    syncMapAfterMobilePanelResize();
   };
 
   handle.addEventListener("pointerdown", (event) => {
@@ -8864,7 +8866,7 @@ function installMobilePanelDragHandle() {
   });
   window.addEventListener("orientationchange", () => {
     finishDrag();
-    window.setTimeout(() => applyMobilePanelMapRatio(state.mobilePanelMapRatio, { autoFit: true }), 180);
+    window.setTimeout(() => applyMobilePanelMapRatio(state.mobilePanelMapRatio), 180);
   });
 }
 
@@ -8874,15 +8876,32 @@ function installMobilePanelDragHandle() {
  * 输出：只处理表单控件点击，不抢占 touchstart 原生输入流程。
  */
 function installMobileInputTouchFocus() {
+  const isKeyboardTextControl = (control) => {
+    if (control instanceof HTMLTextAreaElement) {
+      return true;
+    }
+    if (!(control instanceof HTMLInputElement)) {
+      return false;
+    }
+    const type = (control.getAttribute("type") || control.type || "text").toLowerCase();
+    return [
+      "text",
+      "search",
+      "password",
+      "email",
+      "url",
+      "tel",
+      "number",
+      "decimal",
+    ].includes(type);
+  };
   if (isMacCompatibilityWorkbench()) {
     const editableControlFromTarget = (target) => {
       const control = target instanceof Element
         ? target.closest("input, textarea, [contenteditable='true']")
         : null;
-      if (!control || control.disabled || control.readOnly) {
-        return null;
-      }
-      return control;
+      if (!control || control.disabled || control.readOnly) return null;
+      return control.isContentEditable || isKeyboardTextControl(control) ? control : null;
     };
     const isEditableControl = (target) => Boolean(editableControlFromTarget(target));
     const releaseNativeInputResponder = () => postNativeEvent("blurFormControl");
@@ -8941,25 +8960,6 @@ function installMobileInputTouchFocus() {
   if (!isTouchInputWorkbench()) {
     return;
   }
-  const isKeyboardTextControl = (control) => {
-    if (control instanceof HTMLTextAreaElement) {
-      return true;
-    }
-    if (!(control instanceof HTMLInputElement)) {
-      return false;
-    }
-    const type = (control.getAttribute("type") || control.type || "text").toLowerCase();
-    return [
-      "text",
-      "search",
-      "password",
-      "email",
-      "url",
-      "tel",
-      "number",
-      "decimal",
-    ].includes(type);
-  };
   const formControlFromEvent = (event) => {
     const control = event.target instanceof Element
       ? event.target.closest("input, textarea, select")
@@ -9558,6 +9558,8 @@ function clearAirportDetails(slot, endpoint = null) {
 }
 
 function resetDatabaseDependentCaches() {
+  runtime.workspace("")?.catch(() => {});
+  state.databaseStatus = null;
   state.databaseGeneration++;
   stopActiveRouteOperation();
   invalidateFlightOperations();
@@ -10297,6 +10299,7 @@ function reconcileWorkbenchTabsForLayoutTransition() {
  */
 function setRouteControlsBusy(isBusy) {
   state.routeControlsBusy = Boolean(isBusy);
+  if (!state.routeControlsBusy) state.scheduleWorkspaceSave?.();
   [
     elements.planButton,
     elements.recalculateButton,
@@ -10322,6 +10325,7 @@ function setRouteControlsBusy(isBusy) {
  * 输出：函数处理结果，或对应的界面/地图副作用。
  */
 function beginRouteOperation(label) {
+  cancelFR24CardOperations();
   state.activeRouteAbortController?.abort();
   state.navOverlayVersion += 1;
   state.navOverlayDrawVersion += 1;
@@ -10605,7 +10609,7 @@ async function searchEntities(target, container) {
  * 输出：函数处理结果，或对应的界面/地图副作用。
  */
 function markerKeyForPoint(point, options = {}) {
-  return `${point.kind}:${point.ident}:${options.keySuffix || ""}`;
+  return `${point.kind}:${point.ident}:${point.lat}:${point.lon}:${options.keySuffix || ""}`;
 }
 
 /**
@@ -11551,30 +11555,52 @@ function registerRouteWaypointLabelCandidate(point, index, pointCount, popupPoin
   });
 }
 
-function registerRouteAirwayLabelCandidate(midpoint, leg, legPoints, copyKey) {
+function registerRouteAirwayLabelCandidate(leg, legPoints, copyKey) {
   const labelKey = routeAirwayLabelKey(leg);
-  const candidateKey = `${copyKey}:${labelKey}`;
-  const weight = legPoints.slice(1).reduce(
-    (total, point, index) => total + greatCircleDistanceNm(legPoints[index], point),
-    0,
-  );
-  const candidate = {
+  const path = legPoints.map(point => map.project(latLngForPoint(point), 0));
+  const length = path.slice(1).reduce((total, point, i) => total + point.distanceTo(path[i]), 0);
+  if (!length) return;
+  let remaining = length / 2;
+  let midpoint = path[0];
+  for (let i = 1; i < path.length; i++) {
+    const segment = path[i - 1].distanceTo(path[i]);
+    if (remaining <= segment && segment > 0) {
+      midpoint = path[i - 1].add(path[i].subtract(path[i - 1]).multiplyBy(remaining / segment));
+      break;
+    }
+    remaining -= segment;
+  }
+  state.routeLabelCandidates.push({
     kind: "airway",
     labelKey,
-    candidateKey,
-    lat: midpoint.lat,
-    lon: midpoint.lon,
+    candidateKey: `${copyKey}:${labelKey}`,
+    path,
+    midpoint,
     text: leg.name,
-    weight,
+    weight: legPoints.slice(1).reduce((total, point, i) => total + greatCircleDistanceNm(legPoints[i], point), 0),
     leg,
-  };
-  const existingIndex = state.routeLabelCandidates.findIndex((item) => item.candidateKey === candidateKey);
-  if (existingIndex === -1) {
-    state.routeLabelCandidates.push(candidate);
-  } else if ((state.routeLabelCandidates[existingIndex].weight || 0) < weight) {
-    // 同一航路名称沿当前世界副本只保留最长一段的中点标签。
-    state.routeLabelCandidates[existingIndex] = candidate;
+  });
+}
+
+function routeLabelAnchor(candidate, bounds) {
+  if (!candidate.path) return L.latLng(candidate.lat, candidate.lon);
+  if (bounds.contains(candidate.midpoint)) return map.unproject(candidate.midpoint, 0);
+  const previous = state.labelMarkers.get(candidate)?.getLatLng();
+  if (previous && bounds.contains(map.project(previous, 0))) return previous;
+  // At close range the middle of a multi-fix leg can be many screens away.
+  // Anchor to the longest visible section, not to a chord across a turn.
+  let best;
+  let longest = 0;
+  for (let i = 1; i < candidate.path.length; i++) {
+    const section = L.LineUtil.clipSegment(candidate.path[i - 1], candidate.path[i], bounds);
+    if (!section) continue;
+    const length = section[0].distanceTo(section[1]);
+    if (length > longest) {
+      longest = length;
+      best = section;
+    }
   }
+  return best && map.unproject(best[0].add(best[1]).divideBy(2), 0);
 }
 
 function routeWaypointLabelLimit(zoom) {
@@ -11731,12 +11757,18 @@ function renderRouteLabels() {
     return;
   }
 
+  const scale = 2 ** zoom;
+  const origin = map.containerPointToLayerPoint([0, 0]).add(map.getPixelOrigin());
+  const visiblePath = L.bounds(
+    origin.add([8, 8]).divideBy(scale),
+    origin.add(size).subtract([8, 8]).divideBy(scale),
+  );
+  const shownAirways = new Set();
   const eligible = state.routeLabelCandidates
     .filter((candidate) => routeLabelTierAllows(candidate, zoom))
-    .map((candidate) => ({
-      candidate,
-      point: map.latLngToContainerPoint([candidate.lat, candidate.lon]),
-    }))
+    .map(candidate => ({ candidate, latlng: routeLabelAnchor(candidate, visiblePath) }))
+    .filter(({ latlng }) => latlng)
+    .map(({ candidate, latlng }) => ({ candidate, latlng, point: map.latLngToContainerPoint(latlng) }))
     .filter(({ point }) => (
       point.x >= -ROUTE_LABEL_VIEWPORT_PADDING_PX
       && point.x <= size.x + ROUTE_LABEL_VIEWPORT_PADDING_PX
@@ -11749,7 +11781,8 @@ function renderRouteLabels() {
   let waypointVisible = 0;
   let airwayVisible = 0;
   const placements = [];
-  eligible.forEach(({ candidate, point }) => {
+  eligible.forEach(({ candidate, latlng, point }) => {
+    if (shownAirways.has(candidate.candidateKey)) return;
     const airway = candidate.kind === "airway";
     const width = routeLabelWidth(candidate, metrics);
     const transform = placeCallout(index, point, width, metrics.height, metrics.gap, airway);
@@ -11758,19 +11791,21 @@ function renderRouteLabels() {
       return;
     }
     retained.add(candidate);
-    if (airway) airwayVisible++;
-    else waypointVisible++;
-    placements.push({ candidate, airway, transform });
+    if (airway) {
+      airwayVisible++;
+      shownAirways.add(candidate.candidateKey);
+    } else waypointVisible++;
+    placements.push({ candidate, latlng, airway, transform });
   });
 
   // Phase 3: 集中执行所有 DOM 写入。
   for (const { node, transform } of procedureCardTransforms) {
     node.style.transform = transform;
   }
-  for (const { candidate, airway, transform } of placements) {
+  for (const { candidate, latlng, airway, transform } of placements) {
     let marker = state.labelMarkers.get(candidate);
     if (!marker) {
-      marker = addRouteLabel(candidate, (latlng) => {
+      marker = addRouteLabel(candidate, latlng, (latlng) => {
         selectRouteLabel(candidate.labelKey);
         if (airway) {
           setAirwayHighlight(airwayKeyForLeg(candidate.leg), true);
@@ -11780,6 +11815,8 @@ function renderRouteLabels() {
         }
       });
       state.labelMarkers.set(candidate, marker);
+    } else if (!marker.getLatLng().equals(latlng)) {
+      marker.setLatLng(latlng);
     }
     const node = marker.getElement()?.firstElementChild;
     if (node) node.style.transform = transform;
@@ -11862,8 +11899,8 @@ function normalizePopupPoint(point, fallbackKind = "waypoint") {
   };
 }
 
-function addRouteLabel({ lat, lon, text, kind }, onClick) {
-  const marker = L.marker([lat, lon], {
+function addRouteLabel({ text, kind }, latlng, onClick) {
+  const marker = L.marker(latlng, {
     pane: "labelPane",
     interactive: true,
     bubblingMouseEvents: false,
@@ -11885,7 +11922,7 @@ function airwayBadgeHeight() {
   return parseFloat(value) || 12;
 }
 
-function createNavLabelCollisionLayout(bounds, zoom, roundedZoom) {
+function createNavLabelCollisionLayout(bounds, zoom) {
   const mapSize = map.getSize();
   const compact = isCompactPhoneMap();
   // A build may span several display frames. Freeze the projection once:
@@ -11897,10 +11934,6 @@ function createNavLabelCollisionLayout(bounds, zoom, roundedZoom) {
   const routeIdentifiers = new Set(routePoints
     .map((point) => String(point.ident || point.identifier || "").trim().toUpperCase())
     .filter(Boolean));
-  const routeAirways = new Set((plan?.legs || [])
-    .filter((leg) => leg?.type === "airway")
-    .map((leg) => String(leg.name || leg.airway || "").trim().toUpperCase())
-    .filter(Boolean));
   const layout = {
     compact,
     airwayHeight: airwayBadgeHeight(),
@@ -11908,9 +11941,8 @@ function createNavLabelCollisionLayout(bounds, zoom, roundedZoom) {
     height: mapSize.y,
     origin,
     scale: 2 ** zoom,
-    ...chartDetail(roundedZoom, mapSize, state.mapOverlayDensity),
+    ...chartDetail(zoom, mapSize, state.mapOverlayDensity),
     routeIdentifiers,
-    routeAirways,
     accepted: 0,
     rejected: 0,
     counts: { airway: 0, airport: 0, runway: 0, ils: 0, waypoint: 0, navaid: 0 },
@@ -12678,19 +12710,23 @@ async function buildNavOverlay(payload, fetchBounds, roundedZoom, drawVersion) {
     phases[name] = performance.now() - t;
   };
   const zoom = map.getZoom();
-  const viewBounds = fetchBounds;
+  const density = state.mapOverlayDensity;
+  const overviewBadges = payload.packed && density > 0 && isMapOverlayVisible('route');
+  // A packed response may span several copies of the globe. Keep the data
+  // for future pans, but only build the labelled scene near this camera.
+  const buffered = overviewBadges ? currentMapBounds(0, 0.55) : null;
+  const viewBounds = buffered && boundsContainBounds(fetchBounds, buffered) ? buffered : fetchBounds;
   const worldOffsets = worldCopyOffsetsForBounds(viewBounds, 1);
   const { airports = [], navaids = [], waypoints = [], runways = [], ils = [] } = payload;
   const vector = isVectorBaseMap();
-  const layout = roundedZoom >= 6 ? createNavLabelCollisionLayout(viewBounds, zoom, roundedZoom) : null;
+  const layout = roundedZoom >= 6 || overviewBadges ? createNavLabelCollisionLayout(viewBounds, zoom) : null;
   const dark = document.documentElement.dataset.darkMapActive === 'true';
   const sprites = layout ? navigation.prepareSprites(layout.compact, layout.airwayHeight, dark) : null;
-  const airways = new AirwayLines(payload, zoom, viewBounds);
+  const airways = new AirwayLines(payload, zoom, viewBounds, density);
   // Use this scene's final label objects for dart clearance. A retained
   // segment can appear in several viewports; it doesn't own their badges.
   const badges = [];
   airways.setBadges(badges);
-  const density = state.mapOverlayDensity;
   const scene = { vector, dark, density, airways, sprites, labels: [], symbols: [], runways: [], ils: [] };
   // A wider query changes the database's per-region point selection and
   // airway repeat phase. A pan must not evict a fix under the user's finger.
@@ -12700,6 +12736,7 @@ async function buildNavOverlay(payload, fetchBounds, roundedZoom, drawVersion) {
     ? navigation.scene : null;
   const retainedPoints = new Set();
   const retainedLabels = new Set();
+  const preferredBadges = new Map();
   const pointKey = (type, point, lng) => `${type}:${point.ident}:${point.lat}:${lng}`;
   const labelKey = (type, text, lat, lng) => `${type}:${text}:${lat}:${lng}`;
   const counts = { airways: 0, airwayLabels: 0, main: 0, mainLabels: 0, terminal: 0, terminalLabels: 0, points: 0, pointLabels: 0 };
@@ -12718,8 +12755,9 @@ async function buildNavOverlay(payload, fetchBounds, roundedZoom, drawVersion) {
   function placeLabel(item, refine = false) {
     const { type, text, group } = item;
     const category = type === 'vor' || type === 'ndb' ? 'navaid' : type;
-    const reserved = type === 'airway' ? layout.routeAirways : layout.routeIdentifiers;
-    if (reserved.has(text.trim().toUpperCase())) {
+    // The reserved route corridor already excludes ink over the plan.
+    // Its name can also occur on a different, visible section.
+    if (!item.airway && layout.routeIdentifiers.has(text.trim().toUpperCase())) {
       layout.rejected++;
       return;
     }
@@ -12749,29 +12787,17 @@ async function buildNavOverlay(payload, fetchBounds, roundedZoom, drawVersion) {
     else counts.mainLabels++;
   }
 
-  function label(lat, lng, text, type, group, point, airway, symbolType, preferred) {
+  function label(lat, lng, text, type, group, point, symbolType, preferred) {
     if (!text || !layout) return;
     if (prior && retainedLabels.has(labelKey(type, text, lat, lng))) return;
-    const nominal = L.latLng(lat, lng);
-    let world = map.project(nominal, 0);
-    const item = { type, text: String(text), group, point, airway, symbolType, preferred };
-    if (airway) {
-      // Arithmetic latitude midpoints drift off the drawn segment at high
-      // latitudes. Use its projected midpoint in the nearest world copy.
-      const a = map.project(airway.path[0], 0);
-      const b = map.project(airway.path[1], 0);
-      const midpoint = a.add(b).divideBy(2);
-      midpoint.x += 256 * Math.round((world.x - midpoint.x) / 256);
-      world = midpoint;
-      item.nominal = nominal;
-      const limit = Math.min(layout.scale, 160 / (a.distanceTo(b) || 1));
-      item.segmentX = (b.x - a.x) * limit;
-      item.segmentY = (b.y - a.y) * limit;
-    }
+    const latlng = L.latLng(lat, lng);
+    queueLabel({ type, text: String(text), group, point, symbolType, preferred, latlng, world: map.project(latlng, 0) });
+  }
+
+  function queueLabel(item) {
+    const { world, symbolType } = item;
     const x = Math.round(world.x * layout.scale) - layout.origin.x;
     const y = Math.round(world.y * layout.scale) - layout.origin.y;
-    item.world = world;
-    item.latlng = airway ? map.unproject(world, 0) : nominal;
     item.screen = { x, y };
     item.rank = chartLabelRank(item);
     // Leave room for both the symbol halo and the 1px text collision pad.
@@ -12788,15 +12814,7 @@ async function buildNavOverlay(payload, fetchBounds, roundedZoom, drawVersion) {
     const inside = ({ lat, lng }) => lat >= overlap.south && lat <= overlap.north
       && lng >= overlap.west && lng <= overlap.east && lat >= viewBounds.south && lat <= viewBounds.north
       && lng >= viewBounds.west && lng <= viewBounds.east;
-    // For z6/7 where even line selection can be capped, retain a badge
-    // only when its underlying segment still exists in the incoming data.
-    const segmentKey = row => `${row.name}:${row.from}:${row.to}:${row.path[0][0]}:${row.path[0][1]}`;
-    const segments = new Map();
     await runPhase('overlap', async () => {
-      await buildNavOverlayChunked(airways.rows.length, budget, i => {
-        const row = airways.rows[i];
-        segments.set(segmentKey(row), row);
-      });
       await buildNavOverlayChunked(prior.symbols.length, budget, i => {
         const item = prior.symbols[i];
         if (!inside(item.latlng)) return;
@@ -12811,19 +12829,28 @@ async function buildNavOverlay(payload, fetchBounds, roundedZoom, drawVersion) {
       await buildNavOverlayChunked(prior.labels.length, budget, i => {
         const { type, text, group, point, airway, latlng, nominal, symbolType, placement } = prior.labels[i];
         if (!inside(latlng)) return;
-        const segment = airway && segments.get(segmentKey(airway));
-        if (airway && !segment) return;
-        const source = nominal || latlng;
-        label(source.lat, source.lng, text, type, group, point, segment, symbolType, placement);
-        retainedLabels.add(labelKey(type, text, source.lat, source.lng));
+        if (airway) {
+          preferredBadges.set(labelKey(type, text, nominal.lat, nominal.lng), placement);
+          return;
+        }
+        label(latlng.lat, latlng.lng, text, type, group, point, symbolType, placement);
+        retainedLabels.add(labelKey(type, text, latlng.lat, latlng.lng));
       });
     });
   }
 
-  function addAirwayLabel(airway, lat, lon) {
-    if (isMapOverlayVisible('route')) label(lat, lon, airway.name, 'airway', 'route', null, airway);
+  function addAirwayLabel(airway, world, delta, length, margin) {
+    const nominal = map.unproject(world, 0);
+    const preferred = preferredBadges.size ? preferredBadges.get(labelKey('airway', airway.name, nominal.lat, nominal.lng)) : undefined;
+    // Collision alternatives may slide along the line, never past a fix.
+    const limit = layout.scale * Math.min(2 * margin, 160 / length);
+    queueLabel({
+      type: 'airway', text: airway.name, group: 'route', airway, preferred,
+      nominal, latlng: nominal, world, segmentX: delta.x * limit, segmentY: delta.y * limit,
+    });
   }
-  await runPhase('airways', () => buildNavOverlayChunked(airways.length, budget, i => airways.add(i, addAirwayLabel)));
+  const offerBadge = layout && isMapOverlayVisible('route') ? addAirwayLabel : null;
+  await runPhase('airways', () => buildNavOverlayChunked(airways.length, budget, i => airways.add(i, offerBadge)));
   counts.airways = airways.indices.length;
 
   await runPhase('runways_ils', async () => {
@@ -12870,7 +12897,7 @@ async function buildNavOverlay(payload, fetchBounds, roundedZoom, drawVersion) {
       if (group === 'terminalWaypoints') counts.terminal++;
       else if (group === 'otherWaypoints') counts.points++;
       else counts.main++;
-      if (roundedZoom >= 7) label(point.lat, lng, point.ident, category, group, point, null, type);
+      if (roundedZoom >= 7) label(point.lat, lng, point.ident, category, group, point, type);
     }
   }
   await runPhase('airports', () => buildNavOverlayChunked(airports.length, budget, i => {
@@ -12905,7 +12932,7 @@ async function buildNavOverlay(payload, fetchBounds, roundedZoom, drawVersion) {
     layout.index.reserve({ left: x - radius, right: x + radius, top: y - radius, bottom: y + radius }, 'symbol');
   }));
   await runPhase('placement', async () => {
-    visibleLabels.sort((a, b) => a.rank - b.rank);
+    visibleLabels.sort((a, b) => a.rank - b.rank || Number(b.preferred != null) - Number(a.preferred != null));
     await buildNavOverlayChunked(visibleLabels.length, budget, i => placeLabel(visibleLabels[i], sprites.nativeText));
     await buildNavOverlayChunked(placements.length, budget, i => finishNavLabel(layout, scene.labels[i], placements[i]));
   });
@@ -13001,13 +13028,15 @@ async function refreshNavOverlay(motion = null) {
     state.navOverlayDrawVersion++;
     pendingOverlay = null;
   }
-  if (zoom < 6 && state.navOverlayDrawZoom < 6 && state.navOverlayDrawPayload?.packed
+  const reusePacked = zoom < 6 && state.navOverlayPayload?.packed;
+  if (reusePacked && state.mapOverlayDensity <= 0 && state.navOverlayDrawZoom < 6
       && boundsContainBounds(state.navOverlayDrawBounds, desired)) {
     // Identical geometry and click data at every level below z6.
     if (zoom === Math.round(map.getZoom())) state.navOverlayZoom = state.navOverlayDrawZoom = zoom;
     return;
   }
-  const reused = state.navOverlayPayload && zoom === state.navOverlayZoom && boundsContainBounds(state.navOverlayFetchBounds, desired);
+  const reused = state.navOverlayPayload && (zoom === state.navOverlayZoom || reusePacked)
+    && boundsContainBounds(state.navOverlayFetchBounds, desired);
   if (reused && covers(state.navOverlayDrawZoom, state.navOverlayDrawBounds)
       && (motion || Math.abs(state.navOverlayLabelStats.zoom - map.getZoom()) < 0.01)) return;
   if (previousOverlay && zoom === Math.round(map.getZoom()) && covers(previousOverlay.zoom, previousOverlay.fetchBounds)
@@ -13066,7 +13095,7 @@ async function refreshNavOverlay(motion = null) {
       await drawNavOverlay(payload, bounds, zoom);
       // moveend can join a build that is still using a fractional preview
       // scale. Recheck collisions at the final scale without refetching.
-      if (pendingOverlay === request && !navigation.mode && zoom >= 6
+      if (pendingOverlay === request && !navigation.mode && (zoom >= 6 || state.mapOverlayDensity > 0)
           && Math.abs(state.navOverlayLabelStats?.zoom - map.getZoom()) >= 0.01) {
         scheduleNavOverlayRetry(0);
       }
@@ -13233,6 +13262,7 @@ map.on("viewreset", () => {
   syncVectorMap();
 });
 map.on("resize", () => {
+  if (state.routeViewportIntent === "auto") state.routeAutoFitResizeEventSize = [map.getSize().x, map.getSize().y];
   updateMapHeightBand(map.getContainer());
   invalidateRouteLabelMetrics();
   refreshNavOverlayDebounced();
@@ -13262,7 +13292,7 @@ map.on("click", (event) => {
     return;
   }
   if (hit?.airway) {
-    showAirwayPopupFromEvent(hit.airway, event);
+    showAirwayPopupFromEvent(hit.airway, { ...event, latlng: hit.label?.latlng || event.latlng });
     return;
   }
   map.closePopup();
@@ -13330,55 +13360,13 @@ document.addEventListener("click", handleNavPopupRouteButtonClick, true);
 document.addEventListener("click", handleAirportPopupActionClick, true);
 
 /**
- * 功能：计算 `pointDistance` 对应的业务逻辑。
- * 输入：a、b。
- * 输出：函数处理结果，或对应的界面/地图副作用。
- */
-function pointDistance(a, b) {
-  return Math.hypot(a.lat - b.lat, a.lon - b.lon);
-}
-
-/**
- * 功能：计算 `pointAtHalfLength` 对应的业务逻辑。
- * 输入：path。
- * 输出：函数处理结果，或对应的界面/地图副作用。
- */
-function pointAtHalfLength(path) {
-  if (!path.length) {
-    return null;
-  }
-  let total = 0;
-  for (let index = 1; index < path.length; index += 1) {
-    total += pointDistance(path[index - 1], path[index]);
-  }
-  let traversed = 0;
-  const halfway = total / 2;
-  for (let index = 1; index < path.length; index += 1) {
-    const segmentLength = pointDistance(path[index - 1], path[index]);
-    if (traversed + segmentLength >= halfway) {
-      const remain = halfway - traversed;
-      const ratio = segmentLength === 0 ? 0 : remain / segmentLength;
-      return {
-        lat: path[index - 1].lat + (path[index].lat - path[index - 1].lat) * ratio,
-        lon: path[index - 1].lon + (path[index].lon - path[index - 1].lon) * ratio,
-      };
-    }
-    traversed += segmentLength;
-  }
-  return path.at(-1);
-}
-
-/**
  * 功能：按顺序游标匹配航段对应的航点子序列，防止重名航点错配。
  * 输入：points、leg、fromIndex。
  * 输出：{ points, nextIndex }。
  */
 function matchLegPoints(points, leg, fromIndex = 0) {
   const safeFrom = Math.max(0, Math.min(points.length, fromIndex));
-  let startIndex = points.findIndex((point, index) => index >= safeFrom && point.ident === leg.entry);
-  if (startIndex === -1 && safeFrom > 0) {
-    startIndex = points.findIndex((point) => point.ident === leg.entry);
-  }
+  const startIndex = points.findIndex((point, index) => index >= safeFrom && point.ident === leg.entry);
   if (startIndex === -1) {
     return { points: [], nextIndex: safeFrom };
   }
@@ -13718,7 +13706,7 @@ function drawRouteCopy(points, payload, routeAssociations, longitudeOffset) {
         const latlngs = legPoints.map(latLngForPoint);
         const visibleLayer = L.polyline(latlngs, {
           pane: "routePane",
-          renderer: routeCanvasRenderer,
+          renderer: routeRenderer,
           color: routeStyle.color,
           weight: routeStrokeWeight(5),
           opacity: 0.98,
@@ -13748,9 +13736,8 @@ function drawRouteCopy(points, payload, routeAssociations, longitudeOffset) {
         });
         registerAirwaySegmentLayer(airwayKey, visibleLayer, hitLayer);
       }
-      const midpoint = leg.type === "airway" && legPoints.length ? pointAtHalfLength(legPoints) : null;
-      if (midpoint && leg.type === "airway") {
-        registerRouteAirwayLabelCandidate(midpoint, leg, legPoints, copyKey);
+      if (leg.type === "airway" && legPoints.length >= 2) {
+        registerRouteAirwayLabelCandidate(leg, legPoints, copyKey);
       }
     });
 
@@ -13907,7 +13894,12 @@ function drawRoute(payload, options = {}) {
   if (options.fitBounds !== false) {
     state.routeViewportIntent = "auto";
     state.programmaticMapViewUntil = performance.now() + 1200;
-    map.fitBounds(L.latLngBounds(completeRouteBounds), { padding: routeAutoFitPadding() });
+    // A phone's sheet and first label layout must use the final camera,
+    // not a frame from the previous airport's fly-to or GL zoom glide.
+    map.fitBounds(L.latLngBounds(completeRouteBounds), {
+      padding: routeAutoFitPadding(),
+      ...(isCompactPhoneMap() ? { animate: false } : {}),
+    });
   }
   applyMapOverlayVisibility();
   scheduleRouteLabelRender();
@@ -14073,7 +14065,7 @@ function drawProcedure(type, path, points, color, options = {}) {
   procedureWorlds = worldCopyOffsetsForBounds(currentMapBounds(0, 0.2)).join();
   const primaries = offsets.map((offset) => L.polyline(shiftLatLngsLongitude(latlngs, offset), {
     pane: "routePane",
-    renderer: routeCanvasRenderer,
+    renderer: routeRenderer,
     color,
     weight: routeStrokeWeight(5),
     opacity: 0.98,
@@ -14116,7 +14108,7 @@ function drawApproach(primaryPath, missedPath, points, options = {}) {
   procedureWorlds = worldCopyOffsetsForBounds(currentMapBounds(0, 0.2)).join();
   const primaries = offsets.map((offset) => L.polyline(shiftLatLngsLongitude(latlngs, offset), {
     pane: "routePane",
-    renderer: routeCanvasRenderer,
+    renderer: routeRenderer,
     color: MAP_COLORS.approach,
     weight: routeStrokeWeight(5),
     opacity: 0.98,
@@ -14132,7 +14124,7 @@ function drawApproach(primaryPath, missedPath, points, options = {}) {
     offsets.forEach((offset) => {
       L.polyline(shiftLatLngsLongitude(missedLatLngs, offset), {
         pane: "routePane",
-        renderer: routeCanvasRenderer,
+        renderer: routeRenderer,
         color: MAP_COLORS.approach,
         weight: routeStrokeWeight(2),
         opacity: 0.95,
@@ -14981,6 +14973,10 @@ async function loadAirportIntoPanel(ident, slot, options = {}) {
     options.signal?.removeEventListener("abort", abort);
     if (state.airportRequests.get(prefix) === controller) state.airportRequests.delete(prefix);
   }
+  return applyAirportToPanel(payload, prefix, options);
+}
+
+async function applyAirportToPanel(payload, prefix, options = {}) {
   if (
     state.procedureOverview?.slot === prefix
     && state.procedureOverview.airport !== payload.airport.airport_identifier
@@ -15779,6 +15775,11 @@ async function applyRoutePayload(payload, departure, arrival, options = {}) {
     pushDrawingUndoState();
   }
   if (!options.trackMatch) clearMatchRestore();
+  if (state.fr24TrackPayload?.planned && (
+    state.currentRouteAirports?.departure !== departure || state.currentRouteAirports?.arrival !== arrival
+  )) {
+    clearFR24TrackDrawing({ recordHistory: false });
+  }
   drawRoute(payload, { routeLayerKind });
   renderLegs(payload.legs || []);
   elements.routeInput.value = routeStringFromPayload(payload);
@@ -15803,6 +15804,7 @@ async function applyRoutePayload(payload, departure, arrival, options = {}) {
     }
   }));
   throwIfAborted(options.signal);
+  state.scheduleWorkspaceSave?.();
   setActiveAirportSlot("departure");
   renderRunwayButtons("departure");
   renderRunwayButtons("arrival");
@@ -15852,6 +15854,14 @@ async function buildRoute(options = {}) {
   if (!departure || !arrival) {
     setStatus(t("route.needAirports"), true);
     return;
+  }
+
+  // A previous fly-to or animated pan must not finish after the new route
+  // has fitted its own bounds. Otherwise its stale destination can clip the
+  // newly calculated route on a phone's compact map.
+  if (map._animatingZoom || map._panAnim?._inProgress) {
+    map.stop();
+    finishNavigationIfIdle();
   }
 
   const controller = beginRouteOperation(t("route.operation.resolve"));
@@ -16263,7 +16273,7 @@ function buildRouteExchangeMeta() {
   };
 }
 
-function buildWorkspaceSnapshot() {
+function buildWorkspaceSnapshot({ includeRoute = true } = {}) {
   const normalizedRunways = cloneJSON(state.selectedRunways || {});
   const overrideEntries = Array.from(state.calculateAltitudeOverrides?.entries?.() || []);
   return {
@@ -16293,8 +16303,58 @@ function buildWorkspaceSnapshot() {
       altitudeOverrides: overrideEntries,
       stepOverrides: overrideEntries,
     },
-    routePayload: state.currentRoutePayload ? cloneJSON(state.currentRoutePayload) : null,
+    routePayload: includeRoute && state.currentRoutePayload ? cloneJSON(state.currentRoutePayload) : null,
   };
+}
+
+// Keep the current plan in the enclosing WKWebView, not in local storage.
+// A process restart must not trigger a replan, file import or live connection.
+async function resumeNativeWorkspace() {
+  if (runtime.capabilities.mode !== "webkit") return false;
+  const save = debounce(async () => {
+    const revision = state.databaseStatus?.database_revision;
+    if (!revision || state.routeControlsBusy) return;
+    const plan = buildWorkspaceSnapshot({ includeRoute: false });
+    const drawing = currentDrawingSnapshot();
+    // Track files can be very large and are not part of the active plan.
+    drawing.fr24Track = null;
+    drawing.fr24CurrentDrawnKey = null;
+    const center = map.getCenter();
+    const snapshot = {
+      revision, plan, drawing, manual: elements.manualInput.value,
+      center: [center.lat, center.lng], zoom: map.getZoom(),
+      detail: state.activeDetailTab, mobile: state.activeMobileTab, slot: state.activeAirportSlot,
+      airports: AIRPORT_SLOTS.map(slot => state[`${slot}Airport`]?.airport_identifier),
+    };
+    await runtime.workspace(JSON.stringify(snapshot)).catch(() => {});
+  }, 180);
+  try {
+    const snapshot = JSON.parse(await runtime.workspace() || "null");
+    if (!snapshot?.revision || snapshot.revision !== state.databaseStatus?.database_revision) return false;
+    const { plan, drawing } = snapshot;
+    Object.assign(state.selectedRunways, plan.runways);
+    state.avoidFixes = plan.avoidFixes;
+    restoreDrawingSnapshot(drawing);
+    for (const slot of AIRPORT_SLOTS) elements[`${slot}Input`].value = plan[slot] ?? snapshot.manual;
+    elements.routeInput.value = plan.route;
+    renderWaypointEditor();
+    applyImportedCalcSettings(plan.calc, plan.aircraft);
+    setEtopsMinutes(plan.etopsMinutes, { announce: false });
+    setMobileBottomTab(snapshot.mobile);
+    setDetailTab(snapshot.detail);
+    setActiveAirportSlot(snapshot.slot);
+    map.setView(snapshot.center, snapshot.zoom, { animate: false });
+    await Promise.allSettled(snapshot.airports.map((ident, i) =>
+      ident && loadAirportIntoPanel(ident, AIRPORT_SLOTS[i], { activate: false })));
+    return true;
+  } catch (error) {
+    console.warn("Could not restore the active plan", error);
+    return false;
+  } finally {
+    state.scheduleWorkspaceSave = save;
+    for (const event of ["input", "change", "click"]) document.addEventListener(event, save);
+    map.on("moveend", save);
+  }
 }
 
 async function handleRouteExportFormat(format) {
@@ -16731,6 +16791,13 @@ function invalidateFlightOperations() {
   stopFR24VerificationAutoSync();
   state.fr24QueryRequestVersion++;
   for (const controller of state.airportRequests.values()) controller.abort();
+  cancelFR24CardOperations();
+  setFR24QueryBusy(false);
+}
+
+function cancelFR24CardOperations() {
+  if (!state.fr24BusyByKey.size) return;
+  state.fr24QueryRequestVersion++;
   Array.from(state.fr24BusyByKey.entries()).forEach(([key, entry]) => {
     entry.controller?.abort?.();
     finishFR24CardProgress(key);
@@ -16886,120 +16953,71 @@ function isCanonicalAirportCode(value) {
 function fr24AirportCandidates(flight, side) {
   const values = [
     flight?.[`${side}_actual_code`],
+    flight?.[`${side}_actual_iata`],
     flight?.[`${side}_icao`],
     flight?.[`${side}_iata`],
-    flight?.[`${side}_actual_iata`],
   ].map((value) => String(value || "").trim().toUpperCase()).filter(Boolean);
   return [...new Set(values)];
 }
 
-async function loadFR24AirportIntoPlan(flight, side, slot, options = {}) {
-  const candidates = fr24AirportCandidates(flight, side);
-  let lastError = null;
-  for (const candidate of candidates) {
+// Resolve both endpoints against the same navigation database without touching
+// the current plan. A scheduled preview is a separate drawing, never a plan edit.
+async function resolveFR24Airport(candidates, signal) {
+  for (const code of candidates) {
+    if (!/^[A-Z0-9]{3,4}$/.test(code)) continue;
     try {
-      const payload = await loadAirportIntoPanel(candidate, slot, {
-        signal: options.signal,
-        activate: false,
-      });
-      const ident = isCanonicalAirportCode(candidate)
-        ? candidate
-        : String(payload?.airport?.airport_identifier || candidate).trim().toUpperCase();
-      if (isCanonicalAirportCode(ident)) {
-        return { ident, payload };
-      }
+      const payload = await fetchJson(`/api/airport/${encodeURIComponent(code)}`, { signal });
+      const ident = String(payload?.airport?.airport_identifier || "").trim().toUpperCase();
+      if (isCanonicalAirportCode(ident)) return { ident, payload };
     } catch (error) {
-      if (isAbortError(error)) {
-        throw error;
-      }
-      lastError = error;
+      if (isAbortError(error)) throw error;
     }
   }
-  if (lastError) {
-    throw lastError;
-  }
-  return null;
+  throw new Error(t("query.flightAirportUnavailable", { code: candidates.join(" / ") || "—" }));
+}
+
+async function resolveFR24Airports(flight, signal, { allowManual = false } = {}) {
+  const origins = fr24AirportCandidates(flight, "origin");
+  const destinations = fr24AirportCandidates(flight, "dest");
+  // Only an actual track with no airport metadata can use a manually entered pair.
+  if (allowManual && !origins.length && !destinations.length) return optionalQueryRouteInputs();
+  const [origin, destination] = await Promise.all([
+    resolveFR24Airport(origins, signal),
+    resolveFR24Airport(destinations, signal),
+  ]);
+  throwIfAborted(signal);
+  return {
+    departure: origin.ident,
+    arrival: destination.ident,
+    airports: { departure: origin.payload, arrival: destination.payload },
+  };
 }
 
 async function syncPlanAirportsFromFR24Flight(flight, options = {}) {
-  const originCandidates = fr24AirportCandidates(flight, "origin");
-  const destinationCandidates = fr24AirportCandidates(flight, "dest");
-  if (!originCandidates.length || !destinationCandidates.length) {
-    return optionalQueryRouteInputs();
+  const { signal, requestVersion } = options;
+  const departure = elements.departureInput.value;
+  const arrival = elements.arrivalInput.value;
+  const route = await resolveFR24Airports(flight, signal, { allowManual: true });
+  throwIfAborted(signal);
+  if (requestVersion != null && requestVersion !== state.fr24QueryRequestVersion) return null;
+  if (departure !== elements.departureInput.value || arrival !== elements.arrivalInput.value) return null;
+  if (!route?.airports || isFR24PlannedFlight(flight)) return route;
+  const slots = ["departure", "arrival"];
+  const changed = slots.filter(slot => elements[`${slot}Input`].value.trim().toUpperCase() !== route[slot]);
+  if (!changed.length) return route;
+  for (const slot of changed) {
+    state.airportRequests.get(slot)?.abort();
+    elements[`${slot}Input`].value = route[slot];
+    state.selectedRunways[slot] = "ALL";
   }
-
-  const currentDeparture = elements.departureInput.value.trim().toUpperCase();
-  const currentArrival = elements.arrivalInput.value.trim().toUpperCase();
-  const advertisedDeparture = originCandidates.find(isCanonicalAirportCode) || "";
-  const advertisedArrival = destinationCandidates.find(isCanonicalAirportCode) || "";
-  const originHasActualCode = Boolean(String(flight?.origin_actual_code || "").trim());
-  const destinationHasActualCode = Boolean(String(flight?.dest_actual_code || "").trim());
-  const alreadyMatches = (originHasActualCode
-    ? isCanonicalAirportCode(flight?.origin_actual_code)
-      && currentDeparture === String(flight.origin_actual_code).trim().toUpperCase()
-    : originCandidates.includes(currentDeparture))
-    && (destinationHasActualCode
-      ? isCanonicalAirportCode(flight?.dest_actual_code)
-        && currentArrival === String(flight.dest_actual_code).trim().toUpperCase()
-      : destinationCandidates.includes(currentArrival));
-  if (alreadyMatches) {
-    return { departure: currentDeparture, arrival: currentArrival };
-  }
-
-  // Fill the plan immediately so a successfully drawn track remains usable
-  // even if one airport-detail request is unavailable. Each side resolves
-  // independently from IATA/ICAO to the canonical database identifier.
-  const optimisticDeparture = advertisedDeparture
-    || (isCanonicalAirportCode(currentDeparture) ? currentDeparture : "");
-  const optimisticArrival = advertisedArrival
-    || (isCanonicalAirportCode(currentArrival) ? currentArrival : "");
-  if (optimisticDeparture) {
-    elements.departureInput.value = optimisticDeparture;
-  }
-  if (optimisticArrival) {
-    elements.arrivalInput.value = optimisticArrival;
-  }
-  const [departureSettled, arrivalSettled] = await Promise.allSettled([
-    loadFR24AirportIntoPlan(flight, "origin", "departure", options),
-    loadFR24AirportIntoPlan(flight, "dest", "arrival", options),
-  ]);
-  throwIfAborted(options.signal);
-  if (options.requestVersion != null && options.requestVersion !== state.fr24QueryRequestVersion) return null;
-  if (departureSettled.status === "rejected" && isAbortError(departureSettled.reason)) {
-    throw departureSettled.reason;
-  }
-  if (arrivalSettled.status === "rejected" && isAbortError(arrivalSettled.reason)) {
-    throw arrivalSettled.reason;
-  }
-  const departure = departureSettled.status === "fulfilled"
-    ? (departureSettled.value?.ident || optimisticDeparture)
-    : optimisticDeparture;
-  const arrival = arrivalSettled.status === "fulfilled"
-    ? (arrivalSettled.value?.ident || optimisticArrival)
-    : optimisticArrival;
-  if (isCanonicalAirportCode(departure)) {
-    elements.departureInput.value = departure;
-  }
-  if (isCanonicalAirportCode(arrival)) {
-    elements.arrivalInput.value = arrival;
-  }
-  if (currentDeparture !== departure) {
-    state.selectedRunways.departure = "ALL";
-  }
-  if (currentArrival !== arrival) {
-    state.selectedRunways.arrival = "ALL";
-  }
-  renderRunwayButtons("departure");
-  renderRunwayButtons("arrival");
+  await Promise.all(changed.map(slot => applyAirportToPanel(route.airports[slot], slot, { activate: false })));
+  throwIfAborted(signal);
   setActiveAirportSlot("departure");
   hideSearchResults();
-  const message = t(isFR24PlannedFlight(flight) ? "query.plannedAirportsSynced" : "query.airportsSynced", {
-    departure,
-    arrival,
-  });
+  const message = t("query.airportsSynced", { departure: route.departure, arrival: route.arrival });
   setFR24QueryStatus(message);
   setStatus(message, false, "success");
-  return { departure, arrival };
+  return route;
 }
 
 function fr24FlightKey(flight, index = 0, prefix = "flight") {
@@ -17894,6 +17912,7 @@ async function fetchFR24TrackPayload(flight, options = {}) {
 
 function finiteFR24Number(...values) {
   for (const value of values) {
+    if (value == null || typeof value === "boolean" || String(value).trim() === "") continue;
     const number = Number(value);
     if (Number.isFinite(number)) {
       return number;
@@ -18538,10 +18557,10 @@ function drawTrackGeometry({ track_points: points, planned }) {
   const paths = { solid: [], dashed: [] };
   const offsets = displayWorldOffsets(trackExtent);
   trackWorlds = offsets.join();
-  const segments = splitFR24TrackSegments(points);
+  const segments = planned ? [{ points, dashed: true }] : splitFR24TrackSegments(points);
   for (const offset of offsets) {
     for (const segment of segments) {
-      const group = planned || segment.dashed ? paths.dashed : paths.solid;
+      const group = segment.dashed ? paths.dashed : paths.solid;
       group.push(segment.points.map(point => [point.lat, point.lon + offset]));
     }
   }
@@ -18555,7 +18574,7 @@ function drawTrackGeometry({ track_points: points, planned }) {
     if (darkMap) {
       L.polyline(lines, {
         pane: "routePane",
-        renderer: routeCanvasRenderer,
+        renderer: routeRenderer,
         color: "rgba(5, 11, 20, 0.88)",
         weight: baseWeight + 2.4,
         opacity: dashed ? 0.88 : 0.94,
@@ -18567,7 +18586,7 @@ function drawTrackGeometry({ track_points: points, planned }) {
     }
     L.polyline(lines, {
       pane: "routePane",
-      renderer: routeCanvasRenderer,
+      renderer: routeRenderer,
       color: darkMap
         ? (planned ? "#cbd5e1" : "#f1f5f9")
         : (planned ? "#4f5965" : "#050505"),
@@ -18619,7 +18638,8 @@ function renderFR24TrackPayload(payload, { fitBounds = false, resetCursor = true
 
 function drawFR24TrackPoints(trackPoints, { fitBounds = true, recordHistory = true, planned = false } = {}) {
   const basePoints = normalizedFR24TrackPoints(trackPoints);
-  if (recordHistory && (state.fr24TrackPayload || basePoints.length >= 2)) {
+  if (basePoints.length < 2) return 0;
+  if (recordHistory) {
     pushDrawingUndoState();
   }
   const count = renderFR24TrackPayload({ track_points: basePoints, planned }, { fitBounds, resetCursor: true });
@@ -18640,31 +18660,22 @@ async function downloadAndDrawFR24Track(key) {
   setFR24QueryStatus(t(planned ? "query.planning" : "query.downloading"));
   try {
     if (planned) {
-      const route = await syncPlanAirportsFromFR24Flight(flight, { signal: controller.signal })
-        || currentQueryRouteInputs();
-      if (!route) {
-        return;
-      }
-      throwIfAborted(controller.signal);
-      const departureRunway = state.selectedRunways.departure || "ALL";
-      const arrivalRunway = state.selectedRunways.arrival || "ALL";
+      const { departure, arrival } = await resolveFR24Airports(flight, controller.signal);
+      if (requestVersion !== state.fr24QueryRequestVersion) return;
       const params = new URLSearchParams({
-        departure: route.departure,
-        arrival: route.arrival,
-        route: "",
-        departure_runway: departureRunway,
-        arrival_runway: arrivalRunway,
+        departure, arrival, route: "", departure_runway: "ALL", arrival_runway: "ALL",
       });
-      const plannedRoute = await fetchJson(`/api/route/resolve?${params.toString()}`, {
-        signal: controller.signal,
-      });
+      const { points } = await fetchJson(`/api/route/resolve?${params}`, { signal: controller.signal });
       throwIfAborted(controller.signal);
-      const count = drawFR24TrackPoints(plannedRoute.points || [], { planned: true });
-      if (count < 2) {
+      if (requestVersion !== state.fr24QueryRequestVersion) return;
+      if (!Array.isArray(points) || points.length < 2
+          || points[0]?.ident !== departure || points[points.length - 1]?.ident !== arrival
+          || !points.every(point => Number.isFinite(point?.lat) && Number.isFinite(point.lon))) {
         throw new Error(t("query.plannedRouteUnavailable"));
       }
+      const count = drawFR24TrackPoints(points, { planned: true });
       setFR24CurrentDrawnCard(key);
-      const message = t("query.plannedDrawn", { count });
+      const message = t("query.plannedDrawn", { departure, arrival, count });
       setFR24QueryStatus(message);
       setStatus(message, false, "success");
       return;
@@ -18686,12 +18697,14 @@ async function downloadAndDrawFR24Track(key) {
     // later match, but a partial/mismatched airport record must not turn the
     // first click into a download-only pass that requires a second click.
     try {
-      await syncPlanAirportsFromFR24Flight(payload.flight || flight, { signal: controller.signal });
+      await syncPlanAirportsFromFR24Flight({ ...flight, ...payload.flight }, {
+        signal: controller.signal, requestVersion,
+      });
     } catch (syncError) {
       if (isAbortError(syncError)) {
         throw syncError;
       }
-      console.warn("FR24 轨迹已绘制，机场同步未完成", syncError);
+      setFR24QueryStatus(`${t("query.drawn", { count })} ${syncError.message}`, true, requestVersion);
     }
   } catch (error) {
     if (requestVersion !== state.fr24QueryRequestVersion) return;
@@ -18724,36 +18737,21 @@ async function matchFR24FlightTrack(key) {
   try {
     const download = await fetchFR24TrackPayload(flight, { signal: controller.signal });
     throwIfAborted(controller.signal);
-    const drawnCount = drawFR24TrackPoints(download.track_points || [], { fitBounds: false });
-    if (drawnCount < 2) {
-      throw new Error(t("error.fr24NotEnough"));
-    }
-    setFR24CurrentDrawnCard(key);
-    setFR24CardProgressPhase(key, t("query.phaseMatching"));
-    let route = null;
-    try {
-      route = await syncPlanAirportsFromFR24Flight(download.flight || flight, {
-        signal: controller.signal,
-      });
-    } catch (syncError) {
-      if (isAbortError(syncError)) {
-        throw syncError;
-      }
-      console.warn("FR24 拟合沿用当前查询机场，机场同步未完成", syncError);
-    }
-    route ||= currentQueryRouteInputs();
+    if (requestVersion !== state.fr24QueryRequestVersion) return;
+    const route = await resolveFR24Airports({ ...flight, ...download.flight }, controller.signal, { allowManual: true });
     if (!route) {
+      setFR24QueryStatus(t("route.needAirports"), true);
       return;
     }
     throwIfAborted(controller.signal);
+    if (requestVersion !== state.fr24QueryRequestVersion) return;
+    setFR24CardProgressPhase(key, t("query.phaseMatching"));
+    if (!Array.isArray(download.track_points) || download.track_points.length < 2) {
+      throw new Error(t("error.fr24NotEnough"));
+    }
     invalidateDetailRefresh("fr24-cache-status");
     updateFR24CacheSummary(download.cache || state.fr24CacheStatus || {});
     updateFR24AccessSummary(download.access || state.fr24AccessStatus || {});
-    if (state.currentRoutePayload && !state.preTrackMatchRoutePayload) {
-      state.preTrackMatchRoutePayload = cloneJSON(state.currentRoutePayload);
-      state.preTrackMatchAirports = cloneJSON(state.currentRouteAirports);
-      state.preTrackMatchRouteLayerKind = state.currentRouteLayerKind;
-    }
     const payload = await fetchJson("/api/route/track-match", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -18765,6 +18763,21 @@ async function matchFR24FlightTrack(key) {
       signal: controller.signal,
     });
     throwIfAborted(controller.signal);
+    if (requestVersion !== state.fr24QueryRequestVersion) return;
+    const drawnCount = drawFR24TrackPoints(download.track_points, { fitBounds: false });
+    if (drawnCount < 2) throw new Error(t("error.fr24NotEnough"));
+    setFR24CurrentDrawnCard(key);
+    if (state.currentRoutePayload && !state.preTrackMatchRoutePayload) {
+      state.preTrackMatchRoutePayload = cloneJSON(state.currentRoutePayload);
+      state.preTrackMatchAirports = cloneJSON(state.currentRouteAirports);
+      state.preTrackMatchRouteLayerKind = state.currentRouteLayerKind;
+    }
+    for (const slot of ["departure", "arrival"]) {
+      if (elements[`${slot}Input`].value.trim().toUpperCase() !== route[slot]) {
+        elements[`${slot}Input`].value = route[slot];
+        state.selectedRunways[slot] = "ALL";
+      }
+    }
     await applyRoutePayload(payload, route.departure, route.arrival, {
       signal: controller.signal,
       trackMatch: true,
@@ -18851,6 +18864,7 @@ async function matchCurrentFR24Track() {
 }
 
 function clearFR24TrackDrawing(options = {}) {
+  cancelFR24CardOperations();
   const eventLike = options && typeof options === "object" && "target" in options;
   const recordHistory = eventLike ? true : options.recordHistory !== false;
   if (!state.fr24TrackPayload) {
@@ -19172,6 +19186,9 @@ registerQueryPage({
 
 calculatePage.registerEvents();
 
+installLevelOptions(elements.uiZoomInput, uiZoomRuntime.allowedLevels, applyUIZoomLevel);
+installLevelOptions(elements.mapTileZoomOffsetInput, MAP_TILE_ZOOM_OFFSETS, applyMapTileZoomOffset);
+installLevelOptions(elements.settingsOverlayDensity, MAP_OVERLAY_DENSITIES, applyOverlayDensity);
 registerSettingsPage({
   elements,
   t,
@@ -19186,7 +19203,6 @@ registerSettingsPage({
   resetAllSettingsAndCaches,
   applyThemeMode,
   applyDarkMapEnabled,
-  applyUIZoomLevel,
   applyLanguageMode,
   applyWeightUnit,
   applyPressureUnit,
@@ -19194,7 +19210,6 @@ registerSettingsPage({
   applyAppIconChoice,
   applyMapSourceChoice,
   applyOnlineMapProvider,
-  applyMapTileZoomOffset,
   setStatus,
   setErrorStatus,
   applyTelemetryUdpConfig: configureTelemetryUdp,
@@ -19662,13 +19677,14 @@ document.addEventListener("click", (event) => {
 // snapshot the camera or pane references at module load: they change on zoom.
 export {
   writeLocalStorageValue, currentLanguage, t, state, MAP_ZOOM, currentMapSourceMode,
+  applyOverlayDensity, buildRouteExchangeMeta, buildWorkspaceSnapshot, markRouteViewportIntent,
   setMapSourceMode, navigation, LABEL_COLLISION_HIDE_OVERLAP_RATIO, AIRPORT_SLOTS,
   elements, map, baseLayers, vectorMap, fr24TrackLayerGroup, mapViewportMetrics,
   updateMapTypeOptionState, applyMapOverlayVisibility, clampNumber, clampZoom,
   applyMobilePanelMapRatio, postNativeEvent, applyLanguageMode, applyWeightUnit, applyPressureUnit,
   applyDarkMapEnabled, applyThemeMode, detailScrollHost, setDetailTab, setMobileBottomTab,
   searchEntities, withDisplayLongitudes, latLngForPoint, greatCircleDistanceNm,
-  routeWaypointLabelKey, selectRouteLabel, labelRectOverlapRatio, scheduleRouteLabelRender,
+  routeWaypointLabelKey, selectRouteLabel, labelRectOverlapRatio, scheduleRouteLabelRender, routeAutoFitPadding,
   refreshNavOverlay, updateRunwayChoice, setActiveAirportSlot, loadAirportIntoPanel,
   collapseProcedureOverviewGroups, drawProcedureOverview, activateProcedureOverview,
   previewProcedure, buildRoute, cloneJSON, setFR24QueryStatus, setFR24ErrorStatus,
@@ -19724,7 +19740,6 @@ window.navplannerPerformanceProbe = Object.freeze({
  * 输出：Promise，解析为函数处理结果。
  */
 async function init() {
-  installOverlayDensityOptions(elements.settingsOverlayDensity);
   applyLanguageMode(state.languageMode, { persist: false, refresh: false });
   applyThemeMode(state.themeMode, { persist: false, preserveOffline: true });
   if (currentMapSourceMode() === "online") {
@@ -19770,7 +19785,8 @@ async function init() {
     scheduleNavOverlayRetry(16);
     refreshOfflineMapStatus().catch((error) => console.warn("离线地图状态刷新失败", error));
     refreshMapCacheStatus().catch((error) => console.warn("在线地图缓存状态刷新失败", error));
-    if (window.__NAVPLANNER_SIM_DEBUG_JSON) await (await diagnostics()).applySimulatorDebugLaunch();
+    const resumed = await resumeNativeWorkspace();
+    if (!resumed && window.__NAVPLANNER_SIM_DEBUG_JSON) await (await diagnostics()).applySimulatorDebugLaunch();
   } catch (error) {
     setErrorStatus(error);
   }

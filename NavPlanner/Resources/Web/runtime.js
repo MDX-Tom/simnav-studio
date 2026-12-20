@@ -672,6 +672,7 @@
   });
 
   window.SimNavRuntime = Object.freeze({
+    workspace: (value = null) => window.webkit?.messageHandlers?.workspace?.postMessage(value),
     optionalNumber,
     version: 1,
     capabilities,

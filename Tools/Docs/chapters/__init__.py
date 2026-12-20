@@ -102,8 +102,8 @@ FIGURES_META = [
         "reader_anchor": "validation-release-sec-01",
         "title_zh": "图 8 · 九层验证矩阵与三端同库公开发布流水线",
         "title_en": "Fig. 8 · Nine-Layer Validation Matrix & Tri-Platform Release Pipeline",
-        "subtitle_zh": "84 单测 + 38 Parity + Playwright + Xcode · 单库 SHA-256 隔离封包 · RENAME_SWAP 原子发布",
-        "subtitle_en": "84 Unit + 38 Parity + Playwright + Xcode · Single-DB SHA-256 Staging · RENAME_SWAP Atomic Publish",
+        "subtitle_zh": "85 单测 + 38 Parity + Playwright + Xcode · 单库 SHA-256 隔离封包 · RENAME_SWAP 原子发布",
+        "subtitle_en": "85 Unit + 38 Parity + Playwright + Xcode · Single-DB SHA-256 Staging · RENAME_SWAP Atomic Publish",
     },
 ]
 

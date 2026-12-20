@@ -386,6 +386,7 @@ export class NavigationLayer {
       if (index >= 0) this.focusIndex = index + (focused.airway ? scene.symbols.length : 0);
     }
     if (scene.sprites && scene.sprites.nativeText !== this.labels.vector) {
+      this.labels.clear();
       this.labels.element.remove();
       const labelPane = this.map.getPane('navLabelPane');
       this.labels = new Surface(labelPane, 'label', scene.sprites.nativeText);
@@ -447,7 +448,7 @@ export class NavigationLayer {
     const pane = L.DomUtil.getPosition(map.getPane('mapPane'));
     const old = this.frame;
     const isIOS = document.documentElement.dataset.platform === 'ios';
-    const maxPad = isIOS ? 128 : 192;
+    const maxPad = isIOS || document.documentElement.dataset.platform === 'mac' ? 128 : 192;
     const pad = Math.max(64, Math.min(maxPad, Math.ceil(Math.max(size.x, size.y) * 0.14)));
     if (!force && !this.animated && old && old.scale === scale && old.width === size.x + 2 * pad
         && old.height === size.y + 2 * pad && old.left === origin.x + old.position.x && old.top === origin.y + old.position.y

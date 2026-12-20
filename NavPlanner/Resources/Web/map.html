@@ -11,7 +11,7 @@
       })();
     </script>
     <meta name="simnav-write-token" content="__SIMNAV_WRITE_TOKEN__" />
-    <meta name="navplanner-resource-version" content="20261218-density-v129" />
+    <meta name="navplanner-resource-version" content="20261219-aero-v131" />
     <title>SimNav Studio</title>
     <link data-simnav-runtime-icon="true" rel="icon" href="/app-icons/style1-day-medium.png" />
     <script>
@@ -814,23 +814,13 @@
               </div>
               <div class="helper-text" data-i18n="settings.darkMapHint">默认关闭：夜间界面继续使用与日间相同的地图。开启后只请求图源原生暗色瓦片，不使用深色滤镜；当前地图不支持时会自动切换到 ArcGIS。</div>
             </div>
-            <div class="map-zoom-offset-control ui-zoom-control">
+            <div class="level-control ui-zoom-control">
               <div class="settings-row">
-                <div>
-                  <strong data-i18n="settings.uiZoomTitle">UI 缩放</strong>
-                  <span id="uiZoomValue">当前 0（100%）</span>
-                </div>
+                <strong data-i18n="settings.uiZoomTitle">UI 缩放</strong>
+                <span id="uiZoomValue">当前 0（100%）</span>
               </div>
-              <div id="uiZoomSliderFrame" class="map-zoom-offset-slider-frame">
-                <input id="uiZoomInput" class="map-zoom-offset-slider" type="range" min="-1" max="2" step="1" value="0" aria-label="UI 缩放等级" data-i18n-aria-label="settings.uiZoomAria" />
-                <div class="map-zoom-offset-ticks" aria-hidden="true">
-                  <span data-ui-zoom-value="-1" style="--tick-position: 0%;"><i></i><b>-1</b></span>
-                  <span data-ui-zoom-value="0" style="--tick-position: 33.333%;"><i></i><b>0</b></span>
-                  <span data-ui-zoom-value="1" style="--tick-position: 66.667%;"><i></i><b>+1</b></span>
-                  <span data-ui-zoom-value="2" style="--tick-position: 100%;"><i></i><b>+2</b></span>
-                </div>
-              </div>
-              <div class="helper-text" data-i18n="settings.uiZoomHint">默认等级为 0，每档以当前设备布局为基准调整 8%；文字、控件和地图界面会一起缩放，地图缩放级别不变。</div>
+              <div id="uiZoomInput" class="level-options" role="radiogroup" data-i18n-aria-label="settings.uiZoomAria" aria-describedby="uiZoomHint"></div>
+              <div id="uiZoomHint" class="helper-text" data-i18n="settings.uiZoomHint">默认等级为 0，每档以当前设备布局为基准调整 8%；文字、控件和地图界面会一起缩放，地图缩放级别不变。</div>
             </div>
           </div>
 
@@ -895,9 +885,9 @@
             <div id="onlineMapSettingsPanel" class="map-choice-submenu">
               <div class="subheading" data-i18n="map.providerTitle">在线地图来源</div>
               <div class="online-map-provider-choice-group" role="radiogroup" aria-label="在线地图来源" data-i18n-aria-label="map.providerTitle">
-                <button class="online-map-provider-choice active" type="button" role="radio" aria-checked="true" data-online-map-provider="arcgis">
+                <button class="online-map-provider-choice" type="button" role="radio" aria-checked="false" data-online-map-provider="arcgis">
                   <span data-i18n="map.provider.arcgis">ArcGIS</span>
-                  <small data-i18n="map.provider.arcgisHint">默认地形底图 · 支持原生暗色</small>
+                  <small data-i18n="map.provider.arcgisHint">栅格地形底图 · 支持原生暗色</small>
                 </button>
                 <button class="online-map-provider-choice" type="button" role="radio" aria-checked="false" data-online-map-provider="openstreetmap">
                   <span data-i18n="map.provider.openstreetmap">OpenStreetMap</span>
@@ -915,28 +905,18 @@
                   <span data-i18n="map.vector.label">地形矢量</span>
                   <small data-i18n="map.vector.title">OpenFreeMap · 山影与等高线</small>
                 </button>
-                <button class="online-map-provider-choice" type="button" role="radio" aria-checked="false" data-online-map-provider="aero">
+                <button class="online-map-provider-choice active" type="button" role="radio" aria-checked="true" data-online-map-provider="aero">
                   <span data-i18n="map.aero.label">航空图</span>
-                  <small data-i18n="map.aero.title">OpenFreeMap · 简洁航空矢量底图</small>
+                  <small data-i18n="map.aero.title">默认航空矢量底图 · OpenFreeMap</small>
                 </button>
               </div>
-              <div class="map-zoom-offset-control">
+              <div class="level-control">
                 <div class="settings-row">
-                  <div>
-                    <strong data-i18n="map.zoomOffsetTitle">地图清晰度 Offset</strong>
-                    <span id="mapTileZoomOffsetValue">当前 0</span>
-                  </div>
+                  <strong data-i18n="map.zoomOffsetTitle">地图清晰度 Offset</strong>
+                  <span id="mapTileZoomOffsetValue">当前 0</span>
                 </div>
-                <div id="mapTileZoomOffsetSliderFrame" class="map-zoom-offset-slider-frame">
-                  <input id="mapTileZoomOffsetInput" class="map-zoom-offset-slider" type="range" min="-1" max="2" step="1" value="0" aria-label="在线地图瓦片缩放 Offset" data-i18n-aria-label="map.zoomOffsetAria" />
-                  <div class="map-zoom-offset-ticks" aria-hidden="true">
-                    <span data-zoom-offset-value="-1" style="--tick-position: 0%;"><i></i><b>-1</b></span>
-                    <span data-zoom-offset-value="0" style="--tick-position: 33.333%;"><i></i><b>0</b></span>
-                    <span data-zoom-offset-value="1" style="--tick-position: 66.667%;"><i></i><b>+1</b></span>
-                    <span data-zoom-offset-value="2" style="--tick-position: 100%;"><i></i><b>+2</b></span>
-                  </div>
-                </div>
-                <div class="helper-text" data-i18n="map.zoomOffsetHint">0 在高密度屏幕上自动补高清瓦片，浏览器开启节省流量时除外。−1 节省流量，+1 和 +2 固定请求更高层级，加载量会增加。</div>
+                <div id="mapTileZoomOffsetInput" class="level-options" role="radiogroup" data-i18n-aria-label="map.zoomOffsetAria" aria-describedby="mapTileZoomOffsetHint"></div>
+                <div id="mapTileZoomOffsetHint" class="helper-text" data-i18n="map.zoomOffsetHint">0 在高密度屏幕上自动补高清瓦片，浏览器开启节省流量时除外。−1 节省流量，+1 和 +2 固定请求更高层级，加载量会增加。</div>
               </div>
               <div class="settings-row map-cache-summary-row">
                 <div>
@@ -963,11 +943,11 @@
               <div class="helper-text" data-i18n="offline.settingsHint">离线地图从本机 Application Support/NavPlanner/MapOffline 读取，可在这里启用、删除、下载和查看下载进度。</div>
             </div>
             <div class="helper-text" data-i18n="settings.mapSelectionHint">在线地图作为增强底图；离线地图读取本机资源，断网时本地航路、程序和 nav-overlay 仍可使用。</div>
-            <div class="map-zoom-offset-control">
+            <div class="level-control">
               <div class="settings-row">
                 <strong id="overlayDensityTitle" data-i18n="map.overlay.density">叠加层密度</strong>
               </div>
-              <div id="settingsOverlayDensity" class="overlay-density-options" role="radiogroup" aria-labelledby="overlayDensityTitle" aria-describedby="overlayDensityHint"></div>
+              <div id="settingsOverlayDensity" class="level-options" role="radiogroup" aria-labelledby="overlayDensityTitle" aria-describedby="overlayDensityHint"></div>
               <div id="overlayDensityHint" class="helper-text" data-i18n="settings.overlayDensityHint">负档减少航点、标注和方向箭头，正档显示更多。0 为默认值，不改变地图比例尺或已规划航路。</div>
             </div>
           </div>

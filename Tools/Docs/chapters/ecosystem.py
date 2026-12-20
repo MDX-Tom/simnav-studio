@@ -97,8 +97,8 @@ CHAPTER = {
                     (
                         "韧性查询与计划态隔离",
                         "Resilient Lookup &amp; Scheduled Isolation",
-                        "当 FR24 拒绝某机场的首选代码时，<code>FR24Service</code> 自动回退尝试其等价 IATA/ICAO 候选，并保留起飞或到达任一成功分支而非丢弃整条航线结果。对于尚未起飞的航班，UI 以深灰色计划卡片呈现并明确标注无实际轨迹，仅可按需由本地自动规划器绘制<strong>虚线预览</strong>，绝不冒充实际或申报航路。",
-                        "If FR24 rejects an airport's preferred code, <code>FR24Service</code> retries equivalent IATA/ICAO candidates and preserves whichever departure or arrival branch succeeded. Unflown flights appear as dark-gray scheduled cards whose optional local-planner <strong>dashed preview</strong> is explicitly labeled as synthetic—never misrepresented as actual or filed FR24 tracks.",
+                        "当 FR24 拒绝某机场的首选代码时，<code>FR24Service</code> 自动回退尝试其等价 IATA/ICAO 候选，并保留起飞或到达任一成功分支而非丢弃整条航线结果。对于尚未起飞的航班，UI 以深灰色计划卡片呈现并明确标注无实际轨迹，仅可按需由本地自动规划器绘制<strong>虚线预览</strong>，不代表实际或申报航路。预览独立解析起降机场，不改变计划、程序和跑道。若任一端无法确认，会提示缺失的机场，不借用当前计划的机场补线；清除绘制也会取消未完成的预览。",
+                        "If FR24 rejects an airport's preferred code, <code>FR24Service</code> retries equivalent IATA/ICAO candidates and preserves whichever departure or arrival branch succeeded. Unflown flights appear as dark-gray scheduled cards whose optional local-planner <strong>dashed preview</strong> is explicitly labeled as synthetic—not an actual or filed track. The preview resolves both airports independently of the plan, procedures and runways. An unresolved endpoint is reported rather than borrowed from the plan. Clearing the track cancels a pending preview.",
                     ),
                     (
                         "Apple / macOS 验证窗口",

@@ -17,6 +17,14 @@ try {
     window.fetch = async (resource, init) => {
       const url = new URL(resource.url || resource, location.href);
       const path = url.pathname;
+      if (url.hostname === 'tiles.openfreemap.org' && path.startsWith('/styles/')) {
+        probe.styleAttempts = (probe.styleAttempts || 0) + 1;
+        if (probe.styleAttempts === 1) await new Promise(resolve => { probe.releaseStyle = resolve; });
+        return new Response('{}', { status: 503 });
+      }
+      if (path === '/api/map-cache/clear' || path === '/api/fr24/cache/clear') {
+        return Response.json({}, { status: probe.resetFails ? 503 : 200 });
+      }
       if (url.origin !== location.origin || path.startsWith('/api/terrain/') || path.includes('/access/probe')) {
         return new Response('{}', { status: 503 });
       }
@@ -45,6 +53,36 @@ try {
     };
   });
   await page.goto(origin);
+  const checkAeroStart = async () => {
+    await page.waitForFunction(() => Boolean(probe.releaseStyle));
+    assert.deepEqual(await page.evaluate(async () => {
+      const { state, baseLayers, map } = await import('/app.js');
+      return [state.baseMap, document.querySelector('button[data-online-map-provider][aria-checked="true"]').dataset.onlineMapProvider,
+        map.hasLayer(baseLayers.terrain)];
+    }), ['aero', 'aero', false]);
+  };
+  await checkAeroStart();
+  await page.evaluate(() => probe.releaseStyle());
+  await page.waitForFunction(() => document.documentElement.dataset.onlineMapProvider === 'arcgis');
+  assert.equal(await page.evaluate(() => probe.styleAttempts), 2);
+  assert.equal(await page.evaluate(() => localStorage.getItem('navplannerOnlineMapProvider')), null);
+  await page.evaluate(() => document.querySelector('button[data-online-map-provider="arcgis"]').click());
+  assert.equal(await page.evaluate(() => localStorage.getItem('navplannerOnlineMapProvider')), 'arcgis');
+  await page.reload();
+  await page.waitForFunction(() => document.documentElement.dataset.onlineMapProvider === 'arcgis');
+  assert.equal(await page.evaluate(() => localStorage.getItem('navplannerOnlineMapProvider')), 'arcgis');
+  assert.equal(await page.evaluate(() => probe.styleAttempts || 0), 0);
+  await page.evaluate(() => localStorage.setItem('navplannerOnlineMapProvider', 'obsolete'));
+  await page.reload();
+  await checkAeroStart();
+  await page.evaluate(() => {
+    document.querySelector('button[data-online-map-provider="openstreetmap"]').click();
+    probe.releaseStyle();
+  });
+  await page.waitForFunction(() => document.documentElement.dataset.onlineMapProvider === 'openstreetmap');
+  assert.equal(await page.evaluate(() => probe.styleAttempts), 1);
+  await page.reload();
+  await page.waitForFunction(() => document.documentElement.dataset.onlineMapProvider === 'openstreetmap');
   await page.waitForFunction(() => window.navplannerPerformanceProbe?.snapshot().navOverlay?.counts);
   const parsed = await page.evaluate(() => {
     const api = window.SimNavRuntime;
@@ -156,6 +194,62 @@ try {
   assert.equal(results.hiddenPaths, 0);
   assert.ok(results.missingPressure && !results.staleWeather && results.wind === 0);
   assert.ok(results.terrainBefore > 0 && results.routePoints === 30 && results.restored === 30);
+  const previews = await page.evaluate(async () => {
+    const app = await import('/app.js');
+    const { state, elements } = app;
+    elements.departureInput.value = 'LGAV';
+    elements.arrivalInput.value = 'EDDM';
+    await app.buildRoute({ forceAuto: true });
+    app.updateRunwayChoice('arrival', 'RW08R');
+    const snapshot = () => JSON.stringify([elements.departureInput.value, elements.arrivalInput.value,
+      elements.routeInput.value, state.currentRoutePayload, state.selectedRunways, state.selectedProcedures,
+      state.departureAirport?.airport_identifier, state.arrivalAirport?.airport_identifier]);
+    const before = snapshot();
+    const original = window.fetch;
+    const routeRequests = [];
+    window.fetch = async (input, init) => {
+      const url = new URL(input.url || input, location.href);
+      if (url.pathname === '/api/airport/NGQ') return Response.json({}, { status: 404 });
+      if (url.pathname === '/api/fr24/download') {
+        return Response.json({ track_points: [{ lat: 39, lon: 120 }, { lat: 38, lon: 118 }] });
+      }
+      if (url.pathname.startsWith('/api/route/')) routeRequests.push(url.pathname + url.search);
+      return original(input, init);
+    };
+    const flightKey = (dest, status = 'Scheduled') => {
+      app.renderFR24Flights([{ status, flight: 'SIM131', fr24_id: 'fixture',
+        origin_iata: dest === 'MUC' ? 'FRA' : 'LXA', dest_iata: dest }]);
+      return state.fr24Flights.keys().next().value;
+    };
+    app.drawFR24TrackPoints([{ lat: 20, lon: 10 }, { lat: 21, lon: 12 }], { fitBounds: false });
+    const track = state.fr24TrackPayload;
+    await app.downloadAndDrawFR24Track(flightKey('NGQ'));
+    const missing = elements.fr24QueryStatus.textContent.includes('NGQ') && snapshot() === before;
+    await app.matchFR24FlightTrack(flightKey('NGQ', 'Landed'));
+    const protectedPlan = state.fr24TrackPayload === track && snapshot() === before && !routeRequests.length;
+    await app.downloadAndDrawFR24Track(flightKey('MUC'));
+    const valid = state.fr24TrackPayload?.planned && snapshot() === before &&
+      /EDDF.*EDDM/.test(elements.fr24QueryStatus.textContent) && routeRequests.length === 1 &&
+      routeRequests[0].includes('departure=EDDF&arrival=EDDM') && routeRequests[0].includes('arrival_runway=ALL');
+    let release;
+    const blocked = new Promise(started => {
+      probe.delay = path => {
+        if (path.startsWith('/api/route/resolve?')) return new Promise(resolve => {
+          release = resolve;
+          started();
+        });
+      };
+    });
+    const pending = app.downloadAndDrawFR24Track(flightKey('MUC'));
+    await Promise.race([blocked, pending.then(() => { throw new Error('Preview did not reach route lookup'); })]);
+    elements.fr24ClearTrackButton.click();
+    release();
+    await pending;
+    window.fetch = original;
+    probe.delay = async () => {};
+    return { missing, protectedPlan, valid, cancelled: !state.fr24TrackPayload && snapshot() === before };
+  });
+  assert.deepEqual(previews, { missing: true, protectedPlan: true, valid: true, cancelled: true });
   const recovery = await page.evaluate(async () => {
     const { state, map, baseLayers } = await import('/app.js');
     const fetchBefore = window.fetch;
@@ -183,8 +277,26 @@ try {
     return { latitude, base: state.baseMap, online: map.hasLayer(baseLayers.terrain), maxZoom: map.getMaxZoom() };
   });
   assert.deepEqual(recovery, { latitude: 28, base: 'offline', online: false, maxZoom: 20 });
+  await page.reload();
+  await page.waitForFunction(() => document.documentElement.dataset.mapSource === 'offline');
+  assert.equal(await page.evaluate(() => Boolean(probe.releaseStyle)), false);
+  await page.evaluate(async () => {
+    const { setDetailTab, elements } = await import('/app.js');
+    setDetailTab('settings');
+    window.confirm = () => true;
+    probe.resetFails = true;
+    elements.resetAllSettingsButton.click();
+  });
+  await page.waitForFunction(() => !document.querySelector('#resetAllSettingsButton').disabled);
+  assert.equal(await page.evaluate(() => localStorage.getItem('navplannerOnlineMapProvider')), 'openstreetmap');
+  await page.evaluate(() => {
+    probe.resetFails = false;
+    document.querySelector('#resetAllSettingsButton').click();
+  });
+  await checkAeroStart();
+  assert.equal(await page.evaluate(() => localStorage.getItem('navplannerOnlineMapProvider')), null);
   assert.deepEqual(errors, []);
-  console.log({ races, results, recovery });
+  console.log({ races, results, previews, recovery });
 } finally {
   await browser.close();
 }

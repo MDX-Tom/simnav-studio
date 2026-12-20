@@ -2647,7 +2647,7 @@ html[data-theme="day"] .database-badge {
   align-items: start;
 }
 
-.map-zoom-offset-control {
+.level-control {
   display: grid;
   gap: 8px;
   min-width: 0;
@@ -2730,187 +2730,56 @@ html[data-theme="day"] .database-badge {
   outline-offset: 3px;
 }
 
-.map-zoom-offset-slider-frame {
-  --zoom-offset-progress: 33.333%;
-  --zoom-offset-track-fill-top: rgba(8, 86, 151, 0.99);
-  --zoom-offset-track-fill-bottom: rgba(4, 54, 104, 0.98);
-  --zoom-offset-track-rest: rgba(8, 76, 121, 0.22);
-  --zoom-offset-thumb-size: 22px;
-  --zoom-offset-track-height: 5px;
-  --zoom-offset-slider-row-height: 34px;
-  --zoom-offset-frame-padding: 10px;
-  --zoom-offset-track-inset: calc(var(--zoom-offset-thumb-size) / 2);
-  position: relative;
+/* Both the map and Settings use native radios, including arrow-key navigation. */
+.level-options {
   display: grid;
-  grid-template-rows: var(--zoom-offset-slider-row-height) 24px;
-  gap: 4px;
-  justify-self: center;
-  width: 100%;
-  max-width: 460px;
-  min-width: 0;
-  margin: 0 auto;
-  padding: 0 var(--zoom-offset-frame-padding) 1px;
-  overflow-x: hidden;
-  overflow-x: clip;
-  box-sizing: border-box;
-  contain: layout paint;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--border-soft);
+  border-radius: 11px;
+  background: var(--panel-soft);
 }
 
-.map-zoom-offset-slider {
+.level-options label {
   position: relative;
-  align-self: center;
-  display: block;
+}
+
+.level-options input {
+  position: absolute;
+  inset: -3px 0;
   width: 100%;
-  height: var(--zoom-offset-slider-row-height);
-  min-height: var(--zoom-offset-slider-row-height);
-  min-width: 0;
+  height: calc(100% + 6px);
   margin: 0;
   padding: 0;
-  border: 0;
-  appearance: none;
-  -webkit-appearance: none;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
+  opacity: 0;
   cursor: pointer;
-  outline: none;
-  touch-action: pan-x pan-y;
 }
 
-.map-zoom-offset-slider::-webkit-slider-runnable-track {
-  height: var(--zoom-offset-track-height);
-  border: 0;
-  border-radius: 999px;
-  background:
-    linear-gradient(180deg, var(--zoom-offset-track-fill-top), var(--zoom-offset-track-fill-bottom)) 0 0 / var(--zoom-offset-progress) 100% no-repeat,
-    var(--zoom-offset-track-rest);
-}
-
-.map-zoom-offset-slider::-webkit-slider-thumb {
-  width: var(--zoom-offset-thumb-size);
-  height: var(--zoom-offset-thumb-size);
-  margin-top: calc((var(--zoom-offset-track-height) - var(--zoom-offset-thumb-size)) / 2);
-  border: 0;
-  border-radius: 50%;
-  appearance: none;
-  -webkit-appearance: none;
-  background: #ffffff;
-  box-shadow:
-    0 2px 5px rgba(0, 0, 0, 0.18),
-    0 8px 18px rgba(0, 0, 0, 0.1),
-    0 0 0 0.5px rgba(0, 0, 0, 0.08);
-}
-
-.map-zoom-offset-slider:focus-visible {
-  outline: 2px solid var(--accent-strong);
-  outline-offset: -2px;
-  border-radius: 999px;
-}
-
-html[data-theme="day"] .map-zoom-offset-slider:focus-visible {
-  outline-color: #0c62a9;
-}
-
-.map-zoom-offset-slider:focus-visible::-webkit-slider-thumb {
-  box-shadow:
-    0 2px 5px rgba(0, 0, 0, 0.18),
-    0 8px 18px rgba(0, 0, 0, 0.1),
-    0 0 0 4px rgba(4, 54, 104, 0.24);
-}
-
-.map-zoom-offset-slider:focus-visible::-moz-range-thumb {
-  box-shadow:
-    0 2px 5px rgba(0, 0, 0, 0.18),
-    0 8px 18px rgba(0, 0, 0, 0.1),
-    0 0 0 4px rgba(4, 54, 104, 0.24);
-}
-
-.map-zoom-offset-slider::-moz-range-track {
-  height: var(--zoom-offset-track-height);
-  border: 0;
-  border-radius: 999px;
-  background:
-    linear-gradient(180deg, var(--zoom-offset-track-fill-top), var(--zoom-offset-track-fill-bottom)) 0 0 / var(--zoom-offset-progress) 100% no-repeat,
-    var(--zoom-offset-track-rest);
-}
-
-.map-zoom-offset-slider::-moz-range-thumb {
-  width: var(--zoom-offset-thumb-size);
-  height: var(--zoom-offset-thumb-size);
-  border: 0;
-  border-radius: 50%;
-  background: #ffffff;
-  box-shadow:
-    0 2px 5px rgba(0, 0, 0, 0.18),
-    0 8px 18px rgba(0, 0, 0, 0.1),
-    0 0 0 0.5px rgba(0, 0, 0, 0.08);
-}
-
-.map-zoom-offset-ticks {
-  position: relative;
-  display: block;
-  height: 24px;
-  margin: 0 var(--zoom-offset-track-inset);
-  padding: 0;
-  color: rgba(81, 98, 111, 0.72);
-  font-size: calc(10px - var(--device-font-size-reduction));
-  font-weight: 720;
-  line-height: 1;
-  pointer-events: none;
-  text-align: center;
-}
-
-.map-zoom-offset-ticks span {
-  position: absolute;
-  top: 0;
-  left: var(--tick-position);
+.level-options span {
   display: grid;
-  justify-items: center;
-  gap: 4px;
-  min-width: 30px;
-  transform: translateX(-50%);
+  place-items: center;
+  min-height: 28.9px;
+  border-radius: 8px;
+  color: var(--text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
 }
 
-.map-zoom-offset-ticks i {
-  display: block;
-  width: 3px;
-  height: 3px;
-  border-radius: 999px;
-  background: rgba(120, 120, 128, 0.5);
+.level-options input:hover + span {
+  background: var(--border-soft);
 }
 
-.map-zoom-offset-ticks b {
-  font: inherit;
+.level-options input:checked + span {
+  background: var(--accent-strong);
+  color: var(--bg);
 }
 
-.map-zoom-offset-ticks span.active {
-  color: #043668;
-  font-weight: 850;
-}
-
-.map-zoom-offset-ticks span.active i {
-  width: 5px;
-  height: 5px;
-  background: linear-gradient(180deg, var(--zoom-offset-track-fill-top), var(--zoom-offset-track-fill-bottom));
-  box-shadow: 0 0 0 3px rgba(4, 54, 104, 0.14);
-}
-
-html[data-theme="night"] .map-zoom-offset-slider-frame {
-  --zoom-offset-track-fill-top: rgba(8, 86, 151, 0.99);
-  --zoom-offset-track-fill-bottom: rgba(4, 54, 104, 0.98);
-  --zoom-offset-track-rest: rgba(84, 189, 255, 0.22);
-}
-
-html[data-theme="night"] .map-zoom-offset-ticks {
-  color: rgba(219, 235, 246, 0.66);
-}
-
-html[data-theme="night"] .map-zoom-offset-ticks span.active {
-  color: #f4fbff;
-}
-
-html[data-theme="night"] .map-zoom-offset-ticks i {
-  background: rgba(219, 235, 246, 0.42);
+.level-options input:focus-visible + span {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 1px;
 }
 
 html[data-theme="night"] .calculate-slider-field,

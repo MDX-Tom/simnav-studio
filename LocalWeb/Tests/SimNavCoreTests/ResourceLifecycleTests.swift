@@ -72,6 +72,39 @@ final class ResourceLifecycleTests: XCTestCase {
         XCTAssertEqual(PlannerService(dataStore: store).headerPayload()["revision"] as? String, "synthetic")
     }
 
+    func testAirwaySectionsAndDistantNamesakes() throws {
+        let fixture = try XCTUnwrap(Bundle.module.resourceURL).appendingPathComponent("Fixtures/Synthetic.sql")
+        let sql = try String(contentsOf: fixture, encoding: .utf8)
+        let database = try create("sections.sqlite", sql: sql + """
+            INSERT INTO tbl_enroute_waypoints VALUES ('EAST', 'Other', '', 'ZZ', '', 1, 178);
+            INSERT INTO tbl_enroute_airways VALUES
+                ('X1', 1002, 'BREAK', 0, -178, '', 90, 90, 'ZZ', 'ZZ', ''),
+                ('X1', 1012, 'NEXT', 0, -177, 'F', 90, 90, 'ZZ', 'ZZ', ''),
+                ('Y2', -9223372036854775808, 'LOW', 0, 178, '', 90, 90, 'ZZ', 'ZZ', ''),
+                ('Y2', 9223372036854775807, 'HIGH', 0, 179, '', 90, 90, 'ZZ', 'ZZ', ''),
+                ('Z3', 1, 'START', 0, 168, '', 90, 90, 'ZZ', 'ZZ', ''),
+                ('Z3', 2, 'END', 0, 174, '', 90, 90, 'ZZ', 'ZZ', ''),
+                ('Z3', 3, 'FAR', 0, -179, '', 90, 90, 'ZZ', 'ZZ', '');
+            ALTER TABLE tbl_enroute_airways ADD COLUMN inbound_distance REAL;
+            UPDATE tbl_enroute_airways SET inbound_distance = 360 WHERE waypoint_identifier = 'START';
+            UPDATE tbl_enroute_airways SET inbound_distance = 40 WHERE waypoint_identifier = 'END';
+            """)
+        let planner = PlannerService(dataStore: LocalDataStore(databaseURL: database))
+        let overlay = planner.navOverlayPayload(south: -2, west: 167, north: 2, east: -176, zoom: 8)
+        let segments = try XCTUnwrap(overlay["airways"] as? [[String: Any]])
+        let segmentStarts = Set(segments.compactMap { $0["from"] as? String })
+        XCTAssertEqual(segmentStarts, ["EAST", "BREAK", "START"])
+        let waypoints = try XCTUnwrap(overlay["waypoints"] as? [[String: Any]])
+        let other = try XCTUnwrap(waypoints.first { navDouble($0["lat"]) == 1 })
+        XCTAssertEqual(other["connections"] as? [String], [])
+        let west = try XCTUnwrap(waypoints.first { navString($0["ident"]) == "WEST" })
+        XCTAssertEqual(west["connections"] as? [String], ["X1"])
+        XCTAssertEqual(planner.search(query: "EAST").count, 2)
+        let rows = try XCTUnwrap(planner.airwayPayload(airway: " x1 ")["items"] as? [[String: Any]])
+        XCTAssertEqual(rows.last?["direction_restriction"] as? String, "F")
+        XCTAssertNil(navInt(Double(Int.max)))
+    }
+
     func testPackedAirwaysKeepDateLineCoordinatesAndClickMetadata() throws {
         let fixture = try XCTUnwrap(Bundle.module.resourceURL).appendingPathComponent("Fixtures/Synthetic.sql")
         let sql = try String(contentsOf: fixture, encoding: .utf8)

@@ -10,7 +10,7 @@
   <a href="https://github.com/MDX-Tom/simnav-studio/stargazers"><img src="https://img.shields.io/github/stars/MDX-Tom/simnav-studio?logo=github&label=Stars" alt="GitHub Stars" /></a>
   <img src="https://img.shields.io/badge/平台-iOS%20%7C%20macOS%20%7C%20Local%20Web-475569" alt="iOS、macOS 与 Local Web" />
   <img src="https://img.shields.io/badge/Swift-6.1%2B%20(SwiftPM%205.10%20%7C%20Xcode%205.0%20模式)-F05138?logo=swift&logoColor=white" alt="Swift 6.1+（SwiftPM 5.10，Xcode Swift 5.0 语言模式）" />
-  <img src="https://img.shields.io/badge/归档-v0.1.2%20%7C%20当前源码%20v129-0F766E" alt="历史归档 v0.1.2 | 当前源码 v129" />
+  <img src="https://img.shields.io/badge/归档-v0.1.2%20%7C%20当前源码%20v131-0F766E" alt="历史归档 v0.1.2 | 当前源码 v131" />
 </p>
 
 <p>
@@ -58,7 +58,7 @@ SimNav Studio 是一款本地优先的模拟飞行规划工作台，正式提供
 Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完全相同的 `NavPlanner/Resources/Web/` 工作区。两种 transport 都调用同一个 Swift 规划与数据库 runtime，因此不需要维护第二套 UI 或业务后端。Apple 数据保存在 App 沙盒内，Local Web 使用独立数据根。
 
 > [!NOTE]
-> **当前源码状态与历史归档区分：** 当前源码开发树（`navplanner-resource-version`：`20261218-density-v129`，涵盖 v117–v129）包含连续浮点相机缩放（含目标累积 160 ms 缩放滑行与中断滑行生命周期收敛）、MapLibre 矢量底图（保留道路/建筑的 `地形矢量` 与屏蔽 8 类杂项源图层 + 28 个显式图层 ID 的日/夜统一 `航空图 Aero`、水系/机场语义排序、真实基础瓦片就绪判定、严格离线故障恢复，以及离线 Protomaps v4 / OpenMapTiles 暗色矢量与共享 Terrarium DEM）、Canvas/SVG/压缩航路混合渲染（含自动避让徽标的单向航路飞镖箭头与按航段方向保留的计划航路方向）、Local Web 安全与并发加固、模拟飞行拓展工作流（6 格式交换与无损 `.simnav`、可视化航路点编辑与绕飞排除、实时 METAR/TAF 与跑道风、SimBrief OFP 导入、ALTN/ETOPS、自洽一键补齐最低起飞油、保留爬升/下降包线的阶梯高度覆盖、CI/OAT-ISA/自定义性能包、跨日界线与极区保护的 ±50 NM 走廊包、右下角 EFB 跟飞 + 顶部精简 HUD + 品红尾迹 + `gs/20` 真 3 分钟预测向量 + 独立位置新鲜度过期 + 事务化回环 UDP/HTTP 同步与共享沿航路 TOD、Apple Shortcuts）、全新白瓷/黑曜 ILS+PAPI 应用图标体系（风格 1 默认 `E3-2B`、风格 2 `E3-2D`、风格 3 `E3-2E`，另归档风格 4 与备份风格 5 母版），以及 iOS/移动端视口防缩放、防圆角遮挡紧凑贴底导航栏、精简抽屉把手行、旋屏页签同步与 `NavPlannerSchemeHandler` 生命周期加固。自动化/无头门禁用于持续守卫当前源码树，真机硬件与实网验收仍作为独立的发布前步骤。历史归档 `releases/release-0.1.0`、`release-0.1.1` 与 `release-0.1.2` 均保持原样，仅以各自 manifest 与校验清单为准，不代表当前源码树。
+> **当前源码状态与历史归档区分：** 当前源码开发树（`navplanner-resource-version`：`20261219-aero-v131`，涵盖 v117–v131）包含连续浮点相机缩放（含目标累积 160 ms 缩放滑行与中断滑行生命周期收敛）、MapLibre 矢量底图（保留道路/建筑的 `地形矢量` 与屏蔽 8 类杂项源图层 + 28 个显式图层 ID 的日/夜统一 `航空图 Aero`、水系/机场语义排序、真实基础瓦片就绪判定、严格离线故障恢复，以及离线 Protomaps v4 / OpenMapTiles 暗色矢量与共享 Terrarium DEM）、按连续缩放比例和可见投影航段稳定绘制航路编号，修复长航段标签缺失、航路端点检索关联与弹窗命中，并在 WebContent 重载后恢复当前工作区；Canvas/SVG/压缩航路混合渲染（含自动避让徽标的单向航路飞镖箭头与按航段方向保留的计划航路方向）、Local Web 安全与并发加固、模拟飞行拓展工作流（6 格式交换与无损 `.simnav`、可视化航路点编辑与绕飞排除、实时 METAR/TAF 与跑道风、SimBrief OFP 导入、ALTN/ETOPS、自洽一键补齐最低起飞油、保留爬升/下降包线的阶梯高度覆盖、CI/OAT-ISA/自定义性能包、跨日界线与极区保护的 ±50 NM 走廊包、右下角 EFB 跟飞 + 顶部精简 HUD + 品红尾迹 + `gs/20` 真 3 分钟预测向量 + 独立位置新鲜度过期 + 事务化回环 UDP/HTTP 同步与共享沿航路 TOD、Apple Shortcuts）、全新白瓷/黑曜 ILS+PAPI 应用图标体系（风格 1 默认 `E3-2B`、风格 2 `E3-2D`、风格 3 `E3-2E`，另归档风格 4 与备份风格 5 母版），以及 iOS/移动端视口防缩放、防圆角遮挡紧凑贴底导航栏、精简抽屉把手行、旋屏页签同步与 `NavPlannerSchemeHandler` 生命周期加固。自动化/无头门禁用于持续守卫当前源码树，真机硬件与实网验收仍作为独立的发布前步骤。历史归档 `releases/release-0.1.0`、`release-0.1.1` 与 `release-0.1.2` 均保持原样，仅以各自 manifest 与校验清单为准，不代表当前源码树。
 
 | 正式平台 | 交付形式 | 当前源码状态 |
 |---|---|---|
@@ -220,11 +220,11 @@ Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完�
 
 **选择底图**
 
-在 **设置 → 地图选择 → 在线地图来源** 中，可以保留默认的 ArcGIS，或选择带山影、等高线并保留地面道路/建筑的**地形矢量**，或选择屏蔽 8 类杂项源图层与 28 个显式图层 ID 的日/夜统一**航空图（Aero）**。这两种矢量底图使用 OpenFreeMap 并需要 WebGL，按水系/机场语义严格排序地形图层，开启暗色地图时与离线 Protomaps v4 / OpenMapTiles 矢量包一样支持原生暗色航空矢量样式。
+首次启动或重置设置后，默认使用**航空图（Aero）**，隐藏 8 类杂项源图层与 28 个显式图层 ID。在 **设置 → 地图选择 → 在线地图来源** 中，可改用保留道路与建筑的**地形矢量**，或选择 ArcGIS 等栅格底图。升级时保留已选图源和离线模式；在线矢量图加载失败时临时回退到 ArcGIS，不覆盖已保存的选择。这两种矢量底图使用 OpenFreeMap 并需要 WebGL，按水系/机场语义严格排序地形图层，开启暗色地图时与离线 Protomaps v4 / OpenMapTiles 矢量包一样支持原生暗色航空矢量样式。
 
-点击地图左侧工具栏最下方的滑杆图标，或打开 **设置 → 地图选择 → 叠加层密度**。可选 `-2`、`-1`、`0`（默认）、`+1`、`+2`，数值越大，显示的航点、标注和方向箭头越多。两处同步生效并在本机记住选择，不改变地图比例尺、底图清晰度或已规划航路。
+点击地图左侧工具栏最下方的滑杆图标，或打开 **设置 → 地图选择 → 叠加层密度**。可选 `-2`、`-1`、`0`（默认）、`+1`、`+2`，数值越大，显示的航点、标注和方向箭头越多。两处同步生效并在本机记住选择，不改变地图比例尺、底图清晰度或已规划航路。UI 缩放、地图清晰度和叠加层密度采用相同的分段按钮样式，前两项各四档，密度五档；调整按钮高度为原来的 85%。
 
-高密度屏幕上，**地图清晰度 Offset 0** 会先显示可用预览，再补高清栅格瓦片；浏览器报告开启节省流量时除外。**−1** 节省流量，**+1、+2** 固定请求更高层级，受图源上限约束。这个设置不改变地图比例尺或航路标签大小。
+仅选择栅格图源时显示清晰度设置。高密度屏幕上，**地图清晰度 Offset 0** 会先显示可用预览，再补高清栅格瓦片；浏览器报告开启节省流量时除外。**−1** 节省流量，**+1、+2** 固定请求更高层级，受图源上限约束。航路编号沿可见线段稳定定位；连续缩放和平移时，徽标点击仍打开正确航段。
 
 **离线地图与 ±50 NM 航路走廊包**
 
@@ -418,7 +418,7 @@ Windows/Linux 仅在该显式操作中从实际环境选择隔离的 Chrome/Chro
 通过仅绑定 Compose 私有网关的 relay 连接，Windows 通过一次性随机 token 的宿主 relay 连接。
 验证页自动同步后关闭；普通 Query、历史和 playback 请求直接由共享 Swift 后端处理，无需官方
 API 或第二套 FR24 后端。
-历史 v0.1.2 归档由更早的已审查源码 commit 生成；基于当前源码树重新打包将产出包含 v117–v129（`20261218-density-v129`）改进的新候选版本。
+历史 v0.1.2 归档由更早的已审查源码 commit 生成；基于当前源码树重新打包将产出包含 v117–v131（`20261219-aero-v131`）改进的新候选版本。
 
 浏览器本身并不执行 Swift；各平台启动器会先启动一个只监听回环地址的 HTTP 进程。
 Hummingbird 2.22.0 用于 macOS/Linux，但它不支持 Windows，因此 Windows `.exe` 在同一
@@ -517,7 +517,7 @@ Docker 中以 Hummingbird transport 构建同一个 Swift 核心。Docker 模式
 FR24 业务仍只在共享 Swift core 实现。所有容器端口都只发布到 `127.0.0.1`；stop 脚本既能处理已记录
 的原生进程，也能停止 Docker，并保留 Local Web 数据根 / 命名 volume。ZIP 内的版本化根目录自动携带并
 启用与 IPA/DMG 完全同 SHA-256 的 release 导航数据库，但不携带用户地图、轨迹、会话、
-缓存或 token；用户仍可从浏览器导入自己有权使用的数据。历史 v0.1.2 归档以自身 manifest 与校验清单核验；当前源码打包与审计覆盖最新 v117–v129（`20261218-density-v129`）拆分模块与双 HTTP transport。
+缓存或 token；用户仍可从浏览器导入自己有权使用的数据。历史 v0.1.2 归档以自身 manifest 与校验清单核验；当前源码打包与审计覆盖最新 v117–v131（`20261219-aero-v131`）拆分模块与双 HTTP transport。
 
 </details>
 

@@ -32,20 +32,33 @@ async function readArchive(url) {
 
 // Both online variants use the same source. Fetch the style in parallel
 // with GL initialization and keep an unmodified copy for subsequent switches.
-export function loadOnlineStyle(url) {
+async function fetchOnlineStyle(url, shouldRetry) {
+  // Retry a transient failure once within the existing 16 s cold-start budget.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    let response;
+    try {
+      response = await fetch(url, { signal: controller.signal });
+      if (response.ok) return await response.json();
+      throw new Error(`Map style: ${response.status}`);
+    } catch (error) {
+      if (attempt || (response && response.status < 500) || navigator.onLine === false || !shouldRetry()) throw error;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+}
+
+export function loadOnlineStyle(url, shouldRetry = () => true) {
   if (!onlineStyle) {
     // A stalled request must not poison every subsequent selection.
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 16000);
-    onlineStyle = fetch(url, { signal: controller.signal }).then(response => {
-      if (!response.ok) throw new Error(`Map style: ${response.status}`);
-      return response.json();
-    }).catch(error => {
+    onlineStyle = fetchOnlineStyle(url, shouldRetry).catch(error => {
       onlineStyle = null;
       throw error;
-    }).finally(() => clearTimeout(timeout));
+    });
   }
-  return onlineStyle.then(style => structuredClone(style));
+  return onlineStyle;
 }
 
 export async function loadVectorRuntime(resource, url) {
@@ -1610,6 +1623,13 @@ export function buildOnlineVectorStyle(baseStyle, mode = 'vector', { darkMode = 
     });
   }
 
+  // Liberty's sprites serve ground icons and patterns. Aero normally hides
+  // all of them; avoid downloading the atlas and interrupting its JSON decode
+  // when the user switches to night styling during startup.
+  if (isAero && Array.isArray(style.layers) && !style.layers.some(layer => isLayerVisible(layer)
+      && (layer.layout?.['icon-image'] || Object.keys(layer.paint || {}).some(key => key.endsWith('-pattern'))))) {
+    delete style.sprite;
+  }
   const terrainInsertion = resolveVectorTerrainInsertionIds(style.layers);
   style.metadata = {
     ...(style.metadata || {}),

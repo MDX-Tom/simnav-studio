@@ -277,7 +277,7 @@ final class PlannerService: @unchecked Sendable {
             ))
             var seen = Set<String>()
             return combinedRows.filter { row in
-                let key = "\(navString(row["kind"])):\(navString(row["ident"]))"
+                let key = "\(navString(row["kind"])):\(navString(row["ident"])):\(navString(row["lat"])):\(navString(row["lon"]))"
                 return seen.insert(key).inserted
             }.prefix(clampedLimit).map { $0 }
         }
@@ -622,7 +622,7 @@ final class PlannerService: @unchecked Sendable {
                 let name = segment.name
                 let routeLabelCount = airwayLabelCounts[name, default: 0]
                 let label = zoom >= 6
-                    && routeLabelCount < airwayLabelBudget
+                    && routeLabelCount / airwayLabelRepeat < airwayLabelBudget
                     && (routeLabelCount == 0 || routeLabelCount.isMultiple(of: airwayLabelRepeat))
                 airwayLabelCounts[name] = routeLabelCount + 1
                 var output = segment.detail
@@ -963,9 +963,9 @@ final class PlannerService: @unchecked Sendable {
                 sql: """
                 select route_identifier, seqno, waypoint_identifier, waypoint_latitude, waypoint_longitude,
                        waypoint_description_code, route_type, minimum_altitude1, maximum_altitude,
-                       outbound_course, inbound_distance
+                       outbound_course, inbound_distance, direction_restriction, area_code, icao_code
                 from \(try database.readSource(.airways))
-                where route_identifier = ?
+                where route_identifier = ? collate nocase
                 order by cast(seqno as integer), area_code, icao_code, route_type
                 """,
                 arguments: [.text(token)]
@@ -4019,16 +4019,33 @@ final class PlannerService: @unchecked Sendable {
         )
     }
 
+    // Databases can attach a leg's distance to either fix. Both rows may
+    // have a value, with the other one describing the adjacent leg.
+    private func isContinuousAirwayLeg(
+        _ distance: Double, from previous: [String: Any], to row: [String: Any], largeSequenceGap: Bool = false
+    ) -> Bool {
+        if distance <= 300 && !largeSequenceGap { return true }
+        guard distance <= 900 else { return false }
+        func matches(_ endpoint: [String: Any]) -> Bool {
+            guard let value = navDouble(endpoint["inbound_distance"]), value > 0 else { return false }
+            // A jump across sections is not evidence of a connection, even
+            // for nearby fixes. Require a close published distance in that case.
+            let tolerance = largeSequenceGap ? max(2, value * 0.05) : max(80, value * 0.35)
+            return abs(value - distance) <= tolerance
+        }
+        return matches(row) || matches(previous)
+    }
+
     private func partitionAirwayRows(_ rows: [[String: Any]]) -> [[[String: Any]]] {
         guard let first = rows.first else { return [] }
         var chunks: [[[String: Any]]] = []
         var currentChunk = [first]
-
         for row in rows.dropFirst() {
             let previous = currentChunk[currentChunk.count - 1]
             let previousSeq = navInt(previous["seqno"]) ?? 0
             let currentSeq = navInt(row["seqno"]) ?? 0
-            let sequenceGap = abs(currentSeq - previousSeq)
+            let sequenceGapValue = currentSeq.subtractingReportingOverflow(previousSeq)
+            let sequenceGap = sequenceGapValue.overflow ? Int.max : sequenceGapValue.partialValue
             let geoGap: Double
             if let previousLat = navDouble(previous["waypoint_latitude"]),
                let previousLon = navDouble(previous["waypoint_longitude"]),
@@ -4043,12 +4060,7 @@ final class PlannerService: @unchecked Sendable {
             } else {
                 geoGap = 0
             }
-            let inboundDistance = navDouble(row["inbound_distance"])
-            let inboundMatches = inboundDistance.map {
-                $0 > 0 && abs($0 - geoGap) <= max(80.0, $0 * 0.35)
-            } ?? false
-            let maxGeoGap = inboundMatches ? 900.0 : 300.0
-            if sequenceGap > 500 || geoGap > maxGeoGap {
+            if sequenceGap > 500 || !isContinuousAirwayLeg(geoGap, from: previous, to: row) {
                 chunks.append(currentChunk)
                 currentChunk = [row]
             } else {
@@ -6006,16 +6018,16 @@ final class PlannerService: @unchecked Sendable {
             try database.scan(sql: """
                 select route_identifier, seqno, waypoint_identifier, waypoint_latitude, waypoint_longitude,
                        coalesce(direction_restriction, '') as direction_restriction,
-                       coalesce(area_code, '') as area_code
+                       coalesce(area_code, '') as area_code, inbound_distance
                 from \(database.readSource(.airways))
                 where waypoint_latitude is not null and waypoint_longitude is not null
-                order by route_identifier, cast(seqno as integer), area_code, coalesce(icao_code, ''), coalesce(route_type, '')
+                order by route_identifier, cast(seqno as integer), area_code,
+                         coalesce(icao_code, ''), coalesce(route_type, '')
                 """) { row in
                 defer { previous = row }
                 guard let previous,
                       navString(previous["route_identifier"]) == navString(row["route_identifier"]) else { return }
-                let previousSeq = navInt(previous["seqno"]) ?? 0
-                let currentSeq = navInt(row["seqno"]) ?? 0
+                guard let previousSeq = navInt(previous["seqno"]), let currentSeq = navInt(row["seqno"]) else { return }
                 let gap = currentSeq.subtractingReportingOverflow(previousSeq)
                 guard !gap.overflow, (1...5000).contains(gap.partialValue),
                       let previousLat = navDouble(previous["waypoint_latitude"]),
@@ -6025,7 +6037,9 @@ final class PlannerService: @unchecked Sendable {
                 let displayLon = wrapLongitude(currentLon, near: previousLon)
                 if max(previousLat, currentLat) >= 60, abs(displayLon - previousLon) > 20 { return }
                 let distance = greatCircleNM(lat1: previousLat, lon1: previousLon, lat2: currentLat, lon2: currentLon)
-                guard distance > 0, distance <= 800 else { return }
+                guard distance > 0, distance <= 800,
+                      isContinuousAirwayLeg(distance, from: previous, to: row, largeSequenceGap: gap.partialValue > 500)
+                else { return }
                 let direction = Self.normalizedAirwayRestriction(
                     navString(row["direction_restriction"]),
                     hasDirectionColumn: hasDirectionColumn
@@ -6342,17 +6356,17 @@ final class PlannerService: @unchecked Sendable {
     private func enrichNavOverlayPoint(_ item: [String: Any], segments: [OverlayAirway]) -> [String: Any] {
         guard let lat = navDouble(item["lat"]), let lon = navDouble(item["lon"]) else { return item }
         let ident = navString(item["ident"])
-        // A fix can share its identifier with a distant fix. Prefer exact
-        // coordinates, falling back to the full identifier list as before.
-        let pointKey = navPointKey(ident: ident, lat: lat, lon: lon)
-        let exact = segments.filter { segment in
-            (segment.from == ident && navPointKey(ident: ident, lat: segment.lat1, lon: segment.lon1) == pointKey)
-                || (segment.to == ident && navPointKey(ident: ident, lat: segment.lat2, lon: segment.lon2) == pointKey)
+        // Match actual endpoints across the date line without formatting
+        // coordinates as strings or inheriting a distant namesake's routes.
+        func matches(_ latitude: Double, _ longitude: Double) -> Bool {
+            abs(latitude - lat) <= 0.0001 && abs((longitude - lon).remainder(dividingBy: 360)) <= 0.0001
         }
         var connections = Set<String>()
         var seen = Set<String>()
         var details: [[String: Any]] = []
-        for segment in exact.isEmpty ? segments : exact {
+        for segment in segments {
+            guard (segment.from == ident && matches(segment.lat1, segment.lon1))
+                || (segment.to == ident && matches(segment.lat2, segment.lon2)) else { continue }
             connections.insert(segment.name)
             let key = [segment.name, segment.from, segment.to, segment.direction].joined(separator: "|")
             if seen.insert(key).inserted { details.append(segment.detail) }
@@ -7366,10 +7380,6 @@ final class PlannerService: @unchecked Sendable {
 
     private func normalizeLongitude(_ lon: Double) -> Double {
         positiveRemainder(lon + 540.0, dividingBy: 360.0) - 180.0
-    }
-
-    private func navPointKey(ident: String, lat: Double, lon: Double) -> String {
-        "\(ident):\(String(format: "%.4f", lat)):\(String(format: "%.4f", normalizeLongitude(lon)))"
     }
 
     private func spatiallyDistributeSegments(

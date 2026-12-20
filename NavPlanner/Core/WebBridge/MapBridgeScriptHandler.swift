@@ -1,7 +1,29 @@
 import Foundation
 import WebKit
 
-final class MapBridgeScriptHandler: NSObject, WKScriptMessageHandler {
+final class MapBridgeScriptHandler: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
+    // Lives only as long as this map view, not in preferences or on disk.
+    // WebKit can reclaim its content process while the native scene survives.
+    private var workspace: String?
+
+    func userContentController(
+        _ userContentController: WKUserContentController,
+        didReceive message: WKScriptMessage,
+        replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void
+    ) {
+        guard message.frameInfo.isMainFrame, message.name == "workspace",
+              let url = message.frameInfo.request.url, url.isFileURL || url.scheme == "navplanner" else {
+            replyHandler(nil, nil)
+            return
+        }
+        if let snapshot = message.body as? String {
+            workspace = !snapshot.isEmpty && snapshot.utf8.count <= 2_000_000 ? snapshot : nil
+            replyHandler(nil, nil)
+        } else {
+            replyHandler(workspace, nil)
+        }
+    }
+
     weak var environment: AppEnvironment?
     var selectDatabaseHandler: (() -> Void)?
     var importOfflineMapHandler: (() -> Void)?
