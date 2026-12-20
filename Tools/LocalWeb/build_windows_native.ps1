@@ -112,14 +112,9 @@ try {
     $SmokeData = Join-Path $SmokeRoot "data"
     New-Item -ItemType Directory -Path $SmokeData | Out-Null
     $FixtureDatabase = Join-Path $SmokeRoot "windows-fixture.s3db"
-    @"
-CREATE TABLE tbl_header (current_airac TEXT, revision TEXT);
-INSERT INTO tbl_header VALUES ('9999', 'windows-native-smoke');
-CREATE TABLE tbl_airports (airport_identifier TEXT);
-CREATE TABLE tbl_runways (airport_identifier TEXT);
-CREATE TABLE tbl_enroute_waypoints (waypoint_identifier TEXT);
-CREATE TABLE tbl_enroute_airways (route_identifier TEXT);
-"@ | & $SQLiteTool $FixtureDatabase
+    $FixtureSQL = Join-Path $SourceRoot "LocalWeb\Tests\SimNavCoreTests\Fixtures\Synthetic.sql"
+    $Schema = Get-Content -LiteralPath $FixtureSQL -Raw
+    "$Schema`nUPDATE tbl_header SET revision='windows-native-smoke';" | & $SQLiteTool $FixtureDatabase
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $FixtureDatabase)) {
         throw "Unable to create the native Windows database fixture."
     }

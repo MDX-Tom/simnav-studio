@@ -44,12 +44,12 @@ $TargetJob = Start-Job -ArgumentList $TargetPort -ScriptBlock {
                 }
             }
             $Header = [System.Text.Encoding]::ASCII.GetString($Bytes.ToArray())
-            $Host = (($Header -split "`r`n") | Where-Object { $_ -match '^(?i:Host):' } | Select-Object -First 1)
-            $HasToken = $Header -match '^(?im:X-CDP-Token):'
-            $HasClose = $Header -match '^(?im:Connection):\s*close\s*$'
+            $HostHeader = (($Header -split "`r`n") | Where-Object { $_ -match '^(?i:Host):' } | Select-Object -First 1)
+            $HasToken = $Header -match '(?im)^X-CDP-Token:'
+            $HasClose = $Header -match '(?im)^Connection:\s*close\s*$'
             $Payload = [ordered]@{
                 'Protocol-Version' = '1.3'
-                host = $Host
+                host = $HostHeader
                 token_forwarded = $HasToken
                 connection_close = $HasClose
             } | ConvertTo-Json -Compress
