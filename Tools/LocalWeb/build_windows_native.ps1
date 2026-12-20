@@ -59,7 +59,10 @@ $Installed = Join-Path $VcpkgRoot "installed\x64-windows"
 $IncludeDirectory = Join-Path $Installed "include"
 $LibraryDirectory = Join-Path $Installed "lib"
 $SQLiteDLL = Join-Path $Installed "bin\sqlite3.dll"
-$SQLiteTool = Join-Path $Installed "tools\sqlite3\sqlite3.exe"
+$SQLiteTool = Join-Path $Installed "tools\sqlite3.exe"
+if (-not (Test-Path -LiteralPath $SQLiteTool -PathType Leaf)) {
+    $SQLiteTool = Join-Path $Installed "tools\sqlite3\sqlite3.exe"
+}
 if (-not (Test-Path $SQLiteDLL)) {
     throw "vcpkg did not produce $SQLiteDLL."
 }
@@ -100,13 +103,18 @@ try {
     Copy-Item -LiteralPath $SQLiteDLL -Destination $StagingDirectory
 
     $TargetInfo = (& swiftc -print-target-info | ConvertFrom-Json)
-    foreach ($RuntimePath in $TargetInfo.paths.runtimeLibraryPaths) {
-        if (Test-Path -LiteralPath $RuntimePath) {
-            Get-ChildItem -LiteralPath $RuntimePath -Filter "*.dll" -File | ForEach-Object {
-                Copy-Item -LiteralPath $_.FullName -Destination $StagingDirectory -Force
-            }
-        }
+    # The Windows installer may put the redistributable runtime on PATH
+    # rather than in the compiler's library search paths.
+    $RuntimePath = $TargetInfo.paths.runtimeLibraryPaths |
+        Where-Object { Test-Path -LiteralPath (Join-Path $_ "swiftCore.dll") -PathType Leaf } |
+        Select-Object -First 1
+    if (-not $RuntimePath) {
+        $SwiftCore = & where.exe swiftCore.dll | Select-Object -First 1
+        if (-not $SwiftCore) { throw "Cannot locate the Swift runtime DLLs." }
+        $RuntimePath = Split-Path -LiteralPath $SwiftCore
     }
+    Get-ChildItem -LiteralPath $RuntimePath -Filter "*.dll" -File |
+        Copy-Item -Destination $StagingDirectory -Force
 
     $SmokeRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("SimNavWindowsSmoke-" + [guid]::NewGuid().ToString("N"))
     $SmokeData = Join-Path $SmokeRoot "data"
@@ -128,6 +136,7 @@ try {
     $PreviousToken = $env:SIMNAV_WRITE_TOKEN
     $PreviousBindHost = $env:SIMNAV_BIND_HOST
     $PreviousContainer = $env:SIMNAV_CONTAINER
+    $PreviousPath = $env:PATH
     $SmokeProcess = $null
 
     function Start-SimNavSmokeServer {
@@ -185,6 +194,8 @@ try {
         $env:SIMNAV_WRITE_TOKEN = $SmokeToken
         $env:SIMNAV_BIND_HOST = "127.0.0.1"
         $env:SIMNAV_CONTAINER = $null
+        # Ensure the executable cannot silently use the build host's Swift or vcpkg DLLs.
+        $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
         $SmokeProcess = Start-SimNavSmokeServer
 
         $ImportResponse = Invoke-WebRequest -Uri "$SmokeUrl/api/databases/import" `
@@ -220,6 +231,7 @@ try {
         $env:SIMNAV_WRITE_TOKEN = $PreviousToken
         $env:SIMNAV_BIND_HOST = $PreviousBindHost
         $env:SIMNAV_CONTAINER = $PreviousContainer
+        $env:PATH = $PreviousPath
         if (Test-Path -LiteralPath $SmokeRoot) {
             Remove-Item -LiteralPath $SmokeRoot -Recurse -Force
         }
