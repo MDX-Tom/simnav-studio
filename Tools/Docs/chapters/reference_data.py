@@ -94,6 +94,7 @@ SOURCE_MODULES = [
     ("NavPlanner/Core/WebBridge/NavPlannerSchemeHandler.swift", "apple", "Apple WKURLSchemeHandler 三队列（light 12 / heavy 4 / network 4）、请求快照与 SchemeTaskContext 序列化生命周期守卫", "Apple WKURLSchemeHandler 3 queues (light 12 / heavy 4 / network 4), request snapshotting & SchemeTaskContext serialized lifecycle"),
     ("NavPlanner/Core/WebBridge/MapBridgeScriptHandler.swift", "apple", "12 类 WKScriptMessageHandler 原生能力桥（文件选取/文本导出/分享/图标/FR24）", "12-action WKScriptMessageHandler native bridge (pickers/export/share/icon/FR24)"),
     # Local Web
+    ("LocalWeb/Sources/SimNavLocalWebCLI/SimNavLocalWebCLI.swift", "web", "simnav-local-web 可执行入口；Windows 测试单独链接服务模块，避免与 XCTest 的 main 冲突", "simnav-local-web entry point; Windows tests link the server module without a second main"),
     ("LocalWeb/Sources/SimNavLocalWeb/LocalWebRequestProcessor.swift", "security", "平台无关安全门禁：回环 Host/Origin、CSRF Token、方法 405、4M/8G/64G 流式上传上限", "Transport-neutral security gate: loopback Host/Origin, CSRF token, 405 checks & 4M/8G/64G caps"),
     ("LocalWeb/Sources/SimNavLocalWeb/LocalWebHTTPServer.swift", "web", "macOS/Linux Hummingbird 2.22.0 适配器、/healthz 直出与独立有界阻塞池", "macOS/Linux Hummingbird 2.22.0 adapter, /healthz fast path & bounded worker pools"),
     ("LocalWeb/Sources/SimNavLocalWeb/NIOHTTPServer.swift", "web", "Windows 原生（及跨平台可选）SwiftNIO 2.101.3 适配器、双池与 Keep-Alive 串行化", "Windows native (& optional cross-platform) SwiftNIO 2.101.3 adapter with Keep-Alive serialization"),

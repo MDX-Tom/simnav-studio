@@ -9,7 +9,7 @@ let package = Package(
     ],
     products: [
         .library(name: "SimNavCore", targets: ["SimNavCore"]),
-        .executable(name: "simnav-local-web", targets: ["SimNavLocalWeb"])
+        .executable(name: "simnav-local-web", targets: ["SimNavLocalWebCLI"])
     ],
     dependencies: [
         .package(
@@ -42,7 +42,7 @@ let package = Package(
             path: "NavPlanner/Core",
             exclude: ["WebBridge"]
         ),
-        .executableTarget(
+        .target(
             name: "SimNavLocalWeb",
             dependencies: [
                 "SimNavCore",
@@ -57,6 +57,12 @@ let package = Package(
                 .product(name: "NIOWebSocket", package: "swift-nio")
             ],
             path: "LocalWeb/Sources/SimNavLocalWeb"
+        ),
+        // Keep the program entry point out of the Windows XCTest executable.
+        .executableTarget(
+            name: "SimNavLocalWebCLI",
+            dependencies: ["SimNavLocalWeb"],
+            path: "LocalWeb/Sources/SimNavLocalWebCLI"
         ),
         .testTarget(
             name: "SimNavCoreTests",

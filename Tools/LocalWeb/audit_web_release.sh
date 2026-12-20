@@ -144,6 +144,8 @@ required_files=(
   app/LocalWeb/Sources/SimNavLocalWeb/LocalWebHTTPServer.swift
   app/LocalWeb/Sources/SimNavLocalWeb/LocalWebRequestProcessor.swift
   app/LocalWeb/Sources/SimNavLocalWeb/NIOHTTPServer.swift
+  app/LocalWeb/Sources/SimNavLocalWeb/SimNavLocalWebMain.swift
+  app/LocalWeb/Sources/SimNavLocalWebCLI/SimNavLocalWebCLI.swift
   app/LocalWeb/Tests/SimNavCoreTests/AuditRemediationRegressionTests.swift
   app/LocalWeb/Tests/SimNavCoreTests/FeatureExpansionTests.swift
   app/LocalWeb/Tests/SimNavCoreTests/PackageBoundaryTests.swift

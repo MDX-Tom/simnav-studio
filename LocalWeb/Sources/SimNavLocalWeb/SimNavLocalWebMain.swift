@@ -7,10 +7,10 @@ import AppKit
 import Darwin
 #endif
 
-@main
-struct SimNavLocalWebMain {
+package enum SimNavLocalWebMain {
 #if os(macOS) && canImport(AppKit)
-    static func main() {
+    @MainActor
+    package static func run() {
         let settings: LocalWebSettings
         do {
             settings = try LocalWebSettings.load()
@@ -28,7 +28,7 @@ struct SimNavLocalWebMain {
         }
     }
 #else
-    static func main() async throws {
+    package static func run() async throws {
         let settings = try LocalWebSettings.load()
         try await runServer(settings: settings)
     }

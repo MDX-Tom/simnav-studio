@@ -189,11 +189,19 @@ final class FR24PerformanceTests: XCTestCase {
                 ]
             ]
 
+            // Synchronous clients must not occupy the same small Linux worker
+            // pool as the mock server and URLSession callbacks they wait for.
             let coldStart = DispatchTime.now().uptimeNanoseconds
             let coldResults = await withTaskGroup(of: [String: Any].self) { group in
                 for _ in 0..<5 {
                     group.addTask {
-                        service.searchPayload(routeAirports: routeAirports, limit: 2)
+                        await withCheckedContinuation { continuation in
+                            Thread.detachNewThread {
+                                continuation.resume(returning: service.searchPayload(
+                                    routeAirports: routeAirports, limit: 2
+                                ))
+                            }
+                        }
                     }
                 }
                 var values: [[String: Any]] = []
