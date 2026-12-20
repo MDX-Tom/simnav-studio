@@ -205,7 +205,7 @@ CHAPTER = {
                         ],
                         [
                             (f"{role('security', '体积与路径门禁', 'Body &amp; Path Caps')}", f"{role('security', 'Body &amp; Path Caps', 'Body &amp; Path Caps')}"),
-                            ("普通 API <strong>4 MiB</strong> · 导库 <strong>8 GiB</strong> · 离线图 <strong>64 GiB</strong>（超限 <code>413</code>）；路径越界 <code>400/404</code>", "JSON APIs <strong>4 MiB</strong> · DB upload <strong>8 GiB</strong> · Offline map <strong>64 GiB</strong> (<code>413</code> on overflow); traversal rejected with <code>400/404</code>"),
+                            ("普通 API <strong>4 MiB</strong> · 导库 <strong>8 GiB</strong> · 离线图 <strong>64 GiB</strong>。SwiftNIO 超限时先发 <code>413</code> 并关闭写端，再丢弃在途数据，最多等待 1 秒，避免 Windows 客户端只收到连接重置。路径越界返回 <code>400/404</code>。", "JSON APIs <strong>4 MiB</strong> · DB upload <strong>8 GiB</strong> · Offline map <strong>64 GiB</strong>. On overflow SwiftNIO sends <code>413</code>, closes the write side and discards in-flight bytes for at most one second to avoid a connection reset on Windows. Traversal returns <code>400/404</code>."),
                             ("静态路径经 <code>standardizePath</code> 归一化防逃逸；大文件上传按 <code>X-SimNav-Filename</code> 校验扩展名并直写独立 UUID 暂存目录 <code>Uploads/&lt;UUID&gt;/</code>，绝不加载整文件入内存", "Static paths normalized against traversal; large uploads validate extension from <code>X-SimNav-Filename</code> and stream into isolated <code>Uploads/&lt;UUID&gt;/</code> directories without buffering into RAM"),
                         ],
                     ],

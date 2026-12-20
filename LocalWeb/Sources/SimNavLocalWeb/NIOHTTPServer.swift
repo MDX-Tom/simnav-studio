@@ -621,7 +621,7 @@ private final class NIOLocalWebHandler: ChannelInboundHandler, @unchecked Sendab
         if let stream = response.fileBody {
             writeChunk(stream, keepAlive: effectiveKeepAlive, context: context)
         } else {
-            endResponse(keepAlive: effectiveKeepAlive, context: context)
+            endResponse(keepAlive: effectiveKeepAlive, drainRejectedBody: response.status == 413, context: context)
         }
     }
 
@@ -656,24 +656,50 @@ private final class NIOLocalWebHandler: ChannelInboundHandler, @unchecked Sendab
         }
     }
 
-    private func endResponse(keepAlive: Bool, context: ChannelHandlerContext) {
+    private func endResponse(
+        keepAlive: Bool,
+        drainRejectedBody: Bool = false,
+        context: ChannelHandlerContext
+    ) {
         let shouldClose = !keepAlive || closing
         context.writeAndFlush(wrapOutboundOut(.end(nil))).whenComplete { result in
-            if shouldClose {
-                self.closing = true
-                self.bufferedParts.removeAll()
-                context.close(promise: nil)
-                return
-            }
             if case .failure = result {
                 self.closing = true
                 self.bufferedParts.removeAll()
                 context.close(promise: nil)
                 return
             }
+            if shouldClose {
+                self.closing = true
+                self.bufferedParts.removeAll()
+                if drainRejectedBody {
+                    self.finishRejectedUpload(channel: context.channel)
+                } else {
+                    context.close(promise: nil)
+                }
+                return
+            }
             self.isResponding = false
             self.autoReadPausedForResponse = false
             self.drainBufferedParts(context: context)
+        }
+    }
+
+    private func finishRejectedUpload(channel: Channel) {
+        // A full close with unread bytes can reset TCP before the client sees
+        // the 413 on Windows. Send FIN after the response, discard further
+        // input (closing is set), and bound the wait for the peer's FIN.
+        channel.eventLoop.execute {
+            guard channel.isActive else { return }
+            let deadline = channel.eventLoop.scheduleTask(in: .seconds(1)) {
+                channel.close(promise: nil)
+            }
+            channel.closeFuture.whenComplete { _ in deadline.cancel() }
+            channel.close(mode: .output).flatMap {
+                channel.setOption(ChannelOptions.autoRead, value: true)
+            }.whenFailure { _ in
+                channel.close(promise: nil)
+            }
         }
     }
 
