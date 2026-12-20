@@ -95,14 +95,14 @@ CHAPTER = {
                         (
                             "三级优先级",
                             "3-Tier Priority",
-                            "<code>RequestPriority</code> 按 <code>.visible (3) &gt; .detail (2) &gt; .preview (1)</code> 排序调度；每个消费者经 <code>/api/map-cache/{provider}/{z}/{x}/{y}/demand/{generation}/{consumer}[/preview]</code> 携带代际号，旧代际未完成任务立即被取消并从 384 队列淘汰。",
-                            "<code>RequestPriority</code> orders jobs as <code>.visible (3) &gt; .detail (2) &gt; .preview (1)</code>. Each consumer passes <code>/demand/{generation}/{consumer}[/preview]</code> so superseded generations cancel immediately and never saturate the 384-slot queue.",
+                            "最多 8 个并发下载，按 <code>.visible &gt; .detail &gt; .preview</code> 排序，同级先进先出。Linux 和 Windows 使用独立工作线程，避免阻塞网络回调。384 个名额用满后，先淘汰最低优先级中等待最久的任务，不中断正在下载的瓦片。<code>/demand/{generation}/{consumer}</code> 为重叠区域保留 180 毫秒续期时间；所有视图都不再需要的旧任务才会取消。",
+                            "Up to eight workers serve <code>.visible &gt; .detail &gt; .preview</code> in FIFO order within each class. Linux and Windows isolate blocking downloads from network callbacks. When all 384 slots are occupied, the oldest waiting job in the lowest priority class is evicted, not an active transfer. A new <code>/demand/{generation}/{consumer}</code> gives overlapping tiles 180 ms to renew before cancelling obsolete jobs with no remaining consumer.",
                         ),
                         (
                             "会话轮换防护",
                             "Session Rotation",
-                            "每完成 <strong>48</strong> 个上游瓦片任务自动轮换底层 <code>URLSession</code>（<code>maxDownloadTasksPerSession = 48</code>），规避 Apple Network.framework 突发连接触发 256 child endpoint 上限；单请求超时 8 s、资源超时 14 s、失败冷却 8 s，单次响应同步等待窗口 2.4 s，超时返回带 <code>X-Map-Cache: QUEUED|PENDING</code> 的 1×1 透明占位瓦片。",
-                            "Rotates the underlying <code>URLSession</code> every <strong>48</strong> download tasks (<code>maxDownloadTasksPerSession = 48</code>) to avoid Apple Network.framework's 256 child-endpoint cap during bursts. Timeouts are 8 s request / 14 s resource / 8 s failure cooldown, with a 2.4 s sync wait before returning a 1×1 transparent placeholder tagged <code>X-Map-Cache: QUEUED|PENDING</code>.",
+                            "每创建 <strong>48</strong> 个上游瓦片任务轮换 <code>URLSession</code>。请求超时 8 秒、资源超时 14 秒、失败冷却 8 秒。冷缓存请求不等待下载，优先显示可用父瓦片，否则立即返回带 <code>X-Map-Cache: QUEUED|PENDING</code> 的透明占位瓦片。",
+                            "A new <code>URLSession</code> takes over after <strong>48</strong> download tasks. Timeouts are 8 s per request and 14 s per resource, with an 8 s failure cooldown. A cache miss does not block the map: it returns an eligible parent tile or a transparent placeholder marked <code>X-Map-Cache: QUEUED|PENDING</code>.",
                         ),
                         (
                             "清晰度 Offset",

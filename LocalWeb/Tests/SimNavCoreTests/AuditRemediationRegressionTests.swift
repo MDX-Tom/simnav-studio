@@ -377,6 +377,7 @@ final class AuditRemediationRegressionTests: XCTestCase {
         EvictionOrderTileURLProtocol.reset()
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [EvictionOrderTileURLProtocol.self]
+        config.httpMaximumConnectionsPerHost = 8
         let cache = SimNavOnlineTileCache(
             rootDirectory: root.appendingPathComponent("tile-cache", isDirectory: true),
             sessionConfiguration: config
@@ -387,8 +388,7 @@ final class AuditRemediationRegressionTests: XCTestCase {
         }
 
         // Enqueue 398 distinct visible tiles while the 8 active workers are blocked on the gate.
-        // The first ~8 begin executing; jobs 8..<398 sit queued (390 queued + 8 executing = 398 > 384),
-        // so >= 14 oldest non-executing queued tiles must be evicted while the newest tiles survive.
+        // Jobs 8..<398 sit queued, so 14 oldest waiting jobs must be evicted.
         let totalTiles = 398
         for x in 0..<totalTiles {
             _ = cache.tile(
@@ -408,44 +408,27 @@ final class AuditRemediationRegressionTests: XCTestCase {
         }
 
         let statusBeforeRelease = cache.statusPayload()
-        let evictedCount = statusBeforeRelease["cancelled_overflow_count"] as? Int ?? 0
-        XCTAssertGreaterThanOrEqual(evictedCount, totalTiles - 384)
+        XCTAssertEqual(statusBeforeRelease["active_count"] as? Int, 8)
+        XCTAssertEqual(statusBeforeRelease["pending_count"] as? Int, 384)
+        XCTAssertEqual(statusBeforeRelease["cancelled_overflow_count"] as? Int, totalTiles - 384)
 
         EvictionOrderTileURLProtocol.releaseGate()
 
-        // Wait for the newest tiles (392..<398) to finish downloading and hit disk/memory cache.
-        let deadline = Date().addingTimeInterval(6.0)
-        var newestHits = 0
-        while Date() < deadline {
-            newestHits = (392..<totalTiles).reduce(into: 0) { count, x in
-                if case .hit = cache.tile(
-                    providerKey: "openstreetmap",
-                    z: 10,
-                    x: x,
-                    y: 10,
-                    waitForDownload: 0,
-                    demandGeneration: 1,
-                    consumer: "eviction-test",
-                    priority: .visible
-                ) {
-                    count += 1
-                }
-            }
-            if newestHits == (totalTiles - 392) {
-                break
-            }
+        // Observe the original jobs without re-enqueuing missing tiles during the check.
+        let deadline = Date().addingTimeInterval(6)
+        while Date() < deadline, cache.statusPayload()["pending_count"] as? Int != 0 {
             Thread.sleep(forTimeInterval: 0.05)
         }
-        XCTAssertEqual(newestHits, totalTiles - 392, "Newest queued tiles must survive overflow eviction and hit cache")
+        XCTAssertEqual(cache.statusPayload()["successful_download_count"] as? Int, 384)
+        for x in 392..<totalTiles {
+            guard case .hit = cache.cachedTile(providerKey: "openstreetmap", z: 10, x: x, y: 10) else {
+                return XCTFail("Newest queued tile \(x) did not survive overflow")
+            }
+        }
 
-        // Verify oldest non-executing queued tiles (e.g. x = 8..<18) were evicted instead of newest tiles.
+        // The first eight were already active. Only the next fourteen should be absent.
         let requestedX = EvictionOrderTileURLProtocol.requestedTileXs
-        let oldestBatchUnrequested = (8..<18).filter { !requestedX.contains($0) }
-        XCTAssertGreaterThanOrEqual(
-            oldestBatchUnrequested.count,
-            8,
-            "Oldest pending tiles should be evicted before newer tiles; requested subset missing: \(oldestBatchUnrequested)"
-        )
+        XCTAssertEqual(Set(0..<totalTiles).subtracting(requestedX), Set(8..<22))
     }
 }
 

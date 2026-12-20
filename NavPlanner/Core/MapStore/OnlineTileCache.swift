@@ -35,43 +35,42 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
         case preview = 1
         case detail = 2
         case visible = 3
-
-        var operationQueuePriority: Operation.QueuePriority {
-            switch self {
-            case .visible: .veryHigh
-            case .detail: .high
-            case .preview: .normal
-            }
-        }
     }
 
     private final class TileDownloadJob: @unchecked Sendable {
         let key: String
-        let operation = BlockOperation()
+        let provider: OnlineTileProvider
+        let remoteURLs: [URL]
+        let localURL: URL
         let sequence: UInt64
         var owners: [String: UInt64]
         var priority: RequestPriority
+        var isActive = false
 
         private let taskLock = NSLock()
         private var activeTask: URLSessionTask?
+        private var cancelled = false
 
-        init(key: String, sequence: UInt64, consumer: String, demandGeneration: UInt64, priority: RequestPriority) {
+        init(
+            key: String, provider: OnlineTileProvider, remoteURLs: [URL], localURL: URL,
+            sequence: UInt64, consumer: String, demandGeneration: UInt64, priority: RequestPriority
+        ) {
             self.key = key
+            self.provider = provider
+            self.remoteURLs = remoteURLs
+            self.localURL = localURL
             self.sequence = sequence
             owners = [consumer: demandGeneration]
             self.priority = priority
-            operation.queuePriority = priority.operationQueuePriority
         }
 
-        func promote(to newPriority: RequestPriority) {
-            guard newPriority.rawValue > priority.rawValue else { return }
-            priority = newPriority
-            operation.queuePriority = newPriority.operationQueuePriority
+        var isCancelled: Bool {
+            taskLock.simNavWithLock { cancelled }
         }
 
         func installActiveTask(_ task: URLSessionTask) -> Bool {
             taskLock.simNavWithLock {
-                guard !operation.isCancelled else { return false }
+                guard !cancelled else { return false }
                 activeTask = task
                 return true
             }
@@ -86,8 +85,8 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
         }
 
         func cancel() {
-            operation.cancel()
             let task = taskLock.simNavWithLock { () -> URLSessionTask? in
+                cancelled = true
                 let task = activeTask
                 activeTask = nil
                 return task
@@ -140,10 +139,9 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
     private let sessionLock = NSLock()
     private var sessionTaskCount = 0
     private var sessionRotationCount = 0
-    private let downloadQueue: OperationQueue
     private let lock = NSLock()
     private var pendingJobs: [String: TileDownloadJob] = [:]
-    private var activeJobIDs = Set<ObjectIdentifier>()
+    private var workerCount = 0
     private var failedAtByKey: [String: Date] = [:]
     private var latestDemandGeneration: UInt64 = 0
     private var generations: [String: (value: UInt64, lastUsed: Date)] = [:]
@@ -258,11 +256,6 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
         self.downloadSessionConfiguration = configuration
         self.session = URLSession(configuration: configuration)
 
-        let queue = OperationQueue()
-        queue.name = "com.mdxtom.simnavstudio.online-map-cache"
-        queue.qualityOfService = .userInitiated
-        queue.maxConcurrentOperationCount = Self.downloadWorkers
-        self.downloadQueue = queue
         rasterHot.totalCostLimit = 16 * 1024 * 1024
         demHot.totalCostLimit = 8 * 1024 * 1024
         try? fileManager.createDirectory(at: self.rootDirectory, withIntermediateDirectories: true)
@@ -270,7 +263,6 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
     }
 
     deinit {
-        downloadQueue.cancelAllOperations()
         let currentSession = sessionLock.simNavWithLock { session }
         currentSession.invalidateAndCancel()
     }
@@ -313,8 +305,8 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
         guard !remoteURLs.isEmpty else { return .failed }
 
         let key = cacheKey(provider: provider, z: z, x: x, y: y)
-        var jobsToCancel: [TileDownloadJob] = []
-        var jobToEnqueue: TileDownloadJob?
+        var evictedJob: TileDownloadJob?
+        var firstJob: TileDownloadJob?
         let immediateState = lock.simNavWithLock { () -> TileState? in
             if clearing { return .pending }
             if demandGeneration > 0 {
@@ -338,7 +330,7 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
             }
             if let pending = pendingJobs[key] {
                 pending.owners[consumer] = demandGeneration
-                pending.promote(to: priority)
+                if priority.rawValue > pending.priority.rawValue { pending.priority = priority }
                 return .pending
             }
             if let failedAt = failedAtByKey[key] {
@@ -349,34 +341,30 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
             nextJobSequence &+= 1
             let job = TileDownloadJob(
                 key: key,
+                provider: provider,
+                remoteURLs: remoteURLs,
+                localURL: localURL,
                 sequence: nextJobSequence,
                 consumer: consumer,
                 demandGeneration: demandGeneration,
                 priority: priority
             )
             pendingJobs[key] = job
-            jobToEnqueue = job
-            let overflow = max(0, pendingJobs.count - Self.maxPendingDownloads)
-            if overflow > 0 {
-                let victims = pendingJobs.values
-                    .filter { !$0.operation.isExecuting }
-                    .sorted {
-                        $0.priority.rawValue == $1.priority.rawValue
-                            ? $0.sequence < $1.sequence
-                            : $0.priority.rawValue < $1.priority.rawValue
-                    }
-                    .prefix(overflow)
-                for victim in victims where pendingJobs[victim.key] === victim {
-                    pendingJobs.removeValue(forKey: victim.key)
-                    jobsToCancel.append(victim)
-                    cancelledOverflowCount += 1
-                }
+            // Only this insertion can take the queue one over capacity.
+            if pendingJobs.count > Self.maxPendingDownloads, let victim = queuedJob(forEviction: true) {
+                evictedJob = pendingJobs.removeValue(forKey: victim.key)
+                cancelledOverflowCount += 1
             }
             peakPendingCount = max(peakPendingCount, pendingJobs.count)
             guard pendingJobs[key] === job else { return .pending }
+            if workerCount < Self.downloadWorkers {
+                workerCount += 1
+                job.isActive = true
+                firstJob = job
+            }
             return nil
         }
-        jobsToCancel.forEach { $0.cancel() }
+        evictedJob?.cancel()
 
         if let immediateState {
             if case .pending = immediateState,
@@ -392,9 +380,7 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
             return immediateState
         }
 
-        if let jobToEnqueue {
-            downloadTile(provider: provider, remoteURLs: remoteURLs, localURL: localURL, job: jobToEnqueue)
-        }
+        if let firstJob { startWorker(with: firstJob) }
         if waitForDownload > 0,
            let payload = waitForCachedTile(
             provider: provider,
@@ -490,7 +476,7 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
         let runtime = lock.simNavWithLock { () -> [String: Any] in
             failedAtByKey = failedAtByKey.filter { Date().timeIntervalSince($0.value) < failureCooldown }
             let activeCount = pendingJobs.values.reduce(into: 0) { count, job in
-                if activeJobIDs.contains(ObjectIdentifier(job)) { count += 1 }
+                if job.isActive { count += 1 }
             }
             return [
                 "pending_count": pendingJobs.count,
@@ -542,7 +528,6 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
             let jobs = Array(pendingJobs.values)
             pendingJobs.removeAll()
             failedAtByKey.removeAll()
-            activeJobIDs.removeAll()
             latestDemandGeneration = 0
             peakPendingCount = 0
             cancelledStaleCount = 0
@@ -552,7 +537,6 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
             return jobs
         }
         jobs.forEach { $0.cancel() }
-        downloadQueue.cancelAllOperations()
         var failure: String?
         do {
             for directory in [rootDirectory] + previousRootDirectories where fileManager.fileExists(atPath: directory.path) {
@@ -635,82 +619,107 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
         return nil
     }
 
-    private func downloadTile(
-        provider: OnlineTileProvider,
-        remoteURLs: [URL],
-        localURL: URL,
-        job: TileDownloadJob
-    ) {
-        job.operation.addExecutionBlock { [weak self, weak job] in
-            guard let self, let job, !job.operation.isCancelled else { return }
-            let jobID = ObjectIdentifier(job)
-            self.lock.simNavWithLock { _ = self.activeJobIDs.insert(jobID) }
-            defer {
-                self.lock.simNavWithLock {
-                    self.activeJobIDs.remove(jobID)
-                    if self.pendingJobs[job.key] === job {
-                        self.pendingJobs.removeValue(forKey: job.key)
-                    }
-                }
-            }
-
-            var permanentNotFound = false
-            for retry in 0...Self.downloadRetries {
-                guard !job.operation.isCancelled else { return }
-                for remoteURL in remoteURLs {
-                    guard !job.operation.isCancelled else { return }
-                    let outcome = self.downloadTilePayload(
-                        provider: provider,
-                        remoteURL: remoteURL,
-                        job: job
-                    )
-                    switch outcome {
-                    case .permanentNotFound:
-                        permanentNotFound = true
-                    case .retryableFailure:
-                        continue
-                    case let .success(payload):
-                        guard !job.operation.isCancelled else { return }
-                        let cache = self.hotCache(for: provider)
-                        let committed = self.diskLock.simNavWithLock { () -> Bool in
-                            guard self.lock.simNavWithLock({ self.pendingJobs[job.key] === job }),
-                                  self.writeCacheData(payload.data, to: localURL) else { return false }
-                            self.missing.removeValue(forKey: localURL)
-                            cache.setObject(payload.data as NSData, forKey: localURL as NSURL, cost: payload.data.count)
-                            self.lock.simNavWithLock {
-                                self.failedAtByKey.removeValue(forKey: job.key)
-                                self.successfulDownloadCount += 1
-                                self.usage = (
-                                    bytes: self.usage.bytes + Int64(payload.data.count),
-                                    files: self.usage.files + 1
-                                )
-                                self.writesSinceQuotaCheck += 1
-                            }
-                            return true
-                        }
-                        if committed {
-                            self.scheduleDiskQuotaTrimIfNeeded()
-                            return
-                        }
-                    }
-                    if permanentNotFound { break }
-                }
-                if permanentNotFound { break }
-                if retry < Self.downloadRetries {
-                    Thread.sleep(forTimeInterval: Self.retryDelay * Double(retry + 1))
-                }
-            }
-            guard !job.operation.isCancelled else { return }
-            self.lock.simNavWithLock {
-                guard self.pendingJobs[job.key] === job else { return }
-                if self.failedAtByKey.count >= 1024 {
-                    self.failedAtByKey = self.failedAtByKey.filter { Date().timeIntervalSince($0.value) < self.failureCooldown }
-                    if self.failedAtByKey.count >= 1024 { self.failedAtByKey.remove(at: self.failedAtByKey.startIndex) }
-                }
-                self.failedAtByKey[job.key] = Date()
+    private func startWorker(with firstJob: TileDownloadJob) {
+        let drain: @Sendable () -> Void = { [weak self] in
+            var next: TileDownloadJob? = firstJob
+            while let job = next, let self {
+                self.downloadTile(job)
+                next = self.takeNextJob(after: job)
             }
         }
-        downloadQueue.addOperation(job.operation)
+#if canImport(FoundationNetworking)
+        // On low-core hosts, blocking the shared dispatch pool can starve the
+        // URLSession callbacks we wait for. Reuse each thread until the queue drains.
+        Thread.detachNewThread { drain() }
+#else
+        DispatchQueue.global(qos: .userInitiated).async(execute: drain)
+#endif
+    }
+
+    // Caller holds lock. Within a priority class both dispatch and eviction are FIFO.
+    private func queuedJob(forEviction: Bool) -> TileDownloadJob? {
+        pendingJobs.values.lazy.filter { !$0.isActive }.min { lhs, rhs in
+            if lhs.priority == rhs.priority { return lhs.sequence < rhs.sequence }
+            return forEviction
+                ? lhs.priority.rawValue < rhs.priority.rawValue
+                : lhs.priority.rawValue > rhs.priority.rawValue
+        }
+    }
+
+    private func takeNextJob(after finished: TileDownloadJob) -> TileDownloadJob? {
+        lock.simNavWithLock {
+            if pendingJobs[finished.key] === finished {
+                pendingJobs.removeValue(forKey: finished.key)
+            }
+            // Claim the oldest job in the highest priority class before unlocking.
+            // A cancelled worker still owns its slot until it reaches this point.
+            guard let next = queuedJob(forEviction: false) else {
+                workerCount -= 1
+                return nil
+            }
+            next.isActive = true
+            return next
+        }
+    }
+
+    private func downloadTile(_ job: TileDownloadJob) {
+        let provider = job.provider
+        let localURL = job.localURL
+        var permanentNotFound = false
+        for retry in 0...Self.downloadRetries {
+            guard !job.isCancelled else { return }
+            for remoteURL in job.remoteURLs {
+                guard !job.isCancelled else { return }
+                let outcome = downloadTilePayload(
+                    provider: provider,
+                    remoteURL: remoteURL,
+                    job: job
+                )
+                switch outcome {
+                case .permanentNotFound:
+                    permanentNotFound = true
+                case .retryableFailure:
+                    continue
+                case let .success(payload):
+                    guard !job.isCancelled else { return }
+                    let cache = hotCache(for: provider)
+                    let committed = diskLock.simNavWithLock { () -> Bool in
+                        guard lock.simNavWithLock({ pendingJobs[job.key] === job }),
+                              writeCacheData(payload.data, to: localURL) else { return false }
+                        missing.removeValue(forKey: localURL)
+                        cache.setObject(payload.data as NSData, forKey: localURL as NSURL, cost: payload.data.count)
+                        lock.simNavWithLock {
+                            failedAtByKey.removeValue(forKey: job.key)
+                            successfulDownloadCount += 1
+                            usage = (
+                                bytes: usage.bytes + Int64(payload.data.count),
+                                files: usage.files + 1
+                            )
+                            writesSinceQuotaCheck += 1
+                        }
+                        return true
+                    }
+                    if committed {
+                        scheduleDiskQuotaTrimIfNeeded()
+                        return
+                    }
+                }
+                if permanentNotFound { break }
+            }
+            if permanentNotFound { break }
+            if retry < Self.downloadRetries {
+                Thread.sleep(forTimeInterval: Self.retryDelay * Double(retry + 1))
+            }
+        }
+        guard !job.isCancelled else { return }
+        lock.simNavWithLock {
+            guard pendingJobs[job.key] === job else { return }
+            if failedAtByKey.count >= 1024 {
+                failedAtByKey = failedAtByKey.filter { Date().timeIntervalSince($0.value) < failureCooldown }
+                if failedAtByKey.count >= 1024 { failedAtByKey.remove(at: failedAtByKey.startIndex) }
+            }
+            failedAtByKey[job.key] = Date()
+        }
     }
 
     private func downloadTilePayload(
@@ -736,7 +745,7 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
             return .retryableFailure
         }
         job.clearActiveTask(task)
-        guard !job.operation.isCancelled else { return .retryableFailure }
+        guard !job.isCancelled else { return .retryableFailure }
         let value = result.value()
         guard let response = value.1 else { return .retryableFailure }
         if response.statusCode == 404 || response.statusCode == 410 {
