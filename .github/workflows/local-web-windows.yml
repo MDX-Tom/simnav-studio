@@ -24,9 +24,10 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
       - name: Install Swift 6.1.3
-        uses: swift-actions/setup-swift@7ca6abe6b3b0e8b5421b88be48feee39cbf52c6a
+        uses: compnerd/gha-setup-swift@397094e75494a93fa8d81db0268dbc8f5d6cf7c6 # v0.4.1
         with:
-          swift-version: "6.1.3"
+          swift-version: swift-6.1.3-release
+          swift-build: 6.1.3-RELEASE
 
       - name: Smoke authenticated FR24 host bridge
         shell: pwsh
