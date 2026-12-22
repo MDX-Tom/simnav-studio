@@ -28,6 +28,7 @@ final class AppEnvironment: ObservableObject {
     let dataStore: LocalDataStore
     let plannerService: PlannerService
     let mapStore: MapStore
+    let flightLog = FlightLogController()
 
     @Published var webThemeMode = "system"
     @Published var webEffectiveTheme = "night"

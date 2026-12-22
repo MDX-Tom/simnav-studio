@@ -45,8 +45,8 @@
 SimNav Studio ships a self-contained, zero-dependency **bilingual (EN / 中文) Light/Dark offline HTML technical manual** under [`docs/`](docs/index.html)—complete with **8 interactive PaperBanana architecture diagrams** (click to zoom &amp; inspect source paths). Clone the repository and double-click [`docs/index.html`](docs/index.html) directly in any browser (`file://`, no build server required):
 
 - **[Documentation Portal (`docs/index.html`)](docs/index.html)** — Front door, 7-volume directory, and 8-diagram visual gallery
-- **[Combined 7-Volume Reader (`docs/reader.html`)](docs/reader.html)** — All 36 sections and 8 diagrams in one continuous searchable page (`Cmd+F` &amp; live keyword filter)
-- **[Live Reference Index (`docs/reference.html`)](docs/reference.html)** — Instant filter across all 56 HTTP/Bridge API routes, Swift/JS module tree, PMDG SQLite schema, env vars &amp; CLI checks
+- **[Combined 7-Volume Reader (`docs/reader.html`)](docs/reader.html)** — All 37 sections and 8 diagrams in one continuous searchable page (`Cmd+F` &amp; live keyword filter)
+- **[Live Reference Index (`docs/reference.html`)](docs/reference.html)** — Filter 58 core routes plus `/healthz`, source modules, PMDG SQLite schema, env vars &amp; CLI checks
 - **Individual Volumes**: [01 Overview](docs/overview.html) · [02 Architecture &amp; Security](docs/architecture.html) · [03 Map Kernel &amp; Offline Maps](docs/map-engine.html) · [04 Route Engine &amp; Calc](docs/planner-calc.html) · [05 Telemetry, FR24 &amp; Sim Ecosystem](docs/ecosystem.html) · [06 Development &amp; SQLite](docs/development.html) · [07 Nine-Layer Validation &amp; Release](docs/validation-release.html)
 
 <a id="overview"></a>
@@ -71,7 +71,7 @@ The Apple Apps use a SwiftUI shell around the shared Web workspace; Local Web se
 </p>
 
 > [!CAUTION]
-> **For flight simulation only.** SimNav Studio is not certified aviation software and must not be used for real-world flight planning, navigation, dispatch, operational decisions, or any safety-critical aviation activity.
+> **Planning is for flight simulation only. Flight Log is for personal recording and review.** SimNav Studio is not certified aviation software and must not be used for real-world flight planning, navigation, dispatch, operational decisions, or any safety-critical aviation activity.
 
 <a id="highlights"></a>
 
@@ -85,6 +85,7 @@ The Apple Apps use a SwiftUI shell around the shared Web workspace; Local Web se
 | 🗺️ | **Layered map & Moving Map** | Toggle basemaps, route types, procedures, FR24 tracks, nav overlays (five density levels and one-way airway arrows), and ETOPS rings; undo, redo, or clear drawings; follow simulator flights via loopback `127.0.0.1` UDP (X-Plane `DATA` / JSON), HTTP push, or built-in offline demo playback with slim HUD, Aviation Magenta trail, `gs/20` 3-min vector, and shared along-route TOD sync. |
 | 📐 | **Flight calculation desk** | Configure aircraft, weights, fuel, cruise, Cost Index (preserving manual Mach on unchanged blur), step-climb hints, climb/descent-preserving step-altitude overrides, real upper-air OAT/ISA temperatures, ALTN fuel, self-consistent one-click minimum takeoff fuel fill, and custom importable JSON aircraft performance packs. |
 | 📡 | **FR24 track comparison** | Query first through the shared backend. Only if FR24 requests verification, open the App-owned WebKit session on Apple/macOS Local Web or a private Chromium session on Windows/Linux Local Web; Local Web syncs and closes it automatically. Download, draw, and match tracks without an official API credential; Apple file pickers import GPX; Local Web also imports FR24 CSV and KML. |
+| 📓 | **[Log · Flight Log](docs/ecosystem.html#sec-06)** (source: `20261222-flight-log-v135`, not in v1.0.0) | Redesigned 3-view logbook (**Logbook / Live / Debrief**) with career stats and interactive **Global Footprints**. On iPhone/capable iPad, one-tap **Start recording** with `CLBackgroundActivitySession`, 3-tier accuracy (`auto/max/best`), optional Always upgrade, and quick marks (Core Location does not prove GNSS-only). On all platforms, import `.gpx/.kml/.csv`, auto-detect airports & match to Sim Route, view track-estimated OOOI phases, independent ISA cabin altitude, quantified XTE/ΔAlt/ΔDist comparison, 4-mode track coloring, and export GPX, 3D KML, CSV, GeoJSON, or local PNG Souvenir Card. |
 | 💾 | **Offline maps, vector dark & corridors** | Import or download PMTiles (Protomaps v4 & OpenMapTiles with native dark aviation vector styles), MBTiles, SQLite tile stores, legacy Web `tiles/`, and ±50 NM route corridor packs (tiles + Terrarium DEM + offline weather snapshots). |
 | 🗄️ | **Local navigation databases** | Import `.s3db`, `.sqlite`, `.sqlite3`, or `.db`, switch databases, remove unused copies, and restore the bundled database. |
 
@@ -601,11 +602,12 @@ Config/                        Public signing xcconfig (local override is Git-ig
 NavPlanner.xcodeproj/          Xcode project
 NavPlanner/
   App/                         SwiftUI app entry, shell, and SimNavShortcuts (App Intents)
-  Core/                        Shared database, planner, map store, runtime, TelemetryService, WebBridge
+  Core/                        Shared database, planner, map store, runtime, TelemetryService, FlightLog, WebBridge
+  FlightActivity/              Flight Log Live Activity attributes and iOS/iPadOS widget
   Features/Map/                Active WebView shell and native file handling
   Resources/Web/               Single App + Local Web workspace source
     map/                       Camera, raster, vector runtime, navigation, sprites, label layout, airways
-    pages/                     Plan, Airport, Calculate, Query, and Settings page modules
+    pages/                     Plan, Airport, Query, Calc, Log, and Settings page modules
     shared/                    Bilingual translations and route-exchange helpers (.pln/.fms/.rte/GPX/GeoJSON/.simnav, wind, corridors)
     styles/                    Page, map, and responsive stylesheets
     diagnostics/               Debug rendering and performance probes
@@ -622,7 +624,7 @@ Media/                         README hero, 40 workflow screenshots, and PaperBa
 
 ## Data & Safety Notice ⚠️
 
-**SimNav Studio is a simulator-planning, inspection, and personal-learning aid only. For real-world aviation, always rely on official aeronautical publications, ATC instructions, certified avionics, and current operational procedures.**
+**SimNav Studio is for flight simulation, personal logging, review and learning only. For real-world aviation, always rely on official aeronautical publications, ATC instructions, certified avionics, and current operational procedures.**
 
 SimNav Studio may use third-party or user-supplied materials, including basemaps, airport and procedure data, AIRAC / navigation databases, PMTiles / MBTiles / SQLite packages, and FR24 flight data. These materials may be subject to copyright, database rights, trademarks, platform terms, or redistribution restrictions.
 

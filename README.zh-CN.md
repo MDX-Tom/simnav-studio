@@ -45,8 +45,8 @@
 SimNav Studio 内置零外部依赖、支持 **中文 / EN 一键切换** 与 **亮色 / 暗色原生联动** 的离线 HTML 技术手册（[`docs/`](docs/index.html)），内置 **8 幅交互式 PaperBanana 矢量原理图**（支持点击全屏缩放与节点源码路径高亮）。克隆仓库后在本地直接双击 [`docs/index.html`](docs/index.html) 即可打开（100% 兼容 `file://`，无需启动任何文档服务器）：
 
 - **[文档门户总目录（`docs/index.html`）](docs/index.html)** — 首页导览、七册目录与 8 幅架构原理图预览廊
-- **[七册全站合订本（`docs/reader.html`）](docs/reader.html)** — 单页连续阅读全部 36 节与 8 幅原理图，支持关键词实时筛选与浏览器 `Cmd+F`
-- **[实时速查索引（`docs/reference.html`）](docs/reference.html)** — 一键检索全部 56 条 HTTP/Bridge API 路由、Swift/JS 模块树、PMDG SQLite 表契约、环境变量与 CLI 命令
+- **[七册全站合订本（`docs/reader.html`）](docs/reader.html)** — 单页连续阅读全部 37 节与 8 幅原理图，支持关键词实时筛选与浏览器 `Cmd+F`
+- **[实时速查索引（`docs/reference.html`）](docs/reference.html)** — 一键检索 58 条核心路由与 `/healthz`、源码模块、PMDG SQLite 表契约、环境变量与 CLI 命令
 - **按主题分册**：[01 产品全景](docs/overview.html) · [02 架构与安全](docs/architecture.html) · [03 地图与离线内核](docs/map-engine.html) · [04 航路与飞行计算](docs/planner-calc.html) · [05 跟飞、FR24 与生态](docs/ecosystem.html) · [06 开发与数据规范](docs/development.html) · [07 九层验证与发布](docs/validation-release.html)
 
 <a id="overview"></a>
@@ -71,7 +71,7 @@ Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完�
 </p>
 
 > [!CAUTION]
-> **仅限模拟飞行。** SimNav Studio 不是认证航空软件，不得用于真实飞行计划、真实导航、签派放行、运行决策或任何安全关键航空活动。
+> **规划功能仅限模拟飞行，飞行记录本仅用于个人记录与复盘。** SimNav Studio 不是认证航空软件，不得用于真实飞行计划、真实导航、签派放行、运行决策或任何安全关键航空活动。
 
 <a id="highlights"></a>
 
@@ -85,6 +85,7 @@ Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完�
 | 🗺️ | **多图层工作区与实时跟飞** | 独立控制底图、航路、Procedure、FR24 轨迹、导航图层（支持五档密度和单向航路箭头）与 ETOPS 圈并支持撤销/重做；支持本机回环 `127.0.0.1` UDP（X-Plane `DATA` / JSON）、HTTP 推流或内置离线演示飞行，配顶部精简 HUD、品红尾迹、`gs/20` 3 分钟预测向量与共享沿航路 TOD 同步。 |
 | 📐 | **飞行计算工作台** | 配置机型、重量、燃油、巡航、Cost Index（未改动失焦不覆写手调 Mach）、阶梯爬升建议、保留爬升/下降包线的阶梯高度覆盖、真实高空 OAT/ISA 温度、ALTN 备降油量、自洽一键补齐最低起飞油，以及可导入/导出的自定义 JSON 机型性能包。 |
 | 📡 | **FR24 轨迹对照** | 先通过共享后端直接查询。只有 FR24 实际要求验证时，Apple/macOS Local Web 才打开 App 自有 WebKit 会话，Windows/Linux Local Web 才打开隔离的 Chromium 验证会话，完成后自动同步并关闭。无需填写官方 API，即可下载、绘制并拟合轨迹，Apple 文件选择器支持 GPX，Local Web 另支持 FR24 CSV/KML。 |
+| 📓 | **[记录 · 飞行记录本](docs/ecosystem.html#sec-06)**（源码 `20261222-flight-log-v135`，v1.0.0 不含此功能） | 重设计三态体验（**记录本 / 实录 / 复盘**），带生涯统计与交互式**全球足迹地图**。iPhone 或具备定位来源的 iPad 支持一键授权开录、`CLBackgroundActivitySession` 锁屏保活、三档精度（`auto/max/best`）、可选始终允许与快捷标记（Core Location 不证明纯 GNSS）。三端均支持 `.gpx/.kml/.csv` 导入、起降自动识别与反推模拟航路、轨迹估算 OOOI 阶段、独立 ISA 客舱高度、量化 XTE/ΔAlt/ΔDist 对照、四模式航迹着色，以及 GPX / 3D KML / CSV / GeoJSON / 本地高清 PNG 纪念卡导出。 |
 | 💾 | **离线地图、暗色矢量与航路走廊** | 导入或下载 PMTiles（支持 Protomaps v4 与 OpenMapTiles 及原生暗色航空矢量样式）、MBTiles、SQLite 瓦片库、旧版 `tiles/`，以及沿航路 ±50 NM 离线走廊包（瓦片 + Terrarium DEM + 离线气象快照）。 |
 | 🗄️ | **本地导航数据库** | 导入 `.s3db`、`.sqlite`、`.sqlite3` 或 `.db`，切换数据库、删除未使用副本，并恢复内置数据库。 |
 
@@ -577,11 +578,12 @@ Config/                        公开签名 xcconfig（本机覆盖文件已被 
 NavPlanner.xcodeproj/          Xcode 工程
 NavPlanner/
   App/                         SwiftUI App 入口、外壳与 SimNavShortcuts（App Intents）
-  Core/                        共享数据库、规划服务、地图存储、runtime、TelemetryService 和 WebBridge
+  Core/                        共享数据库、规划服务、地图存储、runtime、TelemetryService、FlightLog 和 WebBridge
+  FlightActivity/              飞行记录本实时活动的数据定义与 iOS/iPadOS 小组件
   Features/Map/                当前 WebView 外壳和原生文件入口
   Resources/Web/               App + Local Web 唯一工作区源
     map/                       相机、栅格、矢量运行时、导航绘制、符号、标签布局与压缩航路
-    pages/                     计划、机场、计算、查询与设置五个页面模块
+    pages/                     计划、机场、查询、计算、记录与设置六个页面模块
     shared/                    双语文案与 route-exchange 航路交换/风分量/走廊辅助
     styles/                    页面、地图与响应式样式表
     diagnostics/               Debug 渲染与性能探针
@@ -598,7 +600,7 @@ Media/                         README 首页 Hero、40 张工作流截图与 Pap
 
 ## 数据与安全说明 ⚠️
 
-**SimNav Studio 仅用于模拟飞行规划、数据查看和个人学习。实际飞行必须始终以官方航行资料、管制指令、适航设备和当前运行程序为准。**
+**SimNav Studio 仅用于模拟飞行、个人记录、复盘与学习。实际飞行必须始终以官方航行资料、管制指令、适航设备和当前运行程序为准。**
 
 SimNav Studio 可能使用第三方或用户自行提供的内容，包括地图底图、机场与 Procedure 数据、AIRAC / 导航数据库、PMTiles / MBTiles / SQLite 地图包，以及 FR24 航班数据。这些内容可能受版权、数据库权利、商标、平台条款或再分发限制约束。
 

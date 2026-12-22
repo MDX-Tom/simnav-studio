@@ -1,0 +1,1076 @@
+/* Flight Log — unified with SimNav Studio visual tokens (day & night). */
+
+.detail-mode-tabs {
+  gap: 5px;
+}
+
+.detail-mode-tabs .detail-mode-tab {
+  padding: 0 6px;
+  font-size: calc(10.5px - var(--device-font-size-reduction));
+}
+
+html[data-mobile-layout="true"] .mobile-bottom-tab {
+  padding-inline: 3px;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+html[data-mobile-layout="true"] .mobile-bottom-tab .mobile-tab-icon {
+  width: 13px;
+  height: 13px;
+}
+
+/* The six English labels need the icon space at larger UI zoom levels. */
+@media (max-width: 470px) {
+  html[data-mobile-layout="true"] .mobile-bottom-tab .mobile-tab-icon {
+    display: none;
+  }
+}
+
+/* Top-center live recording HUD aligned with .telemetry-hud-strip */
+#logIndicator {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 815;
+  height: 34px;
+  max-width: calc(100% - 116px);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 11px 0 10px;
+  border: 1px solid rgba(56, 176, 160, 0.34);
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(16, 26, 40, 0.95), rgba(10, 17, 29, 0.96));
+  color: #dce6f2;
+  font: inherit;
+  font-size: calc(11px - var(--device-font-size-reduction));
+  font-weight: 760;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  backdrop-filter: blur(14px) saturate(1.18);
+  -webkit-backdrop-filter: blur(14px) saturate(1.18);
+  box-shadow:
+    0 12px 28px rgba(0, 0, 0, 0.38),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  transition: border-color 0.16s ease, transform 0.14s ease;
+}
+
+#logIndicator:hover {
+  border-color: rgba(84, 189, 255, 0.62);
+}
+
+#logIndicator[hidden] {
+  display: none !important;
+}
+
+html[data-theme="day"] #logIndicator {
+  border-color: rgba(0, 125, 114, 0.32);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(239, 246, 249, 0.94));
+  color: #183041;
+  box-shadow:
+    0 10px 22px rgba(46, 71, 90, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+/* Match #telemetryHudStrip Metal WebGL performance guardrail on iOS/mobile */
+html[data-platform="ios"] #logIndicator,
+html[data-mobile-layout="true"] #logIndicator {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+#logIndicator .log-hud-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--accent-2);
+}
+
+#logIndicator[data-state="status.recording"] .log-hud-dot {
+  background: var(--success);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 24%, transparent);
+}
+
+#logIndicator[data-state="lost"] .log-hud-dot {
+  background: var(--danger);
+}
+
+#logIndicator .log-hud-badge {
+  font-size: calc(10px - var(--device-font-size-reduction));
+  font-weight: 840;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+html[data-theme="day"] #logIndicator .log-hud-badge {
+  color: #007469;
+}
+
+#logIndicator .log-hud-sep {
+  opacity: 0.35;
+}
+
+#logIndicator .log-hud-metrics {
+  color: var(--muted);
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body:has(#logIndicator:not([hidden])) #globalToastHost {
+  top: max(54px, calc(env(safe-area-inset-top) + 48px));
+}
+
+/* Scoped Log workspace */
+#logSection,
+#logSettings {
+  --log-teal: #2ab5a2;
+  --log-teal-soft: rgba(42, 181, 162, 0.13);
+  --log-teal-border: rgba(42, 181, 162, 0.36);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+html[data-theme="day"] #logSection,
+html[data-theme="day"] #logSettings {
+  --log-teal: #0b7c70;
+  --log-teal-soft: rgba(11, 124, 112, 0.09);
+  --log-teal-border: rgba(11, 124, 112, 0.3);
+}
+
+#logSection [hidden],
+#logSettings [hidden] {
+  display: none !important;
+}
+
+#logMain,
+#logLibrary {
+  display: grid;
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+/* Mode switcher (Record / Logbook on iOS, or compact toolbar on Desktop) */
+.log-mode-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  min-width: 0;
+}
+
+.log-mode-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--action-rest-border);
+  border-radius: 11px;
+  background: var(--action-rest-background);
+  color: var(--muted);
+  cursor: pointer;
+  font-size: calc(11px - var(--device-font-size-reduction));
+  font-weight: 780;
+  line-height: 1;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.log-mode-tab:hover {
+  border-color: rgba(84, 189, 255, 0.38);
+  color: var(--text);
+}
+
+.log-mode-tab.active {
+  border-color: var(--action-active-border);
+  background: var(--action-active-background);
+  color: var(--action-active-color);
+  box-shadow: var(--action-active-shadow);
+}
+
+.log-mode-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--success);
+  flex: 0 0 auto;
+}
+
+/* Cards matching .query-card / .calculate-card / .settings-card */
+.log-card {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.014)),
+    rgba(255, 255, 255, 0.025);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+}
+
+html[data-theme="day"] .log-card {
+  background: var(--action-rest-background);
+  border-color: var(--action-rest-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.78);
+}
+
+.log-card.is-live-card {
+  border-color: var(--log-teal-border);
+}
+
+.log-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.log-card-head .subheading {
+  margin: 0;
+}
+
+.log-card-title {
+  min-width: 0;
+  font-size: calc(13.5px - var(--device-font-size-reduction));
+  font-weight: 820;
+  color: var(--text);
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.log-route-subtitle {
+  margin-top: 2px;
+  font-size: calc(11px - var(--device-font-size-reduction));
+  font-weight: 780;
+  color: #d8ad5e;
+  line-height: 1.2;
+}
+
+html[data-theme="day"] .log-route-subtitle {
+  color: #a35a08;
+}
+
+.log-clock {
+  font-size: calc(15px - var(--device-font-size-reduction));
+  font-weight: 820;
+  letter-spacing: 0.02em;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+/* Status pills */
+.log-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-soft);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  font-size: calc(10px - var(--device-font-size-reduction));
+  font-weight: 800;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+html[data-theme="day"] .log-pill {
+  background: rgba(47, 80, 103, 0.06);
+}
+
+.log-pill::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: 0 0 auto;
+}
+
+.log-pill.is-good {
+  border-color: rgba(72, 213, 151, 0.45);
+  background: rgba(72, 213, 151, 0.13);
+  color: #6ee7b7;
+}
+
+html[data-theme="day"] .log-pill.is-good {
+  border-color: rgba(19, 122, 82, 0.36);
+  background: rgba(19, 122, 82, 0.1);
+  color: #0f6845;
+}
+
+.log-pill.is-warn {
+  border-color: rgba(255, 209, 102, 0.48);
+  background: rgba(255, 209, 102, 0.14);
+  color: #fde08a;
+}
+
+html[data-theme="day"] .log-pill.is-warn {
+  border-color: rgba(163, 110, 24, 0.4);
+  background: rgba(163, 110, 24, 0.11);
+  color: #855208;
+}
+
+.log-pill.is-danger {
+  border-color: rgba(255, 113, 133, 0.48);
+  background: rgba(255, 113, 133, 0.14);
+  color: #fda4af;
+}
+
+html[data-theme="day"] .log-pill.is-danger {
+  border-color: rgba(189, 52, 72, 0.4);
+  background: rgba(189, 52, 72, 0.1);
+  color: #9a1a2c;
+}
+
+/* PFD 3-metric instrument readout tiles */
+.log-pfd-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  min-width: 0;
+}
+
+.log-pfd-tile {
+  padding: 8px 8px 7px;
+  border-radius: 10px;
+  border: 1px solid var(--surface-line);
+  background: rgba(255, 255, 255, 0.032);
+  min-width: 0;
+}
+
+html[data-theme="day"] .log-pfd-tile {
+  background: rgba(238, 246, 250, 0.76);
+  border-color: rgba(47, 80, 103, 0.13);
+}
+
+.log-pfd-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 3px;
+  color: var(--muted);
+  font-size: calc(9.5px - var(--device-font-size-reduction));
+  font-weight: 740;
+  line-height: 1.15;
+}
+
+.log-pfd-label small {
+  font-size: 0.92em;
+  opacity: 0.85;
+  white-space: nowrap;
+}
+
+.log-pfd-value {
+  display: block;
+  margin-top: 4px;
+  color: var(--text);
+  font-size: clamp(16px, 1.4vw, 21px);
+  font-weight: 780;
+  letter-spacing: -0.02em;
+  line-height: 1.12;
+  white-space: nowrap;
+}
+
+.log-pfd-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding-top: 6px;
+  border-top: 1px solid var(--surface-line);
+  color: var(--muted);
+  font-size: calc(10.5px - var(--device-font-size-reduction));
+  font-weight: 660;
+}
+
+.log-pfd-sub b {
+  color: var(--text);
+  font-weight: 760;
+}
+
+/* Career Logbook stats grid (2x2) */
+.log-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  min-width: 0;
+}
+
+.log-stat-tile {
+  padding: 7px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--surface-line);
+  background: rgba(255, 255, 255, 0.028);
+  min-width: 0;
+}
+
+html[data-theme="day"] .log-stat-tile {
+  background: rgba(238, 246, 250, 0.72);
+  border-color: rgba(47, 80, 103, 0.13);
+}
+
+.log-stat-tile span {
+  display: block;
+  color: var(--muted);
+  font-size: calc(9.5px - var(--device-font-size-reduction));
+  font-weight: 720;
+}
+
+.log-stat-tile strong {
+  display: block;
+  margin-top: 2px;
+  color: var(--text);
+  font-size: calc(13px - var(--device-font-size-reduction));
+  font-weight: 820;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.log-records-foot {
+  color: var(--muted);
+  font-size: calc(10.5px - var(--device-font-size-reduction));
+  line-height: 1.35;
+}
+
+/* Standard button grids (matching .query-flight-actions & .button-row) */
+.log-btn-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  min-width: 0;
+}
+
+.log-btn-row.cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.log-btn-row.cols-1 {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.log-btn-row .primary-button,
+.log-btn-row .ghost-button {
+  width: 100%;
+  min-width: 0;
+  margin-top: 0;
+  min-height: 34px;
+  padding: 0 9px;
+  border-radius: 10px;
+  font-size: calc(11px - var(--device-font-size-reduction));
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.log-btn-row.is-primary-bar .primary-button,
+.log-btn-row.is-primary-bar .ghost-button {
+  min-height: 40px;
+  border-radius: 12px;
+  font-size: calc(12px - var(--device-font-size-reduction));
+}
+
+.log-btn-row button.active,
+.log-btn-row button[aria-pressed="true"] {
+  border-color: var(--action-active-border);
+  background: var(--action-active-background);
+  color: var(--action-active-color);
+  box-shadow: var(--action-active-shadow);
+}
+
+.log-btn-row button.is-teal-active {
+  border-color: var(--log-teal-border);
+  background: var(--log-teal-soft);
+  color: var(--log-teal);
+}
+
+/* Top breadcrumb bar for Debrief / Edit / Export */
+.log-nav-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.log-nav-bar .ghost-button,
+.log-nav-bar .primary-button {
+  margin-top: 0;
+  min-height: 30px;
+  padding: 0 9px;
+  border-radius: 9px;
+  font-size: calc(11px - var(--device-font-size-reduction));
+  flex: 0 0 auto;
+}
+
+.log-nav-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+/* Quick-mark pill tray during live recording */
+.log-quick-marks {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background:
+    radial-gradient(circle at 12% 0%, rgba(84, 189, 255, 0.1), transparent 52%),
+    var(--panel-soft);
+}
+
+html[data-theme="day"] .log-quick-marks {
+  background: rgba(242, 249, 253, 0.94);
+  border-color: rgba(36, 125, 162, 0.34);
+}
+
+.log-pill-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.log-mark-pill {
+  border-radius: 999px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-soft);
+  background: var(--action-rest-background);
+  color: var(--text);
+  cursor: pointer;
+  font-size: calc(11px - var(--device-font-size-reduction));
+  font-weight: 740;
+  line-height: 1.1;
+  transition: border-color 0.14s ease, background-color 0.14s ease, transform 0.12s ease;
+}
+
+.log-mark-pill:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.log-mark-note-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.log-mark-note-row input {
+  min-height: 34px;
+  padding: 6px 9px;
+  font-size: calc(12px - var(--device-font-size-reduction));
+}
+
+.log-mark-note-row button {
+  margin-top: 0;
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: 9px;
+  font-size: calc(11px - var(--device-font-size-reduction));
+}
+
+/* Playback controls strip */
+.log-playback-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.log-playback-bar .ghost-button,
+.log-playback-bar .primary-button {
+  margin-top: 0;
+  min-height: 30px;
+  padding: 0 9px;
+  border-radius: 9px;
+  font-size: calc(11px - var(--device-font-size-reduction));
+}
+
+.log-playback-bar button[aria-pressed="true"] {
+  border-color: var(--action-active-border);
+  background: var(--action-active-background);
+  color: var(--action-active-color);
+}
+
+.log-speed-group {
+  display: inline-grid;
+  grid-auto-flow: column;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border-soft);
+  border-radius: 9px;
+  background: var(--panel-soft);
+}
+
+.log-speed-btn {
+  min-height: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: calc(10px - var(--device-font-size-reduction));
+  font-weight: 760;
+}
+
+.log-speed-btn.active {
+  background: rgba(54, 120, 180, 0.38);
+  box-shadow: inset 0 0 0 1px rgba(106, 169, 220, 0.5);
+  color: #e6f1fc;
+}
+
+html[data-theme="day"] .log-speed-group {
+  background: #e9eff5;
+  border-color: rgba(15, 23, 42, 0.1);
+}
+
+html[data-theme="day"] .log-speed-btn.active {
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12), inset 0 0 0 1px rgba(21, 112, 239, 0.24);
+  color: #0e59b5;
+}
+
+/* Track color mode segmented control */
+.log-color-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.log-color-bar > span {
+  color: var(--muted);
+  font-size: calc(10.5px - var(--device-font-size-reduction));
+  font-weight: 760;
+  white-space: nowrap;
+}
+
+.log-color-bar .level-options {
+  flex: 1 1 auto;
+}
+
+.log-color-bar .level-options span {
+  min-height: 25px;
+  font-size: calc(10.5px - var(--device-font-size-reduction));
+}
+
+/* Key-value rows & 2-col phase/summary grids */
+.log-kv-list {
+  display: grid;
+  gap: 4px;
+}
+
+.log-kv-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+  font-size: calc(11px - var(--device-font-size-reduction));
+  color: var(--muted);
+}
+
+.log-kv-row b {
+  color: var(--text);
+  font-weight: 720;
+  text-align: end;
+}
+
+.log-phase-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.log-phase-item {
+  padding: 6px 8px;
+  border-radius: 9px;
+  border: 1px solid var(--surface-line);
+  background: rgba(255, 255, 255, 0.026);
+  min-width: 0;
+}
+
+html[data-theme="day"] .log-phase-item {
+  background: rgba(238, 246, 250, 0.68);
+  border-color: rgba(47, 80, 103, 0.12);
+}
+
+.log-phase-item span {
+  display: block;
+  color: var(--muted);
+  font-size: calc(9.5px - var(--device-font-size-reduction));
+  font-weight: 700;
+}
+
+.log-phase-item strong {
+  display: block;
+  margin-top: 2px;
+  color: var(--text);
+  font-size: calc(11.5px - var(--device-font-size-reduction));
+  font-weight: 800;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Detected airport & Real-to-Sim match banner */
+.log-detect-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(84, 189, 255, 0.3);
+  background: rgba(84, 189, 255, 0.08);
+  font-size: calc(11px - var(--device-font-size-reduction));
+  min-width: 0;
+}
+
+html[data-theme="day"] .log-detect-banner {
+  border-color: rgba(36, 125, 162, 0.32);
+  background: rgba(36, 125, 162, 0.08);
+}
+
+.log-detect-banner strong {
+  display: block;
+  color: var(--text);
+  font-weight: 800;
+}
+
+.log-detect-banner span {
+  display: block;
+  color: var(--muted);
+  font-size: calc(10px - var(--device-font-size-reduction));
+  margin-top: 2px;
+}
+
+.log-detect-banner button {
+  margin-top: 0;
+  flex-shrink: 0;
+}
+
+/* Quantified comparison metrics */
+.log-compare-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+/* Collapsible disclosure aligned with .plan-utility-details */
+.log-details {
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.014)),
+    rgba(255, 255, 255, 0.022);
+  overflow: visible;
+  transition: border-color 0.16s ease;
+}
+
+html[data-theme="day"] .log-details {
+  background: var(--action-rest-background);
+  border-color: var(--action-rest-border);
+}
+
+.log-details[open] {
+  border-color: rgba(84, 189, 255, 0.34);
+}
+
+html[data-theme="day"] .log-details[open] {
+  border-color: rgba(36, 125, 162, 0.36);
+}
+
+.log-details > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  cursor: pointer;
+  color: var(--text);
+  font-size: calc(11.5px - var(--device-font-size-reduction));
+  font-weight: 780;
+  letter-spacing: 0.01em;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.log-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.log-details > summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-right: 1.7px solid var(--muted);
+  border-bottom: 1.7px solid var(--muted);
+  transform: rotate(45deg);
+  transition: transform 0.16s ease, border-color 0.16s ease;
+  flex-shrink: 0;
+  margin-right: 2px;
+}
+
+.log-details[open] > summary::after {
+  transform: rotate(-135deg);
+  border-color: var(--accent);
+}
+
+.log-details-body {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--surface-line);
+}
+
+/* Switch rows inside log & settings */
+.log-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 34px;
+  cursor: pointer;
+}
+
+.log-switch-row > div {
+  min-width: 0;
+  flex: 1;
+}
+
+.log-switch-row strong {
+  display: block;
+  color: var(--text);
+  font-size: calc(12px - var(--device-font-size-reduction));
+  font-weight: 740;
+  line-height: 1.25;
+}
+
+.log-switch-row span {
+  display: block;
+  color: var(--muted);
+  font-size: calc(10.5px - var(--device-font-size-reduction));
+  line-height: 1.3;
+  margin-top: 2px;
+}
+
+.log-switch-row .settings-switch {
+  flex-shrink: 0;
+}
+
+.log-switch-row:has(input:disabled) {
+  opacity: 0.56;
+}
+
+.log-switch-row + .log-switch-row {
+  padding-top: 7px;
+  border-top: 1px solid var(--surface-line);
+}
+
+/* Preflight / metadata fields */
+.log-fields-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.log-fields-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.log-field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+}
+
+.log-field > span {
+  color: var(--muted);
+  font-size: calc(10px - var(--device-font-size-reduction));
+  font-weight: 740;
+}
+
+.log-field input,
+.log-field textarea {
+  min-height: 36px;
+  padding: 7px 9px;
+  font-size: calc(12.5px - var(--device-font-size-reduction));
+}
+
+.log-field textarea {
+  min-height: 64px;
+}
+
+html[data-platform="ios"] #logSection input:not([type="range"], [type="checkbox"], [type="radio"]),
+html[data-platform="ios"] #logSection textarea {
+  font-size: 16px;
+}
+
+/* Warning / info strip */
+.log-warn-box {
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 209, 102, 0.36);
+  background: rgba(255, 209, 102, 0.1);
+  color: #fde08a;
+  font-size: calc(11px - var(--device-font-size-reduction));
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+html[data-theme="day"] .log-warn-box {
+  border-color: rgba(163, 110, 24, 0.36);
+  background: rgba(163, 110, 24, 0.08);
+  color: #7d4e08;
+}
+
+/* Event timeline entries */
+.log-event-item {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 6px;
+  border: 0;
+  border-top: 1px solid var(--surface-line);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.log-event-item:first-child {
+  border-top: 0;
+}
+
+.log-event-item:hover {
+  background: rgba(84, 189, 255, 0.09);
+}
+
+.log-event-item strong {
+  font-size: calc(11.5px - var(--device-font-size-reduction));
+  font-weight: 760;
+}
+
+.log-event-item span {
+  color: var(--muted);
+  font-size: calc(10.5px - var(--device-font-size-reduction));
+}
+
+.log-event-item span:empty {
+  display: none;
+}
+
+/* Settings tab Flight Log card */
+#logSettings {
+  display: grid;
+  gap: 10px;
+}
+
+#logSettings .subheading {
+  margin: 0;
+}
+
+.log-power-group {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.log-power-choice {
+  min-height: 32px;
+  padding: 4px 6px;
+  border: 1px solid var(--action-rest-border);
+  border-radius: 10px;
+  background: var(--action-rest-background);
+  color: var(--muted);
+  cursor: pointer;
+  font-size: calc(10.5px - var(--device-font-size-reduction));
+  font-weight: 760;
+  text-align: center;
+  line-height: 1.15;
+}
+
+.log-power-choice.active {
+  border-color: var(--action-active-border);
+  background: var(--action-active-background);
+  color: var(--action-active-color);
+  box-shadow: var(--action-active-shadow);
+}
+
+@media (max-width: 390px) {
+  .log-fields-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .log-pfd-value {
+    font-size: 16px;
+  }
+}
+
+#logMain {
+  container-type: inline-size;
+}
+
+@container (max-width: 300px) {
+  .log-pfd-grid,
+  .log-compare-metrics,
+  .log-btn-row.cols-3 {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 76px), 1fr));
+  }
+
+  .log-pfd-label {
+    flex-wrap: wrap;
+  }
+
+  .log-pfd-value {
+    font-size: 15px;
+  }
+
+  .log-btn-row button[data-log] {
+    height: auto;
+    padding: 5px;
+    white-space: normal;
+  }
+}
+
+@media (pointer: coarse) {
+  .log-event-item,
+  .log-switch-row,
+  .log-mark-pill {
+    min-height: 40px;
+  }
+}

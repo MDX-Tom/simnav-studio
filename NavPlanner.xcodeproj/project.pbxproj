@@ -21,6 +21,19 @@
 /* End PBXAggregateTarget section */
 
 /* Begin PBXBuildFile section */
+		AF1000000000000000000200 /* FlightLogModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1000000000000000000100 /* FlightLogModels.swift */; };
+		AF1000000000000000000201 /* FlightLogAnalysis.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1000000000000000000101 /* FlightLogAnalysis.swift */; };
+		AF1000000000000000000202 /* FlightLogStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1000000000000000000102 /* FlightLogStore.swift */; };
+		AF1000000000000000000203 /* FlightLogService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1000000000000000000103 /* FlightLogService.swift */; };
+		AF1000000000000000000204 /* FlightLogExchange.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1000000000000000000104 /* FlightLogExchange.swift */; };
+		AF1000000000000000000205 /* FlightLogActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1000000000000000000105 /* FlightLogActivity.swift */; };
+		AF1000000000000000000206 /* FlightLogLocationSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1000000000000000000106 /* FlightLogLocationSource.swift */; };
+		AF1000000000000000000207 /* FlightLogController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1000000000000000000107 /* FlightLogController.swift */; };
+		AF1000000000000000000208 /* FlightLogAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1000000000000000000108 /* FlightLogAttributes.swift */; };
+		AF1000000000000000000209 /* FlightLogWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1000000000000000000109 /* FlightLogWidget.swift */; };
+		AF1000000000000000000210 /* FlightLogAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1000000000000000000108 /* FlightLogAttributes.swift */; };
+		AF1000000000000000000211 /* FlightLog.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = AF1000000000000000000010 /* FlightLog.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		AF1000000000000000000212 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = AF1000000000000000000012 /* InfoPlist.strings */; platformFilter = ios; };
 		B00000000000000000000001 /* NavPlannerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000001 /* NavPlannerApp.swift */; };
 		B00000000000000000000002 /* AppEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000002 /* AppEnvironment.swift */; };
 		B00000000000000000000003 /* AppRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000003 /* AppRootView.swift */; };
@@ -54,8 +67,47 @@
 		B00000000000000000000105 /* Database in Resources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000105 /* Database */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		AF1000000000000000000031 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = AF1000000000000000000011;
+			remoteInfo = FlightLog;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		AF1000000000000000000032 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				AF1000000000000000000211 /* FlightLog.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
 		000000000000000000000005 /* NavPlanner.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NavPlanner.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AF1000000000000000000010 /* FlightLog.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = FlightLog.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		AF1000000000000000000013 /* FlightLog-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "FlightLog-Info.plist"; sourceTree = "<group>"; };
+		AF1000000000000000000014 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		AF1000000000000000000015 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		AF1000000000000000000016 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
+		AF1000000000000000000100 /* FlightLogModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlightLogModels.swift; sourceTree = "<group>"; };
+		AF1000000000000000000101 /* FlightLogAnalysis.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlightLogAnalysis.swift; sourceTree = "<group>"; };
+		AF1000000000000000000102 /* FlightLogStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlightLogStore.swift; sourceTree = "<group>"; };
+		AF1000000000000000000103 /* FlightLogService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlightLogService.swift; sourceTree = "<group>"; };
+		AF1000000000000000000104 /* FlightLogExchange.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlightLogExchange.swift; sourceTree = "<group>"; };
+		AF1000000000000000000105 /* FlightLogActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlightLogActivity.swift; sourceTree = "<group>"; };
+		AF1000000000000000000106 /* FlightLogLocationSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlightLogLocationSource.swift; sourceTree = "<group>"; };
+		AF1000000000000000000107 /* FlightLogController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlightLogController.swift; sourceTree = "<group>"; };
+		AF1000000000000000000108 /* FlightLogAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlightLogAttributes.swift; sourceTree = "<group>"; };
+		AF1000000000000000000109 /* FlightLogWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlightLogWidget.swift; sourceTree = "<group>"; };
 		C10000000000000000000001 /* CodeSigning.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = CodeSigning.xcconfig; sourceTree = "<group>"; };
 		F00000000000000000000001 /* NavPlannerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavPlannerApp.swift; sourceTree = "<group>"; };
 		F00000000000000000000002 /* AppEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppEnvironment.swift; sourceTree = "<group>"; };
@@ -113,9 +165,32 @@
 		000000000000000000000004 /* Products */ = {
 			isa = PBXGroup;
 			children = (
+				AF1000000000000000000010 /* FlightLog.appex */,
 				000000000000000000000005 /* NavPlanner.app */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		AF1000000000000000000020 /* FlightLog */ = {
+			isa = PBXGroup;
+			children = (
+				AF1000000000000000000100 /* FlightLogModels.swift */,
+				AF1000000000000000000101 /* FlightLogAnalysis.swift */,
+				AF1000000000000000000102 /* FlightLogStore.swift */,
+				AF1000000000000000000103 /* FlightLogService.swift */,
+				AF1000000000000000000104 /* FlightLogExchange.swift */,
+			);
+			path = FlightLog;
+			sourceTree = "<group>";
+		};
+		AF1000000000000000000022 /* FlightActivity */ = {
+			isa = PBXGroup;
+			children = (
+				AF1000000000000000000108 /* FlightLogAttributes.swift */,
+				AF1000000000000000000109 /* FlightLogWidget.swift */,
+				AF1000000000000000000014 /* Info.plist */,
+			);
+			path = FlightActivity;
 			sourceTree = "<group>";
 		};
 		C10000000000000000000002 /* Config */ = {
@@ -138,6 +213,7 @@
 		G00000000000000000000001 /* NavPlanner */ = {
 			isa = PBXGroup;
 			children = (
+				AF1000000000000000000022 /* FlightActivity */,
 				G00000000000000000000002 /* App */,
 				G00000000000000000000003 /* Features */,
 				G00000000000000000000009 /* Core */,
@@ -150,6 +226,9 @@
 		G00000000000000000000002 /* App */ = {
 			isa = PBXGroup;
 			children = (
+				AF1000000000000000000105 /* FlightLogActivity.swift */,
+				AF1000000000000000000106 /* FlightLogLocationSource.swift */,
+				AF1000000000000000000107 /* FlightLogController.swift */,
 				F00000000000000000000001 /* NavPlannerApp.swift */,
 				F00000000000000000000002 /* AppEnvironment.swift */,
 				F00000000000000000000003 /* AppRootView.swift */,
@@ -178,6 +257,7 @@
 		G00000000000000000000009 /* Core */ = {
 			isa = PBXGroup;
 			children = (
+				AF1000000000000000000020 /* FlightLog */,
 				G00000000000000000000010 /* Models */,
 				G00000000000000000000011 /* LocalDataStore */,
 				G00000000000000000000012 /* PlannerCore */,
@@ -218,6 +298,8 @@
 		G00000000000000000000013 /* Support */ = {
 			isa = PBXGroup;
 			children = (
+				AF1000000000000000000012 /* InfoPlist.strings */,
+				AF1000000000000000000013 /* FlightLog-Info.plist */,
 				F00000000000000000000102 /* Assets.xcassets */,
 				F00000000000000000000103 /* PrivacyInfo.xcprivacy */,
 			);
@@ -278,15 +360,32 @@
 				000000000000000000000006 /* Sources */,
 				000000000000000000000008 /* Frameworks */,
 				000000000000000000000007 /* Resources */,
+				AF1000000000000000000032 /* Embed App Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				AF1000000000000000000033 /* PBXTargetDependency */,
 			);
 			name = NavPlanner;
 			productName = NavPlanner;
 			productReference = 000000000000000000000005 /* NavPlanner.app */;
 			productType = "com.apple.product-type.application";
+		};
+		AF1000000000000000000011 /* FlightLog */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AF1000000000000000000035 /* Build configuration list for PBXNativeTarget "FlightLog" */;
+			buildPhases = (
+				AF1000000000000000000034 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = FlightLog;
+			productName = FlightLog;
+			productReference = AF1000000000000000000010 /* FlightLog.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -317,6 +416,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				AF1000000000000000000011 /* FlightLog */,
 				000000000000000000000002 /* NavPlanner */,
 				A10000000000000000000002 /* ParityChecks */,
 			);
@@ -328,6 +428,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AF1000000000000000000212 /* InfoPlist.strings in Resources */,
 				B00000000000000000000102 /* Assets.xcassets in Resources */,
 				B00000000000000000000103 /* PrivacyInfo.xcprivacy in Resources */,
 				B00000000000000000000104 /* Web in Resources */,
@@ -388,6 +489,15 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AF1000000000000000000200 /* FlightLogModels.swift in Sources */,
+				AF1000000000000000000201 /* FlightLogAnalysis.swift in Sources */,
+				AF1000000000000000000202 /* FlightLogStore.swift in Sources */,
+				AF1000000000000000000203 /* FlightLogService.swift in Sources */,
+				AF1000000000000000000204 /* FlightLogExchange.swift in Sources */,
+				AF1000000000000000000205 /* FlightLogActivity.swift in Sources */,
+				AF1000000000000000000206 /* FlightLogLocationSource.swift in Sources */,
+				AF1000000000000000000207 /* FlightLogController.swift in Sources */,
+				AF1000000000000000000208 /* FlightLogAttributes.swift in Sources */,
 				B00000000000000000000001 /* NavPlannerApp.swift in Sources */,
 				B00000000000000000000002 /* AppEnvironment.swift in Sources */,
 				B00000000000000000000003 /* AppRootView.swift in Sources */,
@@ -418,7 +528,37 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AF1000000000000000000034 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AF1000000000000000000210 /* FlightLogAttributes.swift in Sources */,
+				AF1000000000000000000209 /* FlightLogWidget.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		AF1000000000000000000033 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			platformFilter = ios;
+			target = AF1000000000000000000011 /* FlightLog */;
+			targetProxy = AF1000000000000000000031 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin PBXVariantGroup section */
+		AF1000000000000000000012 /* InfoPlist.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				AF1000000000000000000015 /* en */,
+				AF1000000000000000000016 /* zh-Hans */,
+			);
+			name = InfoPlist.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
 		000000000000000000000010 /* Debug */ = {
@@ -432,6 +572,7 @@
 				CURRENT_PROJECT_VERSION = 4;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				"INFOPLIST_FILE[sdk=iphone*]" = "NavPlanner/Support/FlightLog-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = SimNav;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.navigation";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -468,6 +609,7 @@
 				CURRENT_PROJECT_VERSION = 4;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				"INFOPLIST_FILE[sdk=iphone*]" = "NavPlanner/Support/FlightLog-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = SimNav;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.navigation";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -601,6 +743,56 @@
 			};
 			name = Release;
 		};
+		AF1000000000000000000036 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = C10000000000000000000001 /* CodeSigning.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CURRENT_PROJECT_VERSION = 4;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = NavPlanner/FlightActivity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(inherited).FlightLog";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		AF1000000000000000000037 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = C10000000000000000000001 /* CodeSigning.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CURRENT_PROJECT_VERSION = 4;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = NavPlanner/FlightActivity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(inherited).FlightLog";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -627,6 +819,15 @@
 			buildConfigurations = (
 				A10000000000000000000003 /* Debug */,
 				A10000000000000000000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AF1000000000000000000035 /* Build configuration list for PBXNativeTarget "FlightLog" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AF1000000000000000000036 /* Debug */,
+				AF1000000000000000000037 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

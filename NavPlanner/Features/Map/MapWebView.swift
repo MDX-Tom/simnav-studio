@@ -66,6 +66,9 @@ struct MapWebView: UIViewRepresentable {
         configuration.userContentController.addScriptMessageHandler(
             context.coordinator.scriptHandler, contentWorld: .page, name: "workspace"
         )
+        configuration.userContentController.addScriptMessageHandler(
+            context.coordinator.scriptHandler, contentWorld: .page, name: "flightLog"
+        )
         configuration.allowsInlineMediaPlayback = true
 #if os(iOS)
         configuration.ignoresViewportScaleLimits = false
@@ -231,6 +234,8 @@ struct MapWebView: UIViewRepresentable {
         private var activePickerPurposes: [ObjectIdentifier: DocumentPickerPurpose] = [:]
         private weak var fr24VerificationController: FR24VerificationViewController?
         private var shortcutObserver: NSObjectProtocol?
+        private var logObserver: NSObjectProtocol?
+        private var logPicker: CheckedContinuation<URL?, Never>?
         private var hasFinishedInitialLoad = false
         private var recoveryNavigation: WKNavigation?
         private var pendingShortcutRoute: (departure: String, arrival: String)?
@@ -243,6 +248,7 @@ struct MapWebView: UIViewRepresentable {
             case offlineMap
             case fr24GPX
             case flightPlan
+            case flightLog
         }
 
         init(environment: AppEnvironment) {
@@ -279,6 +285,27 @@ struct MapWebView: UIViewRepresentable {
             self.scriptHandler.pickFlightPlanFileHandler = { [weak self] in
                 self?.presentFlightPlanPicker()
             }
+            self.scriptHandler.pickLogFile = { [weak self] in
+                guard let self, self.logPicker == nil else { throw FlightLogError("busy") }
+                return await withCheckedContinuation { continuation in
+                    self.logPicker = continuation
+                    let types: [UTType] = [
+                        UTType(filenameExtension: "gpx"),
+                        UTType(filenameExtension: "kml"),
+                        UTType(filenameExtension: "csv"),
+                        .xml,
+                        .commaSeparatedText
+                    ].compactMap { $0 }
+                    self.presentDocumentPicker(contentTypes: types, purpose: .flightLog)
+                }
+            }
+            self.scriptHandler.shareLogFile = { [weak self] file in
+                guard let self, self.presentActivityController(for: file, title: file.lastPathComponent, temporary: true)
+                else { throw FlightLogError("unavailable") }
+            }
+            logObserver = NotificationCenter.default.addObserver(forName: .flightLogOpened, object: nil, queue: .main) { [weak self] _ in
+                self?.webView?.evaluateJavaScript("window.dispatchEvent(new Event('flight-log-open'))")
+            }
             self.scriptHandler.focusFormControlHandler = { [weak self] in
                 self?.focusFormControl()
             }
@@ -299,6 +326,8 @@ struct MapWebView: UIViewRepresentable {
         }
 
         deinit {
+            if let logObserver { NotificationCenter.default.removeObserver(logObserver) }
+            logPicker?.resume(returning: nil)
             if let shortcutObserver {
                 NotificationCenter.default.removeObserver(shortcutObserver)
             }
@@ -318,6 +347,9 @@ struct MapWebView: UIViewRepresentable {
 
         private func notifyDocumentPickerUnavailable(purpose: DocumentPickerPurpose) {
             switch purpose {
+            case .flightLog:
+                logPicker?.resume(returning: nil)
+                logPicker = nil
             case .database:
                 notifyDatabaseSelection([
                     "local_status": "cancelled",
@@ -340,6 +372,9 @@ struct MapWebView: UIViewRepresentable {
 
         private func notifyDocumentPickerCancelled(purpose: DocumentPickerPurpose) {
             switch purpose {
+            case .flightLog:
+                logPicker?.resume(returning: nil)
+                logPicker = nil
             case .database:
                 notifyDatabaseSelection([
                     "local_status": "cancelled",
@@ -410,6 +445,11 @@ struct MapWebView: UIViewRepresentable {
                 notifyDocumentPickerCancelled(purpose: purpose)
                 return
             }
+            if purpose == .flightLog {
+                logPicker?.resume(returning: url)
+                logPicker = nil
+                return
+            }
             let canAccess = url.startAccessingSecurityScopedResource()
             if purpose == .offlineMap {
                 importOfflineMap(from: url, canAccessSecurityScopedResource: canAccess)
@@ -432,7 +472,7 @@ struct MapWebView: UIViewRepresentable {
                     DispatchQueue.main.async {
                         self?.notifyDatabaseSelection(payload)
                     }
-                case .offlineMap: break
+                case .offlineMap, .flightLog: break
                 case .fr24GPX:
                     let payload = Self.readFR24GPX(from: url)
                     DispatchQueue.main.async { self?.notifyFR24GPXImported(payload) }
@@ -976,12 +1016,18 @@ struct MapWebView: UIViewRepresentable {
             return "\(finalStem).\(finalExt)"
         }
 
-        private func presentActivityController(for url: URL, title: String) {
-            guard let top = topViewController(),
-                  let sourceView = top.view else {
-                return
+        @discardableResult
+        private func presentActivityController(for url: URL, title: String, temporary: Bool = false) -> Bool {
+            guard let top = topViewController(), let sourceView = top.view,
+                  sourceView.window != nil, !top.isBeingDismissed, top.presentedViewController == nil else {
+                return false
             }
             let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+            if temporary {
+                controller.completionWithItemsHandler = { _, _, _, _ in
+                    try? FileManager.default.removeItem(at: url)
+                }
+            }
             if !title.isEmpty {
                 controller.setValue(title, forKey: "subject")
             }
@@ -996,6 +1042,7 @@ struct MapWebView: UIViewRepresentable {
                 popover.permittedArrowDirections = []
             }
             top.present(controller, animated: true)
+            return controller.presentingViewController != nil
         }
 
         private func syncFR24SessionFromBrowser(

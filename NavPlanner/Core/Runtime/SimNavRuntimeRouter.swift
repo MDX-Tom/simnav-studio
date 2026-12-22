@@ -18,6 +18,7 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
         RuntimeRouteDescriptor(method: "GET", path: "/header"),
         RuntimeRouteDescriptor(method: "GET", path: "/search"),
         RuntimeRouteDescriptor(method: "GET", path: "/airport/{ident}"),
+        RuntimeRouteDescriptor(method: "POST", path: "/airport/detect"),
         RuntimeRouteDescriptor(method: "GET", path: "/procedure/{type}/{airport}/{procedure}/{transition}"),
         RuntimeRouteDescriptor(method: "POST", path: "/procedure-preview/{type}/{airport}"),
         RuntimeRouteDescriptor(method: "GET", path: "/airway/{airway}"),
@@ -52,6 +53,8 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
         RuntimeRouteDescriptor(method: "GET", path: "/telemetry/state"),
         RuntimeRouteDescriptor(method: "POST", path: "/telemetry/config"),
         RuntimeRouteDescriptor(method: "POST", path: "/telemetry/update"),
+        RuntimeRouteDescriptor(method: "POST", path: "/log"),
+        RuntimeRouteDescriptor(method: "POST", path: "/log/import"),
         RuntimeRouteDescriptor(method: "GET", path: "/fr24/cache/status"),
         RuntimeRouteDescriptor(method: "GET", path: "/fr24/cache/list"),
         RuntimeRouteDescriptor(method: "GET", path: "/fr24/cache/file/{cacheKey}"),
@@ -79,6 +82,7 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
     private let exposesLocalFilePaths: Bool
     private let weatherProxy: SimNavWeatherProxy
     private let telemetryService: TelemetryService
+    private let flightLog: FlightLogService?
     private static let transparentTile = Data(
         base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg=="
     ) ?? Data()
@@ -122,6 +126,7 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
             fr24Service: fr24Service,
             weatherProxy: SimNavWeatherProxy(),
             telemetryService: TelemetryService(),
+            flightLog: FlightLogService(root: configuration.dataRoot),
             exposesLocalFilePaths: false
         )
     }
@@ -133,6 +138,7 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
         fr24Service: FR24Service = FR24Service(),
         weatherProxy: SimNavWeatherProxy = SimNavWeatherProxy(),
         telemetryService: TelemetryService = TelemetryService(),
+        flightLog: FlightLogService? = nil,
         exposesLocalFilePaths: Bool = true
     ) {
         self.plannerService = plannerService
@@ -141,6 +147,7 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
         self.fr24Service = fr24Service
         self.weatherProxy = weatherProxy
         self.telemetryService = telemetryService
+        self.flightLog = flightLog
         self.exposesLocalFilePaths = exposesLocalFilePaths
     }
 
@@ -177,11 +184,60 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
             request.queryValue(name, default: fallback)
         }
 
+        if path == "/log" || path == "/log/import" {
+            // HTTP only has a local file library. Device commands never go through the router.
+            guard let flightLog, request.method == "POST" else {
+                return jsonResponse(["error": "unavailable"], status: 405)
+            }
+            do {
+                let reply: FlightLogReply
+                if path == "/log/import" {
+                    guard let file = request.bodyFileURL else { throw FlightLogError("invalid") }
+                    reply = try flightLog.importTrack(from: file)
+                } else {
+                    let command = try JSONDecoder().decode(FlightLogCommand.self, from: request.body)
+                    reply = try flightLog.library(command)
+                }
+                if let file = reply.file {
+                    do {
+                        let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                        let body = try RuntimeFileBody(url: file, start: 0, length: size, removeAfterReading: true)
+                        return RuntimeResponse(status: 200, headers: [
+                            "Cache-Control": "no-store", "Content-Type": "application/octet-stream",
+                            "Content-Disposition": "attachment; filename=\"Flight-Log.\(file.pathExtension)\"",
+                            "Content-Length": String(size)
+                        ], fileBody: body)
+                    } catch {
+                        try? FileManager.default.removeItem(at: file)
+                        throw error
+                    }
+                }
+                return RuntimeResponse(status: 200, headers: ["Cache-Control": "no-store", "Content-Type": "application/json"], body: reply.data)
+            } catch {
+                return jsonResponse(["error": (error as? FlightLogError)?.code ?? "invalid"], status: 400)
+            }
+        }
         if path == "/header" {
             return publicJSONResponse(plannerService.headerPayload())
         }
         if path == "/search" {
             return jsonResponse(plannerService.searchPayload(query: queryValue("q", "")))
+        }
+        if path == "/airport/detect" {
+            guard request.method == "POST" else {
+                return jsonResponse(["error": "Airport detection requires POST."], status: 405)
+            }
+            let body = jsonBody(request.body)
+            let payload = plannerService.detectTrackEndpointsPayload(
+                startLat: navDouble(body["start_lat"]),
+                startLon: navDouble(body["start_lon"]),
+                startCourse: navDouble(body["start_course"]),
+                endLat: navDouble(body["end_lat"]),
+                endLon: navDouble(body["end_lon"]),
+                endCourse: navDouble(body["end_course"]),
+                maxDistanceNM: navDouble(body["max_distance_nm"]) ?? 15.0
+            )
+            return jsonResponse(payload)
         }
         if pathComponents.first == "airport", pathComponents.count == 2 {
             let ident = decoded(pathComponents[1])

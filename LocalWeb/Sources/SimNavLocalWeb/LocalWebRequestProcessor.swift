@@ -104,6 +104,9 @@ struct LocalWebRequestProcessor: Sendable {
     private static let postOnlyAPIPathMessages: [String: String] = [
         "/api/route/fr24-match": "FR24 route matching requires POST.",
         "/api/telemetry/config": "Telemetry configuration requires POST.",
+        "/api/log": "Flight Log requires POST.",
+        "/api/log/import": "Flight Log import requires POST.",
+        "/api/airport/detect": "Airport detection requires POST.",
         "/api/telemetry/update": "Telemetry updates require POST."
     ]
     private static let exposedHeaders = [
@@ -208,6 +211,8 @@ struct LocalWebRequestProcessor: Sendable {
             uploadKind: String
         )
         switch request.normalizedPath {
+        case "/api/log/import":
+            specification = (512 * 1_024 * 1_024, "512 MiB", ["gpx", "kml", "csv"], "Flight log")
         case "/api/databases/import":
             specification = (
                 Self.maxDatabaseUploadBytes,

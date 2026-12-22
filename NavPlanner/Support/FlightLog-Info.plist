@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>Flight Log checks your position and records your flight locally, including while the screen is locked, until you pause or end recording.</string>
+    <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+    <string>Optional: Always access strengthens lock-screen continuity on multi-hour flights. Flight Log only records while you have an active session.</string>
+    <key>NSLocationTemporaryUsageDescriptionDictionary</key>
+    <dict>
+        <key>FlightLog</key>
+        <string>Precise location is needed to record this flight’s route, speed and altitude.</string>
+    </dict>
+    <key>NSMotionUsageDescription</key>
+    <string>If enabled, Flight Log records cabin pressure separately from positioning altitude.</string>
+    <key>UIBackgroundModes</key>
+    <array><string>location</string></array>
+    <key>NSSupportsLiveActivities</key>
+    <true/>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>$(PRODUCT_BUNDLE_IDENTIFIER).flightlog</string>
+            <key>CFBundleURLSchemes</key>
+            <array><string>simnav</string></array>
+        </dict>
+    </array>
+</dict>
+</plist>

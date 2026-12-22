@@ -309,8 +309,9 @@ def render_portal(svgs: dict[str, str]) -> str:
         )
 
     quick_links = [
-        ("reference.html#ref-routes", "56 条 API 路由全表", "56 API Routes"),
-        ("reference.html#ref-modules", "Swift / JS 模块目录树", "Swift / JS File Tree"),
+        ("ecosystem.html#sec-06", "记录 · 飞行记录本", "Log · Flight Log"),
+        ("reference.html#ref-routes", f"{len(reference_data.API_ROUTES)} 条 API 路由全表", f"{len(reference_data.API_ROUTES)} API Routes"),
+        ("reference.html#ref-modules", "源码模块目录树", "Source File Tree"),
         ("reference.html#ref-sqlite", "PMDG SQLite 表契约", "PMDG SQLite Schema"),
         ("reference.html#ref-env", "环境变量速查", "Env Vars Reference"),
         ("reference.html#ref-cli", "常用验证与发布命令", "CLI Check Cheatsheet"),
@@ -323,7 +324,7 @@ def render_portal(svgs: dict[str, str]) -> str:
   <section class="portal-hero">
     <p class="kicker">
       <span>{bi("SIMNAV STUDIO · 工程与架构技术文档", "SIMNAV STUDIO · TECHNICAL DOCUMENTATION")}</span>
-      <span>{bi("v1.0.0 · 构建 4 · 零依赖离线直开", "v1.0.0 · Build 4 · Offline manual")}</span>
+      <span>{bi("源码 v135 · 发行版 v1.0.0（v132）· 离线手册", "Source v135 · Release v1.0.0 (v132) · Offline manual")}</span>
     </p>
     <h1>{bi("SimNav Studio 技术手册", "SimNav Studio Technical Manual")}</h1>
     <p class="subtitle">{bi(
@@ -346,7 +347,7 @@ def render_portal(svgs: dict[str, str]) -> str:
   </section>
 
   <section id="volumes">
-    <h2>{bi("按主题分册阅读（7 册 · 36 节）", "Browse by Volume (7 Volumes · 36 Sections)")}</h2>
+    <h2>{bi(f"按主题分册阅读（7 册 · {total_sections} 节）", f"Browse by Volume (7 Volumes · {total_sections} Sections)")}</h2>
     <div class="list">
       {"".join(volume_rows)}
     </div>
@@ -361,7 +362,7 @@ def render_portal(svgs: dict[str, str]) -> str:
   </section>
 
   <footer class="portal-footer">
-    <span>{bi("仅限模拟飞行使用 · 严禁用于真实飞行规划或导航。", "For flight simulation only · Never use for real-world navigation.")}</span>
+    <span>{bi("仅供模拟飞行与个人记录复盘，严禁用于真实飞行规划或导航。", "For simulation and personal flight logging only. Never use for real-world planning or navigation.")}</span>
     <nav>
       <a href="reference.html">{bi("API 与模块速查索引", "Reference Index")}</a>
       <a href="reader.html">{bi("七册合订本", "Combined Reader")}</a>
@@ -515,13 +516,13 @@ def render_reader(svgs: dict[str, str]) -> str:
   </aside>
   <div class="reading">
     <h1>{bi("SimNav Studio 全站七册合订本", "SimNav Studio Combined Technical Manual")}</h1>
-    <p class="fine">{bi("完整收录第 1 至第 7 册全部 36 节正文与 8 幅交互式 PaperBanana 原理图；全部跨册链接已重写为页内直达锚点，支持实时筛选与浏览器 Cmd+F 全文搜索。", "All 7 volumes, 36 sections, and 8 interactive PaperBanana diagrams in one continuous document. Cross-chapter links resolve in-page for uninterrupted reading and browser Cmd+F.")}</p>
+    <p class="fine">{bi(f"完整收录第 1 至第 7 册全部 {total_sections} 节正文与 8 幅交互式 PaperBanana 原理图；全部跨册链接已重写为页内直达锚点，支持实时筛选与浏览器 Cmd+F 全文搜索。", f"All 7 volumes, {total_sections} sections, and 8 interactive PaperBanana diagrams in one continuous document. Cross-chapter links resolve in-page for uninterrupted reading and browser Cmd+F.")}</p>
     <div class="search">
       <div class="search-row">
         <input id="docSearch" type="search"
-          placeholder="实时筛选全部 7 册 36 节（如 SNM1、CSRF、RF/AF、Telemetry、PMTiles）…"
-          data-placeholder-zh="实时筛选全部 7 册 36 节（如 SNM1、CSRF、RF/AF、Telemetry、PMTiles）…"
-          data-placeholder-en="Filter all 7 volumes / 36 sections (e.g. SNM1, CSRF, RF/AF, Telemetry, PMTiles)…">
+          placeholder="实时筛选全部 7 册 {total_sections} 节（如飞行记录本、SNM1、CSRF、RF/AF、PMTiles）…"
+          data-placeholder-zh="实时筛选全部 7 册 {total_sections} 节（如飞行记录本、SNM1、CSRF、RF/AF、PMTiles）…"
+          data-placeholder-en="Filter all 7 volumes / {total_sections} sections (e.g. Flight Log, SNM1, CSRF, RF/AF, PMTiles)…">
         <span id="docSearchCount" class="search-count"></span>
       </div>
       <nav aria-label="Volume shortcuts">{"".join(quick_jumps)}</nav>
@@ -546,6 +547,11 @@ def render_reader(svgs: dict[str, str]) -> str:
 
 def render_reference() -> str:
     # 1) API Routes table (plain <tr> so docs.css keeps table-row layout while docs.js filters tbody tr)
+    core_route_count = sum(path != "/healthz" for _, path, *_ in reference_data.API_ROUTES)
+    route_intro = p_bi(
+        '路由表按 <code>SimNavRuntimeRouter.coreRoutes</code> 声明的方法与路径列出，另含 Local Web 直接处理的 <code>/healthz</code>。Local Web 校验回环 Host/Origin、方法与写入令牌。<a href="ecosystem.html#sec-06">飞行记录本</a>的两条 POST 路由均需 <code>X-SimNav-Token</code>，只操作本地库；Apple 端受信主页面使用独立的 <code>flightLog</code> 消息桥。',
+        'The table lists the methods and paths declared in <code>SimNavRuntimeRouter.coreRoutes</code> plus the separate Local Web <code>/healthz</code> probe. Local Web checks loopback Host/Origin, methods and write tokens. Both <a href="ecosystem.html#sec-06">Flight Log</a> POST routes require <code>X-SimNav-Token</code> and operate only on the local library. The trusted Apple main frame uses a separate <code>flightLog</code> message bridge.',
+    )
     route_rows = []
     for method, path, owner, rkind, gate_zh, gate_en, desc_zh, desc_en in reference_data.API_ROUTES:
         kw = f"{method} {path} {owner} {gate_zh} {gate_en} {desc_zh} {desc_en}"
@@ -620,9 +626,9 @@ def render_reference() -> str:
   <div class="search">
     <div class="search-row">
       <input id="docSearch" type="search"
-        placeholder="实时检索 API 路由、Swift/JS 文件、SQLite 表、环境变量与 CLI 命令…"
-        data-placeholder-zh="实时检索 API 路由、Swift/JS 文件、SQLite 表、环境变量与 CLI 命令…"
-        data-placeholder-en="Live filter API routes, Swift/JS files, SQLite tables, env vars &amp; CLI commands…">
+        placeholder="实时检索 API 路由、源码文件、SQLite 表、环境变量与 CLI 命令…"
+        data-placeholder-zh="实时检索 API 路由、源码文件、SQLite 表、环境变量与 CLI 命令…"
+        data-placeholder-en="Live filter API routes, source files, SQLite tables, env vars &amp; CLI commands…">
       <span id="docSearchCount" class="search-count"></span>
     </div>
     <nav aria-label="Reference sections">
@@ -637,8 +643,8 @@ def render_reference() -> str:
   <p id="docSearchEmpty" class="search-empty" hidden>{bi("没有匹配的索引项，请尝试更短关键词或清空筛选框。", "No reference items matched. Try a shorter keyword or clear the search box.")}</p>
 
   <section id="ref-routes">
-    <h2>{bi("01 · HTTP 与 WKURLScheme 完整路由表（55 条 coreRoutes + /healthz）", "01 · Complete HTTP &amp; WKURLScheme Route Table (55 coreRoutes + /healthz)")}</h2>
-    {p_bi("全部路由均由 <code>SimNavRuntimeRouter.swift</code> 统一承接，Local Web 侧先经 <code>LocalWebRequestProcessor.swift</code> 校验回环 Host/Origin、方法限制与 <code>X-SimNav-Token</code>。", "All routes execute through <code>SimNavRuntimeRouter.swift</code>; Local Web enforces loopback Host/Origin, method constraints, and <code>X-SimNav-Token</code> beforehand via <code>LocalWebRequestProcessor.swift</code>.")}
+    <h2>{bi(f"01 · HTTP 与 WKURLScheme 完整路由表（{core_route_count} 条 coreRoutes + /healthz）", f"01 · Complete HTTP &amp; WKURLScheme Route Table ({core_route_count} coreRoutes + /healthz)")}</h2>
+    {route_intro}
     <div class="scroll">
       <table class="prose">
         <thead><tr>
@@ -713,7 +719,7 @@ def render_reference() -> str:
         active_file="reference.html",
         title_zh="速查索引 · SimNav Studio 技术文档",
         title_en="Reference Index · SimNav Studio Technical Docs",
-        description="Live-searchable reference index of SimNav Studio API routes, Swift/JS modules, PMDG SQLite schema, environment variables, and CLI commands.",
+        description="Live-searchable reference index of SimNav Studio API routes, source modules, PMDG SQLite schema, environment variables, and CLI commands.",
         body_html=body,
     )
 

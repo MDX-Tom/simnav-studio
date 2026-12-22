@@ -128,6 +128,7 @@ final class SQLiteDatabase {
     // must still use the real restrictions from the navigation database.
     enum ReadSource: String {
         case airports = "tbl_airports"
+        case runways = "tbl_runways"
         case waypoints = "tbl_enroute_waypoints"
         case terminal = "tbl_terminal_waypoints"
         case vor = "tbl_vhfnavaids"
@@ -136,7 +137,9 @@ final class SQLiteDatabase {
 
         var fields: [String] {
             switch self {
-            case .airports: ["airport_name", "iata_ata_designator", "area_code"]
+            case .airports: ["airport_name", "iata_ata_designator", "area_code", "elevation"]
+            case .runways: ["airport_identifier", "runway_identifier", "runway_true_bearing",
+                            "runway_latitude", "runway_longitude"]
             case .waypoints: ["waypoint_name", "waypoint_type", "waypoint_usage", "area_code"]
             case .terminal: ["waypoint_identifier", "waypoint_name", "waypoint_latitude", "waypoint_longitude"]
             case .vor: ["vor_identifier", "vor_name", "vor_latitude", "vor_longitude"]

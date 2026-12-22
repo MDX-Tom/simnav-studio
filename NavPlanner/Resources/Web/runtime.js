@@ -42,6 +42,9 @@
   }
 
   function filePickerTypes(kind) {
+    if (kind === "flight-log") {
+      return { accept: ".gpx,.kml,.csv,application/gpx+xml,application/vnd.google-earth.kml+xml,text/csv" };
+    }
     if (kind === "database") {
       return {
         accept: ".s3db,.sqlite,.sqlite3,.db,application/vnd.sqlite3,application/octet-stream",
@@ -672,6 +675,10 @@
   });
 
   window.SimNavRuntime = Object.freeze({
+    flightLog: window.webkit?.messageHandlers?.flightLog
+      ? body => window.webkit.messageHandlers.flightLog.postMessage(body)
+      : null,
+    pickLogFile: () => chooseFile("flight-log"),
     workspace: (value = null) => window.webkit?.messageHandlers?.workspace?.postMessage(value),
     optionalNumber,
     version: 1,

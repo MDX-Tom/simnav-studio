@@ -27,8 +27,8 @@ CHAPTER = {
     "short_en": "Overview",
     "title_zh": "第 1 册 · 产品全景与核心工作流",
     "title_en": "Vol. 1 · Product Overview & Core Workflows",
-    "summary_zh": "SimNav Studio 本地优先设计理念、三端正式交付矩阵、五步核心工作流实景对照、v1.0.0 发布内容与历史归档边界及安全声明。",
-    "summary_en": "Local-first philosophy, tri-platform delivery matrix, five-step workflow visual walkthrough, v1.0.0 release and historical archives, and safety disclaimer.",
+    "summary_zh": "本地优先设计、三端平台差异、五个模拟飞行工作流实景、v135 源码中的飞行记录本及其与 v1.0.0 发行版的区别。",
+    "summary_en": "Local-first design, three platforms, five illustrated simulator workflows, and how Flight Log in the v135 source differs from the v1.0.0 release.",
     "sections": [
         {
             "id": "sec-01",
@@ -63,8 +63,8 @@ CHAPTER = {
                         (
                             "设计原则",
                             "Core Principle",
-                            "<strong>以用户工作流为主线</strong>：航路规划（Plan）产出的标准 payload 直接被机场（Airport）、计算（Calc）与查询（Query）复用；Procedure 选择同时约束剖面高度与轨迹拟合边界；设置页（Settings）统管所有离线数据根。",
-                            "<strong>Workflow-first dependency flow</strong>: payloads resolved in Plan feed Airport, Calc, and Query directly; selected procedures constrain both profile altitudes and track-matching boundaries; Settings governs the local data stores behind every offline path.",
+                            "<strong>图中的模拟飞行工作流</strong>：航路规划（Plan）产出的标准 payload 直接被机场（Airport）、计算（Calc）与查询（Query）复用；Procedure 选择同时约束剖面高度与轨迹拟合边界；设置页（Settings）管理导航库和地图。飞行记录本不依赖这条流程。",
+                            "<strong>Simulator workflows in the diagram</strong>: Plan feeds Airport, Calc, and Query; selected procedures constrain profile altitudes and track matching. Settings manages navigation databases and maps. Flight Log runs independently of these workflows.",
                         ),
                         (
                             "单源同构",
@@ -151,14 +151,18 @@ CHAPTER = {
         {
             "id": "sec-03",
             "num": "03",
-            "kicker_zh": "03 · 五步核心工作流",
-            "kicker_en": "03 · Five Core Workflows",
-            "title_zh": "从航线构思到地图复盘的五步闭环",
-            "title_en": "Five-Step Closed Loop from Route Idea to Map Replay",
+            "kicker_zh": "03 · 模拟飞行与个人记录",
+            "kicker_en": "03 · Simulation and Personal Recording",
+            "title_zh": "如何选择计划、查询或记录？",
+            "title_en": "When to Use Plan, Query or Log",
             "body": "\n".join([
+                inbrief(
+                    '要规划航路，选「计划」；查找或拟合 FR24 航迹，选「查询」。要保存自己的实录，选「记录」打开<a href="ecosystem.html#sec-06">飞行记录本</a>。iPhone 或具备定位来源的 iPad 可直接记录，无需先做计划。Mac Catalyst 和 Local Web 可将 GPX / KML / CSV 航迹导入各自的本地记录簿，不采集设备位置。',
+                    'Use <strong>Plan</strong> to build a route and <strong>Query</strong> to find or match FR24 tracks. Open <strong>Log</strong> for your <a href="ecosystem.html#sec-06">Flight Log</a>. Record on an iPhone or an iPad with a location source, even without a plan. Mac Catalyst and Local Web import GPX, KML or CSV tracks into their own local libraries without recording device location.',
+                ),
                 p_bi(
-                    "以下五个场景与仓库 <code>Media/workflows/</code> 的 40 张自动化回归实景截图严格同步，点击页面右上角 <strong>中/EN</strong> 与 <strong>日/夜</strong> 开关可即时切换对应语言与主题的真实 iPhone 竖屏 / iPad 横屏界面。",
-                    "The five walkthroughs below bind directly to the 40 regression-captured screenshots under <code>Media/workflows/</code>. Toggle the top-bar <strong>Language</strong> and <strong>Theme</strong> switches to inspect matching bilingual light/dark captures on iPhone portrait and iPad landscape.",
+                    "以下五个模拟飞行场景沿用 v1.0.0 的 40 张截图（<code>Media/workflows/</code>），不显示 v135 新增的「记录」页签。用右上角语言和主题开关切换 iPhone 竖屏与 iPad 横屏截图的中英及日夜版本。",
+                    "The five simulator walkthroughs use the 40 v1.0.0 screenshots in <code>Media/workflows/</code>, before the Log tab was added. Use the language and theme switches to see the matching iPhone portrait and iPad landscape captures.",
                 ),
                 h3_bi("工作流 01 · Plan：本地航路规划、可视化微调与格式交换", "Workflow 01 · Plan: Local Route Planning, Visual Editing & Exchange"),
                 p_bi(
@@ -210,8 +214,8 @@ CHAPTER = {
                 ),
                 h3_bi("工作流 05 · Settings：离线地图、±50 NM 走廊、跟飞遥测与导航数据库", "Workflow 05 · Settings: Offline Maps, ±50 NM Corridors, Telemetry & Databases"),
                 p_bi(
-                    f"{role('core', '本地核心', 'Local Core')} {role('security', '隔离管理', 'Isolated Domains')} 在 <strong>Settings</strong> 页统管五大本地资源：切换在线栅格/矢量底图（含原生暗色航空矢量与 Offset 清晰度）、调节在线与离线地图共用的五档叠加层密度、导入或按当前航路一键框选 <strong>±50 NM 航路走廊离线包</strong>（可选同步缓存沿线 DEM 与离线气象快照）、管理 PMDG 兼容导航数据库（导入校验/切换/恢复内置库）、配置仅监听 <code>127.0.0.1</code> 的模拟器 UDP 遥测（默认端口 <code>49003</code>）以及导出/恢复 <code>.simnav</code> 工作空间快照。",
-                    f"{role('core', 'Local Core', 'Local Core')} {role('security', 'Isolated Domains', 'Isolated Domains')} <strong>Settings</strong> manages all local domains independently: switch online raster/vector basemaps (including native dark aviation vector styles and clarity offsets), choose one of five overlay densities for both online and offline maps, import or frame <strong>±50 NM route corridor packs</strong> (optionally pre-caching along-route DEM &amp; weather snapshots), import/switch/restore PMDG-compatible SQLite nav databases, configure the loopback-only (<code>127.0.0.1:49003</code>) simulator UDP receiver, and back up/restore <code>.simnav</code> workspaces.",
+                    f"{role('core', '本地核心', 'Local Core')} {role('security', '隔离管理', 'Isolated Domains')} 在 <strong>Settings</strong> 页管理规划与跟飞资源：切换在线栅格/矢量底图（含原生暗色航空矢量与 Offset 清晰度）、调节在线与离线地图共用的五档叠加层密度、导入或按当前航路一键框选 <strong>±50 NM 航路走廊离线包</strong>（可选同步缓存沿线 DEM 与离线气象快照）、管理 PMDG 兼容导航数据库（导入校验/切换/恢复内置库）、配置仅监听 <code>127.0.0.1</code> 的模拟器 UDP 遥测（默认端口 <code>49003</code>）以及导出/恢复 <code>.simnav</code> 工作空间快照。",
+                    f"{role('core', 'Local Core', 'Local Core')} {role('security', 'Isolated Domains', 'Isolated Domains')} <strong>Settings</strong> manages planning and simulator resources: switch online raster/vector basemaps (including native dark aviation vector styles and clarity offsets), choose one of five overlay densities for both online and offline maps, import or frame <strong>±50 NM route corridor packs</strong> (optionally pre-caching along-route DEM &amp; weather snapshots), import/switch/restore PMDG-compatible SQLite nav databases, configure the loopback-only (<code>127.0.0.1:49003</code>) simulator UDP receiver, and back up/restore <code>.simnav</code> workspaces.",
                 ),
                 workflow_pair(
                     "05-settings",
@@ -227,17 +231,17 @@ CHAPTER = {
             "num": "04",
             "kicker_zh": "04 · 当前源码树 vs 历史归档边界",
             "kicker_en": "04 · Active Source Tree vs. Historical Archive",
-            "title_zh": "v1.0.0（构建 4）与历史归档",
-            "title_en": "Version 1.0.0 (Build 4) and Historical Archives",
+            "title_zh": "v135 源码、v1.0.0（构建 4）与历史归档",
+            "title_en": "Source v135, Version 1.0.0 (Build 4) and Archives",
             "body": "\n".join([
                 p_bi(
-                    "SimNav Studio 严格区分<strong>当前源码审计</strong>、<strong>历史归档复核</strong>与<strong>构建全新发布候选</strong>三类操作，防止新周期或新能力回溯污染既有发行记录。",
-                    "SimNav Studio keeps <strong>source auditing</strong>, <strong>archive verification</strong>, and <strong>new release packaging</strong> strictly separate so ongoing commits never rewrite historical release evidence.",
+                    "飞行记录本及日夜界面配色优化对应源码中的 Web 资源版本 <code>20261222-flight-log-v135</code>，不是新的发行版。下表所列 v1.0.0（构建 4）的 IPA、DMG 与 Web ZIP 均使用 v132，不含「记录」页签。历史包的校验结果不适用于新源码。",
+                    "Flight Log and the refined Night/Day theme belong to Web resource version <code>20261222-flight-log-v135</code> in source, not a new release. The v1.0.0 (build 4) IPA, DMG and Web ZIP below use v132 and do not include Log. Archive checks do not validate later source changes.",
                 ),
                 table(
                     [
                         ("维度", "Dimension"),
-                        ("本次发行（<code>v1.0.0 / v132</code>）", "Current Release (<code>v1.0.0 / v132</code>)"),
+                        ("发行版（<code>v1.0.0 / v132</code>）", "Release (<code>v1.0.0 / v132</code>)"),
                         ("历史归档（<code>releases/release-0.1.0..0.1.2</code>）", "Historical Archives (<code>releases/release-0.1.0..0.1.2</code>)"),
                     ],
                     [
@@ -253,7 +257,7 @@ CHAPTER = {
                         ],
                         [
                             ("模拟飞行、端侧体验与验证边界", "Flight-Sim, Mobile UX &amp; Verification Scope"),
-                            ("6 格式交换与无损 <code>.simnav</code>、SimBrief OFP、METAR/TAF 跑道风、自洽一键补齐最低起飞油、保留爬升/下降包线的阶梯高度覆盖、未改动 CI 失焦保留手调 Mach、右下角 EFB 跟飞（独立位置新鲜度、品红尾迹、<code>gs/20</code> 真 3 分钟预测向量、事务化 UDP 同步、HTTP/<code>bridge</code> 识别与共享沿航路 TOD）、Apple Shortcuts、iOS 三层零自动缩放锁与分场景表单字号策略、WebGL 上浮层移除 <code>backdrop-filter</code>、全安全区贴底导航栏、弹窗打开零漂移抽屉缩放、旋屏页签同步与 <code>NavPlannerSchemeHandler</code> 三队列/序列化生命周期加固；当前源码以自动化/无头测试守卫，真机硬件与实网验收仍待公开发布前另行完成", "6-format exchange &amp; lossless <code>.simnav</code>, SimBrief OFP, METAR/TAF runway winds, self-consistent Fill Min Fuel solver, climb/descent-preserving step-altitude envelopes, unchanged-CI blur preserving manual Mach, bottom-right EFB Moving Map (separate position freshness, Aviation Magenta trail, true <code>gs/20</code> 3-min vector, transactional UDP sync, HTTP/<code>bridge</code> detection &amp; shared along-route TOD), Apple Shortcuts, 3-layer iOS zoom lock &amp; documented mobile form sizing, iOS/mobile <code>backdrop-filter</code> removal over WebGL, full safe-area flush bottom dock, popup-open zero-drift sheet resize, rotation tab reconciliation, and <code>NavPlannerSchemeHandler</code> 3-queue serialized lifecycle hardening; guarded by automated/headless gates with physical-hardware &amp; live-network acceptance pending prior to public release"),
+                            ("6 格式交换与无损 <code>.simnav</code>、SimBrief OFP、METAR/TAF 跑道风、自洽一键补齐最低起飞油、保留爬升/下降包线的阶梯高度覆盖、未改动 CI 失焦保留手调 Mach、右下角 EFB 跟飞（独立位置新鲜度、品红尾迹、<code>gs/20</code> 真 3 分钟预测向量、事务化 UDP 同步、HTTP/<code>bridge</code> 识别与共享沿航路 TOD）、Apple Shortcuts、iOS 三层零自动缩放锁与分场景表单字号策略、WebGL 上浮层移除 <code>backdrop-filter</code>、全安全区贴底导航栏、弹窗打开零漂移抽屉缩放、旋屏页签同步与 <code>NavPlannerSchemeHandler</code> 三队列/序列化生命周期加固；该版本的自动化与无头结果不代表真机或实网验收", "6-format exchange &amp; lossless <code>.simnav</code>, SimBrief OFP, METAR/TAF runway winds, self-consistent Fill Min Fuel solver, climb/descent-preserving step-altitude envelopes, unchanged-CI blur preserving manual Mach, bottom-right EFB Moving Map (separate position freshness, Aviation Magenta trail, true <code>gs/20</code> 3-min vector, transactional UDP sync, HTTP/<code>bridge</code> detection &amp; shared along-route TOD), Apple Shortcuts, 3-layer iOS zoom lock &amp; documented mobile form sizing, iOS/mobile <code>backdrop-filter</code> removal over WebGL, full safe-area flush bottom dock, popup-open zero-drift sheet resize, rotation tab reconciliation, and <code>NavPlannerSchemeHandler</code> 3-queue serialized lifecycle hardening; automated and headless results for that version do not establish physical-device or live-network acceptance"),
                             ("保持只读归档，严禁覆盖；用 <code>verify_archive.py</code> 离线核验", "Preserved read-only and never overwritten; verified offline via <code>verify_archive.py</code>"),
                         ],
                     ],
@@ -265,13 +269,13 @@ CHAPTER = {
             "num": "05",
             "kicker_zh": "05 · 安全免责与数据权利边界",
             "kicker_en": "05 · Safety Notice & Data Rights",
-            "title_zh": "仅限模拟飞行：数据归属与法律责任说明",
-            "title_en": "Flight Simulation Only: Data Ownership & Legal Boundaries",
+            "title_zh": "模拟飞行与个人记录：使用边界及数据权利",
+            "title_en": "Simulation and Personal Logs: Usage and Data Rights",
             "body": "\n".join([
                 callout(
                     "caution",
-                    "安全警示 · 仅限模拟飞行使用",
-                    "Safety Caution · For Flight Simulation Only",
+                    "规划仅限模拟飞行，飞行记录本仅用于个人记录与复盘",
+                    "Simulator planning and personal flight logging only",
                     "SimNav Studio 不是经过适航认证的航空软件，严禁用于真实飞行计划、真实导航、签派放行、运行决策或任何安全关键航空活动。真实飞行必须始终以官方航行资料、管制指令、适航机载设备及现行运行程序为准。",
                     "SimNav Studio is NOT certified aviation software and must NEVER be used for real-world flight planning, navigation, dispatch, operational decisions, or any safety-critical aviation activity. Real-world operations must rely exclusively on official aeronautical publications, ATC clearances, certified avionics, and current operational procedures.",
                 ),

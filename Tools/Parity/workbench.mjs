@@ -281,6 +281,24 @@ try {
     return { latitude, base: state.baseMap, online: map.hasLayer(baseLayers.terrain), maxZoom: map.getMaxZoom() };
   });
   assert.deepEqual(recovery, { latitude: 28, base: 'offline', online: false, maxZoom: 20 });
+  const inks = await page.evaluate(async () => {
+    const app = await import('/app.js');
+    app.applyThemeMode('night', { persist: false, preserveOffline: true });
+    app.applyDarkMapEnabled(false, { persist: false });
+    app.drawFR24TrackPoints([{ lat: 0, lon: 0 }, { lat: 1, lon: 1 }], { fitBounds: false, recordHistory: false });
+    const mainColor = () => app.fr24TrackLayerGroup.getLayers().at(-1).options.color;
+    const bright = mainColor();
+    app.applyDarkMapEnabled(true, { persist: false });
+    const dark = mainColor();
+    document.documentElement.dataset.platform = 'ios';
+    const filters = ['.offline-map-dialog', '.offline-map-backdrop'].map(
+      selector => getComputedStyle(document.querySelector(selector)).backdropFilter);
+    const icon = getComputedStyle(document.querySelector('.overlay-icon-fr24')).stroke;
+    return { bright, dark, filters, icon };
+  });
+  assert.notEqual(inks.bright, inks.dark);
+  assert.notEqual(inks.icon, 'rgb(5, 5, 5)');
+  assert.deepEqual(inks.filters, ['none', 'none']);
   await page.reload();
   await page.waitForFunction(() => document.documentElement.dataset.mapSource === 'offline');
   assert.equal(await page.evaluate(() => Boolean(probe.releaseStyle)), false);
@@ -294,11 +312,16 @@ try {
   await page.waitForFunction(() => !document.querySelector('#resetAllSettingsButton').disabled);
   assert.equal(await page.evaluate(() => localStorage.getItem('navplannerOnlineMapProvider')), 'openstreetmap');
   await page.evaluate(() => {
+    localStorage.setItem('simnavLogKeepOnMap', 'true');
+    localStorage.setItem('simnavLogColorMode', 'speed');
     probe.resetFails = false;
     document.querySelector('#resetAllSettingsButton').click();
   });
   await checkAeroStart();
   assert.equal(await page.evaluate(() => localStorage.getItem('navplannerOnlineMapProvider')), null);
+  assert.deepEqual(await page.evaluate(() => [
+    localStorage.getItem('simnavLogKeepOnMap'), localStorage.getItem('simnavLogColorMode'),
+  ]), [null, null]);
   assert.deepEqual(errors, []);
   console.log({ races, results, previews, recovery });
 } finally {

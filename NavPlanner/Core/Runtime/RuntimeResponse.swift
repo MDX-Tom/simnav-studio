@@ -31,10 +31,12 @@ public final class RuntimeFileBody: @unchecked Sendable {
     public let length: Int
     private var remaining: Int
     private let handle: FileHandle
+    private let temporaryFile: URL?
     private var closed = false
     private let lock = NSLock()
 
-    init(url: URL, start: UInt64, length: Int) throws {
+    init(url: URL, start: UInt64, length: Int, removeAfterReading: Bool = false) throws {
+        temporaryFile = removeAfterReading ? url : nil
         handle = try FileHandle(forReadingFrom: url)
         self.length = length
         remaining = length
@@ -76,11 +78,10 @@ public final class RuntimeFileBody: @unchecked Sendable {
         guard !closed else { return }
         closed = true
         try? handle.close()
+        if let temporaryFile { try? FileManager.default.removeItem(at: temporaryFile) }
     }
 
     deinit {
-        if !closed {
-            try? handle.close()
-        }
+        closeLocked()
     }
 }

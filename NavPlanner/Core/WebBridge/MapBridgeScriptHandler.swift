@@ -5,12 +5,54 @@ final class MapBridgeScriptHandler: NSObject, WKScriptMessageHandler, WKScriptMe
     // Lives only as long as this map view, not in preferences or on disk.
     // WebKit can reclaim its content process while the native scene survives.
     private var workspace: String?
+    var pickLogFile: (() async throws -> URL?)?
+    var shareLogFile: ((URL) throws -> Void)?
 
     func userContentController(
         _ userContentController: WKUserContentController,
         didReceive message: WKScriptMessage,
         replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void
     ) {
+        if message.name == "flightLog" {
+            let url = message.frameInfo.request.url
+            let bundled = Bundle.main.url(forResource: "map", withExtension: "html", subdirectory: "Web")
+            let trusted = url?.absoluteString == "navplanner://app/map.html"
+                || (url?.isFileURL == true && url?.standardizedFileURL == bundled?.standardizedFileURL)
+            guard message.frameInfo.isMainFrame, trusted, let environment,
+                  let body = message.body as? String, body.utf8.count <= 6_500_000,
+                  let command = try? JSONDecoder().decode(FlightLogCommand.self, from: Data(body.utf8)),
+                  command.action == "shareImage" || body.utf8.count <= 2_000_000 else {
+                replyHandler(nil, "invalid")
+                return
+            }
+            Task { @MainActor in
+                do {
+                    let reply: FlightLogReply
+                    if command.action == "import" {
+                        guard let url = try await self.pickLogFile?() else {
+                            replyHandler("{}", nil)
+                            return
+                        }
+                        reply = try await environment.flightLog.importFile(url)
+                    } else {
+                        reply = try await environment.flightLog.perform(command)
+                    }
+                    if let file = reply.file {
+                        do {
+                            guard let share = self.shareLogFile else { throw FlightLogError("unavailable") }
+                            try share(file)
+                        } catch {
+                            try? FileManager.default.removeItem(at: file)
+                            throw error
+                        }
+                    }
+                    replyHandler(String(decoding: reply.data, as: UTF8.self), nil)
+                } catch {
+                    replyHandler(nil, (error as? FlightLogError)?.code ?? "storage")
+                }
+            }
+            return
+        }
         guard message.frameInfo.isMainFrame, message.name == "workspace",
               let url = message.frameInfo.request.url, url.isFileURL || url.scheme == "navplanner" else {
             replyHandler(nil, nil)

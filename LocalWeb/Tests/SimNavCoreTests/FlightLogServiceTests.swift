@@ -1,0 +1,672 @@
+import Foundation
+import XCTest
+@testable import SimNavCore
+#if canImport(SQLite3)
+import SQLite3
+#else
+import CSQLite
+#endif
+
+final class FlightLogServiceTests: XCTestCase {
+    private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private var directory: URL { root.appendingPathComponent("FlightLog") }
+
+    override func setUpWithError() throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try FileManager.default.removeItem(at: root)
+    }
+
+    private func point(_ time: Double, source: String = "system", fix: String? = nil) -> FlightLogPoint {
+        FlightLogPoint(time: time, lat: 30, lon: 110 + time / 1000, altitudeM: 800, ellipsoidM: 830,
+                       horizontalM: 5, verticalM: 8, source: source, fix: fix)
+    }
+
+    private func start(_ service: FlightLogService, now: Double = 100, strict: Bool = false) throws -> String {
+        try XCTUnwrap(service.control(.init(action: "start"), strict: strict, now: now).active?.id)
+    }
+
+    private func page(_ service: FlightLogService, _ id: String, offset: Int = 0,
+                      pressureOffset: Int = 0, revision: String? = nil) throws -> FlightLogPage {
+        let reply = try service.library(.init(action: "open", id: id, offset: offset,
+                                              pressureOffset: pressureOffset, revision: revision))
+        return try JSONDecoder().decode(FlightLogPage.self, from: reply.data)
+    }
+
+    private func stored(_ id: String) throws -> FlightLogRecord {
+        try FlightLogStore(directory: directory).load(id: id)
+    }
+
+    private func assertLogError<T>(_ code: String, _ operation: @autoclosure () throws -> T,
+                                   file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertThrowsError(try operation(), file: file, line: line) { error in
+            XCTAssertEqual((error as? FlightLogError)?.code, code, file: file, line: line)
+        }
+    }
+
+    func testDelayedVerifiedFixCannotClearNewerReceiverOutage() throws {
+        let service = FlightLogService(root: root)
+        let id = try start(service, strict: true)
+        func verified(_ t: Double) -> FlightLogPoint { point(t, source: "external", fix: "gnss") }
+        _ = service.ingest(.points([verified(101)]), id: id, now: 101)
+        _ = service.ingest(.points([point(104)]), id: id, now: 104)
+        let late = service.ingest(.points([verified(102)]), id: id, now: 105)
+        XCTAssertEqual(late.warning, "source")
+        _ = try service.control(.init(action: "mark", id: id), now: 106)
+        XCTAssertNil(try stored(id).events.last?.lat)
+        let fresh = service.ingest(.points([verified(107)]), id: id, now: 107)
+        XCTAssertNil(fresh.warning)
+        XCTAssertEqual(try stored(id).points.map(\.segment), [1, 1, 2])
+    }
+
+    func testLateStrictRejectionSplitsAtMeasurementAndPersists() throws {
+        let service = FlightLogService(root: root)
+        let id = try start(service, strict: true)
+        func valid(_ t: Double) -> FlightLogPoint { point(t, source: "external", fix: "gnss") }
+        _ = service.ingest(.points([valid(101), valid(103)]), id: id, now: 103)
+        let initial = try page(service, id)
+        _ = service.ingest(.points([point(102)]), id: id, now: 104)
+        _ = service.ingest(.points([valid(104)]), id: id, now: 104)
+        let after = try page(service, id)
+        XCTAssertNotEqual(initial.revision, after.revision)
+        XCTAssertEqual(after.record.points.map(\.segment), [1, 2, 2])
+        XCTAssertEqual(try stored(id).points, after.record.points)
+        XCTAssertEqual(try stored(id).raw.map(\.time), [101, 103, 104])
+    }
+
+    func testEqualTimeMarkDeletionPreservesSurvivorsLocation() throws {
+        let service = FlightLogService(root: root)
+        let a = FlightLogEvent(time: 100, kind: "mark", text: "A", lat: 11, lon: 22)
+        let b = FlightLogEvent(time: 100, kind: "mark", text: "B", lat: 33, lon: 44)
+        let record = FlightLogRecord(summary: .init(started: 100), events: [a, b])
+        let id = record.summary.id
+        try FlightLogStore(directory: directory).save(record)
+        _ = try service.library(.init(action: "edit", id: id, events: [b]))
+        XCTAssertEqual(try stored(id).events, [b])
+    }
+
+    func testIndexedMarkEditsAreCompactAtomicAndRevisionBound() throws {
+        let service = FlightLogService(root: root)
+        let a = FlightLogEvent(time: 100, kind: "mark", text: "A", lat: 11, lon: 22)
+        let b = FlightLogEvent(time: 100, kind: "mark", text: "B", lat: 33, lon: 44)
+        let record = FlightLogRecord(summary: .init(started: 100), events: [a, b])
+        let id = record.summary.id
+        try FlightLogStore(directory: directory).save(record)
+        let bad = FlightLogCommand(action: "edit", id: id, markChanges: [
+            .init(index: 1, time: 100, text: nil), .init(index: 3, time: 100, text: "C")
+        ], revision: id)
+        assertLogError("stale", try service.library(bad))
+        XCTAssertEqual(try stored(id).events, [a, b])
+        let edit = FlightLogCommand(action: "edit", id: id, markChanges: [
+            .init(index: 0, time: 100, text: nil), .init(index: 1, time: 100, text: "C")
+        ], revision: id)
+        _ = try service.library(edit)
+        var renamed = b
+        renamed.text = "C"
+        XCTAssertEqual(try stored(id).events, [renamed])
+        assertLogError("stale", try service.library(edit))
+    }
+
+    func testFootprintsSkipSingletonsAndKeepUntimedLabel() throws {
+        let database = try FlightLogStore(directory: directory)
+        for n in 1...2 {
+            let points = (1...n).map { FlightLogPoint(time: 0, lat: 0, lon: Double($0), quality: "untimed", segment: 1) }
+            try database.save(.init(summary: .init(started: 0, count: n, untimed: true), points: points))
+        }
+        let service = FlightLogService(root: root)
+        let reply = try service.library(.init(action: "footprints"))
+        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: reply.data) as? [String: Any])
+        let tracks = try XCTUnwrap(obj["tracks"] as? [[String: Any]])
+        XCTAssertEqual(tracks.count, 1)
+        XCTAssertEqual(tracks.first?["untimed"] as? Bool, true)
+        XCTAssertEqual(obj["totalFlights"] as? Int, 2)
+    }
+
+    func testIncrementalActiveStatsIncludeNewMotion() throws {
+        let service = FlightLogService(root: root)
+        let id = try start(service)
+        _ = service.ingest(.points([point(101)]), id: id, now: 101)
+        let first = try page(service, id)
+        _ = service.ingest(.points([point(102)]), id: id, now: 102)
+        let data = try service.library(.init(action: "open", id: id, offset: 1, eventCount: 0,
+                                             segmentCount: 1, revision: first.revision))
+        let update = try JSONDecoder().decode(FlightLogPage.self, from: data.data)
+        XCTAssertNotNil(update.phases?.avgGroundSpeedMps)
+    }
+
+    func testDiscardInvalidatesLibraryCacheAfterRejectedDeleteOfActiveLog() throws {
+        let service = FlightLogService(root: root)
+        let discarded = try start(service)
+        _ = try service.control(.init(action: "mark", id: discarded, name: "Discard me"), now: 101)
+        assertLogError("active", try service.library(.init(action: "delete", id: discarded)))
+        XCTAssertNil(try service.control(.init(action: "discard", id: discarded), now: 102).active)
+        assertLogError("missing", try stored(discarded))
+        assertLogError("missing", try page(service, discarded))
+    }
+
+    func testCommittedResumeIsTheRecoveryEndpointUntilNextFix() throws {
+        let service = FlightLogService(root: root)
+        let id = try start(service)
+        _ = service.ingest(.points([point(101)]), id: id, now: 101)
+        _ = try service.control(.init(action: "pause", id: id), now: 104)
+        _ = try service.control(.init(action: "resume", id: id), now: 900)
+        let next = FlightLogService(root: root)
+        _ = try next.control(.init(action: "finish", id: id), now: 1000)
+        XCTAssertEqual(try stored(id).summary.ended, 900)
+    }
+
+    func testPauseDoesNotHideWaitingAfterResume() throws {
+        let service = FlightLogService(root: root)
+        let id = try start(service)
+        _ = service.ingest(.points([point(100), point(101)]), id: id, now: 101)
+        _ = try service.control(.init(action: "pause", id: id), now: 104)
+        _ = try service.control(.init(action: "resume", id: id), now: 124)
+        _ = service.ingest(.points([point(749)]), id: id, now: 749)
+        _ = try service.control(.init(action: "finish", id: id), now: 750)
+        let result = try page(service, id)
+        XCTAssertEqual(result.timing?.gaps.count, 1)
+        XCTAssertEqual(result.timing?.gaps.first?.start, 124)
+        XCTAssertEqual(result.timing?.longest, 625)
+        XCTAssertEqual(try stored(id).summary.longestGap, 625)
+    }
+
+    func testClockRollbackAcceptsNewMeasurementsWithoutUsingPreviousFix() throws {
+        let service = FlightLogService(root: root)
+        let id = try start(service, now: 3600)
+        _ = service.ingest(.points([point(3601)]), id: id, now: 3601)
+        for i in 2...121 {
+            let time = Double(i)
+            let state = service.ingest(.points([point(time)]), id: id, now: time)
+            XCTAssertEqual(state.latest?.time, time)
+        }
+        let saved = try stored(id)
+        XCTAssertEqual(saved.points.count, 121)
+        XCTAssertEqual(saved.summary.segments, 2)
+        XCTAssertEqual(saved.events.map(\.kind), ["clock"])
+    }
+
+    func testStoredEditsRejectStaleWritersAndDeletedRecordsCannotReappear() throws {
+        let first = FlightLogService(root: root)
+        let second = FlightLogService(root: root)
+        let id = try start(first)
+        _ = try first.control(.init(action: "mark", id: id, name: "A"), now: 101)
+        _ = try first.control(.init(action: "finish", id: id), now: 102)
+        let version = try page(second, id).revision
+        _ = try first.library(.init(action: "edit", id: id, events: [.init(time: 101, kind: "mark", text: "A1")], revision: version))
+        let stale = FlightLogCommand(action: "edit", id: id, name: "Undo", revision: version)
+        assertLogError("stale", try second.library(stale))
+        XCTAssertEqual(try page(second, id).record.events.first?.text, "A1")
+        _ = try first.library(.init(action: "delete", id: id))
+        assertLogError("missing", try page(second, id))
+        assertLogError("missing", try second.library(stale))
+    }
+
+    func testLateAccessoryFixRebuildsBothSourceChanges() throws {
+        let service = FlightLogService(root: root)
+        let id = try start(service)
+        _ = service.ingest(.points([point(101), point(103)]), id: id, now: 103)
+        _ = service.ingest(.points([point(102, source: "accessory")]), id: id, now: 104)
+        let saved = try stored(id)
+        XCTAssertEqual(saved.events.map(\.text), ["accessory", "system"])
+        XCTAssertEqual(saved.events.map(\.time), [102, 103])
+        XCTAssertEqual(try page(service, id).record.events, saved.events)
+    }
+
+    func testStrictMixedBatchKeepsBothVerifiedRuns() throws {
+        let service = FlightLogService(root: root)
+        let id = try start(service, strict: true)
+        let samples = [point(101, source: "external", fix: "gnss"),
+                       point(102, source: "external", fix: "estimated"),
+                       point(103, source: "external", fix: "rtk")]
+        _ = service.ingest(.points(samples), id: id, now: 105)
+        let saved = try stored(id)
+        XCTAssertEqual(saved.points.map(\.time), [101, 103])
+        XCTAssertEqual(saved.points.map(\.segment), [1, 2])
+        XCTAssertEqual(saved.raw.map(\.time), [101, 103])
+        XCTAssertEqual(saved.events.last?.text, "source")
+    }
+
+    func testWaitingForFirstFixAllowsSavingTimeOnlyMarks() throws {
+        let service = FlightLogService(root: root)
+        XCTAssertNil(try service.status().active)
+        let invalid = FlightLogCommand(action: "start", plan: [.init(lat: 91, lon: 10)])
+        assertLogError("invalid", try service.control(invalid, now: 109))
+        let id = try start(service, now: 110)
+        assertLogError("active", try service.control(.init(action: "start"), now: 111))
+        let waiting = service.ingest(.points([point(109), point(120)]), id: id, now: 111)
+        XCTAssertEqual(waiting.active?.state, "recording")
+        XCTAssertNil(waiting.latest)
+        _ = try service.control(.init(action: "mark", id: id, name: "Boarding"), now: 112)
+        let finished = try service.control(.init(action: "finish", id: id), now: 113)
+        XCTAssertNil(finished.active)
+        XCTAssertEqual(finished.openLog, id)
+        let record = try stored(id)
+        XCTAssertEqual(record.summary.state, "finished")
+        XCTAssertEqual(record.summary.count, 0)
+        XCTAssertTrue(record.raw.isEmpty)
+        XCTAssertTrue(record.points.isEmpty)
+        XCTAssertEqual(record.events, [.init(time: 112, kind: "mark", text: "Boarding")])
+    }
+
+    func testPauseAndInterruptionRejectCachedFixesAndBreakContinuity() throws {
+        let service = FlightLogService(root: root)
+        let id = try start(service)
+        _ = service.ingest(.points([point(101)]), id: id, now: 101)
+        assertLogError("invalid", try service.control(.init(action: "discard", id: id), now: 102))
+        let pause = FlightLogCommand(action: "pause", id: id)
+        let paused = try service.control(pause, now: 102)
+        XCTAssertEqual(paused.active?.state, "paused")
+        assertLogError("stale", try service.control(pause, now: 103))
+        XCTAssertEqual(service.ingest(.points([point(103)]), id: id, now: 103).active, paused.active)
+        assertLogError("source", try service.control(.init(action: "resume", id: id), strict: true, now: 104))
+        let resumed = try service.control(.init(action: "resume", id: id), now: 104)
+        XCTAssertNil(resumed.latest)
+        XCTAssertNil(service.ingest(.points([point(103)]), id: id, now: 104).latest)
+        _ = service.ingest(.points([point(103), point(105)]), id: id, now: 105)
+        let interrupted = service.ingest(.interruption("permission"), id: id, now: 106)
+        XCTAssertEqual(interrupted.warning, "permission")
+        _ = try service.control(.init(action: "mark", id: id, name: "Gap"), now: 107)
+        let recovered = service.ingest(.points([point(105.5), point(108)]), id: id, now: 108)
+        XCTAssertNil(recovered.warning)
+        let finalPause = try service.control(pause, now: 109)
+        _ = try service.control(.init(action: "finish", id: id), now: 200)
+
+        let record = try stored(id)
+        XCTAssertEqual(record.raw.map(\.time), [101, 105, 108])
+        XCTAssertEqual(record.points.map(\.segment), [1, 2, 3])
+        XCTAssertEqual(record.summary.distanceM, 0)
+        XCTAssertEqual(record.summary.duration, finalPause.active?.duration)
+        XCTAssertEqual(record.summary.ended, 109)
+        XCTAssertEqual(record.events.map(\.kind), ["pause", "resume", "interruption", "mark", "pause"])
+        XCTAssertEqual(record.events.first { $0.kind == "mark" }, .init(time: 107, kind: "mark", text: "Gap"))
+    }
+
+    func testMarkIsDurableBeforeTypingAndAnnotationKeepsOriginalTimeAndPosition() throws {
+        let service = FlightLogService(root: root)
+        let id = try start(service)
+        _ = service.ingest(.points([point(101)]), id: id, now: 101)
+        let mark = try service.control(.init(action: "mark", id: id), now: 102)
+        let first = try XCTUnwrap(stored(id).events.first)
+        XCTAssertEqual(first.time, mark.markTime)
+        XCTAssertEqual(first.lon, point(101).lon)
+        _ = service.ingest(.points([point(110)]), id: id, now: 110)
+        assertLogError("stale", try service.control(.init(action: "annotate", id: id, name: "Taxi", markTime: 111), now: 115))
+        _ = try service.control(.init(action: "annotate", id: id, name: "Taxi", markTime: mark.markTime), now: 115)
+        var updated = first
+        updated.text = "Taxi"
+        XCTAssertEqual(try stored(id).events, [updated])
+        XCTAssertEqual(try page(service, id).record.events, [updated])
+    }
+
+    func testInterleavedReadersKeepOffsetsAndPlanSnapshotAfterMetadataUpdate() throws {
+        let service = FlightLogService(root: root)
+        let plan = (0..<10000).map { FlightLogCoordinate(lat: 30, lon: Double($0) / 100) }
+        let state = try service.control(.init(action: "start", plan: plan), now: 100)
+        let id = try XCTUnwrap(state.active?.id)
+        XCTAssertEqual(state.active?.plan, [])
+        _ = service.ingest(.points([point(101), point(102)]), id: id, now: 102)
+        _ = try service.control(.init(action: "finish", id: id), now: 103)
+        _ = try service.library(.init(action: "edit", id: id, name: "Trip", favorite: true))
+        let first = try page(service, id)
+        let other = try start(service, now: 104)
+        _ = try service.control(.init(action: "finish", id: other), now: 105)
+        _ = try page(service, other)
+        let tail = try page(service, id, offset: 1, revision: first.revision)
+        XCTAssertEqual(tail.revision, first.revision)
+        XCTAssertEqual(tail.offset, 1)
+        XCTAssertEqual(tail.record.points.map(\.time), [102])
+        XCTAssertEqual(tail.record.summary.plan, [])
+        let summary = try stored(id).summary
+        XCTAssertTrue(summary.favorite)
+        XCTAssertEqual(summary.name, "Trip")
+        XCTAssertEqual(summary.plan, plan)
+    }
+
+    func testReopeningSQLiteRequiresExplicitContinuationWithoutBridgingOrReplayingFixes() throws {
+        let id: String
+        do {
+            let service = FlightLogService(root: root)
+            id = try start(service)
+            _ = service.ingest(.points([point(102), point(101)]), id: id, now: 102)
+            _ = try service.control(.init(action: "mark", id: id, name: "Taxi"), now: 102.5)
+        }
+
+        let reopened = FlightLogService(root: root)
+        let recovered = try reopened.status(includeBytes: true)
+        XCTAssertGreaterThan(recovered.bytes, 0)
+        XCTAssertEqual(recovered.active?.id, id)
+        XCTAssertEqual(recovered.active?.state, "interrupted")
+        XCTAssertEqual(recovered.latest?.time, 102)
+        XCTAssertEqual(reopened.ingest(.points([point(103)]), id: id, now: 103).active, recovered.active)
+        assertLogError("active", try reopened.control(.init(action: "start"), now: 103))
+        _ = try reopened.control(.init(action: "resume", id: id), now: 104)
+        _ = reopened.ingest(.points([point(102), point(103), point(105), point(106)]), id: id, now: 106)
+        _ = try reopened.control(.init(action: "finish", id: id), now: 107)
+
+        let saved = try stored(id)
+        XCTAssertEqual(saved.points.map(\.time), [101, 102, 105, 106])
+        XCTAssertEqual(saved.raw.count, 4)
+        XCTAssertEqual(saved.points.map(\.segment), [1, 1, 2, 2])
+        XCTAssertEqual(saved.events.map(\.kind), ["mark", "resume"])
+        XCTAssertEqual(saved.summary.count, 4)
+        XCTAssertEqual(saved.summary.covered, 2)
+        XCTAssertEqual(saved.summary.longestGap, 3)
+        XCTAssertEqual(saved.summary.distanceM, try XCTUnwrap(recovered.active).distanceM * 2, accuracy: 0.001)
+        let reader = FlightLogService(root: root)
+        XCTAssertNil(try reader.status().active)
+        XCTAssertEqual(try page(reader, id).record.points, saved.points)
+    }
+
+    func testReplayedLastFixAtTheExactResumeBoundaryIsNotANewMeasurement() throws {
+        let id: String
+        let last = point(102)
+        do {
+            let service = FlightLogService(root: root)
+            id = try start(service)
+            _ = service.ingest(.points([last]), id: id, now: 102)
+        }
+        // A coarse receiver clock can repeat the last committed fix on reconnect.
+        let reopened = FlightLogService(root: root)
+        _ = try reopened.control(.init(action: "resume", id: id), now: last.time)
+        _ = reopened.ingest(.points([last, point(103)]), id: id, now: 103)
+        _ = try reopened.control(.init(action: "finish", id: id), now: 104)
+        let saved = try stored(id)
+        XCTAssertEqual(saved.points.map(\.time), [102, 103])
+        XCTAssertEqual(saved.points.map(\.segment), [1, 2])
+        XCTAssertEqual(saved.summary.count, 2)
+        XCTAssertEqual(saved.summary.distanceM, 0)
+    }
+
+    func testPressureIsAnIndependentSeriesAndNeverFillsMissingHeight() throws {
+        let service = FlightLogService(root: root)
+        var missing = point(102)
+        missing.verticalM = 0
+        let positions = [point(101), missing, point(103)]
+        let baselineID = try start(service)
+        _ = service.ingest(.points(positions), id: baselineID, now: 103)
+        _ = try service.control(.init(action: "finish", id: baselineID), now: 104)
+        let baseline = try stored(baselineID)
+
+        let id = try start(service)
+        let first = FlightLogPressure(time: 100.25, hPa: 990, relativeM: 0)
+        let second = FlightLogPressure(time: 102.5, hPa: 800, relativeM: 2_000)
+        XCTAssertNil(service.ingest(.pressure(first), id: id, now: 101).latest)
+        _ = service.ingest(.points(positions), id: id, now: 103)
+        for reading in [second, second, first, .init(time: 103, hPa: -1), .init(time: 103, hPa: .nan)] {
+            let state = service.ingest(.pressure(reading), id: id, now: 103)
+            XCTAssertNil(state.warning)
+            XCTAssertEqual(state.latest, baseline.points.last)
+        }
+        _ = try service.control(.init(action: "finish", id: id), now: 104)
+        let saved = try stored(id)
+        XCTAssertEqual(saved.pressure, [first, second])
+        XCTAssertEqual(saved.points, baseline.points)
+        XCTAssertEqual(saved.points.map(\.altitudeM), [800, nil, 800])
+        XCTAssertEqual(saved.summary.maxAltitudeM, 800)
+        XCTAssertEqual(saved.summary.altitudeCovered, 0)
+        XCTAssertEqual(saved.summary.distanceM, baseline.summary.distanceM)
+    }
+
+    func testCSVExportIncludesIndependentCabinReadingsOnlyOnRequest() throws {
+        let service = FlightLogService(root: root)
+        let id = try start(service)
+        _ = service.ingest(.points([point(101), point(102)]), id: id, now: 102)
+        let cabin = FlightLogPressure(time: 101.5, hPa: 901.25, relativeM: 12.5)
+        _ = service.ingest(.pressure(cabin), id: id, now: 102)
+        _ = try service.control(.init(action: "finish", id: id), now: 103)
+
+        func csv(_ options: FlightLogExportOptions) throws -> [Substring] {
+            let reply = try service.library(.init(action: "export", id: id, options: options))
+            let url = try XCTUnwrap(reply.file)
+            defer { try? FileManager.default.removeItem(at: url) }
+            return try String(contentsOf: url, encoding: .utf8).split(whereSeparator: \.isNewline)
+        }
+        let standard = try csv(.init(format: "csv"))
+        XCTAssertEqual(standard.count, 3)
+        XCTAssertFalse(standard.contains { $0.contains("pressure") })
+        let detailed = try csv(.init(format: "csv", pressure: true))
+        XCTAssertEqual(detailed.count, 4)
+        let reading = try XCTUnwrap(detailed.first { $0.contains(",pressure,") })
+        XCTAssertTrue(reading.hasSuffix(",901.25,12.5"))
+        let clipped = try csv(.init(format: "csv", from: 102, pressure: true))
+        XCTAssertEqual(clipped.count, 2)
+        XCTAssertFalse(clipped.contains { $0.contains(",pressure,") })
+        XCTAssertEqual(try stored(id).pressure, [cabin])
+    }
+
+    func testStrictReceiverCannotFallBackToSystemOrAccessoryAfterRelaunch() throws {
+        let id: String
+        do {
+            let service = FlightLogService(root: root)
+            id = try start(service, strict: true)
+            _ = service.ingest(.points([point(101, source: "external", fix: "gnss")]), id: id, now: 101)
+        }
+        let service = FlightLogService(root: root)
+        let resume = FlightLogCommand(action: "resume", id: id)
+        assertLogError("source", try service.control(resume, now: 102))
+        _ = try service.control(resume, strict: true, now: 102)
+        _ = service.ingest(.points([point(103, source: "external", fix: "gnss")]), id: id, now: 103)
+        for sample in [point(104), point(105, source: "accessory")] {
+            let rejected = service.ingest(.points([sample]), id: id, now: sample.time)
+            XCTAssertEqual(rejected.warning, "source")
+            XCTAssertEqual(rejected.latest?.time, 103)
+        }
+        let accepted = service.ingest(.points([point(106, source: "external", fix: "gnss")]), id: id, now: 106)
+        XCTAssertNil(accepted.warning)
+        _ = try service.control(.init(action: "finish", id: id), now: 107)
+        let saved = try stored(id)
+        XCTAssertEqual(saved.points.map(\.time), [101, 103, 106])
+        XCTAssertEqual(saved.points.map(\.segment), [1, 2, 3])
+        XCTAssertTrue(saved.points.allSatisfy { $0.source == "external" })
+        XCTAssertTrue(saved.events.contains { $0.kind == "interruption" && $0.text == "source" })
+    }
+
+    func testSystemAccessorySwitchIsRecordedWithoutClaimingVerifiedGNSS() throws {
+        let service = FlightLogService(root: root)
+        let id = try start(service)
+        _ = service.ingest(.points([point(101)]), id: id, now: 101)
+        _ = service.ingest(.points([point(102, source: "accessory")]), id: id, now: 102)
+        _ = service.ingest(.points([point(103)]), id: id, now: 103)
+        let saved = try stored(id)
+        XCTAssertEqual(saved.points.map(\.source), ["system", "accessory", "system"])
+        XCTAssertEqual(saved.points.map(\.segment), [1, 2, 3])
+        XCTAssertEqual(saved.events, [
+            .init(time: 102, kind: "source", text: "accessory"),
+            .init(time: 103, kind: "source", text: "system")
+        ])
+    }
+
+    func testPagedOpenAdvancesPositionAndPressureCursorsIndependently() throws {
+        let plan = [FlightLogCoordinate(lat: 30, lon: 110)]
+        var record = FlightLogRecord(summary: .init(started: 100, plan: plan))
+        record.points = (0...4096).map { point(100 + Double($0)) }
+        record.pressure = (0...4097).map { .init(time: 100.5 + Double($0), hPa: 900) }
+        FlightLogAnalysis.summarize(&record)
+        try FlightLogStore(directory: directory).save(record)
+        let service = FlightLogService(root: root)
+        let id = record.summary.id
+        let first = try page(service, id)
+        XCTAssertEqual(first.record.points.count, 4096)
+        XCTAssertEqual(first.record.pressure.count, 4096)
+        XCTAssertEqual(first.record.summary.plan, plan)
+        XCTAssertTrue(first.hasMore)
+        let tail = try page(service, id, offset: 4096, pressureOffset: 4096, revision: first.revision)
+        XCTAssertEqual(tail.record.points, Array(record.points.suffix(1)))
+        XCTAssertEqual(tail.record.pressure, Array(record.pressure.suffix(2)))
+        XCTAssertTrue(tail.record.summary.plan.isEmpty)
+        XCTAssertFalse(tail.hasMore)
+        let pressureOnly = try page(service, id, offset: 4097, pressureOffset: 0, revision: first.revision)
+        XCTAssertTrue(pressureOnly.record.points.isEmpty)
+        XCTAssertTrue(pressureOnly.hasMore)
+    }
+
+    func testLateFixInvalidatesBothCursorsButAppendOnlyUpdatesRemainIncremental() throws {
+        let service = FlightLogService(root: root)
+        let id = try start(service)
+        _ = service.ingest(.points([point(101), point(103)]), id: id, now: 103)
+        _ = service.ingest(.pressure(.init(time: 101.5, hPa: 900)), id: id, now: 103)
+        let first = try page(service, id)
+        _ = service.ingest(.points([point(104)]), id: id, now: 104)
+        _ = service.ingest(.pressure(.init(time: 103.5, hPa: 899)), id: id, now: 104)
+        let delta = try page(service, id, offset: 2, pressureOffset: 1, revision: first.revision)
+        XCTAssertEqual(delta.revision, first.revision)
+        XCTAssertEqual(delta.record.points.map(\.time), [104])
+        XCTAssertEqual(delta.record.pressure.map(\.time), [103.5])
+
+        let updated = service.ingest(.points([point(102)]), id: id, now: 105)
+        XCTAssertEqual(updated.latest?.time, 104)
+        let reset = try page(service, id, offset: 3, pressureOffset: 2, revision: first.revision)
+        XCTAssertNotEqual(reset.revision, first.revision)
+        XCTAssertEqual(reset.offset, 0)
+        XCTAssertEqual(reset.pressureOffset, 0)
+        XCTAssertEqual(reset.record.points.map(\.time), [101, 102, 103, 104])
+        XCTAssertEqual(reset.record.pressure.map(\.time), [101.5, 103.5])
+        XCTAssertTrue(reset.record.raw.isEmpty)
+        XCTAssertEqual(try stored(id).points, reset.record.points)
+    }
+
+    func testStaleCallbacksAndCommandsCannotAffectAnotherSession() throws {
+        let service = FlightLogService(root: root)
+        let old = try start(service)
+        _ = service.ingest(.points([point(101)]), id: old, now: 101)
+        _ = try service.control(.init(action: "finish", id: old), now: 102)
+        let previous = try page(service, old)
+        let current = try start(service, now: 103)
+        _ = service.ingest(.points([point(104)]), id: current, now: 104)
+        _ = service.ingest(.points([point(105)]), id: old, now: 105)
+        _ = service.ingest(.pressure(.init(time: 105, hPa: 800)), id: old, now: 105)
+        _ = service.ingest(.interruption("late"), id: old, now: 105)
+        assertLogError("stale", try service.control(.init(action: "finish", id: old), now: 106))
+        assertLogError("stale", try service.control(.init(action: "mark"), now: 106))
+        for action in ["edit", "delete", "export"] {
+            assertLogError("active", try service.library(.init(action: action, id: current, options: .init())))
+        }
+        let snapshot = try page(service, current, offset: 1, revision: previous.revision)
+        XCTAssertNotEqual(snapshot.revision, previous.revision)
+        XCTAssertEqual(snapshot.offset, 0)
+        XCTAssertEqual(snapshot.record.points.map(\.time), [104])
+        XCTAssertTrue(snapshot.record.pressure.isEmpty)
+        XCTAssertTrue(snapshot.record.events.isEmpty)
+        XCTAssertEqual(try service.status().active?.id, current)
+        XCTAssertEqual(try stored(old).points, previous.record.points)
+    }
+
+    func testFailedCheckpointRollsBackAndRetriesThePendingBatchExactlyOnce() throws {
+        let service = FlightLogService(root: root)
+        let id = try start(service)
+        _ = service.ingest(.points([point(101)]), id: id, now: 101)
+        let committed = try stored(id)
+
+        // Fail between the journal INSERT and summary UPDATE, not before the transaction.
+        var db: OpaquePointer?
+        let path = directory.appendingPathComponent("log.sqlite").path
+        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else {
+            return XCTFail("Could not open the test log for fault injection.")
+        }
+        defer { sqlite3_close(db) }
+        let trigger = """
+            CREATE TRIGGER fail_summary BEFORE UPDATE OF summary ON flights
+            BEGIN SELECT RAISE(ABORT, 'injected checkpoint failure'); END;
+            """
+        guard sqlite3_exec(db, trigger, nil, nil, nil) == SQLITE_OK else {
+            return XCTFail(String(cString: sqlite3_errmsg(db)))
+        }
+        assertLogError("storage", try service.control(.init(action: "mark", id: id), now: 101.5))
+        XCTAssertTrue(try page(service, id).record.events.isEmpty)
+        let failure = service.ingest(.points([point(102), point(103)]), id: id, now: 103)
+        XCTAssertEqual(failure.active?.state, "interrupted")
+        XCTAssertEqual(failure.warning, "storage")
+        _ = service.ingest(.points([point(104)]), id: id, now: 104)
+        assertLogError("storage", try service.control(.init(action: "finish", id: id), now: 105))
+        XCTAssertEqual(try stored(id), committed)
+        XCTAssertEqual(try service.status().warning, "storage")
+
+        XCTAssertEqual(sqlite3_exec(db, "DROP TRIGGER fail_summary", nil, nil, nil), SQLITE_OK)
+        let resumed = try service.control(.init(action: "resume", id: id), now: 106)
+        XCTAssertNil(resumed.warning)
+        _ = service.ingest(.points([point(107)]), id: id, now: 107)
+        _ = try service.control(.init(action: "finish", id: id), now: 108)
+        let saved = try stored(id)
+        XCTAssertEqual(saved.summary.state, "finished")
+        XCTAssertEqual(saved.summary.count, 4)
+        XCTAssertEqual(saved.raw.map(\.time), [101, 102, 103, 107])
+        XCTAssertEqual(saved.points.map(\.segment), [1, 1, 1, 2])
+        XCTAssertEqual(saved.events.map(\.kind), ["resume"])
+    }
+
+    func testSavedMarkEditsCanRenameAndRemoveButNotRelocateOrInventEvents() throws {
+        let service = FlightLogService(root: root)
+        let id = try start(service)
+        _ = try service.control(.init(action: "mark", id: id, name: "Remove"), now: 101)
+        _ = service.ingest(.points([point(102)]), id: id, now: 102)
+        _ = try service.control(.init(action: "mark", id: id, name: "Keep"), now: 103)
+        _ = try service.control(.init(action: "pause", id: id), now: 104)
+        _ = try service.control(.init(action: "finish", id: id), now: 105)
+        let original = try stored(id)
+        let before = try page(service, id)
+        let invented = FlightLogEvent(time: 102.5, kind: "mark", text: "Invented")
+        assertLogError("stale", try service.library(.init(action: "edit", id: id, name: "Rejected", events: [invented])))
+        XCTAssertEqual(try stored(id), original)
+        XCTAssertEqual(try page(service, id).record, before.record)
+
+        let renamed = FlightLogEvent(time: 103, kind: "mark", text: "Takeoff", lat: 0, lon: 0)
+        _ = try service.library(.init(action: "edit", id: id, name: "Trip", favorite: true,
+                                      events: [renamed, .init(time: 104, kind: "resume")]))
+        let edited = try page(service, id, offset: 1, revision: before.revision)
+        XCTAssertNotEqual(edited.revision, before.revision)
+        XCTAssertEqual(edited.offset, 0)
+        let saved = try stored(id)
+        XCTAssertEqual(saved.summary.name, "Trip")
+        XCTAssertTrue(saved.summary.favorite)
+        XCTAssertEqual(saved.points, original.points)
+        XCTAssertEqual(saved.raw, original.raw)
+        let position = try XCTUnwrap(original.points.first)
+        XCTAssertEqual(saved.events, [
+            .init(time: 103, kind: "mark", text: "Takeoff", lat: position.lat, lon: position.lon, positionTime: position.time),
+            .init(time: 104, kind: "pause")
+        ])
+        XCTAssertEqual(edited.record.events, saved.events)
+    }
+
+    func testLibraryImportsAndReexportsSegmentedGPXWithoutMutatingTheOriginal() throws {
+        let service = FlightLogService(root: root)
+        let empty = root.appendingPathComponent("empty.gpx")
+        try Data().write(to: empty)
+        assertLogError("size", try service.importGPX(from: empty))
+        let input = root.appendingPathComponent("trip.gpx")
+        let gpx = """
+            <gpx version="1.1" creator="Fixture" xmlns="http://www.topografix.com/GPX/1/1">
+              <trk><trkseg>
+                <trkpt lat="30" lon="110"><ele>-2</ele><time>2026-01-02T00:00:00.250Z</time></trkpt>
+                <trkpt lat="30" lon="110.001"><time>2026-01-02T00:00:01.250Z</time></trkpt>
+              </trkseg><trkseg>
+                <trkpt lat="30" lon="110.002"><ele>0</ele><time>2026-01-02T00:00:02.250Z</time></trkpt>
+              </trkseg></trk>
+            </gpx>
+            """
+        try Data(gpx.utf8).write(to: input)
+        let imported = try service.importGPX(from: input)
+        let summary = try JSONDecoder().decode(FlightLogSummary.self, from: imported.data)
+        XCTAssertEqual(summary.state, "finished")
+        XCTAssertEqual(summary.count, 3)
+        XCTAssertEqual(summary.segments, 2)
+        let original = try stored(summary.id)
+        XCTAssertEqual(original.points.map(\.segment), [1, 1, 2])
+        XCTAssertEqual(original.points.map(\.altitudeM), [-2, nil, 0])
+        XCTAssertEqual(original.points.first?.time, 1_767_312_000.25)
+        let export = try service.library(.init(action: "export", id: summary.id, options: .init(format: "gpx")))
+        let file = try XCTUnwrap(export.file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let copy = try JSONDecoder().decode(FlightLogSummary.self, from: service.importGPX(from: file).data)
+        XCTAssertNotEqual(copy.id, summary.id)
+        let reloaded = try stored(copy.id)
+        XCTAssertEqual(reloaded.points.map(\.segment), original.points.map(\.segment))
+        XCTAssertEqual(reloaded.points.map(\.time), original.points.map(\.time))
+        XCTAssertEqual(reloaded.points.map(\.altitudeM), original.points.map(\.altitudeM))
+        _ = try service.library(.init(action: "delete", id: copy.id))
+        assertLogError("missing", try page(service, copy.id))
+        XCTAssertEqual(try stored(summary.id), original)
+    }
+}

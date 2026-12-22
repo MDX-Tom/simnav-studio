@@ -1,0 +1,4 @@
+"NSLocationWhenInUseUsageDescription" = "飞行记录本会检查定位，并在你开始记录后将航迹保存在本机。锁屏后仍会记录，直到你暂停或结束。";
+"NSLocationAlwaysAndWhenInUseUsageDescription" = "可选：升级为“始终允许”可增强超长航班锁屏记录的稳定性；仅在你主动开始记录时才会采集位置。";
+"FlightLog" = "记录本次飞行的航迹、地速和定位高度需要精确位置。";
+"NSMotionUsageDescription" = "启用客舱气压记录后，飞行记录本将单独保存气压数据，不用于替代定位高度。";

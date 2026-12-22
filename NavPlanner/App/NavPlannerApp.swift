@@ -33,6 +33,7 @@ struct NavPlannerApp: App {
     private var rootView: some View {
         AppRootView()
             .environmentObject(environment)
+            .onOpenURL { environment.flightLog.open($0) }
             .background {
                 #if canImport(UIKit)
                 MacWindowGeometryConfigurator()

@@ -127,6 +127,18 @@ required_files=(
   app/NavPlanner/Resources/Web/pages/plan.js
   app/NavPlanner/Resources/Web/pages/query.js
   app/NavPlanner/Resources/Web/pages/settings.js
+  app/NavPlanner/Resources/Web/pages/log.js
+  app/NavPlanner/Resources/Web/pages/log-library.js
+  app/NavPlanner/Resources/Web/pages/log-map.js
+  app/NavPlanner/Resources/Web/pages/log-profile.js
+  app/NavPlanner/Resources/Web/styles/log.css
+  app/NavPlanner/Resources/Web/styles/log-library.css
+  app/NavPlanner/Resources/Web/styles/log-profile.css
+  app/NavPlanner/Core/FlightLog/FlightLogModels.swift
+  app/NavPlanner/Core/FlightLog/FlightLogAnalysis.swift
+  app/NavPlanner/Core/FlightLog/FlightLogStore.swift
+  app/NavPlanner/Core/FlightLog/FlightLogService.swift
+  app/NavPlanner/Core/FlightLog/FlightLogExchange.swift
   app/NavPlanner/Resources/Web/shared/route-exchange.js
   app/NavPlanner/Resources/Web/shared/translations.js
   app/NavPlanner/Resources/Web/diagnostics/probes.js

@@ -1,0 +1,350 @@
+/* Flight Logbook list, metadata editor, and export/souvenir panels — aligned with .query-flight-card */
+
+.log-library,
+.log-lib-body,
+.log-lib-list,
+.log-lib-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  min-width: 0;
+  gap: 8px;
+}
+
+.log-library {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.log-library [hidden] {
+  display: none !important;
+}
+
+.log-lib-body {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.log-lib-toolbar {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+
+.log-lib-search-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 7px;
+  align-items: center;
+}
+
+.log-lib-search-row input[type="search"] {
+  min-height: 36px;
+  padding: 7px 10px;
+  font-size: calc(12px - var(--device-font-size-reduction));
+}
+
+.log-lib-filter-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.log-lib-filter-pills {
+  display: inline-grid;
+  grid-auto-flow: column;
+  gap: 3px;
+  padding: 2px;
+  border: 1px solid var(--border-soft);
+  border-radius: 9px;
+  background: var(--panel-soft);
+}
+
+.log-lib-filter-btn {
+  min-height: 26px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: calc(10.5px - var(--device-font-size-reduction));
+  font-weight: 760;
+  cursor: pointer;
+}
+
+.log-lib-filter-btn.active {
+  background: rgba(54, 120, 180, 0.38);
+  box-shadow: inset 0 0 0 1px rgba(106, 169, 220, 0.5);
+  color: #e6f1fc;
+}
+
+html[data-theme="day"] .log-lib-filter-pills {
+  background: #e9eff5;
+  border-color: rgba(15, 23, 42, 0.1);
+}
+
+html[data-theme="day"] .log-lib-filter-btn.active {
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12), inset 0 0 0 1px rgba(21, 112, 239, 0.24);
+  color: #0e59b5;
+}
+
+/* Flight Card — aligned with .query-flight-card */
+.log-flight-card {
+  display: grid;
+  gap: 7px;
+  padding: 10px 11px;
+  min-width: 0;
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.014)),
+    rgba(255, 255, 255, 0.025);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+html[data-theme="day"] .log-flight-card {
+  background: var(--action-rest-background);
+  border-color: var(--action-rest-border);
+}
+
+.log-flight-card:hover {
+  border-color: rgba(84, 189, 255, 0.34);
+}
+
+.log-flight-card.is-current-drawn {
+  border-color: rgba(72, 213, 151, 0.58);
+  background: rgba(72, 213, 151, 0.07);
+  box-shadow: 0 0 0 1px rgba(72, 213, 151, 0.1), 0 8px 20px rgba(15, 112, 75, 0.09);
+}
+
+html[data-theme="day"] .log-flight-card.is-current-drawn {
+  border-color: rgba(28, 128, 91, 0.44);
+  background: rgba(28, 128, 91, 0.06);
+}
+
+.log-flight-open {
+  display: grid;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.log-flight-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: start;
+}
+
+.log-flight-title {
+  color: var(--text);
+  font-size: calc(13px - var(--device-font-size-reduction));
+  font-weight: 840;
+  line-height: 1.18;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.log-flight-open:hover .log-flight-title {
+  color: var(--accent);
+}
+
+.log-flight-route {
+  color: #d8ad5e;
+  font-size: calc(11px - var(--device-font-size-reduction));
+  font-weight: 800;
+  line-height: 1.15;
+}
+
+html[data-theme="day"] .log-flight-route {
+  color: #a35a08;
+}
+
+.log-flight-meta {
+  color: var(--muted);
+  font-size: calc(10.5px - var(--device-font-size-reduction));
+  line-height: 1.32;
+}
+
+.log-flight-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.log-flight-actions {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
+  align-items: center;
+  padding-top: 6px;
+  border-top: 1px solid var(--surface-line);
+}
+
+.log-flight-actions.is-confirm {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+.log-lib-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 30px;
+  margin: 0;
+  padding: 0 8px;
+  border-radius: 9px;
+  font-size: calc(11px - var(--device-font-size-reduction));
+  font-weight: 760;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.log-star-btn {
+  width: 34px;
+  min-width: 34px;
+  padding: 0;
+}
+
+.log-star-btn svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linejoin: round;
+}
+
+.log-star-btn[aria-pressed="true"] {
+  border-color: rgba(255, 209, 102, 0.5);
+  background: rgba(255, 209, 102, 0.14);
+  color: #f5b935;
+}
+
+.log-star-btn[aria-pressed="true"] svg {
+  fill: currentColor;
+}
+
+html[data-theme="day"] .log-star-btn[aria-pressed="true"] {
+  color: #a86b07;
+  border-color: rgba(163, 110, 24, 0.42);
+  background: rgba(236, 187, 78, 0.2);
+}
+
+.log-lib-meta {
+  color: var(--muted);
+  font-size: calc(10.5px - var(--device-font-size-reduction));
+  line-height: 1.38;
+}
+
+.log-lib-empty {
+  border: 1px dashed rgba(155, 173, 194, 0.28);
+  border-radius: 10px;
+  padding: 14px 12px;
+  color: var(--muted);
+  font-size: calc(11px - var(--device-font-size-reduction));
+  text-align: center;
+}
+
+/* Sub-panel (Edit / Export) cards */
+.log-lib-card {
+  display: grid;
+  gap: 8px;
+  padding: 11px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.014)),
+    rgba(255, 255, 255, 0.025);
+}
+
+html[data-theme="day"] .log-lib-card {
+  background: var(--action-rest-background);
+  border-color: var(--action-rest-border);
+}
+
+.log-lib-preview {
+  border-color: var(--log-teal-border);
+  background: var(--log-teal-soft);
+}
+
+.log-lib-preview strong {
+  color: var(--log-teal);
+  font-size: calc(11.5px - var(--device-font-size-reduction));
+}
+
+.log-lib-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.log-lib-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 34px;
+  cursor: pointer;
+  font-size: calc(11.5px - var(--device-font-size-reduction));
+  color: var(--text);
+}
+
+.log-lib-switch + .log-lib-switch {
+  padding-top: 7px;
+  border-top: 1px solid var(--surface-line);
+}
+
+.log-lib-switch .settings-switch {
+  flex-shrink: 0;
+}
+
+.log-library .level-options span {
+  min-height: 28px;
+  font-size: calc(11px - var(--device-font-size-reduction));
+}
+
+.log-library input[type="range"] {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--accent-strong);
+}
+
+.log-library input:disabled {
+  text-decoration: line-through;
+  opacity: 0.6;
+}
+
+/* Souvenir Flight Card Canvas preview */
+.log-souvenir-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 10px;
+  border: 1px solid var(--border-soft);
+  box-shadow: var(--shadow-soft);
+}
+
+@media (pointer: coarse) {
+  .log-lib-btn,
+  .log-lib-switch {
+    min-height: 38px;
+  }
+}

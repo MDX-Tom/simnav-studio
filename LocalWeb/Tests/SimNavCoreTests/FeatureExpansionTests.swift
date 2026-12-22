@@ -42,6 +42,37 @@ final class FeatureExpansionTests: XCTestCase {
     }
 
     // 1. METAR & SimBrief parameter validation, offline graceful fallback, and success parsing
+    func testTrackEndpointLongitudeEnvelopeAtPolesAndDateline() throws {
+        let db = root.appendingPathComponent("polar.sqlite")
+        try createSQLite(db, sql: """
+            CREATE TABLE tbl_airports(airport_identifier TEXT, iata_ata_designator TEXT, airport_name TEXT,
+                airport_ref_latitude REAL, airport_ref_longitude REAL, elevation REAL);
+            INSERT INTO tbl_airports VALUES ('P001','','Polar',89.95,150,20),('D001','','Date',5,-179.94,10);
+            """)
+        let planner = PlannerService(dataStore: LocalDataStore(databaseURL: db))
+        let result = planner.detectTrackEndpointsPayload(startLat: 89.95, startLon: 0, startCourse: nil,
+                                                         endLat: 5, endLon: 179.95, endCourse: nil)
+        XCTAssertEqual((result["departure"] as? [String: Any])?["icao"] as? String, "P001")
+        XCTAssertEqual((result["arrival"] as? [String: Any])?["icao"] as? String, "D001")
+    }
+
+    func testTrackEndpointAcceptsMinimalAirportAndRunwayTables() throws {
+        let db = root.appendingPathComponent("minimal.sqlite")
+        try createSQLite(db, sql: """
+            CREATE TABLE tbl_airports(airport_identifier TEXT, airport_ref_latitude REAL, airport_ref_longitude REAL);
+            INSERT INTO tbl_airports VALUES ('TEST', 30, 105);
+            CREATE TABLE tbl_runways(airport_identifier TEXT, runway_identifier TEXT, runway_true_bearing REAL);
+            INSERT INTO tbl_runways VALUES ('TEST', 'RW01', 10);
+            """)
+        let planner = PlannerService(dataStore: LocalDataStore(databaseURL: db))
+        let result = planner.detectTrackEndpointsPayload(startLat: 30, startLon: 105, startCourse: 10,
+                                                         endLat: 30, endLon: 105, endCourse: nil)
+        let departure = result["departure"] as? [String: Any]
+        XCTAssertEqual(departure?["icao"] as? String, "TEST")
+        XCTAssertEqual(departure?["runway"] as? String, "RW01")
+        XCTAssertNil((result["arrival"] as? [String: Any])?["runway"])
+    }
+
     func testMetarAndSimBriefValidationOfflineFallbackAndParsing() throws {
         FeatureExpansionURLProtocol.reset()
         let config = URLSessionConfiguration.ephemeral

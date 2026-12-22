@@ -11,6 +11,7 @@ import { registerAirportPage } from "./pages/airport.js";
 import * as calculateModule from "./pages/calculate.js";
 import { registerPlanPage } from "./pages/plan.js";
 import { registerQueryPage } from "./pages/query.js";
+import { createFlightLog } from "./pages/log.js";
 import { registerSettingsPage } from "./pages/settings.js";
 import * as routeExchange from "./shared/route-exchange.js";
 import { resolveAlongRouteProgress } from "./shared/route-exchange.js";
@@ -28,6 +29,10 @@ const {
 const { createCalculatePage } = calculateModule;
 
 const runtime = window.SimNavRuntime;
+const DETAIL_TABS = ["airport", "query", "calculate", "log", "settings"];
+let flightLog;
+let logOfflinePrevious = null;
+let logOverlayOverrides = null;
 if (!runtime) {
   throw new Error("SimNav runtime.js must load before app.js.");
 }
@@ -90,6 +95,9 @@ const LOCAL_SETTING_KEYS = Object.freeze([
   "navplannerWeightUnit",
   "navplannerPressureUnit",
   "navplannerSimBriefUsername",
+  "simnavLogColorMode",
+  "simnavLogKeepOnMap",
+  "simnavLogMetric",
 ]);
 const ONLINE_MAP_PROVIDERS = Object.freeze({
   arcgis: {
@@ -832,19 +840,19 @@ function compactPhoneSize(size) {
 }
 
 const MAP_COLORS = {
-  route: "#2f80ff",
-  routeHover: "#71b8ff",
-  manualRoute: "#ffd166",
-  manualRouteHover: "#fff0a6",
-  sid: "#48d597",
-  star: "#ff7185",
-  approach: "#a76cff",
+  route: "#2b7de9",
+  routeHover: "#5ba0f2",
+  manualRoute: "#d9a441",
+  manualRouteHover: "#ebc16e",
+  sid: "#2ea67a",
+  star: "#d95b70",
+  approach: "#8a6ad6",
   airway: "#347fbd",
   airwayActive: "#1f6f8d",
   runway: "#263c51",
-  ils: "#d84f67",
-  departure: "#48d597",
-  arrival: "#ff7185",
+  ils: "#d4536a",
+  departure: "#2ea67a",
+  arrival: "#d95b70",
 };
 
 function normalizeRouteLayerKind(kind) {
@@ -1357,7 +1365,7 @@ function warmSwapOnlineBaseLayer(nextLayer, previousLayer) {
 
 baseLayers.terrain = createOnlineBaseLayer();
 
-if (state.baseMap === "terrain" && onlineBaseType() === "terrain") baseLayers.terrain.addTo(map);
+if (!runtime.flightLog && state.baseMap === "terrain" && onlineBaseType() === "terrain") baseLayers.terrain.addTo(map);
 
 installZoomInput(map, MAP_ZOOM, mapContainerPointFromEvent, suppressMapPopupActions);
 installPathBuffer(map);
@@ -3129,6 +3137,8 @@ function handleOfflineTerrainUnavailable({ openManager = false, preserveSettings
       invalidateNavLayout();
     }
   }
+  refreshMapTrackTheme();
+  if (preserveSettingsMode && !openManager) messageKey = "offline.noBaseMap";
   setStatus(t(messageKey), true, "warning", { toast: Boolean(preserveSettingsMode) });
   if (openManager) {
     state.offlineMapManagerTab = "manage";
@@ -3142,7 +3152,7 @@ function handleOfflineTerrainUnavailable({ openManager = false, preserveSettings
  * 输出：是否发生了 provider、在线/离线模式或底图类型切换。
  */
 function ensureNativeDarkMapSelection({ persist = true, preserveOffline = false } = {}) {
-  if (!nativeDarkMapRequested()) {
+  if (!nativeDarkMapRequested() || logOfflinePrevious) {
     syncMapThemeAttributes();
     return false;
   }
@@ -3199,6 +3209,12 @@ function ensureNativeDarkMapSelection({ persist = true, preserveOffline = false 
  * 输出：函数处理结果，或对应的界面/地图副作用。
  */
 function setBaseMap(type, { preserveSettingsMode = false, openManagerWhenUnavailable = true, persist = true } = {}) {
+  if (logOfflinePrevious) {
+    if (type !== "offline") return false;
+    preserveSettingsMode = true;
+    openManagerWhenUnavailable = false;
+    persist = false;
+  }
   if (!BASE_MAPS[type]) {
     return false;
   }
@@ -3212,7 +3228,7 @@ function setBaseMap(type, { preserveSettingsMode = false, openManagerWhenUnavail
     return false;
   }
   const candidateProvider = VECTOR_BASE_MAP_TYPES.has(type) ? type : state.onlineMapProvider;
-  if (nativeDarkMapRequested() && (type !== "offline" || state.offlineMapStatus)
+  if (!logOfflinePrevious && nativeDarkMapRequested() && (type !== "offline" || state.offlineMapStatus)
       && !supportsNativeDarkBaseMap(type, candidateProvider)) {
     const previousSignature = onlineMapTileLayerSignature();
     ensureNativeDarkMapSelection({ persist });
@@ -3266,15 +3282,20 @@ function setBaseMap(type, { preserveSettingsMode = false, openManagerWhenUnavail
   }
   syncMapThemeAttributes();
   updateMapTypeOptionState();
-  if (state.fr24TrackPayload) {
-    drawTrackGeometry(state.fr24TrackPayload);
-  }
+  refreshMapTrackTheme();
   map.invalidateSize({ pan: false });
   invalidateNavLayout();
   return true;
 }
 
+function refreshMapTrackTheme() {
+  if (state.fr24TrackPayload) drawTrackGeometry(state.fr24TrackPayload);
+  if (state.liveTelemetry?.active) renderTelemetryOverlay();
+  flightLog?.refreshTheme?.();
+}
+
 function applyMapSourceChoice(mode) {
+  if (logOfflinePrevious) return showGlobalToast(t("log.offlineActive"), "warning");
   const normalized = normalizeMapSourceMode(mode);
   setMapSourceMode(normalized);
   updateMapTypeOptionState();
@@ -3291,6 +3312,7 @@ function applyMapSourceChoice(mode) {
 }
 
 function applyOnlineMapProvider(provider) {
+  if (logOfflinePrevious) return showGlobalToast(t("log.offlineActive"), "warning");
   const normalized = normalizeOnlineMapProvider(provider);
   if (state.onlineMapProvider === normalized && currentMapSourceMode() === "online" && state.baseMap === onlineBaseType()) {
     // An explicit click can accept a temporary fallback as the user's choice.
@@ -3390,6 +3412,7 @@ function setLayerGroupVisible(layerGroup, visible) {
 }
 
 function isMapOverlayVisible(key) {
+  if (logOverlayOverrides && Object.hasOwn(logOverlayOverrides, key)) return logOverlayOverrides[key];
   return state.mapOverlayVisibility[key] !== false;
 }
 
@@ -3475,7 +3498,11 @@ function toggleMapOverlay(key) {
   if (!Object.prototype.hasOwnProperty.call(state.mapOverlayVisibility, key)) {
     return;
   }
-  state.mapOverlayVisibility[key] = !isMapOverlayVisible(key);
+  if (logOverlayOverrides && Object.hasOwn(logOverlayOverrides, key)) {
+    logOverlayOverrides[key] = !logOverlayOverrides[key];
+  } else {
+    state.mapOverlayVisibility[key] = !isMapOverlayVisible(key);
+  }
   applyMapOverlayVisibility();
   const toggledPlan = state.currentRoutePayload && key === normalizeRouteLayerKind(state.currentRouteLayerKind);
   if (toggledPlan || (state.procedureOverview && key === "procedures")) {
@@ -4271,7 +4298,18 @@ function formatTelemetrySourceBadgeName(rawSource) {
 }
 
 function isTelemetryDarkMap() {
-  return document.documentElement.dataset.darkMapActive === "true";
+  if (document.documentElement.dataset.darkMapActive === "true") {
+    return true;
+  }
+  if (document.documentElement.dataset.theme === "night") {
+    if (state.baseMap === "satellite") {
+      return true;
+    }
+    if (state.darkMapEnabled && currentMapSourceMode() === "offline" && !activeOfflineResource()) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function telemetryTriggerIconMarkup() {
@@ -4283,7 +4321,7 @@ function telemetryTriggerIconMarkup() {
 }
 
 function telemetryPlaneIconMarkup(headingDeg = null, darkMode = false) {
-  const fill = darkMode ? "#FF4DA6" : "#D81B60";
+  const fill = darkMode ? "#e0629c" : "#c2255c";
   const stroke = darkMode ? "#09131F" : "#FFFFFF";
   const strokeWidth = darkMode ? "2.0" : "1.8";
   const parsedHeading = parseNullableNumber(headingDeg);
@@ -4480,10 +4518,10 @@ function renderTelemetryOverlay() {
   const projected = canDrawVector ? geodesicDestinationPoint(lat, lon, heading, vectorNm) : null;
   const projectedLon = projected ? unwrapLongitudeNear(projected.lon, lon) : lon;
   const darkMap = isTelemetryDarkMap();
-  const trailColor = darkMap ? "#FF4DA6" : "#D81B60";
+  const trailColor = darkMap ? "#d46492" : "#c2255c";
   const trailCasingColor = darkMap ? "#09131F" : "#FFFFFF";
   const trailCasingOpacity = darkMap ? 0.62 : 0.68;
-  const vectorColor = darkMap ? "#FF7AC3" : "#D81B60";
+  const vectorColor = darkMap ? "#de82a8" : "#c2255c";
   const vectorOpacity = darkMap ? 0.88 : 0.84;
 
   const worldOffsets = [-360, 0, 360];
@@ -5472,6 +5510,7 @@ async function pollLiveTelemetryOnce() {
 }
 
 function startLiveTelemetry() {
+  if (flightLog?.blockTelemetry()) return;
   stopTelemetry({ silent: true });
   state.telemetryMode = "live";
   state.telemetryPanelOpen = true;
@@ -5611,6 +5650,7 @@ function tickDemoFlight() {
 }
 
 function startDemoFlight() {
+  if (flightLog?.blockTelemetry()) return;
   const track = buildDemoRouteTrack();
   if (!track) {
     showGlobalToast(
@@ -6164,6 +6204,7 @@ async function resetAllSettingsAndCaches() {
       body: JSON.stringify({ include_favorites: true }),
     });
     // 仅在后端缓存清理全部成功后才移除本地偏好，避免请求失败时本地设置已被提前抹除。
+    await flightLog?.resetSettings();
     LOCAL_SETTING_KEYS.forEach(removeLocalStorageValue);
     invalidateDetailRefresh();
     state.mapCacheStatus = mapCachePayload;
@@ -6173,8 +6214,12 @@ async function resetAllSettingsAndCaches() {
     hideVectorMap();
     setRasterBaseLayer("");
     state.onlineMapProvider = DEFAULT_ONLINE_MAP_PROVIDER;
-    setMapSourceMode("online", { persist: false });
-    state.baseMap = "terrain";
+    if (logOfflinePrevious) {
+      logOfflinePrevious = { type: onlineBaseType(), mode: "online" };
+    } else {
+      setMapSourceMode("online", { persist: false });
+      state.baseMap = "terrain";
+    }
     state.mapTileZoomOffset = 0;
     state.mapOverlayDensity = 0;
     setOverlayDensityOpen(false);
@@ -6210,7 +6255,7 @@ async function resetAllSettingsAndCaches() {
     updateMapTypeOptionLabels();
     updateMapTileZoomOffsetControl();
     refreshOnlineBaseLayer({ bumpVersion: true });
-    setBaseMap(onlineBaseType(), { persist: false });
+    setBaseMap(logOfflinePrevious ? "offline" : onlineBaseType(), { persist: false });
     applyMapOverlayVisibility();
     setStatus(t("settings.resetAllDone"), false, "success", { toast: true });
   } finally {
@@ -7769,7 +7814,7 @@ function applyOfflineCatalog(payload, activate = false, { poll = false } = {}) {
   renderOfflineMapModal({ partial: poll && !changed });
   if (state.baseMap === "offline" && !hasActiveOfflineDisplayResource(payload)) {
     const noInstalledOfflineMaps = !hasOfflineResources(payload);
-    const shouldOpenManager = state.offlineSelectionRequested && noInstalledOfflineMaps;
+    const shouldOpenManager = !logOfflinePrevious && state.offlineSelectionRequested && noInstalledOfflineMaps;
     state.offlineSelectionRequested = false;
     handleOfflineTerrainUnavailable({
       openManager: shouldOpenManager,
@@ -9596,6 +9641,7 @@ function resetDatabaseDependentCaches() {
   state.navOverlayZoom = null;
   state.navOverlayDrawZoom = null;
   calculatePage.cancelRoute();
+  flightLog?.databaseChanged();
   scheduleCalculateRender();
   updateTrackHistoryControlState();
 }
@@ -9812,6 +9858,7 @@ function applyLanguageMode(mode, { persist = true, refresh = true } = {}) {
   }
   applyStaticTranslations();
   if (refresh) {
+    flightLog?.localize();
     refreshLocalizedDynamicText();
   }
 }
@@ -9866,7 +9913,7 @@ function updateDarkMapControl() {
 
 function applyDarkMapEnabled(enabled, { persist = true, announce = true } = {}) {
   const previousSignature = onlineMapTileLayerSignature();
-  const previousDarkActive = document.documentElement.dataset.darkMapActive;
+  const previousDarkMap = isTelemetryDarkMap();
   state.darkMapEnabled = Boolean(enabled);
   if (persist) {
     writeLocalStorageValue("navplannerDarkMapEnabled", String(state.darkMapEnabled));
@@ -9884,11 +9931,11 @@ function applyDarkMapEnabled(enabled, { persist = true, announce = true } = {}) 
     }
     invalidateNavLayout();
   }
-  if (state.fr24TrackPayload && previousDarkActive !== document.documentElement.dataset.darkMapActive) {
-    drawTrackGeometry(state.fr24TrackPayload);
-  }
-  if (state.liveTelemetry?.active && previousDarkActive !== document.documentElement.dataset.darkMapActive) {
-    renderTelemetryOverlay();
+  if (previousDarkMap !== isTelemetryDarkMap()) {
+    invalidateNavLayout();
+    refreshMapTrackTheme();
+  } else {
+    flightLog?.refreshTheme?.();
   }
   if (announce) {
     setStatus(switchedForNativeDark
@@ -9904,7 +9951,7 @@ function applyDarkMapEnabled(enabled, { persist = true, announce = true } = {}) 
  */
 function applyThemeMode(mode, { persist = true, preserveOffline = false } = {}) {
   const previousMapSignature = onlineMapTileLayerSignature();
-  const previousDarkActive = document.documentElement.dataset.darkMapActive;
+  const previousDarkMap = isTelemetryDarkMap();
   const normalized = THEME_MODES.has(mode) ? mode : "system";
   state.themeMode = normalized;
   const effectiveTheme = normalized === "system"
@@ -9935,11 +9982,11 @@ function applyThemeMode(mode, { persist = true, preserveOffline = false } = {}) 
   if (state.etopsMinutes > 0) {
     renderEtopsCircles();
   }
-  if (state.fr24TrackPayload && previousDarkActive !== document.documentElement.dataset.darkMapActive) {
-    drawTrackGeometry(state.fr24TrackPayload);
-  }
-  if (state.liveTelemetry?.active && previousDarkActive !== document.documentElement.dataset.darkMapActive) {
-    renderTelemetryOverlay();
+  if (previousDarkMap !== isTelemetryDarkMap()) {
+    invalidateNavLayout();
+    refreshMapTrackTheme();
+  } else {
+    flightLog?.refreshTheme?.();
   }
   if (state.fr24ProfilePoints.length >= 2 && !elements.fr24ProfileCard?.classList.contains("hidden")) {
     drawFR24ProfileChart();
@@ -10201,7 +10248,7 @@ function installDetailPanelScrollPerformance() {
  * 输出：无返回值；只切换右侧详情区域，不触碰地图状态。
  */
 function setDetailTab(tab) {
-  const normalized = ["airport", "query", "calculate", "settings"].includes(tab) ? tab : "airport";
+  const normalized = DETAIL_TABS.includes(tab) ? tab : "airport";
   const targetPanel = Array.from(elements.detailTabPanels).find((panel) => panel.dataset.detailPanel === normalized);
   const alreadyVisible = state.detailTabInitialized
     && normalized === state.activeDetailTab
@@ -10225,19 +10272,20 @@ function setDetailTab(tab) {
   elements.detailTabPanels.forEach((panel) => {
     panel.classList.toggle("hidden", panel.dataset.detailPanel !== normalized);
   });
+  syncLogPage();
   refreshDetailTabData(normalized);
   restoreDetailScrollPosition(normalized);
   scheduleDetailLayoutSync(normalized);
 }
 
 /**
- * 功能：切换 iPhone 下部 Plan / Airport / Query / Calculate / Settings 标签。
- * 输入：tab 为 plan、airport、query、calculate 或 settings。
+ * 功能：切换 iPhone 下部 Plan / Airport / Query / Calculate / Log / Settings 标签。
+ * 输入：tab 为 plan、airport、query、calculate、log 或 settings。
  * 输出：无返回值；顶部地图保持原实例和当前视图。
  */
 function setMobileBottomTab(tab) {
-  const normalized = ["plan", "airport", "query", "calculate", "settings"].includes(tab) ? tab : "plan";
-  const isDetailBackedTab = normalized === "airport" || normalized === "query" || normalized === "calculate" || normalized === "settings";
+  const normalized = ["plan", ...DETAIL_TABS].includes(tab) ? tab : "plan";
+  const isDetailBackedTab = DETAIL_TABS.includes(normalized);
   const targetDetailPanel = isDetailBackedTab
     ? Array.from(elements.detailTabPanels).find((panel) => panel.dataset.detailPanel === normalized)
     : null;
@@ -10269,6 +10317,7 @@ function setMobileBottomTab(tab) {
   if (isDetailBackedTab) {
     setDetailTab(normalized);
   }
+  syncLogPage();
   scheduleDetailLayoutSync(normalized, 90);
 }
 
@@ -10276,18 +10325,17 @@ function reconcileWorkbenchTabsForLayoutTransition() {
   if (!state.appInitialized) {
     return;
   }
-  const detailTabs = ["airport", "query", "calculate", "settings"];
   if (isMobileWorkbenchLayout()) {
-    if (state.activeMobileTab !== "plan" && detailTabs.includes(state.activeDetailTab)) {
+    if (state.activeMobileTab !== "plan" && DETAIL_TABS.includes(state.activeDetailTab)) {
       setMobileBottomTab(state.activeDetailTab);
     } else if (state.activeMobileTab && state.activeMobileTab !== "plan") {
       setMobileBottomTab(state.activeMobileTab);
     }
     return;
   }
-  if (detailTabs.includes(state.activeDetailTab)) {
+  if (DETAIL_TABS.includes(state.activeDetailTab)) {
     setDetailTab(state.activeDetailTab);
-  } else if (detailTabs.includes(state.activeMobileTab)) {
+  } else if (DETAIL_TABS.includes(state.activeMobileTab)) {
     setDetailTab(state.activeMobileTab);
   }
 }
@@ -12720,7 +12768,7 @@ async function buildNavOverlay(payload, fetchBounds, roundedZoom, drawVersion) {
   const { airports = [], navaids = [], waypoints = [], runways = [], ils = [] } = payload;
   const vector = isVectorBaseMap();
   const layout = roundedZoom >= 6 || overviewBadges ? createNavLabelCollisionLayout(viewBounds, zoom) : null;
-  const dark = document.documentElement.dataset.darkMapActive === 'true';
+  const dark = isTelemetryDarkMap();
   const sprites = layout ? navigation.prepareSprites(layout.compact, layout.airwayHeight, dark) : null;
   const airways = new AirwayLines(payload, zoom, viewBounds, density);
   // Use this scene's final label objects for dart clearance. A retained
@@ -18558,7 +18606,7 @@ function drawTrackGeometry({ track_points: points, planned }) {
       group.push(segment.points.map(point => [point.lat, point.lon + offset]));
     }
   }
-  const darkMap = document.documentElement.dataset.darkMapActive === "true";
+  const darkMap = isTelemetryDarkMap();
   fr24TrackLayerGroup.clearLayers();
   for (const [kind, lines] of Object.entries(paths)) {
     if (!lines.length) continue;
@@ -18582,8 +18630,8 @@ function drawTrackGeometry({ track_points: points, planned }) {
       pane: "routePane",
       renderer: routeRenderer,
       color: darkMap
-        ? (planned ? "#cbd5e1" : "#f1f5f9")
-        : (planned ? "#4f5965" : "#050505"),
+        ? (planned ? "#a9bfd4" : "#d4e2f0")
+        : (planned ? "#4f5965" : "#182230"),
       weight: baseWeight,
       opacity: darkMap ? (dashed ? 0.92 : 0.98) : (dashed ? 0.86 : 0.92),
       interactive: false,
@@ -19183,6 +19231,155 @@ calculatePage.registerEvents();
 installLevelOptions(elements.uiZoomInput, uiZoomRuntime.allowedLevels, applyUIZoomLevel);
 installLevelOptions(elements.mapTileZoomOffsetInput, MAP_TILE_ZOOM_OFFSETS, applyMapTileZoomOffset);
 installLevelOptions(elements.settingsOverlayDensity, MAP_OVERLAY_DENSITIES, applyOverlayDensity);
+function logUsesDrawer() {
+  return isMobileWorkbenchLayout() && !(isPhoneWorkbench()
+    && window.matchMedia("(max-width: 1024px) and (orientation: landscape)").matches);
+}
+
+let previousPanelRatio;
+let logPanelRatio;
+function syncLogPage() {
+  const drawer = logUsesDrawer();
+  const tab = drawer ? state.activeMobileTab : state.activeDetailTab;
+  if (drawer && tab === "log" && previousPanelRatio == null) {
+    previousPanelRatio = state.mobilePanelMapRatio;
+    const available = window.innerHeight / effectiveUIZoomScale() - 50;
+    applyMobilePanelMapRatio(logPanelRatio ?? Math.min(51, (1 - 370 / Math.max(1, available)) * 100));
+  } else if ((!drawer || tab !== "log") && previousPanelRatio != null) {
+    logPanelRatio = state.mobilePanelMapRatio;
+    applyMobilePanelMapRatio(previousPanelRatio);
+    previousPanelRatio = null;
+  }
+  flightLog?.setTab(tab);
+}
+
+function showLogTab() {
+  if (document.body.classList.contains("map-expanded")) elements.mapExpandButton?.click();
+  if (logUsesDrawer()) setMobileBottomTab("log");
+  else setDetailTab("log");
+}
+
+// Do not overwrite saved map choices or fall back to an online provider when
+// an active recording is using the opt-in offline basemap.
+function setLogOffline(enabled) {
+  if (Boolean(logOfflinePrevious) === enabled) return;
+  if (enabled) {
+    const mode = currentMapSourceMode();
+    const type = mode === "online" && !state.appInitialized ? onlineBaseType() : state.baseMap;
+    logOfflinePrevious = { type, mode };
+    setMapSourceMode("offline", { persist: false });
+    setBaseMap("offline", { persist: false, preserveSettingsMode: true, openManagerWhenUnavailable: false });
+  } else {
+    const previous = logOfflinePrevious;
+    logOfflinePrevious = null;
+    setMapSourceMode(previous.mode, { persist: false });
+    setBaseMap(previous.type, { persist: false, preserveSettingsMode: true, openManagerWhenUnavailable: false });
+  }
+}
+
+flightLog = createFlightLog({
+  map, L, t, runtime, currentLanguage, showLogTab, setLogOffline,
+  isDark: isTelemetryDarkMap, planeMarkup: telemetryPlaneIconMarkup,
+  notify: (text, tone = "warning") => showGlobalToast(text, tone),
+  scrollTop: () => { const host = detailScrollHost("log"); if (host) host.scrollTop = 0; },
+  offlineName: () => activeOfflineResource()?.name || "",
+  openMaps: () => openOfflineMapManagerFromSettings("manage"),
+  searchAirports: async query => {
+    const payload = await fetchJson(`/api/search?q=${encodeURIComponent(query)}`);
+    return payload?.results || [];
+  },
+  detectAirports: async ({ start, end }) => {
+    const payload = await fetchJson("/api/airport/detect", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        start_lat: start.lat,
+        start_lon: start.lon,
+        start_course: Number.isFinite(start.course) ? start.course : null,
+        end_lat: end.lat,
+        end_lon: end.lon,
+        end_course: Number.isFinite(end.course) ? end.course : null,
+      }),
+    });
+    const norm = entry => entry ? { ...entry, ident: entry.icao || entry.ident || "" } : null;
+    return {
+      departure: norm(payload?.departure),
+      arrival: norm(payload?.arrival),
+    };
+  },
+  matchTrackToPlan: async ({ departure, arrival, points, current }) => {
+    const inputs = [elements.departureInput, elements.arrivalInput, elements.routeInput];
+    const draft = inputs.map(input => input?.value);
+    const controller = beginRouteOperation(t("track.operation"));
+    try {
+      const payload = await fetchJson("/api/route/track-match", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ departure, arrival, track_points: points }),
+        signal: controller.signal,
+      });
+      throwIfAborted(controller.signal);
+      if (!current() || inputs.some((input, index) => input?.value !== draft[index])) {
+        showGlobalToast(t("log.matchCancelled"), "warning");
+        return null;
+      }
+      if (state.currentRoutePayload && !state.preTrackMatchRoutePayload) {
+        state.preTrackMatchRoutePayload = cloneJSON(state.currentRoutePayload);
+        state.preTrackMatchAirports = cloneJSON(state.currentRouteAirports);
+        state.preTrackMatchRouteLayerKind = state.currentRouteLayerKind;
+      }
+      if (elements.departureInput) elements.departureInput.value = departure;
+      if (elements.arrivalInput) elements.arrivalInput.value = arrival;
+      state.selectedRunways.departure = "ALL";
+      state.selectedRunways.arrival = "ALL";
+      await applyRoutePayload(payload, departure, arrival, {
+        signal: controller.signal,
+        trackMatch: true,
+        routeLayerKind: "route",
+      });
+      const message = t("query.matched", {
+        message: currentLanguage() === "zh-Hans" && payload.message
+          ? payload.message
+          : t("track.importMatchedFallback"),
+        distance: Math.round(payload.distance_nm || 0),
+      });
+      setStatus(message, false, "success");
+      return payload;
+    } finally {
+      endRouteOperation(controller);
+    }
+  },
+  planProfile: () => state.currentRoutePayload && state.calculateProfileData?.route?.payload === state.currentRoutePayload
+    ? state.calculateProfileData.samples : null,
+  flightPlan: () => ({
+    departure: state.currentRouteAirports?.departure || elements.departureInput?.value || "",
+    arrival: state.currentRouteAirports?.arrival || elements.arrivalInput?.value || "",
+    plan: (state.currentRoutePayload?.points || []).map(({ lat, lon }) => ({ lat, lon: normalizeLongitude(lon) })),
+  }),
+  comparison: () => {
+    const payload = state.fr24TrackPayload;
+    if (!payload || payload.planned) return [];
+    return normalizedFR24TrackPoints(payload.track_points).map(p => ({
+      lat: p.lat, lon: normalizeLongitude(p.lon), time: p.timestamp,
+      altitudeM: Number.isFinite(p.altitude_ft) ? p.altitude_ft * 0.3048 : null,
+    }));
+  },
+  review: enabled => {
+    if (Boolean(logOverlayOverrides) === enabled) return;
+    logOverlayOverrides = enabled ? { route: false, manualRoute: false, fr24: false } : null;
+    applyMapOverlayVisibility();
+    invalidateNavLayout();
+    scheduleRouteLabelRender();
+  },
+  telemetryRunning: () => state.telemetryMode !== "off",
+  stopTelemetry: () => stopTelemetry({ silent: true }),
+  fit: corners => {
+    if (!corners?.length) return;
+    markRouteViewportIntent("manual");
+    map.fitBounds(L.latLngBounds(corners), { animate: false, maxZoom: 13, padding: routeAutoFitPadding() });
+  },
+});
+
 registerSettingsPage({
   elements,
   t,
@@ -19255,7 +19452,10 @@ elements.sidebarExpandButton?.addEventListener("click", () => {
   scheduleCalculateRender(260);
 });
 elements.detailModeTabButtons.forEach((button) => {
-  button.addEventListener("click", () => setDetailTab(button.dataset.detailTab));
+  button.addEventListener("click", () => {
+    if (isPhoneWorkbench() && !logUsesDrawer()) setMobileBottomTab(button.dataset.detailTab);
+    else setDetailTab(button.dataset.detailTab);
+  });
 });
 elements.mobileBottomTabButtons.forEach((button) => {
   button.addEventListener("click", () => setMobileBottomTab(button.dataset.mobileTab));
@@ -19304,6 +19504,7 @@ window.addEventListener("resize", () => {
   });
   if (mobileLayoutChanged) {
     reconcileWorkbenchTabsForLayoutTransition();
+    syncLogPage();
     document.body.classList.remove("map-expanded", "left-panel-expanded");
     elements.mapExpandButton?.classList.remove("is-expanded");
     elements.sidebarExpandButton?.classList.remove("is-expanded");
@@ -19313,6 +19514,7 @@ window.addEventListener("resize", () => {
       scheduleVectorMapResizeSync();
     });
   }
+  syncLogPage();
   updateMapTileZoomOffsetControl();
   scheduleFR24ProfileChartResize();
   scheduleCalculateRender();
@@ -19322,6 +19524,7 @@ window.addEventListener("orientationchange", () => {
     const mobileLayoutChanged = syncMobileWorkbenchLayout();
     if (mobileLayoutChanged) {
       reconcileWorkbenchTabsForLayoutTransition();
+      syncLogPage();
     }
     updateMapHeightBand(map.getContainer());
     invalidateRouteLabelMetrics();
@@ -19734,6 +19937,9 @@ window.navplannerPerformanceProbe = Object.freeze({
  * 输出：Promise，解析为函数处理结果。
  */
 async function init() {
+  // Restore an active log's temporary offline mode before the first network
+  // basemap is mounted, including after a WebContent process restart.
+  if (runtime.flightLog) await flightLog.prepare();
   applyLanguageMode(state.languageMode, { persist: false, refresh: false });
   applyThemeMode(state.themeMode, { persist: false, preserveOffline: true });
   if (currentMapSourceMode() === "online") {
@@ -19780,9 +19986,12 @@ async function init() {
     refreshOfflineMapStatus().catch((error) => console.warn("离线地图状态刷新失败", error));
     refreshMapCacheStatus().catch((error) => console.warn("在线地图缓存状态刷新失败", error));
     const resumed = await resumeNativeWorkspace();
+    syncLogPage();
     if (!resumed && window.__NAVPLANNER_SIM_DEBUG_JSON) await (await diagnostics()).applySimulatorDebugLaunch();
   } catch (error) {
     setErrorStatus(error);
+  } finally {
+    flightLog.start();
   }
 }
 

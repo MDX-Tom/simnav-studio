@@ -11,7 +11,7 @@
       })();
     </script>
     <meta name="simnav-write-token" content="__SIMNAV_WRITE_TOKEN__" />
-    <meta name="navplanner-resource-version" content="20261220-release-v132" />
+    <meta name="navplanner-resource-version" content="20261222-flight-log-v135" />
     <title>SimNav Studio</title>
     <link data-simnav-runtime-icon="true" rel="icon" href="/app-icons/style1-day-medium.png" />
     <script>
@@ -89,6 +89,9 @@
     <link rel="stylesheet" href="/styles/pages.css" />
     <link rel="stylesheet" href="/styles/map.css" />
     <link rel="stylesheet" href="/styles/responsive.css" />
+    <link rel="stylesheet" href="/styles/log.css" />
+    <link rel="stylesheet" href="/styles/log-profile.css" />
+    <link rel="stylesheet" href="/styles/log-library.css" />
   </head>
   <body data-mobile-tab="plan">
     <div class="shell">
@@ -273,6 +276,7 @@
 
       <main class="map-wrap">
         <div id="map"></div>
+        <button type="button" id="logIndicator" hidden></button>
       </main>
 
       <button id="mapExpandButton" class="layout-rail-button map-expand-button" type="button" aria-label="展开地图" title="展开地图" data-i18n-aria-label="layout.expandMap" data-i18n-title="layout.expandMap">
@@ -283,10 +287,11 @@
       </button>
 
       <aside class="panel detail-panel">
-        <div class="detail-mode-tabs" role="tablist" aria-label="详情、查询、计算与设置" data-i18n-aria-label="detail.tabsLabel">
+        <div class="detail-mode-tabs" role="tablist" aria-label="详情、查询、计算、记录与设置" data-i18n-aria-label="detail.tabsLabel">
           <button id="detailAirportTab" class="detail-mode-tab active" type="button" role="tab" aria-selected="true" data-detail-tab="airport" data-i18n="nav.airport">机场</button>
           <button id="detailQueryTab" class="detail-mode-tab" type="button" role="tab" aria-selected="false" data-detail-tab="query" data-i18n="nav.query">查询</button>
           <button id="detailCalculateTab" class="detail-mode-tab" type="button" role="tab" aria-selected="false" data-detail-tab="calculate" data-i18n="nav.calculate">计算</button>
+          <button id="detailLogTab" class="detail-mode-tab" type="button" role="tab" aria-selected="false" data-detail-tab="log" data-i18n="nav.log">记录</button>
           <button id="detailSettingsTab" class="detail-mode-tab" type="button" role="tab" aria-selected="false" data-detail-tab="settings" data-i18n="nav.settings">设置</button>
         </div>
         <section id="airportDetailSection" class="detail-tab-panel" data-detail-panel="airport">
@@ -792,6 +797,10 @@
 等待计划页航路。</pre>
           </div>
         </section>
+        <section id="logSection" class="detail-tab-panel log-section hidden" data-detail-panel="log" aria-labelledby="detailLogTab">
+          <div id="logMain"></div>
+          <div id="logLibrary" hidden></div>
+        </section>
         <section id="settingsSection" class="detail-tab-panel settings-section hidden" data-detail-panel="settings">
           <div class="section-label" data-i18n="nav.settings">设置</div>
           <div class="settings-card">
@@ -1017,6 +1026,7 @@
             </div>
           </div>
 
+          <div id="logSettings" class="settings-card"></div>
           <div class="settings-card telemetry-settings-card">
             <div class="subheading" data-i18n="settings.telemetryTitle" data-i18n-zh="模拟器实时跟飞 (UDP 遥测)" data-i18n-en="Live Flight Telemetry (Local UDP)">模拟器实时跟飞 (UDP 遥测)</div>
             <div class="settings-row">
@@ -1102,6 +1112,12 @@
             </svg>
           </span>
           <span class="mobile-tab-text" data-i18n="nav.calculate">计算</span>
+        </button>
+        <button class="mobile-bottom-tab" type="button" data-mobile-tab="log" aria-label="记录" data-i18n-aria-label="nav.log">
+          <span class="mobile-tab-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M6 3h12a2 2 0 0 1 2 2v16H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM4 18h16M8 3v15"/><circle cx="14" cy="10.5" r="2.8"/></svg>
+          </span>
+          <span class="mobile-tab-text" data-i18n="nav.log">记录</span>
         </button>
         <button class="mobile-bottom-tab" type="button" data-mobile-tab="settings" aria-label="设置" data-i18n-aria-label="nav.settings">
           <span class="mobile-tab-icon" aria-hidden="true">

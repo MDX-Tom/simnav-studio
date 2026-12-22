@@ -1487,6 +1487,52 @@ function projectOntoGreatCircleSegment(pVec, aVec, bVec, aPt, bPt) {
   };
 }
 
+// Cache finite great-circle arcs for Flight Log. No heading/continuity
+// penalties: the reported error is to the actual closest reference leg.
+export function prepareTrackReference(points, startsRun) {
+  const vectors = points.map(p => latLonToUnitVector(p.lat, p.lon));
+  const legs = [];
+  let distanceM = 0;
+  const radius = EARTH_RADIUS_NM * 1852;
+  for (let i = 1; i < points.length; i++) {
+    const a = vectors[i - 1], b = vectors[i];
+    if (startsRun(points[i - 1], points[i])) continue;
+    const normal = cross3(a, b);
+    const length = norm3(normal);
+    if (!(length > 1e-12)) continue;
+    const angle = Math.atan2(length, dot3(a, b));
+    const n = normal.map(x => x / length);
+    legs.push({ i, a, b, n, forward: cross3(n, a), back: cross3(b, n), angle });
+    distanceM += angle * radius;
+  }
+  function nearest(point) {
+    const p = latLonToUnitVector(point.lat, point.lon);
+    let best = null;
+    let maxDot = -Infinity;
+    for (const leg of legs) {
+      const { i, a, b, n, forward, back, angle } = leg;
+      const height = dot3(p, n);
+      const along = dot3(p, forward);
+      const inside = along >= 0 && dot3(p, back) >= 0;
+      const da = dot3(p, a), db = dot3(p, b);
+      const score = inside ? Math.sqrt(Math.max(0, 1 - height * height)) : Math.max(da, db);
+      if (score <= maxDot) continue;
+      maxDot = score;
+      const t = inside ? clamp(Math.atan2(along, da) / angle, 0, 1) : (da >= db ? 0 : 1);
+      const error = inside ? Math.asin(clamp(Math.abs(height), 0, 1)) : angularDistanceRad(p, t === 0 ? a : b);
+      const absM = error * radius;
+      const from = points[i - 1].altitudeM, to = points[i].altitudeM;
+      let altM = null;
+      if (Number.isFinite(from) && Number.isFinite(to)) altM = from + t * (to - from);
+      else if (t === 0 && Number.isFinite(from)) altM = from;
+      else if (t === 1 && Number.isFinite(to)) altM = to;
+      best = { absM, signedM: height > 0 ? -absM : absM, altM };
+    }
+    return best;
+  }
+  return { distanceM, nearest };
+}
+
 function slerpLatLon(aVec, bVec, ratio) {
   const dot = clamp(dot3(aVec, bVec), -1, 1);
   const omega = Math.acos(dot);

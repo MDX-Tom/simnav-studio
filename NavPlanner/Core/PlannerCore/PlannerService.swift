@@ -366,6 +366,142 @@ final class PlannerService: @unchecked Sendable {
         }
     }
 
+    func detectTrackEndpointsPayload(
+        startLat: Double?,
+        startLon: Double?,
+        startCourse: Double?,
+        endLat: Double?,
+        endLon: Double?,
+        endCourse: Double?,
+        maxDistanceNM: Double = 15.0
+    ) -> [String: Any] {
+        let limitNM = min(max(1.0, maxDistanceNM), 50.0)
+        return dataStore.read(fallback: [:]) { database in
+            var payload: [String: Any] = [:]
+            if let lat = startLat, let lon = startLon, (-90...90).contains(lat), (-180...180).contains(lon),
+               let detected = try detectNearestAirport(lat: lat, lon: lon, courseDeg: startCourse, maxDistanceNM: limitNM, database: database) {
+                payload["departure"] = detected
+            }
+            if let lat = endLat, let lon = endLon, (-90...90).contains(lat), (-180...180).contains(lon),
+               let detected = try detectNearestAirport(lat: lat, lon: lon, courseDeg: endCourse, maxDistanceNM: limitNM, database: database) {
+                payload["arrival"] = detected
+            }
+            return payload
+        }
+    }
+
+    private func detectNearestAirport(
+        lat: Double,
+        lon: Double,
+        courseDeg: Double?,
+        maxDistanceNM: Double,
+        database: SQLiteDatabase
+    ) throws -> [String: Any]? {
+        let dLat = maxDistanceNM / 60.0 + 0.05
+        // A spherical cap containing either pole intersects every meridian.
+        let dLon = abs(lat) + dLat >= 90 ? 180.0
+            : asin(sin(dLat * .pi / 180) / cos(lat * .pi / 180)) * 180 / .pi
+        let airports = try database.readSource(.airports)
+        let minLat = max(-90.0, lat - dLat)
+        let maxLat = min(90.0, lat + dLat)
+        let minLon = lon - dLon
+        let maxLon = lon + dLon
+
+        let rows: [[String: Any]]
+        if minLon < -180 || maxLon > 180 {
+            let wrapMin = minLon < -180 ? minLon + 360 : minLon
+            let wrapMax = maxLon > 180 ? maxLon - 360 : maxLon
+            rows = try database.rows(
+                sql: """
+                select airport_identifier, iata_ata_designator, airport_name,
+                       airport_ref_latitude, airport_ref_longitude, elevation
+                from \(airports)
+                where airport_ref_latitude between ? and ?
+                  and (airport_ref_longitude >= ? or airport_ref_longitude <= ?)
+                """,
+                arguments: [.double(minLat), .double(maxLat), .double(wrapMin), .double(wrapMax)]
+            )
+        } else {
+            rows = try database.rows(
+                sql: """
+                select airport_identifier, iata_ata_designator, airport_name,
+                       airport_ref_latitude, airport_ref_longitude, elevation
+                from \(airports)
+                where airport_ref_latitude between ? and ?
+                  and airport_ref_longitude between ? and ?
+                """,
+                arguments: [.double(minLat), .double(maxLat), .double(minLon), .double(maxLon)]
+            )
+        }
+
+        var bestRow: [String: Any]?
+        var bestDistNM = maxDistanceNM
+        for row in rows {
+            guard let aLat = navDouble(row["airport_ref_latitude"]),
+                  let aLon = navDouble(row["airport_ref_longitude"]) else { continue }
+            let distNM = greatCircleNM(lat1: lat, lon1: lon, lat2: aLat, lon2: aLon)
+            if distNM <= bestDistNM {
+                bestDistNM = distNM
+                bestRow = row
+            }
+        }
+        guard let airport = bestRow else { return nil }
+        let icao = navString(airport["airport_identifier"]).uppercased()
+        guard !icao.isEmpty else { return nil }
+
+        var result: [String: Any] = [
+            "icao": icao,
+            "iata": navString(airport["iata_ata_designator"]).uppercased(),
+            "name": navString(airport["airport_name"]),
+            "distance_nm": (bestDistNM * 10.0).rounded() / 10.0
+        ]
+        if let elev = navDouble(airport["elevation"]) {
+            result["elevation_ft"] = elev.rounded()
+        }
+
+        // Score runways by heading alignment + threshold proximity when a valid ground course exists.
+        if let courseDeg, (0...360).contains(courseDeg),
+           let runwayTable = try? database.readSource(.runways),
+           let runways = try? database.rows(
+            sql: """
+            select runway_identifier, runway_true_bearing,
+                   runway_latitude, runway_longitude
+            from \(runwayTable)
+            where airport_identifier = ?
+            order by runway_identifier
+            """,
+            arguments: [.text(icao)]
+        ), !runways.isEmpty {
+            var bestRunway: String?
+            var bestBearing: Double?
+            var bestScore = Double.infinity
+            for rwy in runways {
+                let ident = navString(rwy["runway_identifier"]).uppercased()
+                guard !ident.isEmpty else { continue }
+                guard let trueB = navDouble(rwy["runway_true_bearing"]), trueB.isFinite else { continue }
+                let rLat = navDouble(rwy["runway_latitude"])
+                let rLon = navDouble(rwy["runway_longitude"])
+                let rDistNM = (rLat != nil && rLon != nil)
+                    ? greatCircleNM(lat1: lat, lon1: lon, lat2: rLat!, lon2: rLon!)
+                    : bestDistNM
+                let raw = abs((courseDeg - trueB).truncatingRemainder(dividingBy: 360.0))
+                let angleDiff = min(raw, 360.0 - raw)
+                if angleDiff > 45.0 { continue }
+                let score = angleDiff + rDistNM * 4.0
+                if score < bestScore {
+                    bestScore = score
+                    bestRunway = ident
+                    bestBearing = trueB
+                }
+            }
+            if let bestRunway {
+                result["runway"] = bestRunway
+                if let bestBearing { result["runway_bearing"] = bestBearing.rounded() }
+            }
+        }
+        return result
+    }
+
     func procedurePayload(type: String, airport: String, procedure: String, transition: String) -> [String: Any] {
         guard let table = procedureTable(for: type) else {
             return ["error": "未知 Procedure 类型"]
