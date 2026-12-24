@@ -151,13 +151,43 @@ html[data-theme="day"] #logSettings {
 }
 
 #logMain,
-#logLibrary {
+#logLibrary,
+#fl-ready,
+#fl-logbook,
+#fl-logbook-list,
+#fl-track {
   display: grid;
   align-content: start;
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   min-width: 0;
   flex-shrink: 0;
+}
+
+#logMain > .section-label,
+#logSection .helper-text,
+#logSection .primary-button,
+#logSettings .primary-button {
+  margin: 0;
+}
+
+#logMain:has(#fl-track:not([hidden])) > .section-label {
+  display: none;
+}
+
+#fl-confirm {
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  font-size: 12px;
+}
+
+#fl-live-actions,
+#fl-confirm,
+#fl-playback-bar {
+  padding-block: 3px 10px;
+  border-bottom: 1px solid var(--surface-line);
 }
 
 /* Mode switcher (Record / Logbook on iOS, or compact toolbar on Desktop) */
@@ -349,6 +379,8 @@ html[data-theme="day"] .log-pill.is-danger {
 }
 
 .log-pfd-tile {
+  display: flex;
+  flex-direction: column;
   padding: 8px 8px 7px;
   border-radius: 10px;
   border: 1px solid var(--surface-line);
@@ -363,6 +395,8 @@ html[data-theme="day"] .log-pfd-tile {
 
 .log-pfd-label {
   display: flex;
+  flex: 1;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: 3px;
@@ -455,17 +489,11 @@ html[data-theme="day"] .log-stat-tile {
 /* Standard button grids (matching .query-flight-actions & .button-row) */
 .log-btn-row {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* Only visible actions participate, including while the first fix arrives. */
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 7px;
   min-width: 0;
-}
-
-.log-btn-row.cols-3 {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.log-btn-row.cols-1 {
-  grid-template-columns: minmax(0, 1fr);
 }
 
 .log-btn-row .primary-button,
@@ -474,13 +502,11 @@ html[data-theme="day"] .log-stat-tile {
   min-width: 0;
   margin-top: 0;
   min-height: 34px;
-  padding: 0 9px;
+  padding: 4px 9px;
   border-radius: 10px;
   font-size: calc(11px - var(--device-font-size-reduction));
   line-height: 1.15;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
 }
 
 .log-btn-row.is-primary-bar .primary-button,
@@ -498,10 +524,29 @@ html[data-theme="day"] .log-stat-tile {
   box-shadow: var(--action-active-shadow);
 }
 
-.log-btn-row button.is-teal-active {
-  border-color: var(--log-teal-border);
-  background: var(--log-teal-soft);
-  color: var(--log-teal);
+.log-status-row {
+  flex-wrap: wrap;
+}
+
+.log-status-copy {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+#fl-extra {
+  margin-left: auto;
+}
+
+#fl-extra .ghost-button {
+  min-height: 26px;
+  padding-inline: 9px;
+  border-radius: 999px;
+  font-size: calc(9.5px - var(--device-font-size-reduction));
 }
 
 /* Top breadcrumb bar for Debrief / Edit / Export */
@@ -573,7 +618,7 @@ html[data-theme="day"] .log-quick-marks {
 
 .log-mark-note-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 6px;
   align-items: center;
 }
@@ -619,6 +664,9 @@ html[data-theme="day"] .log-quick-marks {
 .log-speed-group {
   display: inline-grid;
   grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  flex: 1;
+  min-width: 132px;
   gap: 2px;
   padding: 2px;
   border: 1px solid var(--border-soft);
@@ -628,7 +676,7 @@ html[data-theme="day"] .log-quick-marks {
 
 .log-speed-btn {
   min-height: 24px;
-  padding: 0 6px;
+  padding: 0 3px;
   border: 0;
   border-radius: 7px;
   background: transparent;
@@ -650,9 +698,10 @@ html[data-theme="day"] .log-speed-group {
 }
 
 html[data-theme="day"] .log-speed-btn.active {
-  background: #ffffff;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12), inset 0 0 0 1px rgba(21, 112, 239, 0.24);
-  color: #0e59b5;
+  border-color: var(--action-active-border);
+  background: var(--action-active-background);
+  box-shadow: var(--action-active-shadow);
+  color: var(--action-active-color);
 }
 
 /* Track color mode segmented control */
@@ -734,9 +783,8 @@ html[data-theme="day"] .log-phase-item {
   color: var(--text);
   font-size: calc(11.5px - var(--device-font-size-reduction));
   font-weight: 800;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.3;
+  text-wrap: balance;
 }
 
 /* Detected airport & Real-to-Sim match banner */
@@ -874,7 +922,7 @@ html[data-theme="day"] .log-details[open] {
   line-height: 1.25;
 }
 
-.log-switch-row span {
+.log-switch-row > div > span {
   display: block;
   color: var(--muted);
   font-size: calc(10.5px - var(--device-font-size-reduction));
@@ -1041,19 +1089,58 @@ html[data-theme="day"] .log-warn-box {
   }
 }
 
-#logMain {
+#logMain,
+#logLibrary {
   container-type: inline-size;
+}
+
+#fl-profile,
+#fl-profile > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+
+/* Size the cockpit to the actual panel, not the device orientation. In a
+   wide drawer the graph and controls share the first screen above the tabs. */
+@container (min-width: 600px) {
+  #fl-track {
+    grid-template-columns: minmax(280px, 43fr) minmax(0, 57fr);
+  }
+
+  #fl-track > :not(#fl-hero-card, #fl-profile) {
+    grid-column: 1 / -1;
+  }
+
+  #fl-hero-card {
+    align-content: start;
+  }
+
+  .log-stats-grid,
+  .log-phase-grid:not(#fl-cabin-box) {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .log-flight-list:has(> .log-flight-card) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (min-width: 600px) and (max-width: 760px) {
+  #fl-hero-card {
+    gap: 6px;
+    padding: 9px;
+  }
+
+  .log-pfd-sub {
+    padding-top: 4px;
+  }
 }
 
 @container (max-width: 300px) {
   .log-pfd-grid,
-  .log-compare-metrics,
-  .log-btn-row.cols-3 {
+  .log-compare-metrics {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 76px), 1fr));
-  }
-
-  .log-pfd-label {
-    flex-wrap: wrap;
   }
 
   .log-pfd-value {
@@ -1065,9 +1152,38 @@ html[data-theme="day"] .log-warn-box {
     padding: 5px;
     white-space: normal;
   }
+
+  .log-detect-banner,
+  .log-nav-bar {
+    flex-wrap: wrap;
+  }
 }
 
 @media (pointer: coarse) {
+  #logSection .log-nav-bar button,
+  #logSection .log-mark-note-row button,
+  #logSection .log-playback-bar .ghost-button,
+  #logSection .log-lib-btn,
+  #logSection .log-lib-filter-btn,
+  #logSection .log-detect-banner button,
+  #logSection .log-quick-marks button,
+  #logSection .log-color-bar .level-options span {
+    min-height: 34px;
+    height: auto;
+  }
+
+  #logSection .log-nav-bar button,
+  #logSection .log-playback-bar .ghost-button,
+  #logSection .log-lib-btn {
+    padding-inline: 9px;
+    font-size: calc(11px - var(--device-font-size-reduction));
+    min-width: 44px;
+  }
+
+  .log-speed-btn {
+    min-height: 28px;
+  }
+
   .log-event-item,
   .log-switch-row,
   .log-mark-pill {

@@ -27,8 +27,8 @@ CHAPTER = {
     "short_en": "Overview",
     "title_zh": "第 1 册 · 产品全景与核心工作流",
     "title_en": "Vol. 1 · Product Overview & Core Workflows",
-    "summary_zh": "本地优先设计、三端平台差异、五个模拟飞行工作流实景、v135 源码中的飞行记录本及其与 v1.0.0 发行版的区别。",
-    "summary_en": "Local-first design, three platforms, five illustrated simulator workflows, and how Flight Log in the v135 source differs from the v1.0.0 release.",
+    "summary_zh": "本地优先设计、三端平台差异、五个模拟飞行工作流实景、v140 源码中的飞行记录本及其与 v1.0.0 发行版的区别。",
+    "summary_en": "Local-first design, three platforms, five illustrated simulator workflows, and how Flight Log in the v140 source differs from the v1.0.0 release.",
     "sections": [
         {
             "id": "sec-01",
@@ -161,7 +161,7 @@ CHAPTER = {
                     'Use <strong>Plan</strong> to build a route and <strong>Query</strong> to find or match FR24 tracks. Open <strong>Log</strong> for your <a href="ecosystem.html#sec-06">Flight Log</a>. Record on an iPhone or an iPad with a location source, even without a plan. Mac Catalyst and Local Web import GPX, KML or CSV tracks into their own local libraries without recording device location.',
                 ),
                 p_bi(
-                    "以下五个模拟飞行场景沿用 v1.0.0 的 40 张截图（<code>Media/workflows/</code>），不显示 v135 新增的「记录」页签。用右上角语言和主题开关切换 iPhone 竖屏与 iPad 横屏截图的中英及日夜版本。",
+                    "以下五个模拟飞行场景沿用 v1.0.0 的 40 张截图（<code>Media/workflows/</code>），不显示后续新增的「记录」页签。用右上角语言和主题开关切换 iPhone 竖屏与 iPad 横屏截图的中英及日夜版本。",
                     "The five simulator walkthroughs use the 40 v1.0.0 screenshots in <code>Media/workflows/</code>, before the Log tab was added. Use the language and theme switches to see the matching iPhone portrait and iPad landscape captures.",
                 ),
                 h3_bi("工作流 01 · Plan：本地航路规划、可视化微调与格式交换", "Workflow 01 · Plan: Local Route Planning, Visual Editing & Exchange"),
@@ -231,12 +231,12 @@ CHAPTER = {
             "num": "04",
             "kicker_zh": "04 · 当前源码树 vs 历史归档边界",
             "kicker_en": "04 · Active Source Tree vs. Historical Archive",
-            "title_zh": "v135 源码、v1.0.0（构建 4）与历史归档",
-            "title_en": "Source v135, Version 1.0.0 (Build 4) and Archives",
+            "title_zh": "v140 源码、v1.0.0（构建 4）与历史归档",
+            "title_en": "Source v140, Version 1.0.0 (Build 4) and Archives",
             "body": "\n".join([
                 p_bi(
-                    "飞行记录本及日夜界面配色优化对应源码中的 Web 资源版本 <code>20261222-flight-log-v135</code>，不是新的发行版。下表所列 v1.0.0（构建 4）的 IPA、DMG 与 Web ZIP 均使用 v132，不含「记录」页签。历史包的校验结果不适用于新源码。",
-                    "Flight Log and the refined Night/Day theme belong to Web resource version <code>20261222-flight-log-v135</code> in source, not a new release. The v1.0.0 (build 4) IPA, DMG and Web ZIP below use v132 and do not include Log. Archive checks do not validate later source changes.",
+                    "飞行记录本及日夜界面配色优化对应源码中的 Web 资源版本 <code>20261224-panel-layout-v140</code>，不是新的发行版。下表所列 v1.0.0（构建 4）的 IPA、DMG 与 Web ZIP 均使用 v132，不含「记录」页签。历史包的校验结果不适用于新源码。",
+                    "Flight Log and the refined Night/Day theme belong to Web resource version <code>20261224-panel-layout-v140</code> in source, not a new release. The v1.0.0 (build 4) IPA, DMG and Web ZIP below use v132 and do not include Log. Archive checks do not validate later source changes.",
                 ),
                 table(
                     [

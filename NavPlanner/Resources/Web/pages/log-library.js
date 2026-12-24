@@ -76,17 +76,6 @@ function timestamp(time) {
   return new Date(time * 1000).toISOString().replace("T", " ").replace(".000Z", "Z");
 }
 
-function formatStorage(bytes) {
-  const units = ["B", "KB", "MB", "GB"];
-  let size = Math.max(0, Number(bytes) || 0);
-  let unit = 0;
-  while (size >= 1024 && unit < units.length - 1) {
-    size /= 1024;
-    unit++;
-  }
-  return size.toFixed(unit ? 1 : 0) + " " + units[unit];
-}
-
 // Local PMDG DB airport autocomplete reusing SimNav Studio's .search-results styling.
 export function attachAirportAutocomplete(input, searchAirports) {
   if (!input || !searchAirports) return () => {};
@@ -480,6 +469,8 @@ export function createLogLibrary({
   const tr = (key, vars) => t("log.library." + key, vars);
   let query = "";
   let favoritesOnly = false;
+  const batchSize = 50;
+  let visibleLimit = batchSize;
   let redraw = null;
   let cleanups = [];
   const renameDrafts = new Map();
@@ -567,7 +558,7 @@ export function createLogLibrary({
   }
 
   // Embedded Logbook list rendered directly inside #logMain.
-  function renderLogbook(container, { records = [], bytes = 0, activeId = null, currentId = null, onChanged }) {
+  function renderLogbook(container, { records = [], activeId = null, currentId = null, onChanged }) {
     if (!container) return;
     container.replaceChildren();
     const toolbar = element("div", "log-lib-toolbar");
@@ -590,28 +581,46 @@ export function createLogLibrary({
     const count = element("span", "log-lib-meta");
     count.setAttribute("role", "status");
     filterRow.append(filterPills, count);
+    toolbar.hidden = !records.length;
     toolbar.append(searchRow, filterRow);
 
-    const list = element("div", "log-lib-list");
-    container.append(toolbar, list);
+    const list = element("div", "log-lib-list log-flight-list");
+    const more = button(t("log.more"), () => {
+      visibleLimit += batchSize;
+      drawCards(true);
+    });
+    more.classList.add("log-lib-more");
+    container.append(toolbar, list, more);
 
-    const storage = formatStorage(bytes);
+    const refreshCards = onChanged ?? drawCards;
+    const searchText = new Map();
 
-    function drawCards() {
+    function matches(item, terms) {
+      if (favoritesOnly && !item.favorite) return false;
+      if (!terms.length) return true;
+      if (!searchText.has(item)) {
+        const dates = item.untimed ? tr("noTime") : formatTime(item.started) + " " + timestamp(item.started);
+        const route = [item.departure, item.arrival].filter(Boolean).join(" → ");
+        searchText.set(item, [dates, item.name, item.flight, route, item.notes].join(" ").toLowerCase());
+      }
+      const text = searchText.get(item);
+      return terms.every(word => text.includes(word));
+    }
+
+    function drawCards(append = false) {
       query = search.value;
       allBtn.classList.toggle("active", !favoritesOnly);
       favBtn.classList.toggle("active", favoritesOnly);
+      allBtn.ariaPressed = String(!favoritesOnly);
+      favBtn.ariaPressed = String(favoritesOnly);
       const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
-      list.replaceChildren();
+      const matchesFilter = records.filter(item => matches(item, terms));
+      if (!append) list.replaceChildren();
 
-      for (const item of records) {
-        if (favoritesOnly && !item.favorite) continue;
+      for (const item of matchesFilter.slice(list.childElementCount, visibleLimit)) {
         const date = item.untimed ? tr("noTime") : formatTime(item.started);
         const route = [item.departure, item.arrival].filter(Boolean).join(" → ");
         const flightMeta = [item.flight, route].filter(Boolean).join(" · ");
-        const haystack = [date, item.untimed ? "" : timestamp(item.started), item.name, flightMeta, item.notes].join(" ").toLowerCase();
-        if (terms.length && !terms.every(word => haystack.includes(word))) continue;
-
         const card = element("article", "log-flight-card" + (item.id === currentId ? " is-current-drawn" : ""));
         const openBtn = element("button", "log-flight-open");
         openBtn.type = "button";
@@ -626,7 +635,7 @@ export function createLogLibrary({
         head.append(titleEl, badges);
         openBtn.append(head);
 
-        if (route || item.flight) {
+        if (item.name && flightMeta && item.name !== flightMeta) {
           openBtn.append(element("div", "log-flight-route", [route, item.flight].filter(Boolean).join(" · ")));
         }
         const peakAlt = Number.isFinite(item.maxAltitudeM)
@@ -651,8 +660,7 @@ export function createLogLibrary({
               try {
                 const updated = await request("edit", { id: item.id, revision: item.revision ?? item.id, favorite: !item.favorite });
                 Object.assign(item, updated);
-                drawCards();
-                onChanged?.();
+                refreshCards();
               } catch (e) { notify(e.message || String(e)); }
               finally { star.disabled = false; }
             });
@@ -677,8 +685,7 @@ export function createLogLibrary({
                   const updated = await request("edit", { id: item.id, revision: item.revision ?? item.id, name: input.value.trim() });
                   Object.assign(item, updated);
                   renameDrafts.delete(item.id);
-                  drawCards();
-                  onChanged?.();
+                  refreshCards();
                 } catch (e) { notify(e.message || String(e)); }
                 finally { save.disabled = false; }
               }, "primary-button");
@@ -704,8 +711,7 @@ export function createLogLibrary({
                   notify(tr("deleted"), "success");
                   const idx = records.indexOf(item);
                   if (idx >= 0) records.splice(idx, 1);
-                  drawCards();
-                  onChanged?.();
+                  refreshCards();
                 } catch (e) { notify(e.message || String(e)); }
                 finally { confirm.disabled = false; }
               }, "ghost-button danger-button");
@@ -721,15 +727,23 @@ export function createLogLibrary({
         }
         list.append(card);
       }
-      count.textContent = `${list.childElementCount} / ${records.length} · ${storage}`;
+      const matched = matchesFilter.length;
+      count.textContent = `${matched} / ${records.length}`;
+      more.hidden = matched <= visibleLimit;
+      if (!more.hidden) more.textContent = t("log.more") + " · " + (matched - visibleLimit);
       if (!list.childElementCount) {
         list.append(element("div", "log-lib-empty", tr(records.length ? "noMatch" : "empty")));
       }
     }
 
-    search.addEventListener("input", drawCards);
-    allBtn.addEventListener("click", () => { favoritesOnly = false; drawCards(); });
-    favBtn.addEventListener("click", () => { favoritesOnly = true; drawCards(); });
+    function filter(favorites) {
+      favoritesOnly = favorites;
+      visibleLimit = batchSize;
+      drawCards();
+    }
+    search.addEventListener("input", () => filter(favoritesOnly));
+    allBtn.addEventListener("click", () => filter(false));
+    favBtn.addEventListener("click", () => filter(true));
     drawCards();
   }
 

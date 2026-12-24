@@ -184,6 +184,8 @@ export const TRANSLATIONS = {
   "log.follow": { "zh-Hans": "跟随位置", en: "Follow" },
   "log.fit": { "zh-Hans": "显示全程", en: "Fit track" },
   "log.profile": { "zh-Hans": "飞行剖面", en: "Flight profile" },
+  "log.profileBreak": { "zh-Hans": "航迹间断", en: "Track gap" },
+  "log.inspecting": { "zh-Hans": "查看历史点", en: "Past fix" },
   "log.compare": { "zh-Hans": "对照图层", en: "Compare" },
   "log.comparePlan": { "zh-Hans": "计划航路", en: "Plan" },
   "log.compareFR24": { "zh-Hans": "已载入 FR24", en: "Loaded FR24" },

@@ -10243,8 +10243,8 @@ function installDetailPanelScrollPerformance() {
 }
 
 /**
- * 功能：切换 iPad 详情栏中的 Airport / Query / Calculate / Settings 页面。
- * 输入：tab 为 airport、query、calculate 或 settings。
+ * 功能：切换详情栏页签，不调整面板或地图尺寸。
+ * 输入：tab 为 airport、query、calculate、log 或 settings。
  * 输出：无返回值；只切换右侧详情区域，不触碰地图状态。
  */
 function setDetailTab(tab) {
@@ -19236,21 +19236,8 @@ function logUsesDrawer() {
     && window.matchMedia("(max-width: 1024px) and (orientation: landscape)").matches);
 }
 
-let previousPanelRatio;
-let logPanelRatio;
 function syncLogPage() {
-  const drawer = logUsesDrawer();
-  const tab = drawer ? state.activeMobileTab : state.activeDetailTab;
-  if (drawer && tab === "log" && previousPanelRatio == null) {
-    previousPanelRatio = state.mobilePanelMapRatio;
-    const available = window.innerHeight / effectiveUIZoomScale() - 50;
-    applyMobilePanelMapRatio(logPanelRatio ?? Math.min(51, (1 - 370 / Math.max(1, available)) * 100));
-  } else if ((!drawer || tab !== "log") && previousPanelRatio != null) {
-    logPanelRatio = state.mobilePanelMapRatio;
-    applyMobilePanelMapRatio(previousPanelRatio);
-    previousPanelRatio = null;
-  }
-  flightLog?.setTab(tab);
+  flightLog?.setTab(logUsesDrawer() ? state.activeMobileTab : state.activeDetailTab);
 }
 
 function showLogTab() {

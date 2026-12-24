@@ -10,7 +10,7 @@ const defaults = {
 const markKinds = ["taxi", "takeoff", "cruise", "descent", "turbulence", "landing", "gate", "custom"];
 const playSpeeds = [1, 5, 20, 60];
 const finite = Number.isFinite;
-const whole = value => finite(value) ? Math.round(value).toLocaleString("en-US") : "—";
+const whole = value => finite(value) ? (Math.round(value) || 0).toLocaleString("en-US") : "—";
 
 function formatDuration(seconds) {
   if (!finite(seconds)) return "—";
@@ -54,8 +54,7 @@ function downsampleForTrackMatch(points, maxCount = 550) {
   return picked.map(toPayload);
 }
 
-// Seek to a measurement, never an interpolated position across a pause.
-function sampleIndex(points, time, gapLimit = 15) {
+function firstAfter(points, time) {
   let left = 0;
   let right = points.length;
   while (left < right) {
@@ -63,13 +62,25 @@ function sampleIndex(points, time, gapLimit = 15) {
     if (points[mid].time <= time) left = mid + 1;
     else right = mid;
   }
+  return left;
+}
+
+// Seek to a measurement, never an interpolated position across a pause.
+function sampleIndex(points, time, gapLimit = 15, boundaries) {
+  const left = firstAfter(points, time);
   if (!left) return -1;
   const previous = points[left - 1];
   const next = points[left];
-  if (previous.time === time) return left - 1;
-  if (!next) return time - previous.time > 15 ? -1 : left - 1;
-  if (next.segment !== previous.segment || next.time - previous.time > gapLimit) return -1;
-  return time - previous.time < next.time - time ? left - 1 : left;
+  if (!next && time - previous.time > 15) return -1;
+  if (next && previous.time !== time && (startsSegment(previous, next) || next.time - previous.time > gapLimit)) return -1;
+  const index = !next || time - previous.time < next.time - time ? left - 1 : left;
+  // A pause is already a hard boundary before the next fix arrives. Pressure
+  // and position have independent samples, but share these recording windows.
+  if (boundaries?.length) {
+    const windowIndex = firstAfter(boundaries, time);
+    if (boundaries[windowIndex - 1]?.kind === "pause" || firstAfter(boundaries, points[index].time) !== windowIndex) return -1;
+  }
+  return index;
 }
 
 function verticalRate(points, index) {
@@ -136,6 +147,7 @@ export function createFlightLog(context) {
   let footprintsData = null;
   let detectedAirports = null;
   let trimWindow = null;
+  let trimFrame = 0;
   let activeDialog = "";
   let mapLayer;
   let lastTimeline = "";
@@ -153,16 +165,23 @@ export function createFlightLog(context) {
   let lastPlayStamp = 0;
   let summaryXteCache = null;
   let referenceCache = null;
-  let playbackGap = 15;
   let detectionVersion = 0;
   let librarySequence = 0;
   let pendingStart = false;
   let showBookExplicitly = false;
   let footprintsVersion = 0;
 
-  const formatTime = value => finite(value) ? new Date(value * 1000).toLocaleString(currentLanguage(), {
-    year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
-  }) : "—";
+  const dateFormatters = new Map();
+  function formatTime(value) {
+    if (!finite(value)) return "—";
+    const language = currentLanguage();
+    if (!dateFormatters.has(language)) {
+      dateFormatters.set(language, new Intl.DateTimeFormat(language, {
+        year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+      }));
+    }
+    return dateFormatters.get(language).format(value * 1000);
+  }
   const formatDistance = m => {
     if (!finite(m)) return "—";
     const value = settings.metric ? m / 1000 : m / 1852;
@@ -214,9 +233,18 @@ export function createFlightLog(context) {
     shareSouvenir,
     searchAirports: context.searchAirports,
     onTrimPreview: nextTrim => {
+      if (trimWindow?.start === nextTrim?.start && trimWindow?.end === nextTrim?.end) return;
       trimWindow = nextTrim;
-      if (record && mapLayer) {
-        render(false);
+      if (!nextTrim) {
+        cancelAnimationFrame(trimFrame);
+        trimFrame = 0;
+        if (record && mapLayer) render();
+      } else if (!trimFrame) {
+        // Keep range values and export options synchronous, but draw at most once per frame.
+        trimFrame = requestAnimationFrame(() => {
+          trimFrame = 0;
+          if (record && libraryVisible && trimWindow) render();
+        });
       }
     },
     formatTime,
@@ -355,7 +383,7 @@ export function createFlightLog(context) {
       </div>
       <div class="fl-device-options" style="display:grid;gap:8px;">
         <div class="log-kv-row"><span data-i18n="log.power">${tr("power")}</span></div>
-        <div class="log-power-group" role="radiogroup" aria-label="${tr("power")}" data-i18n-aria-label="log.power">
+        <div class="log-power-group" role="group" aria-label="${tr("power")}" data-i18n-aria-label="log.power">
           <button type="button" class="log-power-choice" data-log-power="auto" data-i18n="log.auto">${tr("auto")}</button>
           <button type="button" class="log-power-choice" data-log-power="max" data-i18n="log.maxPower">${tr("maxPower")}</button>
           <button type="button" class="log-power-choice" data-log-power="best" data-i18n="log.best">${tr("best")}</button>
@@ -371,7 +399,7 @@ export function createFlightLog(context) {
         <div class="helper-text" data-i18n="log.privacy">${tr("privacy")}</div>
       </div>
       ${kvRow("storage")}
-      <div class="log-btn-row cols-1">${button("show", "openBook")}</div>
+      <div class="log-btn-row">${button("show", "openBook")}</div>
     `;
 
     // Redesigned Flight Log tab inside #logMain
@@ -397,7 +425,7 @@ export function createFlightLog(context) {
             <span id="fl-auth" class="log-pill" aria-live="polite"></span>
           </div>
           <div id="fl-accuracy" class="helper-text" hidden></div>
-          <div class="log-btn-row is-primary-bar cols-1">${button("start", "start", "primary")}</div>
+          <div class="log-btn-row is-primary-bar">${button("start", "start", "primary")}</div>
           <div class="log-btn-row">
             ${button("preview", "preflight")}
             ${button("maps", "layer")}
@@ -405,13 +433,6 @@ export function createFlightLog(context) {
           <div id="fl-permissions" class="log-btn-row" hidden>
             ${button("precision", "precision")}
             ${button("permissions", "permissions")}
-          </div>
-          <div id="fl-always-banner" class="log-detect-banner" hidden>
-            <div>
-              <strong data-i18n="log.alwaysTitle">${tr("alwaysTitle")}</strong>
-              <span data-i18n="log.alwaysHint">${tr("alwaysHint")}</span>
-            </div>
-            ${button("always", "alwaysUpgrade")}
           </div>
           <div class="log-kv-list">
             ${kvRow("sensor")}
@@ -429,6 +450,14 @@ export function createFlightLog(context) {
           </label>
           <div class="helper-text" data-i18n="log.privacy">${tr("privacy")}</div>
         </div>
+
+        <details class="log-details" id="fl-always-banner" hidden>
+          <summary data-i18n="log.alwaysTitle">${tr("alwaysTitle")}</summary>
+          <div class="log-details-body">
+            <span class="helper-text" data-i18n="log.alwaysHint">${tr("alwaysHint")}</span>
+            ${button("always", "alwaysUpgrade")}
+          </div>
+        </details>
 
         <details class="log-details" id="fl-meta">
           <summary data-i18n="log.metadata">${tr("metadata")}</summary>
@@ -490,9 +519,12 @@ export function createFlightLog(context) {
             </div>
             <div class="log-clock" id="fl-clock">00:00:00</div>
           </div>
-          <div class="log-card-head">
-            <span id="fl-health" class="log-pill" aria-live="polite"></span>
-            <span id="fl-errors" class="log-lib-meta"></span>
+          <div class="log-card-head log-status-row">
+            <div class="log-status-copy">
+              <span id="fl-health" class="log-pill" aria-live="polite"></span>
+              <span id="fl-errors" class="log-lib-meta"></span>
+            </div>
+            <div id="fl-extra" hidden>${button("activity", "restart")}</div>
           </div>
           <div class="log-pfd-grid">
             ${pfdTile("alt", "alt")}
@@ -508,18 +540,51 @@ export function createFlightLog(context) {
             <span id="fl-cursor"></span>
           </div>
           <div id="fl-warning" role="status" class="log-warn-box" hidden></div>
-          <div id="fl-access" class="log-btn-row cols-1" hidden>${button("recheck", "recheck")}</div>
+          <div id="fl-access" class="log-btn-row" hidden>${button("recheck", "recheck")}</div>
 
-          <!-- Playback & map controls (Debrief) -->
+          <!-- Live recording primary action bar -->
+          <div class="log-btn-row is-primary-bar" id="fl-live-actions" hidden>
+            ${button("mark", "event.mark")}
+            ${button("pause", "event.pause")}
+            ${button("resume", "event.resume", "primary")}
+            ${button("finish", "end", "ghost", "danger-button")}
+          </div>
+
+          <!-- Confirm end / discard -->
+          <div id="fl-confirm" class="log-card" hidden>
+            <strong id="fl-question"></strong>
+            <div class="log-btn-row">
+              ${button("cancel", "cancel")}
+              ${button("discard", "discard", "ghost", "danger-button")}
+              ${button("save", "save", "primary")}
+            </div>
+          </div>
+
+          <!-- 1-tap Quick-Mark pill tray (Live) -->
+          <div id="fl-mark-box" class="log-quick-marks" hidden>
+            <div class="log-card-head">
+              <strong class="log-card-title" id="fl-mark-heading" data-i18n="log.quickMarkTitle">${tr("quickMarkTitle")}</strong>
+              <button type="button" class="ghost-button compact-button" id="fl-mark-close" data-log="cancel">${tr("cancel")}</button>
+            </div>
+            <div class="log-pill-grid" id="fl-mark-kinds">
+              ${markKinds.map(kind => `<button type="button" class="log-mark-pill" data-log-quickmark="${kind}" data-i18n="log.${kind}">${tr(kind)}</button>`).join("")}
+            </div>
+            <div id="fl-mark-note-wrap" class="log-mark-note-row" hidden>
+              <input id="fl-markNote" maxlength="220" autocomplete="off" spellcheck="false" placeholder="${tr("markNote")}" data-i18n-placeholder="log.markNote"/>
+              ${button("add", "addNote", "primary")}
+            </div>
+          </div>
+
+          <!-- Playback & map controls -->
           <div id="fl-playback-bar" class="log-playback-bar" hidden>
             ${button("play", "play")}
-            <div class="log-speed-group" role="group" aria-label="${tr("playSpeed")}">
-              ${playSpeeds.map(s => `<button type="button" class="log-speed-btn${s === playSpeed ? " active" : ""}" data-log-speed="${s}">${s}×</button>`).join("")}
+            <div class="log-speed-group" role="group" aria-label="${tr("playSpeed")}" data-i18n-aria-label="log.playSpeed">
+              ${playSpeeds.map(s => `<button type="button" class="log-speed-btn${s === playSpeed ? " active" : ""}" aria-pressed="${s === playSpeed}" data-log-speed="${s}">${s}×</button>`).join("")}
             </div>
             ${button("summaryReset", "toSummary")}
           </div>
 
-          <div class="log-btn-row cols-3" id="fl-map-controls">
+          <div class="log-btn-row" id="fl-map-controls">
             ${button("follow", "follow")}
             ${button("fit", "fit")}
             ${button("keepMap", "keepMap")}
@@ -536,41 +601,7 @@ export function createFlightLog(context) {
           </div>
         </div>
 
-        <!-- Live recording primary action bar -->
-        <div class="log-btn-row is-primary-bar cols-3" id="fl-live-actions" hidden>
-          ${button("mark", "event.mark")}
-          ${button("pause", "event.pause")}
-          ${button("resume", "event.resume", "primary")}
-          ${button("finish", "end", "ghost", "danger-button")}
-        </div>
-
-        <!-- Confirm end / discard -->
-        <div id="fl-confirm" class="log-card" hidden>
-          <strong id="fl-question"></strong>
-          <div class="log-btn-row cols-3">
-            ${button("cancel", "cancel")}
-            ${button("discard", "discard", "ghost", "danger-button")}
-            ${button("save", "save", "primary")}
-          </div>
-        </div>
-
-        <!-- 1-tap Quick-Mark pill tray (Live) -->
-        <div id="fl-mark-box" class="log-quick-marks" hidden>
-          <div class="log-card-head">
-            <strong class="log-card-title" id="fl-mark-heading" data-i18n="log.quickMarkTitle">${tr("quickMarkTitle")}</strong>
-            <button type="button" class="ghost-button compact-button" data-log="cancel" data-i18n="log.skipNote">${tr("skipNote")}</button>
-          </div>
-          <div class="log-pill-grid">
-            ${markKinds.map(kind => `<button type="button" class="log-mark-pill" data-log-quickmark="${kind}" data-i18n="log.${kind}">${tr(kind)}</button>`).join("")}
-          </div>
-          <div id="fl-mark-note-wrap" class="log-mark-note-row" hidden>
-            <input id="fl-markNote" maxlength="220" autocomplete="off" spellcheck="false" placeholder="${tr("markNote")}" data-i18n-placeholder="log.markNote"/>
-            ${button("add", "addNote", "primary")}
-          </div>
-        </div>
-
-        <!-- Live Activity restart button -->
-        <div id="fl-extra" class="log-btn-row cols-1" hidden>${button("activity", "restart")}</div>
+        <div id="fl-profile"></div>
 
         <!-- Auto-detected Airports + Real-to-Sim Route Match (Debrief) -->
         <div id="fl-detect-card" class="log-card" hidden>
@@ -585,13 +616,10 @@ export function createFlightLog(context) {
             </div>
             ${button("applyDetected", "detect.apply")}
           </div>
-          <div class="log-btn-row cols-1" id="fl-match-row">
+          <div class="log-btn-row" id="fl-match-row">
             ${button("matchPlan", "matchPlan", "primary")}
           </div>
         </div>
-
-        <!-- Profile Chart -->
-        <div id="fl-profile"></div>
 
         <!-- OOOI & Flight Phase Analysis Card (Estimated) -->
         <div id="fl-phases-card" class="log-card" hidden>
@@ -681,7 +709,9 @@ export function createFlightLog(context) {
       node.disabled = settingsPending;
     }
     for (const node of settingsHost.querySelectorAll("[data-log-power]")) {
-      node.classList.toggle("active", node.dataset.logPower === (settings.power || "auto"));
+      const selected = node.dataset.logPower === (settings.power || "auto");
+      node.classList.toggle("active", selected);
+      node.ariaPressed = String(selected);
       node.disabled = settingsPending;
     }
     for (const node of main.querySelectorAll("[data-log-color]")) {
@@ -774,11 +804,18 @@ export function createFlightLog(context) {
   }
 
   function formatBytes(bytes) {
-    const mb = (Number(bytes) || 0) / 1048576;
-    return mb.toFixed(1) + " MiB";
+    const units = ["B", "KB", "MB", "GB"];
+    let size = Math.max(0, Number(bytes) || 0);
+    let unit = 0;
+    while (size >= 1024 && unit < units.length - 1) {
+      size /= 1024;
+      unit++;
+    }
+    return size.toFixed(unit ? 1 : 0) + " " + units[unit];
   }
 
   function renderCareerAndLogbook() {
+    if (get("logbook").hidden || libraryVisible) return;
     const finished = allRecords.filter(r => r.state === "finished");
     let totalDistM = 0;
     let totalDurS = 0;
@@ -798,23 +835,22 @@ export function createFlightLog(context) {
     put("stat-count", String(finished.length));
     put("stat-airports", String(airports.size));
     put("career-storage", formatBytes(storageBytes));
-    put("storage", formatBytes(storageBytes));
 
     const recordParts = [];
     if (finite(maxAltM)) recordParts.push(`${tr("maxAlt")} ${formatAltLabel(maxAltM)}`);
     if (finite(maxSpdMps)) recordParts.push(`${tr("maxSpeed")} ${speed(maxSpdMps)} ${speedUnit()}`);
     put("career-records", recordParts.join(" · "));
 
+    show("career-records", recordParts.length > 0);
     const fpBtn = action("footprints");
     if (fpBtn) {
       fpBtn.disabled = finished.length === 0;
-      fpBtn.classList.toggle("is-teal-active", footprintsActive);
+      fpBtn.ariaPressed = String(footprintsActive);
       fpBtn.textContent = footprintsActive ? tr("footprintsOff") : tr("footprints");
     }
 
     library.renderLogbook(get("logbook-list"), {
       records: allRecords,
-      bytes: storageBytes,
       activeId: status.active?.id || null,
       currentId: record?.summary.id || null,
       onChanged: () => {
@@ -835,6 +871,7 @@ export function createFlightLog(context) {
     }
     allRecords = data.records || [];
     storageBytes = data.bytes || 0;
+    put("storage", formatBytes(storageBytes));
     renderCareerAndLogbook();
   }
 
@@ -930,9 +967,10 @@ export function createFlightLog(context) {
   }
 
   function renderPhases(phases) {
-    const showPhases = Boolean(phases && !isLive());
-    show("phases-card", showPhases);
-    if (!showPhases) return;
+    if (!phases || isLive()) {
+      show("phases-card", false);
+      return;
+    }
 
     put("ph-off", finite(phases.takeoffTime) ? utc(phases.takeoffTime) : "—");
     put("ph-on", finite(phases.landingTime) ? utc(phases.landingTime) : "—");
@@ -963,8 +1001,15 @@ export function createFlightLog(context) {
     const descStr = fmtRate(phases.avgDescentMps);
     put("ph-rates", (climbStr === "—" && descStr === "—") ? "—" : `${climbStr} / ${descStr}`);
 
+    const estimates = get("phases-card").querySelectorAll(".log-phase-grid:not(#fl-cabin-box) strong");
+    let hasEstimate = false;
+    for (const value of estimates) {
+      value.parentElement.hidden = value.textContent === "—";
+      if (!value.parentElement.hidden) hasEstimate = true;
+    }
     const hasCabin = finite(phases.maxCabinAltitudeM) || finite(phases.minCabinPressureHPa);
     show("cabin-box", hasCabin);
+    show("phases-card", hasCabin || hasEstimate);
     if (hasCabin) {
       const peakAlt = finite(phases.maxCabinAltitudeM) ? `${altitude(phases.maxCabinAltitudeM)} ${altitudeUnit()}` : "—";
       const minHpa = finite(phases.minCabinPressureHPa) ? ` (${phases.minCabinPressureHPa.toFixed(0)} hPa)` : "";
@@ -1049,12 +1094,16 @@ export function createFlightLog(context) {
     put("delay", secs(finite(point?.received) ? Math.max(0, point.received - point.time) : null));
     put("speedAccuracy", finite(point?.speedAccuracy) ? point.speedAccuracy.toFixed(1) + " m/s" : "—");
     put("courseAccuracy", finite(point?.courseAccuracy) ? whole(point.courseAccuracy) + "°" : "—");
-    const pressure = !orderedBySample() && finite(time) && record.pressure[sampleIndex(record.pressure, time)];
-    const validP = pressure && Math.abs(pressure.time - time) <= 15 ? pressure : null;
+    const validP = pressureAt(time);
     put("cabin", validP ? validP.hPa.toFixed(1) + " hPa" : "—");
     const cabM = validP ? isaCabinAltitudeMeters(validP.hPa) : null;
     put("cabinAlt", cabM != null ? `${altitude(cabM)} ${altitudeUnit()}` : "—");
     return { validP, cabM };
+  }
+
+  function pressureAt(time) {
+    if (orderedBySample() || !finite(time)) return null;
+    return record.pressure[sampleIndex(record.pressure, time, 15, intervals.boundaries)] ?? null;
   }
 
   function renderSummaryHero() {
@@ -1072,17 +1121,19 @@ export function createFlightLog(context) {
     put("trackAngleUnit", settings.metric ? "km" : "NM");
     put("trackAngle", finite(s.distanceM) ? (settings.metric ? (s.distanceM / 1000).toFixed(1) : (s.distanceM / 1852).toFixed(1)) : "—");
 
-    const phaseCruise = finite(record.phases?.cruiseAltitudeM)
+    put("rate", finite(record.phases?.cruiseAltitudeM)
       ? `${tr("phase.cruise")} ${formatAltLabel(record.phases.cruiseAltitudeM)}`
-      : `${tr("actual")} ${formatDistance(s.distanceM)}`;
-    put("rate", phaseCruise);
+      : "");
     put("distance", s.untimed ? tr("library.noTime") : formatTime(s.started));
     const latest = record.points.at(-1);
     put("source", latest ? hint("source." + latest.source, "source.import") : "—");
-    put("cursor", tr("scrubHint"));
+    put("cursor", !untimed() && record.points.length > 1 ? tr("scrubHint") : "");
     const resetBtn = action("summaryReset");
     if (resetBtn) resetBtn.hidden = true;
-    profile.setReadout(`${tr("maxAlt")} ${altitude(s.maxAltitudeM)} ${altitudeUnit()} · ${tr("maxSpeed")} ${speed(s.maxSpeedMps)} ${speedUnit()}`);
+    const peaks = [];
+    if (finite(s.maxAltitudeM)) peaks.push(`${tr("maxAlt")} ${altitude(s.maxAltitudeM)} ${altitudeUnit()}`);
+    if (finite(s.maxSpeedMps)) peaks.push(`${tr("maxSpeed")} ${speed(s.maxSpeedMps)} ${speedUnit()}`);
+    profile.setReadout(peaks.join(" · "));
     details(null, -1, null);
     updateComparisonMetrics(null);
     if (canPlot()) mapLayer?.cursor(null, { follow: false });
@@ -1104,7 +1155,7 @@ export function createFlightLog(context) {
     const stale = live && (!status.latest || age(latest) > 15 || status.active.state !== "recording" || status.warning);
     const index = live ? (stale ? -1 : points.length - 1)
       : orderedBySample() ? (finite(time) ? Math.round(time) : -1)
-      : untimed() ? -1 : sampleIndex(points, time, playing ? playbackGap : 15);
+      : untimed() ? -1 : sampleIndex(points, time, intervals.gapLimit, intervals.boundaries);
     const point = points[index];
     let health = "noSample";
     let tone = "is-warn";
@@ -1123,6 +1174,9 @@ export function createFlightLog(context) {
     } else if (live) {
       health = point.quality === "weak" ? "weak" : "healthy";
       tone = health === "healthy" ? "is-good" : "is-warn";
+    } else if (isLive()) {
+      health = "inspecting";
+      tone = "";
     } else {
       health = "status.finished";
       tone = "is-good";
@@ -1155,8 +1209,8 @@ export function createFlightLog(context) {
     if (resetBtn) resetBtn.hidden = live;
 
     const readoutParts = [
-      point ? `${altitude(point.altitudeM)} ${altitudeUnit()}` : "—",
-      point ? `${speed(point.speedMps)} ${speedUnit()}` : "",
+      finite(point?.altitudeM) ? `${altitude(point.altitudeM)} ${altitudeUnit()}` : "",
+      finite(point?.speedMps) ? `${speed(point.speedMps)} ${speedUnit()}` : "",
       validP && cabM != null ? `${tr("cabinAltShort")} ${altitude(cabM)} ${altitudeUnit()} (${validP.hPa.toFixed(0)} hPa)` : "",
       !untimed() && finite(stamp) ? utc(stamp) : "",
     ].filter(Boolean);
@@ -1164,7 +1218,7 @@ export function createFlightLog(context) {
 
     updateComparisonMetrics(point);
     if (!live) profile.cursor(time);
-    if (canPlot()) mapLayer?.cursor(point || null, { follow: follow && !live });
+    if (canPlot()) mapLayer?.cursor(point || null, { follow: follow && !isLive() });
   }
 
   function renderTimeline() {
@@ -1178,7 +1232,12 @@ export function createFlightLog(context) {
       text: event.kind === "interruption" ? hint("error." + event.text, "lost") : event.text,
     }));
     const gaps = record.timing?.gaps || [];
-    intervals = { gaps: gaps.length, longest: 0, sparse: record.timing?.sparse || 0 };
+    const boundaries = events.filter(e => e.kind === "pause" || e.kind === "resume")
+      .sort((a, b) => a.time - b.time);
+    // Use one cadence for the plot, playback and manual scrubbing. A sparse
+    // import may still have a continuous leg; show its nearest real sample.
+    const gapLimit = orderedBySample() || untimed() ? 15 : importedGapLimit(record.points);
+    intervals = { gaps: gaps.length, longest: 0, sparse: record.timing?.sparse || 0, boundaries, gapLimit };
     for (const { start, end, reason } of gaps) {
       intervals.longest = Math.max(intervals.longest, end - start);
       const label = reason === "waiting" ? tr(reason) : reason && hint("error." + reason, "lost");
@@ -1266,7 +1325,6 @@ export function createFlightLog(context) {
       return;
     }
     playing = true;
-    playbackGap = importedGapLimit(record.points);
     debriefMode = "cursor";
     const bySample = orderedBySample();
     const minT = bySample ? 0 : record.summary.started;
@@ -1312,8 +1370,11 @@ export function createFlightLog(context) {
     const waiting = live && (age(status.latest) > 15 || !!status.warning || !running);
     const comparePlan = action("plan")?.ariaPressed === "true";
     const compareFR24 = action("fr24")?.ariaPressed === "true";
+    renderTimeline();
     const options = {
       revision: version,
+      boundaries: intervals.boundaries,
+      gapLimit: intervals.gapLimit,
       live,
       waiting,
       follow: active() && live && follow && running && !waiting,
@@ -1332,9 +1393,7 @@ export function createFlightLog(context) {
     if (shouldKeepMapVisible()) {
       mapLayer.render(record, options);
     }
-    if (active() && !libraryVisible) {
-      profile.render(record, options);
-    }
+    const heldTime = active() && !libraryVisible ? profile.render(record, options) : null;
 
     const heroCard = get("hero-card");
     if (heroCard) heroCard.classList.toggle("is-live-card", live);
@@ -1354,7 +1413,11 @@ export function createFlightLog(context) {
     action("fr24").disabled = !compare.length;
     action("export").disabled = !record.points.length;
     action("new").textContent = "← " + tr(status.active && !live ? "active" : "backToBook");
-    show("noReference", !compare.length || !summary.plan?.length);
+    const hasReference = Boolean(compare.length || summary.plan?.length);
+    get("compare").querySelector(".log-btn-row").hidden = !hasReference;
+    show("noReference", !hasReference);
+    show("map-controls", record.points.length > 0);
+    show("color-bar", record.points.length > 0);
     show("live-actions", live && !activeDialog);
     show("review-actions", !live);
     show("playback-bar", !live && !untimed() && record.points.length > 1);
@@ -1362,6 +1425,11 @@ export function createFlightLog(context) {
     action("pause").hidden = !running;
     action("resume").hidden = running;
     action("mark").hidden = !running;
+    if (activeDialog === "finish") {
+      const empty = !summary.count && !record.points.length;
+      put("question", tr(empty ? "confirmEmpty" : "confirmEnd"));
+      action("discard").hidden = !empty;
+    }
 
     const device = status.device || {};
     show("access", live && device.capable && device.authorization !== "precise");
@@ -1378,13 +1446,14 @@ export function createFlightLog(context) {
     put("warning", warning.join(" · "));
     show("warning", warning.length > 0);
 
-    renderTimeline();
     statistics(summary);
     renderPhases(record.phases);
     renderDetectedAirports();
 
     const origin = orderedBySample() ? 0 : record.points[0]?.time ?? summary.started;
-    if (live) {
+    if (live && finite(heldTime)) {
+      seek(heldTime, false, true);
+    } else if (live) {
       seek(Date.now() / 1000, true, true);
     } else if (debriefMode === "cursor") {
       seek(cursorTime ?? origin, false, true);
@@ -1395,6 +1464,8 @@ export function createFlightLog(context) {
 
   function resetRecord() {
     stopPlayback();
+    cancelAnimationFrame(trimFrame);
+    trimFrame = 0;
     generation++;
     record = null;
     revision = "";
@@ -1445,9 +1516,6 @@ export function createFlightLog(context) {
     if (showReady) {
       show("link", context.flightPlan().plan.length > 1);
       updateDevice();
-    }
-    if (showBook) {
-      renderCareerAndLogbook();
     }
   }
 
@@ -1581,6 +1649,7 @@ export function createFlightLog(context) {
 
   function libraryPage(kind) {
     stopPlayback();
+    profile.cancelGesture();
     libraryVisible = true;
     views();
     scrollTop();
@@ -1700,10 +1769,13 @@ export function createFlightLog(context) {
       await back();
     } else if (name === "finish") {
       await open(result.openLog || id);
-    } else if (name === "start" || name === "resume") {
+    } else if (name === "start") {
       preview = false;
       if (result.active?.id) await open(result.active.id);
     } else if (record && isLive()) {
+      // Resume preserves the viewport and the existing trace. A revised journal
+      // still returns a replacement page rather than an incremental append.
+      if (name === "resume") preview = false;
       if (await loadPages(id, generation)) render();
     }
   }
@@ -1713,25 +1785,26 @@ export function createFlightLog(context) {
     show("confirm", name === "finish");
     show("mark-box", name === "mark");
     if (name === "mark") {
+      markTime = null;
+      put("mark-close", tr("cancel"));
+      show("mark-kinds", true);
       show("mark-note-wrap", false);
       put("mark-heading", tr("quickMarkTitle"));
     }
-    if (name === "finish") {
-      put("question", tr(record.points.length ? "confirmEnd" : "confirmEmpty"));
-      action("discard").hidden = !!record.points.length;
-    }
     render();
-    if (name) get(name === "mark" ? "mark-box" : "confirm")?.scrollIntoView({ block: "nearest" });
+    if (name) get(name === "mark" ? "mark-box" : "confirm").scrollIntoView({ block: "nearest" });
   }
 
   async function quickMark(kind) {
     const label = kind !== "custom" ? tr(kind) : "";
-    markPrefix = label;
     await control("mark", { name: label });
+    markPrefix = label;
+    show("mark-kinds", false);
     get("markNote").value = "";
+    put("mark-close", tr("skipNote"));
+    action("add").disabled = true;
     show("mark-note-wrap", true);
     put("mark-heading", `${tr("markSaved")} (${label || tr("event.mark")})`);
-    notify(tr("added"), "success");
     if (kind === "custom") get("markNote").focus();
   }
 
@@ -1877,10 +1950,6 @@ export function createFlightLog(context) {
         return renderSummaryHero();
       case "follow":
         follow = !follow;
-        if (follow && !isLive() && debriefMode === "cursor") {
-          const index = orderedBySample() ? Math.round(cursorTime) : sampleIndex(record.points, cursorTime);
-          mapLayer?.cursor(record.points[index], { follow });
-        }
         return render();
       case "fit":
         follow = false;
@@ -1950,6 +2019,7 @@ export function createFlightLog(context) {
     if (next !== "log") {
       footprintsVersion++;
       stopPlayback();
+      profile.cancelGesture();
       if (preview || status.authorizing) stopCheck().catch(error => notify(error.message));
       syncMapOverlayContext();
       if (next === "settings") {
@@ -1979,6 +2049,11 @@ export function createFlightLog(context) {
     updateDevice();
     if (!record && !libraryVisible) renderCareerAndLogbook();
     if (libraryVisible) library.localize();
+    if (activeDialog === "mark") {
+      const editing = !get("mark-note-wrap").hidden;
+      put("mark-close", tr(editing && !get("markNote").value.trim() ? "skipNote" : "cancel"));
+      if (editing) put("mark-heading", `${tr("markSaved")} (${markPrefix || tr("event.mark")})`);
+    }
     if (record) render();
   }
 
@@ -2005,7 +2080,8 @@ export function createFlightLog(context) {
       if (speedBtn) {
         playSpeed = Number(speedBtn.dataset.logSpeed) || 20;
         for (const b of main.querySelectorAll("[data-log-speed]")) {
-          b.classList.toggle("active", Number(b.dataset.logSpeed) === playSpeed);
+          b.classList.toggle("active", b === speedBtn);
+          b.ariaPressed = String(b === speedBtn);
         }
         return;
       }
@@ -2045,9 +2121,23 @@ export function createFlightLog(context) {
     });
   }
 
+  get("markNote").addEventListener("input", event => {
+    const hasText = Boolean(event.target.value.trim());
+    action("add").disabled = !hasText;
+    put("mark-close", tr(hasText ? "cancel" : "skipNote"));
+  });
+  get("markNote").addEventListener("keydown", event => {
+    if (event.key === "Enter" && !event.isComposing) action("add").click();
+  });
+
   indicator.addEventListener("click", () => {
     context.showLogTab();
-    if (status.active) run(() => open(status.active.id));
+    if (isLive()) {
+      if (activeDialog) get(activeDialog === "mark" ? "mark-box" : "confirm").scrollIntoView({ block: "nearest" });
+      else scrollTop();
+    } else if (status.active) {
+      run(() => open(status.active.id));
+    }
   });
 
   map.on("dragstart", () => {
@@ -2064,6 +2154,7 @@ export function createFlightLog(context) {
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
       stopPlayback();
+      profile.cancelGesture();
       clearTimeout(timer);
       if (preview || status.authorizing) stopCheck().catch(() => {});
       return;

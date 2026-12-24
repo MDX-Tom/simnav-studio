@@ -35,7 +35,7 @@
 
 .log-lib-search-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   gap: 7px;
   align-items: center;
 }
@@ -88,9 +88,9 @@ html[data-theme="day"] .log-lib-filter-pills {
 }
 
 html[data-theme="day"] .log-lib-filter-btn.active {
-  background: #ffffff;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12), inset 0 0 0 1px rgba(21, 112, 239, 0.24);
-  color: #0e59b5;
+  background: var(--action-active-background);
+  box-shadow: var(--action-active-shadow);
+  color: var(--action-active-color);
 }
 
 /* Flight Card — aligned with .query-flight-card */

@@ -168,6 +168,31 @@ html[data-theme="night"][data-dark-map-enabled="false"] {
   --map-loading-background: #dde4ea;
 }
 
+/* UI controls use the same active blue as the mobile tab bar. These scoped
+   variables stop the map renderer from inheriting the product control color. */
+html[data-theme="day"] :is(.planner-panel, .detail-panel, .mobile-bottom-tabs) {
+  --action-active-border: rgba(10, 88, 136, 0.72);
+  --action-active-background:
+    linear-gradient(180deg, rgba(26, 116, 164, 0.98), rgba(8, 76, 121, 0.96));
+  --action-active-color: #f7fcff;
+  --action-active-shadow:
+    0 4px 10px rgba(8, 76, 121, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  --action-active-hover-border: rgba(7, 68, 109, 0.86);
+  --action-active-hover-background:
+    linear-gradient(180deg, #136c9d, #063f67);
+  --action-active-hover-shadow:
+    0 5px 12px rgba(8, 76, 121, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.32);
+  --primary-btn-border: var(--action-active-border);
+  --primary-btn-background: var(--action-active-background);
+  --primary-btn-color: var(--action-active-color);
+  --primary-btn-shadow: var(--action-active-shadow);
+  --primary-btn-hover-border: var(--action-active-hover-border);
+  --primary-btn-hover-background: var(--action-active-hover-background);
+  --primary-btn-hover-shadow: var(--action-active-hover-shadow);
+}
+
 @media (prefers-color-scheme: light) {
   html:not([data-theme]),
   html[data-theme-mode="system"] {

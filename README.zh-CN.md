@@ -85,7 +85,7 @@ Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完�
 | 🗺️ | **多图层工作区与实时跟飞** | 独立控制底图、航路、Procedure、FR24 轨迹、导航图层（支持五档密度和单向航路箭头）与 ETOPS 圈并支持撤销/重做；支持本机回环 `127.0.0.1` UDP（X-Plane `DATA` / JSON）、HTTP 推流或内置离线演示飞行，配顶部精简 HUD、品红尾迹、`gs/20` 3 分钟预测向量与共享沿航路 TOD 同步。 |
 | 📐 | **飞行计算工作台** | 配置机型、重量、燃油、巡航、Cost Index（未改动失焦不覆写手调 Mach）、阶梯爬升建议、保留爬升/下降包线的阶梯高度覆盖、真实高空 OAT/ISA 温度、ALTN 备降油量、自洽一键补齐最低起飞油，以及可导入/导出的自定义 JSON 机型性能包。 |
 | 📡 | **FR24 轨迹对照** | 先通过共享后端直接查询。只有 FR24 实际要求验证时，Apple/macOS Local Web 才打开 App 自有 WebKit 会话，Windows/Linux Local Web 才打开隔离的 Chromium 验证会话，完成后自动同步并关闭。无需填写官方 API，即可下载、绘制并拟合轨迹，Apple 文件选择器支持 GPX，Local Web 另支持 FR24 CSV/KML。 |
-| 📓 | **[记录 · 飞行记录本](docs/ecosystem.html#sec-06)**（源码 `20261222-flight-log-v135`，v1.0.0 不含此功能） | 重设计三态体验（**记录本 / 实录 / 复盘**），带生涯统计与交互式**全球足迹地图**。iPhone 或具备定位来源的 iPad 支持一键授权开录、`CLBackgroundActivitySession` 锁屏保活、三档精度（`auto/max/best`）、可选始终允许与快捷标记（Core Location 不证明纯 GNSS）。三端均支持 `.gpx/.kml/.csv` 导入、起降自动识别与反推模拟航路、轨迹估算 OOOI 阶段、独立 ISA 客舱高度、量化 XTE/ΔAlt/ΔDist 对照、四模式航迹着色，以及 GPX / 3D KML / CSV / GeoJSON / 本地高清 PNG 纪念卡导出。 |
+| 📓 | **[记录 · 飞行记录本](docs/ecosystem.html#sec-06)**（源码 `20261224-panel-layout-v140`，v1.0.0 不含此功能） | 重设计三态体验（**记录本 / 实录 / 复盘**），带生涯统计与交互式**全球足迹地图**。iPhone 或具备定位来源的 iPad 支持一键授权开录、`CLBackgroundActivitySession` 锁屏保活、三档精度（`auto/max/best`）、可选始终允许与快捷标记（Core Location 不证明纯 GNSS）。三端均支持 `.gpx/.kml/.csv` 导入、起降自动识别与反推模拟航路、轨迹估算 OOOI 阶段、独立 ISA 客舱高度、量化 XTE/ΔAlt/ΔDist 对照、四模式航迹着色，以及 GPX / 3D KML / CSV / GeoJSON / 本地高清 PNG 纪念卡导出。 |
 | 💾 | **离线地图、暗色矢量与航路走廊** | 导入或下载 PMTiles（支持 Protomaps v4 与 OpenMapTiles 及原生暗色航空矢量样式）、MBTiles、SQLite 瓦片库、旧版 `tiles/`，以及沿航路 ±50 NM 离线走廊包（瓦片 + Terrarium DEM + 离线气象快照）。 |
 | 🗄️ | **本地导航数据库** | 导入 `.s3db`、`.sqlite`、`.sqlite3` 或 `.db`，切换数据库、删除未使用副本，并恢复内置数据库。 |
 
@@ -253,7 +253,7 @@ Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完�
 1. 打开 **设置** → **外观**，可跟随系统主题或选择日间/夜间模式。
 2. **暗色模式地图**默认关闭，因此暗色 UI 会继续使用与亮色 UI 完全相同的地图来源和配色。开启后采用原生暗色样式——在线 `地形矢量` / `航空图` 以及离线 Protomaps v4 / OpenMapTiles 矢量包均直接原地切换为低眩光暗色航空矢量样式（不将离线矢量包强踢回在线底图）；不支持的栅格图源则自动切换到 ArcGIS World Dark Gray。
 3. UI 缩放提供 `-1`、`0`、`+1`、`+2`，默认等级为 `0`，每档以当前设备布局为基准相差 8%；Local Web 的等级 `0` / `100%` 采用原等级 0 大小的 92%（浏览器有效缩放为 82.8%），不改变 Apple 平台既有的等级 0 基准。
-4. 文字、控件、面板与地图界面会一起缩放，不改变地图的地理缩放级别；Apple App 与 Local Web 执行同一份 UI 源码，同时保留各自的平台基准。
+4. 文字、控件、面板与地图界面会一起缩放，不改变地图的地理缩放级别；Apple App 与 Local Web 执行同一份 UI 源码，同时保留各自的平台基准。切换页签时，地图与面板保持当前大小，手动拖动分隔条后也一样。
 5. 全新安装默认使用图标风格 1 的“日间 / 默认”版本；设置中仍可选择三种风格各自的日间/夜间高饱和、默认和柔和版本。
 
 <a id="nav-db-compatible-format"></a>

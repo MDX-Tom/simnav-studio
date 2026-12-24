@@ -93,14 +93,14 @@ function niceScale(curve, other, zeroBased = false) {
   let rawHigh = Math.max(curve?.high ?? -Infinity, other?.high ?? -Infinity);
   if (!Number.isFinite(rawLow) || !Number.isFinite(rawHigh)) return null;
   if (zeroBased) rawLow = 0;
-  let range = rawHigh - rawLow;
-  if (range <= 0) {
-    const pad = Math.max(1, Math.abs(rawHigh) * 0.1 || 100);
-    rawLow = zeroBased ? 0 : rawLow - pad;
-    rawHigh += pad;
-    range = rawHigh - rawLow;
+  // The axis has three whole-unit ticks. A near-level trace must not show
+  // three identical labels or turn sub-unit sensor noise into a steep climb.
+  if (rawHigh - rawLow < 2) {
+    const middle = (rawHigh + rawLow) / 2;
+    rawLow = zeroBased ? 0 : middle - 1;
+    rawHigh = zeroBased ? 2 : middle + 1;
   }
-  const roughStep = range / 2;
+  const roughStep = (rawHigh - rawLow) / 2;
   const pow = 10 ** Math.floor(Math.log10(roughStep));
   const norm = roughStep / pow;
   const step = (norm <= 1.2 ? 1 : norm <= 2.5 ? 2 : norm <= 5 ? 5 : 10) * pow;
@@ -109,9 +109,9 @@ function niceScale(curve, other, zeroBased = false) {
   return { low, high: high <= low ? low + step : high };
 }
 
-function formatAxisTick(value, isAltitude = false) {
-  const rounded = Math.round(value);
-  if (isAltitude && Math.abs(rounded) >= 10000) {
+function formatAxisTick(value, compact) {
+  const rounded = Math.round(value) || 0;
+  if (compact && Math.abs(rounded) >= 10000) {
     return `${(rounded / 1000).toFixed(rounded % 1000 === 0 ? 0 : 1)}k`;
   }
   return rounded.toLocaleString("en-US");
@@ -197,17 +197,15 @@ export function comparisonTimeline(samples) {
   return { points, timed, first: Math.min(first, last), startsRun };
 }
 
-function cabinAltitudeCurve(samples, events, secondsPerColumn, timeFor, altitudeUnit, prior) {
-  const boundaries = events.filter(e => e.kind === "pause" || e.kind === "resume")
-    .map(e => e.time).sort((a, b) => a - b);
+function cabinAltitudeCurve(samples, boundaries, secondsPerColumn, timeFor, altitudeUnit, prior) {
   let next = 0;
   // Cabin pressure has its own clock. A lost position doesn't invalidate it.
   return reduceCurve(samples, secondsPerColumn, timeFor, sample => {
     const meters = isaCabinAltitudeMeters(sample?.hPa);
     return meters == null ? null : meters * altitudeUnit;
   }, (a, b) => {
-    while (boundaries[next] <= a.time) next++;
-    return boundaries[next] <= b.time || b.time < a.time || b.time - a.time > 15;
+    while (boundaries[next]?.time <= a.time) next++;
+    return boundaries[next]?.time <= b.time || b.time < a.time || b.time - a.time > 15;
   }, prior);
 }
 
@@ -295,15 +293,13 @@ export function createLogProfile({ host, t, onTime }) {
   root.className = "flight-log-profile";
   root.innerHTML = `
     <div class="flight-log-profile-head">
-      <div>
-        <strong class="flight-log-profile-title"></strong>
-        <span class="flight-log-profile-readout">—</span>
-      </div>
+      <strong class="flight-log-profile-title"></strong>
       <div class="flight-log-series-toggles">
         <button type="button" class="flight-log-series-btn active" data-series="alt"></button>
         <button type="button" class="flight-log-series-btn active" data-series="spd"></button>
         <button type="button" class="flight-log-series-btn active" data-series="cabin" hidden></button>
       </div>
+      <span class="flight-log-profile-readout">—</span>
     </div>
     <div class="flight-log-key">
       <span class="is-altitude"></span><span class="is-speed"></span>
@@ -351,7 +347,12 @@ export function createLogProfile({ host, t, onTime }) {
   const visibleSeries = { alt: true, spd: true, cabin: true };
   let record, options, signature, pointer, cache;
   let start = 0, span = 0, selected = null, untimed = false, bySample = false;
-  let plotGeom = { left: 42, innerWidth: 100, top: 10, bottom: 100 };
+  const padLeft = 42;
+  const padRight = 38;
+  // The range thumb travels between the same endpoints as the SVG cursor.
+  root.style.setProperty("--profile-left", padLeft + "px");
+  root.style.setProperty("--profile-right", padRight + "px");
+  let plotGeom = { innerWidth: 100, top: 10, bottom: 100 };
 
   function syncLabels() {
     titleEl.textContent = t("log.profile");
@@ -366,14 +367,13 @@ export function createLogProfile({ host, t, onTime }) {
 
   for (const [key, btn] of Object.entries(seriesBtns)) {
     btn.addEventListener("click", () => {
+      if (btn.hidden) return;
       visibleSeries[key] = !visibleSeries[key];
-      if (!visibleSeries.alt && !visibleSeries.spd && !visibleSeries.cabin) {
+      if (!Object.keys(seriesBtns).some(k => !seriesBtns[k].hidden && visibleSeries[k])) {
         visibleSeries[key] = true;
         return;
       }
-      syncLabels();
       if (record) {
-        root.classList.toggle("has-pressure", Boolean(visibleSeries.cabin && options?.showPressure && record.pressure?.length));
         draw();
         cursor(selected);
       }
@@ -393,9 +393,10 @@ export function createLogProfile({ host, t, onTime }) {
   function axis(scale, name, x, anchor, y, height, isAlt = false) {
     if (!scale) return;
     const mid = (scale.high + scale.low) / 2;
-    label(x, y + 7, anchor, formatAxisTick(scale.high, isAlt), name);
-    if (height >= 64) label(x, y + height / 2 + 3, anchor, formatAxisTick(mid, isAlt), name);
-    label(x, y + height, anchor, formatAxisTick(scale.low, isAlt), name);
+    const compact = isAlt && scale.high - scale.low >= 200;
+    label(x, y + 7, anchor, formatAxisTick(scale.high, compact), name);
+    if (height >= 64) label(x, y + height / 2 + 3, anchor, formatAxisTick(mid, compact), name);
+    label(x, y + height, anchor, formatAxisTick(scale.low, compact), name);
   }
 
   function setPath(name, d) {
@@ -410,7 +411,8 @@ export function createLogProfile({ host, t, onTime }) {
   }
 
   function setReadout(text) {
-    readoutEl.textContent = text || "—";
+    const value = text || "—";
+    if (readoutEl.textContent !== value) readoutEl.textContent = value;
   }
 
   function draw() {
@@ -418,21 +420,12 @@ export function createLogProfile({ host, t, onTime }) {
     const width = plot.clientWidth;
     const height = plot.clientHeight;
     if (!width || !height) return;
-    syncLabels();
-
     const { points = [], events = [], pressure = [], phases = null } = record;
-    const { metric, showPressure, compareFR24, fr24, comparePlan, planProfile, trimWindow } = options;
-    const hasCabinStrip = Boolean(visibleSeries.cabin && showPressure && pressure.length);
-    seriesBtns.cabin.hidden = !pressure.length;
-
-    const padLeft = 42;
-    const padRight = visibleSeries.spd ? 38 : 10;
+    const { metric, showPressure, compareFR24, fr24, comparePlan, planProfile, trimWindow, boundaries, gapLimit } = options;
     const innerWidth = Math.max(40, width - padLeft - padRight);
     const top = 10;
     const bottomAxis = 18;
-    const cabinStrip = hasCabinStrip ? 46 : 0;
-    const main = Math.max(48, height - top - bottomAxis - cabinStrip);
-    plotGeom = { left: padLeft, innerWidth, top, bottom: height - bottomAxis };
+    plotGeom = { innerWidth, top, bottom: height - bottomAxis };
 
     const altitudeUnit = metric ? 1 : 1 / 0.3048;
     const speedUnit = metric ? 3.6 : 3600 / 1852;
@@ -451,21 +444,26 @@ export function createLogProfile({ host, t, onTime }) {
     const altitude = point => Number.isFinite(point?.altitudeM) && (point.verticalM == null || point.verticalM > 0)
       ? point.altitudeM * altitudeUnit : null;
     const groundSpeed = point => Number.isFinite(point?.speedMps) && point.speedMps >= 0 ? point.speedMps * speedUnit : null;
-    // Live recordings strictly break on >15s gaps; imported tracks honor their own
-    // typical sampling cadence (up to 300s within an explicit <trkseg>) so regular
-    // 60-120s flight tracks render smoothly while genuine dropouts still break & shade.
-    const gapLimit = bySample ? 15 : importedGapLimit(points);
     const missing = (a, b) => startsSegment(a, b) || b.time - a.time > gapLimit;
 
     cache.msl = reduceCurve(points, seconds, fixTime, altitude, missing, cache.msl);
     cache.speed = reduceCurve(points, seconds, fixTime, groundSpeed, missing, cache.speed);
-    cache.cabin = hasCabinStrip
-      ? cabinAltitudeCurve(pressure, events, seconds, timeFor, altitudeUnit, cache.cabin)
+    cache.cabin = showPressure && pressure.length
+      ? cabinAltitudeCurve(pressure, boundaries, seconds, timeFor, altitudeUnit, cache.cabin)
       : null;
 
+    seriesBtns.alt.hidden = !cache.msl.dots.length;
+    seriesBtns.spd.hidden = !cache.speed.dots.length;
+    seriesBtns.cabin.hidden = !cache.cabin?.dots.length;
+    const available = Object.keys(seriesBtns).filter(k => !seriesBtns[k].hidden);
+    if (available.length && !available.some(k => visibleSeries[k])) {
+      visibleSeries[available[0]] = true;
+    }
+    syncLabels();
+    seriesBtns.alt.parentElement.hidden = available.length < 2;
     const msl = visibleSeries.alt ? cache.msl : null;
     const speed = visibleSeries.spd ? cache.speed : null;
-    const cabin = hasCabinStrip ? cache.cabin : null;
+    const cabin = visibleSeries.cabin ? cache.cabin : null;
 
     let other = null;
     let comparisonLabel = "";
@@ -480,6 +478,12 @@ export function createLogProfile({ host, t, onTime }) {
     const altitudeScale = niceScale(msl?.dots.length ? msl : null, other, false);
     const speedScale = speed?.dots.length ? niceScale(speed, null, true) : null;
     const cabinScale = cabin?.dots.length ? niceScale(cabin, null, false) : null;
+    const hasCabinStrip = Boolean(cabinScale && (altitudeScale || speedScale));
+    const main = Math.max(48, height - top - bottomAxis - (hasCabinStrip ? 46 : 0));
+    const cabinTop = hasCabinStrip ? top + main + 14 : top;
+    const cabinHeight = hasCabinStrip ? 32 : main;
+    root.classList.toggle("has-pressure", hasCabinStrip);
+    root.classList.toggle("is-empty", !altitudeScale && !speedScale && !cabinScale);
 
     const unit = metric ? "m" : "ft";
     legend("is-altitude", msl?.dots.length && `MSL · ${unit}`);
@@ -494,29 +498,26 @@ export function createLogProfile({ host, t, onTime }) {
 
     axis(altitudeScale, msl?.dots.length ? "is-altitude" : "is-comparison", padLeft - 5, "end", top, main, true);
     axis(speedScale, "is-speed", padLeft + innerWidth + 5, "start", top, main, false);
-    if (cabinScale) {
-      axis(cabinScale, "is-pressure", padLeft - 5, "end", top + main + 14, 30, true);
-    }
+    axis(cabinScale, "is-pressure", padLeft - 5, "end", cabinTop, cabinHeight, true);
 
     let grid = `M${padLeft} ${top}h${innerWidth}M${padLeft} ${top + main / 2}h${innerWidth}M${padLeft} ${top + main}h${innerWidth}`;
-    if (cabinScale) {
-      grid += `M${padLeft} ${top + main + 14}h${innerWidth}M${padLeft} ${top + main + 44}h${innerWidth}`;
+    if (hasCabinStrip) {
+      grid += `M${padLeft} ${cabinTop}h${innerWidth}M${padLeft} ${cabinTop + cabinHeight}h${innerWidth}`;
     }
     const intervals = Math.max(1, Math.min(5, Math.floor(innerWidth / 68), bySample ? span : Infinity));
     for (let i = 0; i <= intervals; i++) {
       const ratio = i / intervals;
       const x = padLeft + innerWidth * ratio;
       grid += `M${x.toFixed(1)} ${top}V${height - bottomAxis}`;
-      const tick = bySample ? `#${1 + Math.round(span * ratio)}` : elapsedLabel(span * ratio, span > 0 && span < intervals);
-      const anchor = i === 0 ? "start" : i === intervals ? "end" : "middle";
-      if (span || !i) label(x, height - 4, anchor, tick);
+      const tick = bySample ? `#${1 + Math.round(span * ratio)}` : elapsedLabel(span * ratio, span > 0 && span < 10);
+      if (span || !i) label(x, height - 4, "middle", tick);
     }
     setPath("flight-log-grid", grid);
     setPath("is-altitude-fill", msl && altitudeScale ? areaFillPath(msl, altitudeScale, pixels, padLeft, top, main) : "");
     setPath("is-altitude", msl && altitudeScale ? curvePath(msl, altitudeScale, pixels, padLeft, top, main) : "");
     setPath("is-speed", speed && speedScale ? curvePath(speed, speedScale, pixels, padLeft, top, main) : "");
     setPath("is-comparison", other && altitudeScale ? curvePath(other, altitudeScale, pixels, padLeft, top, main) : "");
-    setPath("is-pressure", cabin && cabinScale ? curvePath(cabin, cabinScale, pixels, padLeft, top + main + 14, 30) : "");
+    setPath("is-pressure", cabin && cabinScale ? curvePath(cabin, cabinScale, pixels, padLeft, cabinTop, cabinHeight) : "");
 
     for (let i = cache.count; !bySample && i < points.length; i++) {
       const point = points[i];
@@ -530,11 +531,27 @@ export function createLogProfile({ host, t, onTime }) {
     }
     cache.count = points.length;
 
+    // Position breaks do not imply missing cabin pressure. Label wide breaks
+    // without drawing a connecting line or confusing a pause with signal loss.
     let gaps = "";
-    for (const [a, b] of cache.gaps) {
+    const positionGaps = msl?.dots.length || speedScale ? cache.gaps : [];
+    let boundary = 0;
+    for (const [a, b] of positionGaps) {
       const x1 = padLeft + a * pixels;
       const x2 = padLeft + b * pixels;
-      gaps += `M${x1.toFixed(1)} ${top}H${x2.toFixed(1)}v${main}H${x1.toFixed(1)}Z`;
+      // Keep the gap readable without painting a solid rectangle over the
+      // profile. Two slim guides preserve the exact interval while leaving
+      // the curves, grid and cabin strip visually open.
+      gaps += `M${x1.toFixed(1)} ${top}V${(top + main).toFixed(1)}M${x2.toFixed(1)} ${top}V${(top + main).toFixed(1)}`;
+      if (x2 - x1 >= 32 && !other) {
+        while (boundaries[boundary]?.time < start + a) boundary++;
+        const event = boundaries[boundary];
+        const paused = event?.kind === "pause" && event.time < start + b;
+        const text = t(paused ? "log.event.pause" : "log.profileBreak");
+        if (x2 - x1 >= (text.length <= 2 ? 32 : 56)) {
+          label((x1 + x2) / 2, top + 15, "middle", text, "is-gap-label");
+        }
+      }
     }
     setPath("flight-log-gaps", gaps);
 
@@ -555,7 +572,7 @@ export function createLogProfile({ host, t, onTime }) {
 
     // Phase markers (TOC / TOD diamonds)
     let phaseDiamonds = "";
-    if (!bySample && phases && altitudeScale) {
+    if (!bySample && phases && msl?.dots.length && altitudeScale) {
       const denom = altitudeScale.high - altitudeScale.low || 1;
       const pointNear = targetTime => {
         if (!Number.isFinite(targetTime) || !points.length) return null;
@@ -594,13 +611,14 @@ export function createLogProfile({ host, t, onTime }) {
   function cursor(time) {
     if (untimed || !Number.isFinite(time)) {
       line.style.display = "none";
+      slider.value = "0";
       slider.removeAttribute("aria-valuetext");
       selected = null;
       return;
     }
     selected = Math.max(start, Math.min(start + span, bySample ? Math.round(time) : time));
     const offset = selected - start;
-    const x = plotGeom.left + plotGeom.innerWidth * (offset / (span || 1));
+    const x = padLeft + plotGeom.innerWidth * (offset / (span || 1));
     line.style.display = "";
     line.setAttribute("x1", x.toFixed(2));
     line.setAttribute("x2", x.toFixed(2));
@@ -618,14 +636,13 @@ export function createLogProfile({ host, t, onTime }) {
   }
 
   function scrub(event) {
-    if (event.pointerId !== pointer) return;
-    const rect = plot.getBoundingClientRect();
+    const rect = svg.getBoundingClientRect();
     if (!rect.width) return;
     const scale = plot.clientWidth / rect.width;
-    const relX = (event.clientX - rect.left) * scale - plotGeom.left;
+    const relX = (event.clientX - rect.left) * scale - padLeft;
     const ratio = Math.max(0, Math.min(1, relX / Math.max(1, plotGeom.innerWidth)));
     const time = start + ratio * span;
-    if (!bySample && event.type === "pointerdown" && (event.clientY - rect.top) * scale < 20) {
+    if (!bySample && event.type !== "pointermove" && (event.clientY - rect.top) * scale < 20) {
       let nearest = null;
       let radius = span * 8 / Math.max(1, plotGeom.innerWidth);
       for (const mark of record.events || []) {
@@ -640,14 +657,48 @@ export function createLogProfile({ host, t, onTime }) {
     seek(time);
   }
 
+  function cancelGesture() {
+    clearTimeout(pointer?.timer);
+    pointer = null;
+  }
   plot.addEventListener("pointerdown", event => {
     if (event.button !== 0 || !event.isPrimary || !span || untimed) return;
-    pointer = event.pointerId;
-    plot.setPointerCapture(pointer);
+    cancelGesture();
+    pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, seeking: event.pointerType !== "touch" };
+    plot.setPointerCapture(pointer.id);
+    if (pointer.seeking) return scrub(event);
+    // Allow the drawer to scroll before treating a stationary press as a seek.
+    pointer.timer = setTimeout(() => {
+      pointer.seeking = true;
+      scrub(event);
+    }, 320);
+  });
+  plot.addEventListener("pointermove", event => {
+    if (pointer?.id !== event.pointerId || pointer.slider) return;
+    if (!pointer.seeking) {
+      const dx = Math.abs(event.clientX - pointer.x);
+      const dy = Math.abs(event.clientY - pointer.y);
+      if (Math.max(dx, dy) < 5) return;
+      if (dy >= dx) return cancelGesture();
+      clearTimeout(pointer.timer);
+      pointer.seeking = true;
+    }
     scrub(event);
   });
-  plot.addEventListener("pointermove", scrub);
-  plot.addEventListener("lostpointercapture", () => { pointer = null; });
+  plot.addEventListener("pointerup", event => {
+    if (pointer?.id === event.pointerId && !pointer.seeking && Math.abs(event.clientY - pointer.y) < 5) scrub(event);
+  });
+  function releasePointer(event) {
+    if (pointer?.id === event.pointerId) cancelGesture();
+  }
+  slider.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    cancelGesture();
+    pointer = { id: event.pointerId, slider: true, seeking: true };
+  });
+  for (const type of ["lostpointercapture", "pointerup", "pointercancel"]) {
+    root.addEventListener(type, releasePointer);
+  }
   slider.addEventListener("input", () => seek(start + slider.valueAsNumber));
   slider.addEventListener("keydown", event => {
     if (!["ArrowLeft", "ArrowRight", "ArrowDown", "ArrowUp"].includes(event.key)) return;
@@ -663,9 +714,10 @@ export function createLogProfile({ host, t, onTime }) {
   });
 
   function clear() {
+    cancelGesture();
     observer.disconnect();
     root.remove();
-    record = options = signature = selected = pointer = cache = null;
+    record = options = signature = selected = cache = null;
     for (const node of svg.querySelectorAll("path")) node.removeAttribute("d");
     axes.replaceChildren();
     setReadout("—");
@@ -674,14 +726,15 @@ export function createLogProfile({ host, t, onTime }) {
   function render(next, config = {}) {
     if (!next) return clear();
     const { summary, points = [], pressure = [], events = [] } = next;
-    const replacement = !record || summary.id !== record.summary.id || options.revision !== config.revision;
+    untimed = points[0]?.quality === "untimed";
+    const nextBySample = Boolean(untimed || summary.discontinuousTime);
+    const newTimeline = !record || summary.id !== record.summary.id || bySample !== nextBySample;
+    const replacement = newTimeline || options.revision !== config.revision;
+    if (newTimeline) cancelGesture();
+    if (replacement) cache = null;
     record = next;
     options = { ...config };
-    if (replacement) cache = null;
-    const wasBySample = bySample;
-    untimed = points[0]?.quality === "untimed";
-    bySample = Boolean(untimed || summary.discontinuousTime);
-    if (bySample !== wasBySample) cache = null;
+    bySample = nextBySample;
     start = bySample ? 0 : summary.started;
     span = bySample ? Math.max(0, points.length - 1) : wallTimeEnd(record) - start;
     root.classList.toggle("is-untimed", untimed);
@@ -693,22 +746,24 @@ export function createLogProfile({ host, t, onTime }) {
       host.append(root);
       observer.observe(plot);
     }
-    const hasCabin = Boolean(visibleSeries.cabin && config.showPressure && pressure.length);
-    root.classList.toggle("has-pressure", hasCabin);
     const trimKey = config.trimWindow ? `${config.trimWindow.start}:${config.trimWindow.end}` : "";
     const nextSignature = [
       bySample, start, span, points.length, pressure.length, events.length,
-      config.metric, hasCabin,
+      config.metric, config.showPressure,
       config.compareFR24 && config.fr24, config.fr24?.length,
       config.comparePlan && config.planProfile, config.planProfile?.length,
       trimKey, document.documentElement.dataset.language, document.documentElement.dataset.theme,
     ];
     if (replacement || !signature || nextSignature.some((value, index) => value !== signature[index])) draw();
     signature = nextSignature;
-    if (config.live && pointer == null) cursor(start + span);
-    else if (replacement) cursor(null);
-    else cursor(selected);
+    // A late fix can rebuild this flight's journal without changing its time
+    // axis. Invalidate the paths, not the time being inspected by the user.
+    const held = pointer?.seeking;
+    if (held) cursor(selected);
+    else if (config.live) cursor(start + span);
+    else cursor(replacement ? null : selected);
+    return held ? selected : null;
   }
 
-  return { render, cursor, setReadout, clear };
+  return { render, cursor, setReadout, cancelGesture, clear };
 }

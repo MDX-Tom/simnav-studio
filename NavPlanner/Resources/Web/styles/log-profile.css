@@ -186,7 +186,8 @@
   --log-spd: #5d9fd6;
   --log-fr24: #a48dd6;
   --log-cabin: #d49d4a;
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
   width: 100%;
   min-width: 0;
@@ -211,17 +212,11 @@ html[data-theme="day"] .flight-log-profile {
 }
 
 .flight-log-profile-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-}
-
-.flight-log-profile-head > div:first-child {
-  min-width: 0;
   display: grid;
-  gap: 2px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
 }
 
 .flight-log-profile-head strong {
@@ -229,15 +224,16 @@ html[data-theme="day"] .flight-log-profile {
   font-size: calc(12px - var(--device-font-size-reduction));
   font-weight: 840;
   line-height: 1.15;
+  overflow-wrap: normal;
 }
 
 .flight-log-profile-readout {
+  grid-column: 1 / -1;
   color: var(--muted);
-  font-size: calc(10px - var(--device-font-size-reduction));
+  font-size: 10.5px;
   font-weight: 720;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.4;
+  text-wrap: balance;
 }
 
 .flight-log-series-toggles {
@@ -248,13 +244,13 @@ html[data-theme="day"] .flight-log-profile {
 }
 
 .flight-log-series-btn {
-  min-height: 24px;
-  padding: 0 7px;
+  min-height: 28px;
+  padding: 0 8px;
   border: 1px solid var(--border-soft);
   border-radius: 7px;
   background: rgba(255, 255, 255, 0.04);
   color: var(--muted);
-  font-size: calc(9.5px - var(--device-font-size-reduction));
+  font-size: 10px;
   font-weight: 800;
   cursor: pointer;
   line-height: 1;
@@ -280,6 +276,13 @@ html[data-theme="day"] .flight-log-series-btn {
   border-color: color-mix(in srgb, var(--log-cabin) 55%, transparent);
   background: color-mix(in srgb, var(--log-cabin) 16%, transparent);
   color: var(--log-cabin);
+}
+
+html[data-theme="day"] .flight-log-series-btn[aria-pressed="true"] {
+  border-color: var(--action-active-border);
+  background: var(--action-active-background);
+  box-shadow: var(--action-active-shadow);
+  color: var(--action-active-color);
 }
 
 .flight-log-series-btn[hidden] {
@@ -316,13 +319,25 @@ html[data-theme="day"] .flight-log-series-btn {
 
 .flight-log-plot {
   position: relative;
-  height: clamp(132px, 16vh, 176px);
+  flex: 1 0 auto;
+  min-height: 0;
+  height: clamp(120px, 16vh, 176px);
   border: 1px solid rgba(84, 189, 255, 0.18);
   border-radius: 10px;
   background: rgba(6, 12, 22, 0.24);
-  touch-action: none;
+  touch-action: pan-y;
+  -webkit-user-select: none;
+  user-select: none;
   cursor: ew-resize;
   overflow: hidden;
+}
+
+.flight-log-profile.is-empty .flight-log-key {
+  display: none;
+}
+
+.flight-log-profile.is-empty .flight-log-plot {
+  height: clamp(96px, 12vh, 124px);
 }
 
 html[data-theme="day"] .flight-log-plot {
@@ -331,7 +346,63 @@ html[data-theme="day"] .flight-log-plot {
 }
 
 .flight-log-profile.has-pressure .flight-log-plot {
-  height: clamp(192px, 23vh, 240px);
+  height: clamp(158px, 21vh, 218px);
+}
+
+@container (max-width: 400px) {
+  .flight-log-profile {
+    padding: 8px 9px 5px;
+    gap: 5px;
+  }
+
+  .flight-log-profile.has-pressure .flight-log-plot {
+    height: clamp(124px, calc(var(--ui-viewport-height) * 0.2), 204px);
+  }
+}
+
+@container (max-width: 260px) {
+  .flight-log-profile {
+    padding-inline: 5px;
+    gap: 4px;
+  }
+
+  .flight-log-profile-head {
+    gap: 3px;
+  }
+
+  .flight-log-series-btn {
+    padding-inline: 4px;
+  }
+
+  .flight-log-profile-readout,
+  .flight-log-key {
+    font-size: 10px;
+    line-height: 1.25;
+  }
+
+  .flight-log-key {
+    gap: 2px 7px;
+  }
+
+  .flight-log-key span::before {
+    width: 7px;
+  }
+}
+
+/* Fit the chart to the drawer, not the drawer to the chart. Keep the axes
+   and slider legible even when the user prefers a short, scrollable panel. */
+@container detail-drawer (max-height: 400px) {
+  .flight-log-profile {
+    min-height: min-content;
+    max-height: 100cqh;
+    gap: 4px;
+    padding-block: 5px 3px;
+  }
+
+  .flight-log-plot {
+    /* Reserve space for the heading, legend and slider. */
+    max-height: max(124px, 100cqh - 112px);
+  }
 }
 
 .flight-log-plot svg {
@@ -350,6 +421,17 @@ html[data-theme="day"] .flight-log-plot {
 .flight-log-plot .flight-log-axes text.is-altitude { fill: var(--log-msl); }
 .flight-log-plot .flight-log-axes text.is-speed { fill: var(--log-spd); }
 .flight-log-plot .flight-log-axes text.is-pressure { fill: var(--log-cabin); }
+.flight-log-plot .flight-log-axes text.is-comparison { fill: var(--log-fr24); }
+
+.flight-log-plot .flight-log-axes text.is-gap-label {
+  fill: var(--muted);
+  font-size: 8.5px;
+  font-weight: 820;
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-linejoin: round;
+  stroke-width: 3px;
+}
 
 .flight-log-plot path {
   fill: none;
@@ -392,9 +474,13 @@ html[data-theme="day"] .flight-log-plot {
 }
 
 .flight-log-plot .flight-log-gaps {
-  stroke: none;
-  fill: var(--accent-2);
-  opacity: 0.14;
+  fill: none;
+  stroke: color-mix(in srgb, var(--muted) 52%, transparent);
+  stroke-width: 1.25px;
+  stroke-dasharray: 2 4;
+  stroke-linecap: round;
+  opacity: 0.78;
+  vector-effect: non-scaling-stroke;
 }
 
 .flight-log-plot .flight-log-trim-shade {
@@ -441,10 +527,12 @@ html[data-theme="day"] .flight-log-plot {
   -webkit-appearance: none;
   appearance: none;
   display: block;
-  width: 100%;
+  width: auto;
+  min-width: 0;
   min-height: 26px;
   height: 26px;
-  margin: 0;
+  /* Inset by the plot gutters and border, less half the 15px thumb. */
+  margin: 0 calc(var(--profile-right) - 6.5px) 0 calc(var(--profile-left) - 6.5px);
   padding: 0;
   border: 0;
   background: transparent;
