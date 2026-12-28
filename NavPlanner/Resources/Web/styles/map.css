@@ -1320,7 +1320,31 @@ html[data-mobile-layout="true"] #map .leaflet-control-zoom a {
 }
 
 .leaflet-control-attribution {
-  display: none !important;
+  max-width: min(46vw, 340px);
+  margin: 0 6px 6px 6px !important;
+  padding: 3px 6px !important;
+  border: 1px solid color-mix(in srgb, var(--border-soft) 80%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--panel) 88%, transparent) !important;
+  color: var(--muted) !important;
+  font-size: calc(8px - var(--device-font-size-reduction));
+  line-height: 1.35;
+  text-align: left;
+  white-space: normal;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+#map .leaflet-bottom.leaflet-right {
+  right: auto;
+  left: 0;
+}
+
+#map .leaflet-control-attribution a {
+  color: var(--muted) !important;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-underline-offset: 1px;
 }
 
 .maplibregl-ctrl-attrib,

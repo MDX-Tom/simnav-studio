@@ -63,6 +63,39 @@ final class FlightLogServiceTests: XCTestCase {
         XCTAssertEqual(try stored(id), first, "A stale member rolls the entire batch back")
     }
 
+    func testSensorReadoutsRedactByDestinationAndAcceptLegacyPreferences() throws {
+        let data = Data(#"{"power":"max","pressure":true,"liveActivity":true,"lockDetails":true,"keepAwake":true,"metric":true,"offline":true}"#.utf8)
+        let settings = try JSONDecoder().decode(FlightLogSettings.self, from: data)
+        XCTAssertEqual(settings.power, "max")
+        XCTAssertNil(settings.lockCoordinates)
+        XCTAssertNil(settings.lockAltitude)
+        var sample = FlightLogPoint(time: 10, lat: 0, lon: -180, altitudeM: -17, ellipsoidM: 4.25,
+                                    horizontalM: 0.7, verticalM: 3)
+        let raw = try XCTUnwrap(FlightLogObservation(sample, strict: false))
+        let locked = raw.displayed(coordinates: settings.lockCoordinates, altitude: settings.lockAltitude)
+        XCTAssertEqual(locked.horizontalM, 0.7)
+        XCTAssertEqual(locked.verticalM, 3)
+        let encoded = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(locked)) as? [String: Any])
+        XCTAssertEqual(Set(encoded.keys), ["time", "horizontalM", "verticalM"])
+        let positions = raw.displayed(coordinates: true, altitude: false)
+        XCTAssertEqual(positions.lat, 0)
+        XCTAssertEqual(positions.lon, -180)
+        XCTAssertNil(positions.altitudeM)
+        let heights = raw.displayed(coordinates: false, altitude: true)
+        XCTAssertEqual(heights.altitudeM, -17)
+        XCTAssertEqual(heights.ellipsoidM, 4.25)
+        XCTAssertNil(heights.lat)
+        XCTAssertNil(FlightLogObservation(sample, strict: true))
+        sample.horizontalM = -1
+        sample.verticalM = .nan
+        let missing = try XCTUnwrap(FlightLogObservation(sample, strict: false))
+        XCTAssertNil(missing.lat)
+        XCTAssertNil(missing.verticalM)
+        XCTAssertNil(missing.altitudeM)
+        sample.source = "simulated"
+        XCTAssertNil(FlightLogObservation(sample, strict: false))
+    }
+
     func testArchiveRejectsOutOfRangeSummaryMeasurements() throws {
         let record = FlightLogRecord(summary: .init(started: 0))
         let selection = FlightLogSelection(id: record.summary.id, revision: record.summary.id)

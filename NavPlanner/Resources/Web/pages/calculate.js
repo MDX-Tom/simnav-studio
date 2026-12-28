@@ -1525,7 +1525,24 @@ export function createCalculatePage(context) {
 
   function terrainSampleKey(point) {
     const lon = Number.isFinite(point.originalLon) ? Number(point.originalLon) : Number(point.lon) || 0;
-    return `${(Number(point.lat) || 0).toFixed(4)},${lon.toFixed(4)}`;
+    return `${terrainSourceKey()}:${(Number(point.lat) || 0).toFixed(4)},${lon.toFixed(4)}`;
+  }
+
+  function offlineTerrainResource() {
+    const offlineSelected = state.baseMap === "offline" || state.mapSourceMode === "offline";
+    if (!offlineSelected) return null;
+    const catalog = state.offlineMapStatus;
+    const resource = catalog?.resources?.find(item => item.id === catalog.active_id || item.active);
+    const zoom = Number(resource?.dem_zoom);
+    return resource?.storage_layout === "atlas_v2" && Number.isInteger(zoom) && zoom > 0
+      ? { id: resource.id, zoom }
+      : null;
+  }
+
+  function terrainSourceKey() {
+    const offlineSelected = state.baseMap === "offline" || state.mapSourceMode === "offline";
+    if (!offlineSelected) return "online";
+    return `offline:${offlineTerrainResource()?.id || "no-dem"}`;
   }
 
   function explicitTerrainFt(point) {
@@ -1552,6 +1569,7 @@ export function createCalculatePage(context) {
   }
 
   function terrainTileForPoint(point, zoom = CALC_TERRAIN_TILE_ZOOM) {
+    zoom = Math.min(zoom, offlineTerrainResource()?.zoom ?? zoom);
     const lat = clampNumber(Number(point.lat) || 0, -85.0511, 85.0511);
     const lon = normalizeLongitude(Number.isFinite(point.originalLon) ? Number(point.originalLon) : Number(point.lon) || 0);
     const scale = 2 ** zoom;
@@ -1716,10 +1734,22 @@ export function createCalculatePage(context) {
         }, 15000);
         try {
           const generationId = Math.max(1, Number(state.calculateTerrainGeneration) || 1);
-          const url = apiResourceUrl(`/api/terrain/terrarium/${job.tile.zoom}/${job.tile.x}/${job.tile.y}.png/demand/${generationId}/calc-dem`);
+          const offlineSelected = job.sourceKey.startsWith("offline:");
+          const url = offlineSelected
+            ? job.offlineResourceID && apiResourceUrl
+              ? apiResourceUrl(`/api/offline-maps/elevation/${encodeURIComponent(job.offlineResourceID)}/${job.tile.zoom}/${job.tile.x}/${job.tile.y}.png`)
+              : null
+            : apiResourceUrl(`/api/terrain/terrarium/${job.tile.zoom}/${job.tile.x}/${job.tile.y}.png/demand/${generationId}/calc-dem`);
+          if (!url) {
+            const error = new Error("offline terrain unavailable");
+            error.terrainPermanent = true;
+            throw error;
+          }
           const response = await fetch(url, { signal: job.controller.signal });
           if (!response.ok) {
-            throw new Error(`terrain ${response.status}`);
+            const error = new Error(`terrain ${response.status}`);
+            error.terrainPermanent = offlineSelected && response.status === 404;
+            throw error;
           }
           const cacheState = String(response.headers.get("X-Map-Cache") || "HIT").toUpperCase();
           if (cacheState !== "HIT") {
@@ -1744,6 +1774,11 @@ export function createCalculatePage(context) {
           return;
         } catch (error) {
           if (job.generation !== state.calculateTerrainGeneration || (error?.name === "AbortError" && !timedOut)) {
+            return;
+          }
+          if (error?.terrainPermanent) {
+            calculateTerrainRetryCount.delete(job.key);
+            calculateTerrainRetryAfter.set(job.key, Date.now() + 5 * 60 * 1000);
             return;
           }
           const attempt = (calculateTerrainRetryCount.get(job.key) || 0) + 1;
@@ -1798,7 +1833,10 @@ export function createCalculatePage(context) {
   }
 
   function queueTerrainTile(tile, priority = 1) {
-    const key = `${tile.zoom}/${tile.x}/${tile.y}`;
+    const sourceKey = terrainSourceKey();
+    const offline = offlineTerrainResource();
+    if (sourceKey.startsWith("offline:") && !offline) return;
+    const key = `${sourceKey}:${tile.zoom}/${tile.x}/${tile.y}`;
     const retryAfter = calculateTerrainRetryAfter.get(key) || 0;
     if (state.calculateTerrainTileCache.has(key)
       || Date.now() < retryAfter
@@ -1819,6 +1857,8 @@ export function createCalculatePage(context) {
       priority,
       sequence: calculateTerrainJobSequence,
       generation: state.calculateTerrainGeneration,
+      sourceKey,
+      offlineResourceID: offline?.id || null,
       controller: null,
     };
     calculateTerrainJobs.set(key, job);
@@ -1835,7 +1875,7 @@ export function createCalculatePage(context) {
       return { elevationFt: cached, source: "dem" };
     }
     const tile = terrainTileForPoint(point);
-    const tileKey = `${tile.zoom}/${tile.x}/${tile.y}`;
+    const tileKey = `${terrainSourceKey()}:${tile.zoom}/${tile.x}/${tile.y}`;
     const tileData = state.calculateTerrainTileCache.get(tileKey);
     if (tileData) {
       const elevationFt = terrariumSampleFeet(tileData, tile.px, tile.py);

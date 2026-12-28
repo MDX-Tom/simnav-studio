@@ -27,8 +27,8 @@ CHAPTER = {
     "short_en": "Overview",
     "title_zh": "第 1 册 · 产品全景与核心工作流",
     "title_en": "Vol. 1 · Product Overview & Core Workflows",
-    "summary_zh": "本地优先设计、三端平台差异、五个模拟飞行工作流实景、v142 源码中的飞行记录本及其与 v1.0.0 发行版的区别。",
-    "summary_en": "Local-first design, three platforms, five illustrated simulator workflows, and how Flight Log in the v142 source differs from the v1.0.0 release.",
+    "summary_zh": "本地优先设计、三端平台差异、五个模拟飞行工作流实景、v145 源码中的飞行记录本与离线地图架构及其和 v1.0.0 发行版的区别。",
+    "summary_en": "Local-first design, three platforms, five illustrated simulator workflows, and how Flight Log plus the Offline Atlas in v145 source differ from v1.0.0.",
     "sections": [
         {
             "id": "sec-01",
@@ -231,12 +231,12 @@ CHAPTER = {
             "num": "04",
             "kicker_zh": "04 · 当前源码树 vs 历史归档边界",
             "kicker_en": "04 · Active Source Tree vs. Historical Archive",
-            "title_zh": "v142 源码、v1.0.0（构建 4）与历史归档",
-            "title_en": "Source v142, Version 1.0.0 (Build 4) and Archives",
+            "title_zh": "v145 源码、v1.0.0（构建 4）与历史归档",
+            "title_en": "Source v145, Version 1.0.0 (Build 4) and Archives",
             "body": "\n".join([
                 p_bi(
-                    "飞行记录本及日夜界面配色优化对应源码中的 Web 资源版本 <code>20261224-flight-log-v142</code>，不是新的发行版。下表所列 v1.0.0（构建 4）的 IPA、DMG 与 Web ZIP 均使用 v132，不含「记录」页签。历史包的校验结果不适用于新源码。",
-                    "Flight Log and the refined Night/Day theme belong to Web resource version <code>20261224-flight-log-v142</code> in source, not a new release. The v1.0.0 (build 4) IPA, DMG and Web ZIP below use v132 and do not include Log. Archive checks do not validate later source changes.",
+                    "当前离线工作区的 Web 资源版本为 <code>20261228-offline-atlas-v145</code>，新增 Offline Atlas、可选地图 / 锁屏读数与版本固定续传；这不是新的发行版。下表所列 v1.0.0（构建 4）的 IPA、DMG 与 Web ZIP 均使用 v132，不含「记录」页签或 Offline Atlas。历史包的校验结果不适用于新源码。",
+                    "The current offline workspace uses Web resource <code>20261228-offline-atlas-v145</code>, including Offline Atlas, optional map / Lock Screen readings, and pinned-edition resume; this is not a new release. The v1.0.0 (build 4) IPA, DMG and Web ZIP below use v132 and include neither Log nor Offline Atlas. Archive checks do not validate later source changes.",
                 ),
                 table(
                     [

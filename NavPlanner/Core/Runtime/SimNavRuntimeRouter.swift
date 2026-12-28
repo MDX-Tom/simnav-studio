@@ -37,10 +37,12 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
         RuntimeRouteDescriptor(method: "POST", path: "/offline-maps/select"),
         RuntimeRouteDescriptor(method: "POST", path: "/offline-maps/delete"),
         RuntimeRouteDescriptor(method: "POST", path: "/offline-maps/compact"),
+        RuntimeRouteDescriptor(method: "POST", path: "/offline-maps/estimate"),
         RuntimeRouteDescriptor(method: "POST", path: "/offline-maps/download"),
         RuntimeRouteDescriptor(method: "POST", path: "/offline-maps/cancel"),
         RuntimeRouteDescriptor(method: "GET", path: "/offline-maps/tile/{z}/{x}/{y}"),
         RuntimeRouteDescriptor(method: "GET", path: "/offline-maps/resource/{name}/{z}/{x}/{y}"),
+        RuntimeRouteDescriptor(method: "GET", path: "/offline-maps/elevation/{id}/{z}/{x}/{y}.png"),
         RuntimeRouteDescriptor(method: "GET", path: "/offline-maps/pmtiles/{name}.pmtiles"),
         RuntimeRouteDescriptor(method: "GET", path: "/map-cache/status"),
         RuntimeRouteDescriptor(method: "GET", path: "/map-cache/ready"),
@@ -1102,11 +1104,22 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
             let result = mapStore.compactResource(name: body["id"] as? String ?? body["name"] as? String ?? "")
             return jsonResponse(result, status: result["error"] == nil ? 200 : 409)
         }
+        if path == "/offline-maps/estimate" {
+            guard request.method == "POST" else {
+                return jsonResponse(["error": "Offline map estimation requires POST."], status: 405)
+            }
+            do {
+                return jsonResponse(try mapStore.estimateDownload(payload: jsonBody(request.body)))
+            } catch {
+                let reason = error as? OfflineAtlasError ?? .storage
+                return jsonResponse(["error": reason.rawValue], status: reason == .storage ? 500 : 400)
+            }
+        }
         if path == "/offline-maps/download" {
             guard request.method == "POST" else {
                 return jsonResponse(["error": "Offline map download requires POST."], status: 405)
             }
-            let job = mapStore.startDownload(payload: jsonBody(request.body))
+            let job = mapStore.startDownload(payload: jsonBody(request.body), onlineCache: onlineTileCache)
             if job["aborted"] as? Bool == true {
                 return jsonResponse(["download_job": job, "error": job["message"] ?? "Download failed"], status: 409)
             }
@@ -1116,7 +1129,19 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
             guard request.method == "POST" else {
                 return jsonResponse(["error": "Offline map cancellation requires POST."], status: 405)
             }
-            return jsonResponse(["download_job": mapStore.cancelDownload()])
+            let job = mapStore.cancelDownload(id: jsonBody(request.body)["id"] as? String)
+            return jsonResponse(["download_job": job])
+        }
+        if pathComponents.count >= 2, pathComponents[1] == "elevation" {
+            guard request.method == "GET" else { return jsonResponse(["error": "GET required"], status: 405) }
+            guard pathComponents.count == 6, let z = Int(pathComponents[3]), let x = Int(pathComponents[4]),
+                  pathComponents[5].hasSuffix(".png"), let y = Int(pathComponents[5].dropLast(4)),
+                  let image = mapStore.elevationTile(id: pathComponents[2], z: z, x: x, y: y)
+            else { return jsonResponse(["error": "missing"], status: 404) }
+            // A missing DEM never becomes an all-zero elevation or a network fetch.
+            return RuntimeResponse(status: 200, headers: [
+                "X-Map-Cache": "HIT", "Content-Type": "image/png", "Cache-Control": "no-store"
+            ], body: image)
         }
         if pathComponents.count >= 4, pathComponents[1] == "tile" {
             let coordinateStart = versionAdjustedIndex(in: pathComponents, defaultIndex: 2)

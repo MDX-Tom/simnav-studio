@@ -19,6 +19,8 @@ final class FlightLogController {
     private var recordingID: String?
     private var previewSince: Double?
     private var previewFix: FlightLogPoint?
+    private var observation: FlightLogObservation?
+    private var monitorRenewed: ContinuousClock.Instant?
     private var previewTimeout: Task<Void, Never>?
     private var previewEpoch = 0
     private var pendingStart: (id: UUID, command: FlightLogCommand)?
@@ -208,7 +210,38 @@ final class FlightLogController {
         previewTimeout = nil
         previewSince = nil
         previewFix = nil
+        monitorRenewed = nil
+        observation = nil
         if recordingID == nil { source?.stop() }
+    }
+
+    // The visible Log tab renews a short foreground lease via its existing
+    // status heartbeat. A terminated WebContent process cannot leave GPS on.
+    private func monitorPosition() {
+        guard let source, source.status.capable, source.status.authorization == "precise",
+              UIApplication.shared.applicationState == .active,
+              recordingID == nil, pendingStart == nil, !changing else { return }
+        let now = ContinuousClock.now
+        if let monitorRenewed, monitorRenewed.duration(to: now) < .seconds(10) { return }
+        if previewSince == nil {
+            previewSince = Date().timeIntervalSince1970
+            source.monitor(settings)
+        }
+        monitorRenewed = now
+        previewTimeout?.cancel()
+        previewTimeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(30))
+            if !Task.isCancelled { self?.stopPreview() }
+        }
+    }
+
+    private func displayObservation(_ state: FlightLogState) -> FlightLogObservation? {
+        guard previewSince != nil || state.active?.state == "recording",
+              source?.status.authorization == "precise", source?.status.receiving == true,
+              let observation, (-FlightLogPoint.futureTolerance...15).contains(
+                Date().timeIntervalSince1970 - observation.time
+              ) else { return nil }
+        return observation
     }
 
     private func publish(_ state: FlightLogState, restart: Bool = false) {
@@ -221,6 +254,9 @@ final class FlightLogController {
         let latest = state.warning == nil ? state.latest : nil
         activity.update(id: summary.id, elapsed: summary.duration, paused: summary.state == "paused",
                         fix: latest.map { Date(timeIntervalSince1970: $0.time) },
+                        observation: displayObservation(state)?.displayed(
+                            coordinates: settings.lockCoordinates, altitude: settings.lockAltitude
+                        ),
                         altitudeM: latest?.altitudeM, speedMps: latest?.speedMps, course: latest?.course,
                         distanceM: summary.distanceM, showDetails: settings.lockDetails,
                         metric: settings.metric, enabled: settings.liveActivity, restart: restart)
@@ -266,6 +302,18 @@ final class FlightLogController {
         if case .status = event {
             advanceStart()
             return
+        }
+        if case .interruption = event { observation = nil }
+        if case .points(let points) = event, recordingID != nil || previewSince != nil {
+            let strict = source?.provenance == .verifiedGNSS
+            let now = Date().timeIntervalSince1970
+            for sample in points where sample.time >= max(previewSince ?? 0, now - 15)
+                && sample.time <= now + FlightLogPoint.futureTolerance {
+                if let last = observation, sample.time < last.time, last.time <= now + FlightLogPoint.futureTolerance {
+                    continue
+                }
+                observation = FlightLogObservation(sample, strict: strict)
+            }
         }
         guard let id = recordingID else {
             if let since = previewSince, case .points(let points) = event {
@@ -391,12 +439,15 @@ final class FlightLogController {
         var state: FlightLogState
         switch action {
         case "status", "storage", "activity", "settings", "preview", "precision", "always", "permissions":
+            let epoch = previewEpoch
             if action == "preview" {
                 guard recordingID == nil, source != nil, UIApplication.shared.applicationState == .active else {
                     throw FlightLogError("unavailable")
                 }
                 previewSince = Date().timeIntervalSince1970
                 previewFix = nil
+                monitorRenewed = nil
+                observation = nil
                 previewTimeout?.cancel()
                 previewTimeout = Task { [weak self] in
                     try? await Task.sleep(for: .seconds(30))
@@ -405,6 +456,10 @@ final class FlightLogController {
             }
             state = try await write { try $0.status(includeBytes: action == "storage") }
             switch action {
+            case "status":
+                if command.monitor == true, epoch == previewEpoch, state.active == nil {
+                    monitorPosition()
+                }
             case "settings":
                 guard let next = command.settings, ["auto", "max", "best"].contains(next.power) else {
                     throw FlightLogError("invalid")
@@ -414,7 +469,8 @@ final class FlightLogController {
                 settings = next
                 UserDefaults.standard.set(try JSONEncoder().encode(next), forKey: defaultsKey)
                 if reconfigure, recordingID != nil || previewSince != nil {
-                    source?.start(next, preview: recordingID == nil)
+                    if monitorRenewed != nil { source?.monitor(next) }
+                    else { source?.start(next, preview: recordingID == nil) }
                 }
                 applyIdlePolicy()
                 publish(state, restart: restart)
@@ -494,6 +550,8 @@ final class FlightLogController {
                 previewTimeout = nil
                 previewSince = nil
                 previewFix = nil
+                monitorRenewed = nil
+                observation = nil
                 if action == "pause", source?.status.receiver == "accessory" { resumeAccessoryID = command.id }
                 if action == "start" || action == "finish" || action == "discard" { resumeAccessoryID = nil }
                 recordingID = starting ? state.active?.id : nil
@@ -528,6 +586,9 @@ final class FlightLogController {
         state.device?.supportsLiveActivities = activity != nil
 #endif
         state.preview = previewFix
+        state.observation = displayObservation(state)?.displayed(
+            coordinates: settings.mapCoordinates, altitude: settings.mapAltitude
+        )
         state.checking = previewSince != nil
         state.authorizing = pendingStart != nil
         state.startError = startError

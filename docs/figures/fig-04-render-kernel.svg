@@ -20,7 +20,7 @@
 <text class="t-title zh" x="235" y="34">连续浮点相机与三层混合叠加层渲染管线</text><text class="t-title en" x="235" y="34">Continuous Float Camera &amp; 3-Tier Hybrid Overlay Render Kernel</text>
 <text class="t-sub zh" x="28" y="62">底图与导航符号共享浮点投影原点 · 五档密度只影响叠加层排布 · 实录航迹与对照线使用独立图层</text><text class="t-sub en" x="28" y="62">One floating origin for basemaps and navigation marks. Density affects overlays, not projection. Log and reference tracks have their own layers.</text>
 <rect x="1068" y="17" width="184" height="24" rx="12" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1"/>
-<text class="t-badge" x="1160" y="32.8" text-anchor="middle">v142 · 5 densities</text>
+<text class="t-badge" x="1160" y="32.8" text-anchor="middle">v145 · 5 densities</text>
 <g class="pb-zone">
 <rect x="28" y="96" width="1224" height="136" rx="14" fill="var(--pb-blue-fill)" stroke="var(--pb-blue-stroke)" stroke-width="1.35"/>
 <rect x="42" y="107" width="28" height="20" rx="6" fill="var(--pb-blue-badge)" stroke="var(--pb-blue-stroke)" stroke-width="0.9"/>
@@ -67,7 +67,7 @@
 <text class="t-zone zh" x="78" y="281.5" fill="var(--pb-teal-ink)">双轨底图渲染管线</text><text class="t-zone en" x="78" y="281.5" fill="var(--pb-teal-ink)">Dual Basemap Pipelines</text>
 </g>
 <g class="pb-card" data-node="pipe-raster" data-label-zh="raster.js 渐进栅格" data-label-en="raster.js Progressive" data-source="NavPlanner/Resources/Web/map/raster.js" data-desc-zh="渐进式栅格瓦片管线，用同源概览与可用父图无缝过渡，彻底消除白屏闪烁。" data-desc-en="Progressive cover→detail→refine raster pipeline eliminating blank flashes during gestures.">
-<path class="pb-sh" d="M58 308.5h204a10 10 0 0 1 10 10v142a10 10 0 0 1 -10 10h-204a10 10 0 0 1 -10 -10v-142a10 10 0 0 1 10 -10z"/><rect x="48" y="306" width="224" height="162" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<path class="pb-sh" d="M58 308.5h204a10 10 0 0 1 10 10v145a10 10 0 0 1 -10 10h-204a10 10 0 0 1 -10 -10v-142a10 10 0 0 1 10 -10z"/><rect x="48" y="306" width="224" height="162" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="48" y="316" width="4" height="142" rx="2" fill="var(--pb-teal-stroke)"/>
 <rect x="62" y="318" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
 <g class="pb-ic" transform="translate(66,322)" stroke="var(--pb-teal-ink)"><path d="M8 2.2L2.2 5.3 8 8.4l5.8-3.1L8 2.2z"/><path d="M2.2 8.2L8 11.3l5.8-3.1"/><path d="M2.2 11.1L8 14.2l5.8-3.1"/></g>
@@ -80,7 +80,7 @@
 <text class="t-detail zh" x="63" y="434">就绪探测后再平滑换层</text><text class="t-detail en" x="63" y="434">Smooth swap after ready</text>
 </g>
 <g class="pb-card" data-node="pipe-vector" data-label-zh="MapLibre GL 矢量底图" data-label-en="MapLibre GL Vector" data-source="NavPlanner/Resources/Web/map/vector-runtime.js" data-desc-zh="按需加载 MapLibre / PMTiles · 默认 Aero · 可选 Topo · 离线 Protomaps v4 / OMT · DEM 山影与等高线 · 暗色样式与地图明暗联动" data-desc-en="Lazy MapLibre / PMTiles · Default Aero · optional Topo · Offline Protomaps v4 / OMT · DEM hillshade and contours · Dark-map-aware styling">
-<path class="pb-sh" d="M300 308.5h204a10 10 0 0 1 10 10v142a10 10 0 0 1 -10 10h-204a10 10 0 0 1 -10 -10v-142a10 10 0 0 1 10 -10z"/><rect x="290" y="306" width="224" height="162" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<path class="pb-sh" d="M300 308.5h204a10 10 0 0 1 10 10v145a10 10 0 0 1 -10 10h-204a10 10 0 0 1 -10 -10v-142a10 10 0 0 1 10 -10z"/><rect x="290" y="306" width="224" height="162" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="290" y="316" width="4" height="142" rx="2" fill="var(--pb-teal-stroke)"/>
 <rect x="304" y="318" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
 <g class="pb-ic" transform="translate(308,322)" stroke="var(--pb-teal-ink)"><circle cx="8" cy="8" r="6"/><path d="M2.5 8h11M8 2a9 9 0 0 1 0 12M8 2a9 9 0 0 0 0 12"/></g>
@@ -99,7 +99,7 @@
 <text class="t-zone zh" x="608" y="281.5" fill="var(--pb-teal-ink)">三层混合导航叠加渲染引擎 (navigation.js)</text><text class="t-zone en" x="608" y="281.5" fill="var(--pb-teal-ink)">3-Tier Hybrid Navigation Overlay (navigation.js)</text>
 </g>
 <g class="pb-card" data-node="nav-canvas" data-label-zh="1 · 线网与航迹" data-label-en="1 · Lines &amp; tracks" data-source="NavPlanner/Resources/Web/map/navigation.js" data-desc-zh="共享相机投影原点 · Canvas 航路、跑道与 ILS · 稀疏计划路径可用 SVG · Log 按分段绘制航迹 · 跨日界线复用世界副本" data-desc-en="Shared projection origin · Canvas airways, runways, ILS · SVG for sparse plan paths · Segmented Log tracks · Wrapped world copies">
-<path class="pb-sh" d="M586 308.5h190a10 10 0 0 1 10 10v142a10 10 0 0 1 -10 10h-190a10 10 0 0 1 -10 -10v-142a10 10 0 0 1 10 -10z"/><rect x="576" y="306" width="210" height="162" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<path class="pb-sh" d="M586 308.5h190a10 10 0 0 1 10 10v145a10 10 0 0 1 -10 10h-190a10 10 0 0 1 -10 -10v-142a10 10 0 0 1 10 -10z"/><rect x="576" y="306" width="210" height="162" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="576" y="316" width="4" height="142" rx="2" fill="var(--pb-teal-stroke)"/>
 <rect x="590" y="318" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
 <g class="pb-ic" transform="translate(594,322)" stroke="var(--pb-teal-ink)"><circle cx="3.5" cy="12.5" r="1.8"/><circle cx="12.5" cy="3.5" r="1.8"/><path d="M5 11.2C7.2 9.5 6.5 6 10.8 4.4"/></g>
@@ -112,7 +112,7 @@
 <text class="t-detail zh" x="591" y="434">跨日界线复用世界副本</text><text class="t-detail en" x="591" y="434">Wrapped world copies</text>
 </g>
 <g class="pb-card" data-node="nav-sprites" data-label-zh="2 · 符号与交互" data-label-en="2 · Symbols &amp; hits" data-source="NavPlanner/Resources/Web/map/sprites.js" data-desc-zh="sprites.js 复用导航符号 · 机场、VOR、NDB 与航点 · 保持地理坐标锚点 · 记录标记与 TOC / TOD · 可见副本参与点击命中" data-desc-en="Reuse sprites by category · Airports, VOR, NDB and fixes · Keep geographic anchors · Log marks and TOC / TOD · Hit test visible copies">
-<path class="pb-sh" d="M810 308.5h190a10 10 0 0 1 10 10v142a10 10 0 0 1 -10 10h-190a10 10 0 0 1 -10 -10v-142a10 10 0 0 1 10 -10z"/><rect x="800" y="306" width="210" height="162" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<path class="pb-sh" d="M810 308.5h190a10 10 0 0 1 10 10v145a10 10 0 0 1 -10 10h-190a10 10 0 0 1 -10 -10v-142a10 10 0 0 1 10 -10z"/><rect x="800" y="306" width="210" height="162" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="800" y="316" width="4" height="142" rx="2" fill="var(--pb-teal-stroke)"/>
 <rect x="814" y="318" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
 <g class="pb-ic" transform="translate(818,322)" stroke="var(--pb-teal-ink)"><circle cx="8" cy="8" r="6"/><polygon points="10.5,5.5 6.8,7 5.5,10.5 9.2,9" fill="none"/></g>
@@ -125,7 +125,7 @@
 <text class="t-detail zh" x="815" y="434">可见副本参与点击命中</text><text class="t-detail en" x="815" y="434">Hit test visible copies</text>
 </g>
 <g class="pb-card" data-node="nav-ink" data-label-zh="3 · 设备自适应文字层" data-label-en="3 · Adaptive Text Path" data-source="NavPlanner/Resources/Web/map/navigation.js" data-desc-zh="依视口面积与设备自动选择最优文字光栅化路径，Mac/Web 复用有容量上限的 CanvasInk 页。" data-desc-en="Selects optimal text rendering per device class, including bounded LRU CanvasInk atlases on desktop.">
-<path class="pb-sh" d="M1034 308.5h190a10 10 0 0 1 10 10v142a10 10 0 0 1 -10 10h-190a10 10 0 0 1 -10 -10v-142a10 10 0 0 1 10 -10z"/><rect x="1024" y="306" width="210" height="162" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<path class="pb-sh" d="M1034 308.5h190a10 10 0 0 1 10 10v145a10 10 0 0 1 -10 10h-190a10 10 0 0 1 -10 -10v-142a10 10 0 0 1 10 -10z"/><rect x="1024" y="306" width="210" height="162" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="1024" y="316" width="4" height="142" rx="2" fill="var(--pb-teal-stroke)"/>
 <rect x="1038" y="318" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
 <g class="pb-ic" transform="translate(1042,322)" stroke="var(--pb-teal-ink)"><path d="M4 2h5.5L13 5.5V14H4V2z"/><path d="M9.5 2v3.5H13"/></g>

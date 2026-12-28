@@ -11,7 +11,7 @@
       })();
     </script>
     <meta name="simnav-write-token" content="__SIMNAV_WRITE_TOKEN__" />
-    <meta name="navplanner-resource-version" content="20261224-flight-log-v142" />
+    <meta name="navplanner-resource-version" content="20261228-offline-atlas-v145" />
     <title>SimNav Studio</title>
     <link data-simnav-runtime-icon="true" rel="icon" href="/app-icons/style1-day-medium.png" />
     <script>
@@ -88,6 +88,7 @@
     <link rel="stylesheet" href="/styles/pages.css" />
     <link rel="stylesheet" href="/styles/map.css" />
     <link rel="stylesheet" href="/styles/responsive.css" />
+    <link rel="stylesheet" href="/styles/offline-atlas.css" />
     <link rel="stylesheet" href="/styles/log.css" />
     <link rel="stylesheet" href="/styles/log-profile.css" />
     <link rel="stylesheet" href="/styles/log-library.css" />
@@ -276,6 +277,11 @@
       <main class="map-wrap">
         <div id="map"></div>
         <button type="button" id="logIndicator" hidden></button>
+        <div id="logFix" role="group" hidden>
+          <span class="log-fix-precision"><span id="fl-fixH"></span><span id="fl-fixV"></span></span>
+          <span id="fl-fixPosition" hidden></span>
+          <span id="fl-fixHeight" hidden></span>
+        </div>
         <div id="logPinned" hidden>
           <button type="button" data-i18n="log.pinned"></button>
           <button type="button" data-i18n-aria-label="log.unpin">×</button>
@@ -946,6 +952,16 @@
               </div>
             </div>
             <div id="offlineMapSettingsPanel" class="map-choice-submenu hidden">
+              <div id="offlineVectorChoices" class="offline-vector-choices" hidden>
+                <div class="level-options" role="group" data-i18n-aria-label="atlas.style">
+                  <label><input type="radio" name="offlineVectorStyle" value="aero" /><span data-i18n="atlas.aero">航空</span></label>
+                  <label><input type="radio" name="offlineVectorStyle" value="vector" /><span data-i18n="atlas.topo">地形</span></label>
+                </div>
+                <label class="atlas-toggle" id="offlineReliefChoice">
+                  <input type="checkbox" id="offlineRelief" /><span data-i18n="atlas.relief">地形阴影（需要 DEM）</span>
+                </label>
+                <div class="helper-text" data-i18n="atlas.settingsHint">航空样式为默认。地形阴影和计算剖面使用单独下载的 DEM；离线数据适用于模拟与参考。</div>
+              </div>
               <div class="settings-row">
                 <div>
                   <strong id="offlineMapSummaryTitle" data-i18n="offline.loading">正在读取离线地图...</strong>

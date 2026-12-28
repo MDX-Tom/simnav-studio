@@ -181,6 +181,55 @@ struct FlightLogSettings: Codable, Equatable, Sendable {
     var keepAwake = false
     var metric = false
     var offline = false
+    // Missing on pre-v143 devices. Neither exact position nor the raw
+    // altitudes are copied to ActivityKit without a separate opt-in.
+    var mapCoordinates: Bool?
+    var mapAltitude: Bool?
+    var lockCoordinates: Bool?
+    var lockAltitude: Bool?
+}
+
+/// A transient sensor display, not a journal entry or an accepted route fix.
+/// Poor accuracy remains visible even when the recorder rejects a fix.
+struct FlightLogObservation: Codable, Equatable, Sendable {
+    let time: Double
+    let horizontalM: Double?
+    let verticalM: Double?
+    var lat: Double?
+    var lon: Double?
+    var altitudeM: Double?
+    var ellipsoidM: Double?
+
+    init?(_ point: FlightLogPoint, strict: Bool) {
+        guard point.time.isFinite, (-90...90).contains(point.lat), (-180...180).contains(point.lon),
+              ["good", "weak", "coarse"].contains(point.quality),
+              point.isVerifiedGNSSFix || (!strict && ["system", "accessory"].contains(point.source))
+        else { return nil }
+        time = point.time
+        horizontalM = point.horizontalM.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        verticalM = point.verticalM.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        if horizontalM != nil {
+            lat = point.lat
+            lon = point.lon
+        }
+        if verticalM != nil {
+            altitudeM = point.altitudeM.flatMap { $0.isFinite ? $0 : nil }
+            ellipsoidM = point.ellipsoidM.flatMap { $0.isFinite ? $0 : nil }
+        }
+    }
+
+    func displayed(coordinates: Bool?, altitude: Bool?) -> Self {
+        var result = self
+        if coordinates != true {
+            result.lat = nil
+            result.lon = nil
+        }
+        if altitude != true {
+            result.altitudeM = nil
+            result.ellipsoidM = nil
+        }
+        return result
+    }
 }
 
 struct FlightLogDevice: Codable, Equatable, Sendable {
@@ -223,6 +272,7 @@ protocol FlightLogSource: AnyObject {
     var status: FlightLogDevice { get }
     var onEvent: ((FlightLogSourceEvent) -> Void)? { get set }
     func start(_ options: FlightLogSettings, preview: Bool)
+    func monitor(_ options: FlightLogSettings)
     func stop()
     func refresh()
     func requestPrecision()
@@ -232,4 +282,6 @@ protocol FlightLogSource: AnyObject {
 extension FlightLogSource {
     var provenance: FlightLogProvenance { .system }
     func requestAlways() {}
+    // External adapters must explicitly opt into permission-free preview.
+    func monitor(_ options: FlightLogSettings) {}
 }

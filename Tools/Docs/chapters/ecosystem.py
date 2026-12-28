@@ -216,8 +216,8 @@ curl -X POST http://127.0.0.1:8010/api/telemetry/update \\
         {
             "id": "sec-06",
             "num": "06",
-            "kicker_zh": "06 · 记录 · v142 源码",
-            "kicker_en": "06 · Log · Source v142",
+            "kicker_zh": "06 · 记录 · v145 源码",
+            "kicker_en": "06 · Log · Source v145",
             "title_zh": "飞行记录本：实录、复盘分析与多格式导出",
             "title_en": "Flight Log: Recording, Debrief Analytics & Multi-Format Export",
             "body": "\n".join([
@@ -281,6 +281,10 @@ curl -X POST http://127.0.0.1:8010/api/telemetry/update \\
                     "Core Location supplies both built-in and <strong>System accessory</strong> fixes. Precise permission and accessory flags do not establish satellite-only positioning, dual-frequency use, a fixed sample rate or continuous cabin reception. The <code>FlightLogSource</code> protocol reserves <code>verifiedGNSS</code> for a future verified direct adapter. It does not indicate support for a specific receiver. Use Flight Log for personal review, not navigation or safety alerts.",
                 ),
                 h3_bi("记录设置、最高精度策略与锁屏保活", "Recording options, maximum accuracy & Lock Screen"),
+                p_bi(
+                    "记录页的<strong>定位与地图</strong>固定展开。已获精确定位权限时，可在记录页前台查看最近的水平 / 垂直误差估计；另有独立的<strong>地图经纬度、地图原始高度、锁屏经纬度、锁屏原始高度</strong>选项。原始高度分别标识系统 MSL 与 HAE，单位为米，绝不以气压计换算代替。没有新鲜定位、离开该页或手动停止检查后清除预览；预检和地图监看不写入航迹，也不为展示而自行请求定位权限。",
+                    "<strong>Location &amp; map</strong> stays expanded on Log. With precise access already granted, Log can show the latest horizontal/vertical accuracy estimates in the foreground. Separate switches control <strong>map coordinates, map raw heights, Lock Screen coordinates and Lock Screen raw heights</strong>. Raw heights distinguish system MSL and HAE in meters and are never replaced by barometer estimates. Missing or stale fixes, leaving the tab or stopping the check clear the preview. Preview and monitoring never write a flight or ask for permission just to display a fix.",
+                ),
                 p_bi(
                     "在<strong>设置 → 飞行记录本</strong>中选择三档定位精度、单位、前台常亮、舱压与离线底图：<strong>始终满精度（<code>max</code>）</strong>在电池供电与熄屏下持续请求 <code>kCLLocationAccuracyBestForNavigation</code>（仅极端严重过热 <code>critical</code> 时保护降档）；<strong>自动高精度（<code>auto</code>）</strong>在接电且电量、节能模式与温度允许时请求 <code>BestForNavigation</code>，其余时间使用 <code>Best</code>；<strong>稳定高精度（<code>best</code>）</strong>固定 <code>Best</code>。锁屏或切页不会主动调低精度。",
                     "In <strong>Settings → Flight Log</strong>, choose 3-tier accuracy, units, screen wake, cabin pressure and offline maps: <strong>Maximum (<code>max</code>)</strong> requests <code>kCLLocationAccuracyBestForNavigation</code> continuously on battery and screen-off (stepping down only under <code>critical</code> thermal pressure); <strong>Adaptive (<code>auto</code>)</strong> requests <code>BestForNavigation</code> on external power when battery, Low Power Mode and thermals permit, otherwise <code>Best</code>; <strong>Best (<code>best</code>)</strong> stays fixed. Locking the screen or switching tabs never lowers requested accuracy.",

@@ -20,7 +20,7 @@
 <text class="t-title zh" x="216" y="34">三端同源运行时与 Local Web 回环安全传输架构</text><text class="t-title en" x="216" y="34">Tri-Platform Shared Runtime &amp; Localhost Security Transport</text>
 <text class="t-sub zh" x="28" y="62">Apple 宿主进程内调用 · Local Web 仅提供本地记录库 · 设备定位从不经过 HTTP</text><text class="t-sub en" x="28" y="62">Apple hosts call in process. Local Web exposes the library only. Device acquisition never goes through HTTP.</text>
 <rect x="1062" y="17" width="190" height="24" rx="12" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1"/>
-<text class="t-badge" x="1157" y="32.8" text-anchor="middle">v142 · 58 + health</text>
+<text class="t-badge" x="1157" y="32.8" text-anchor="middle">v145 · 60 + health</text>
 <g class="pb-zone">
 <rect x="28" y="96" width="312" height="594" rx="14" fill="var(--pb-blue-fill)" stroke="var(--pb-blue-stroke)" stroke-width="1.35"/>
 <rect x="42" y="107" width="28" height="20" rx="6" fill="var(--pb-blue-badge)" stroke="var(--pb-blue-stroke)" stroke-width="0.9"/>
@@ -41,7 +41,7 @@
 <text class="t-detail zh" x="59" y="266">Catalyst · 导入、复盘与导出</text><text class="t-detail en" x="59" y="266">Catalyst · import, review, export</text>
 </g>
 <g class="pb-card" data-node="plat-hb" data-label-zh="macOS / Linux · Hummingbird" data-label-en="macOS / Linux · Hummingbird" data-source="LocalWeb/Sources/SimNavLocalWeb/LocalWebHTTPServer.swift" data-desc-zh="macOS 与 Linux 本地服务使用 Hummingbird HTTP 引擎与独立阻塞工作池承载高并发请求。" data-desc-en="macOS/Linux Local Web uses Hummingbird with a dedicated blocking pool for SQLite and tile I/O.">
-<path class="pb-sh" d="M54 330.5h260a10 10 0 0 1 10 10v142a10 10 0 0 1 -10 10h-260a10 10 0 0 1 -10 -10v-142a10 10 0 0 1 10 -10z"/><rect x="44" y="328" width="280" height="162" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<path class="pb-sh" d="M54 330.5h260a10 10 0 0 1 10 10v145a10 10 0 0 1 -10 10h-260a10 10 0 0 1 -10 -10v-142a10 10 0 0 1 10 -10z"/><rect x="44" y="328" width="280" height="162" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="44" y="338" width="4" height="142" rx="2" fill="var(--pb-blue-stroke)"/>
 <rect x="58" y="340" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
 <g class="pb-ic" transform="translate(62,344)" stroke="var(--pb-blue-ink)"><rect x="2" y="2.5" width="12" height="4.5" rx="1.2"/><rect x="2" y="9" width="12" height="4.5" rx="1.2"/><circle cx="4.5" cy="4.75" r="0.6" fill="currentColor"/><circle cx="4.5" cy="11.25" r="0.6" fill="currentColor"/></g>
@@ -114,14 +114,14 @@
 <text class="t-num" x="740" y="121" text-anchor="middle" fill="var(--pb-teal-ink)">03</text>
 <text class="t-zone zh" x="762" y="121.5" fill="var(--pb-teal-ink)">唯一共享业务核心</text><text class="t-zone en" x="762" y="121.5" fill="var(--pb-teal-ink)">Single Shared Core</text>
 </g>
-<g class="pb-card" data-node="core-router" data-label-zh="SimNavRuntimeRouter" data-label-en="SimNavRuntimeRouter" data-source="NavPlanner/Core/Runtime/SimNavRuntimeRouter.swift" data-desc-zh="58 条核心路由 · Web 另有 /healthz · /api/airport/detect · /api/log · /api/log/import · 记录库操作需 POST + Token" data-desc-en="58 core routes · Web adds /healthz · /api/airport/detect · /api/log · /api/log/import · Log: POST + token on Web">
+<g class="pb-card" data-node="core-router" data-label-zh="SimNavRuntimeRouter" data-label-en="SimNavRuntimeRouter" data-source="NavPlanner/Core/Runtime/SimNavRuntimeRouter.swift" data-desc-zh="60 条核心路由 · Web 另有 /healthz · /api/airport/detect · /api/log · /api/log/import · Offline Atlas 与 DEM · 记录库操作需 POST + Token" data-desc-en="60 core routes · Web adds /healthz · /api/airport/detect · /api/log · /api/log/import · Offline Atlas and DEM · Log: POST + token on Web">
 <path class="pb-sh" d="M738 140.5h214a10 10 0 0 1 10 10v160a10 10 0 0 1 -10 10h-214a10 10 0 0 1 -10 -10v-160a10 10 0 0 1 10 -10z"/><rect x="728" y="138" width="234" height="180" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="728" y="148" width="4" height="160" rx="2" fill="var(--pb-teal-stroke)"/>
 <rect x="742" y="150" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
 <g class="pb-ic" transform="translate(746,154)" stroke="var(--pb-teal-ink)"><circle cx="3.5" cy="12.5" r="1.8"/><circle cx="12.5" cy="3.5" r="1.8"/><path d="M5 11.2C7.2 9.5 6.5 6 10.8 4.4"/></g>
 <text class="t-card-title zh" x="774" y="166">SimNavRuntimeRouter</text><text class="t-card-title en" x="774" y="166">SimNavRuntimeRouter</text>
 <line x1="742" y1="180" x2="948" y2="180" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-<text class="t-detail zh" x="743" y="196">58 条核心路由</text><text class="t-detail en" x="743" y="196">58 core routes</text>
+<text class="t-detail zh" x="743" y="196">60 条核心路由</text><text class="t-detail en" x="743" y="196">60 core routes</text>
 <text class="t-detail zh" x="743" y="213.5">Web 另有 /healthz</text><text class="t-detail en" x="743" y="213.5">Web adds /healthz</text>
 <text class="t-detail zh" x="743" y="231">/api/airport/detect</text><text class="t-detail en" x="743" y="231">/api/airport/detect</text>
 <text class="t-detail zh" x="743" y="248.5">/api/log · /api/log/import</text><text class="t-detail en" x="743" y="248.5">/api/log · /api/log/import</text>

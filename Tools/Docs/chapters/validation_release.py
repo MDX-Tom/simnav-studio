@@ -61,7 +61,7 @@ CHAPTER = {
                         [
                             ("<strong>L1 静态门禁</strong><br>（自动化）", "<strong>L1 Static Gates</strong><br>(Automated)"),
                             ("<code>node --check</code> (Web / Parity / Docs)<br><code>plutil -lint</code> · <code>audit_docs.py</code> · <code>git diff --check</code>", "<code>node --check</code> (Web / Parity / Docs)<br><code>plutil -lint</code> · <code>audit_docs.py</code> · <code>git diff --check</code>"),
-                            ("全量第一方 JS/MJS 语法、<code>translations.js</code> 中英键对齐、<code>map.html</code> 资源版本标记（<code>20261224-flight-log-v142</code>）、HTML 文档站 10 页 / 8 图零断链审计（CI 同步门禁）、Xcode <code>pbxproj</code> 与 <code>PrivacyInfo.xcprivacy</code> 合法性、零 <code>DEVELOPMENT_TEAM</code> 泄漏", "All first-party JS/MJS syntax, bilingual key parity, <code>map.html</code> resource version (<code>20261224-flight-log-v142</code>), 10-page / 8-figure HTML docs zero-broken-link audit (CI-enforced), <code>pbxproj</code>/<code>PrivacyInfo.xcprivacy</code> lint, zero leaked <code>DEVELOPMENT_TEAM</code>"),
+                            ("全量第一方 JS/MJS 语法、<code>translations.js</code> 中英键对齐、<code>map.html</code> 资源版本标记（<code>20261228-offline-atlas-v145</code>）、HTML 文档站 10 页 / 8 图零断链审计（CI 同步门禁）、Xcode <code>pbxproj</code> 与 <code>PrivacyInfo.xcprivacy</code> 合法性、零 <code>DEVELOPMENT_TEAM</code> 泄漏", "All first-party JS/MJS syntax, bilingual key parity, <code>map.html</code> resource version (<code>20261228-offline-atlas-v145</code>), 10-page / 8-figure HTML docs zero-broken-link audit (CI-enforced), <code>pbxproj</code>/<code>PrivacyInfo.xcprivacy</code> lint, zero leaked <code>DEVELOPMENT_TEAM</code>"),
                         ],
                         [
                             ("<strong>L2 公开 SwiftPM</strong><br>（自动化）", "<strong>L2 Public SwiftPM</strong><br>(Automated)"),
@@ -71,7 +71,7 @@ CHAPTER = {
                         [
                             ("<strong>L3 2608/1 全库轨迹</strong><br>（自动化）", "<strong>L3 2608/1 Full DB</strong><br>(Automated)"),
                             ("<code>SIMNAV_REQUIRE_FULL_DATABASE=1 swift test --force-resolved-versions</code>", "<code>SIMNAV_REQUIRE_FULL_DATABASE=1 swift test --force-resolved-versions</code>"),
-                            ("v142：<strong>133 Core + 45 Local Web = 178 项</strong>。绑定 2608/1，包含 4 份完整轨迹冷热拟合对照，缺库即失败。", "v142: <strong>133 Core + 45 Local Web = 178 tests</strong>. Requires 2608/1, including four full cold/warm track matches. Missing data fails the gate."),
+                            ("v145：<strong>137 Core + 45 Local Web = 182 项</strong>。绑定 2608/1，包含 4 份完整轨迹冷热拟合对照，缺库即失败。", "v145: <strong>137 Core + 45 Local Web = 182 tests</strong>. Requires 2608/1, including four full cold/warm track matches. Missing data fails the gate."),
                         ],
                         [
                             ("<strong>L4 2603/n3 Core Parity</strong><br>（自动化）", "<strong>L4 2603/n3 Parity</strong><br>(Automated)"),

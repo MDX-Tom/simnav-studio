@@ -46,7 +46,7 @@ SimNav Studio 内置零外部依赖、支持 **中文 / EN 一键切换** 与 **
 
 - **[文档门户总目录（`docs/index.html`）](docs/index.html)** — 首页导览、七册目录与 8 幅架构原理图预览廊
 - **[七册全站合订本（`docs/reader.html`）](docs/reader.html)** — 单页连续阅读全部 37 节与 8 幅原理图，支持关键词实时筛选与浏览器 `Cmd+F`
-- **[实时速查索引（`docs/reference.html`）](docs/reference.html)** — 一键检索 58 条核心路由与 `/healthz`、源码模块、PMDG SQLite 表契约、环境变量与 CLI 命令
+- **[实时速查索引（`docs/reference.html`）](docs/reference.html)** — 一键检索 60 条核心路由与 `/healthz`、源码模块、PMDG SQLite 表契约、环境变量与 CLI 命令
 - **按主题分册**：[01 产品全景](docs/overview.html) · [02 架构与安全](docs/architecture.html) · [03 地图与离线内核](docs/map-engine.html) · [04 航路与飞行计算](docs/planner-calc.html) · [05 跟飞、FR24 与生态](docs/ecosystem.html) · [06 开发与数据规范](docs/development.html) · [07 九层验证与发布](docs/validation-release.html)
 
 <a id="overview"></a>
@@ -85,8 +85,8 @@ Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完�
 | 🗺️ | **多图层工作区与实时跟飞** | 独立控制底图、航路、Procedure、FR24 轨迹、导航图层（支持五档密度和单向航路箭头）与 ETOPS 圈并支持撤销/重做；支持本机回环 `127.0.0.1` UDP（X-Plane `DATA` / JSON）、HTTP 推流或内置离线演示飞行，配顶部精简 HUD、品红尾迹、`gs/20` 3 分钟预测向量与共享沿航路 TOD 同步。 |
 | 📐 | **飞行计算工作台** | 配置机型、重量、燃油、巡航、Cost Index（未改动失焦不覆写手调 Mach）、阶梯爬升建议、保留爬升/下降包线的阶梯高度覆盖、真实高空 OAT/ISA 温度、ALTN 备降油量、自洽一键补齐最低起飞油，以及可导入/导出的自定义 JSON 机型性能包。 |
 | 📡 | **FR24 轨迹对照** | 先通过共享后端直接查询。只有 FR24 实际要求验证时，Apple/macOS Local Web 才打开 App 自有 WebKit 会话，Windows/Linux Local Web 才打开隔离的 Chromium 验证会话，完成后自动同步并关闭。无需填写官方 API，即可下载、绘制并拟合轨迹，Apple 文件选择器支持 GPX，Local Web 另支持 FR24 CSV/KML。 |
-| 📓 | **[记录 · 飞行记录本](docs/ecosystem.html#sec-06)**（源码 `20261224-flight-log-v142`，v1.0.0 不含此功能） | 在兼容的 iPhone / iPad 上实录，三端均可复盘。支持不中断记录的历史回看、补标、对照偏差、到访机场足迹和 `.simnavlog` 本地迁移。 |
-| 💾 | **离线地图、暗色矢量与航路走廊** | 导入或下载 PMTiles（支持 Protomaps v4 与 OpenMapTiles 及原生暗色航空矢量样式）、MBTiles、SQLite 瓦片库、旧版 `tiles/`，以及沿航路 ±50 NM 离线走廊包（瓦片 + Terrarium DEM + 离线气象快照）。 |
+| 📓 | **[记录 · 飞行记录本](docs/ecosystem.html#sec-06)**（源码 `20261228-offline-atlas-v145`，v1.0.0 不含此功能） | 在兼容的 iPhone / iPad 上实录，三端均可复盘。支持不中断记录的历史回看、补标、对照偏差、到访机场足迹和 `.simnavlog` 本地迁移。 |
+| 💾 | **离线地图、暗色矢量与可选地形** | 导入 PMTiles（Protomaps v4 / OpenMapTiles）、MBTiles、SQLite 或旧版瓦片目录；也可按当前视野、手绘区域或 ±10/25/50/100 NM 航路走廊创建共享 OpenFreeMap 矢量包。可选 Terrarium DEM 用于本地地形阴影与计算剖面采样。 |
 | 🗄️ | **本地导航数据库** | 导入 `.s3db`、`.sqlite`、`.sqlite3` 或 `.db`，切换数据库、删除未使用副本，并恢复内置数据库。 |
 
 <a id="showcase"></a>
@@ -227,12 +227,14 @@ Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完�
 
 仅选择栅格图源时显示清晰度设置。高密度屏幕上，**地图清晰度 Offset 0** 会先显示可用预览，再补高清栅格瓦片；浏览器报告开启节省流量时除外。**−1** 节省流量，**+1、+2** 固定请求更高层级，受图源上限约束。航路编号沿可见线段稳定定位；连续缩放和平移时，徽标点击仍打开正确航段。
 
-**离线地图与 ±50 NM 航路走廊包**
+**Offline Atlas、航空矢量与可选地形**
 
 1. 打开 **设置** → **管理离线地图**。
-2. 导入或下载 PMTiles（支持 Protomaps v4 与 OpenMapTiles 矢量包）、MBTiles 或 SQLite 瓦片资源。
-3. 已有活动航路时，可在下载弹窗中一键点击 **沿当前航路 ±50 NM 自动框选**，并按需勾选同步缓存沿线 Terrarium DEM 瓦片与保存离线气象快照。
-4. 选择活动资源后，地图底图会优先使用本地瓦片。
+2. 可导入 PMTiles、MBTiles、SQLite 瓦片库或旧版瓦片目录；也可从当前视野、手绘矩形或当前航路走廊（单侧 ±10/25/50/100 NM）创建本地 **OpenFreeMap 矢量包**。默认离线样式为 **Aero 航空矢量图**，可选 Terrarium DEM 用于地形阴影和计算剖面。
+3. 每次用户发起的矢量传输上限为 **3,000 张且 50 MB**，最多 4 个并发请求；同时按在途预留和实际收到字节限额，预览估算仅供参考。DEM 可选并使用独立的本机预算（3,000 张 / 250 MB）。包会固定地图版本以支持续传；同版本矢量瓦片与 DEM 瓦片可跨包复用。
+4. 离线模式只读取本机包内瓦片，缺失范围不会暗中回退联网。导入地图与共享 Atlas 分开管理；删除 Atlas 包时仍被其他包引用的瓦片会保留。
+
+OpenFreeMap 图源与署名遵循其[现行服务条款](https://openfreemap.org/tos/)；可选 Terrarium 瓦片来自 [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/)，并遵循 [Mapzen/Tilezen 数据来源署名表](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)。不会批量下载 OSM 公共标准瓦片。选区预览使用本机的 [Natural Earth 1:110m 陆地几何](https://www.naturalearthdata.com/downloads/110m-physical-vectors/110m-land/)，数据属公有领域，且不代表已下载覆盖范围。这些通用矢量图和 DEM 不是经过认证的航空图或地形净空数据。
 
 在线地图缓存和离线地图包分开管理。清理在线缓存不会删除导入的地图包或导航数据库。
 
@@ -318,7 +320,7 @@ Procedure 或 ILS 表）时，仅对应功能不可用。自定义数据库的�
 </details>
 
 <details>
-<summary><strong>6 · 实录、复盘和迁移航迹（v142 源码）</strong></summary>
+<summary><strong>6 · 实录、复盘和迁移航迹（v145 源码）</strong></summary>
 
 1. 在兼容的 iPhone / iPad 上打开 **记录 → 开始记录**。可选精度、舱压或附加计划快照。Core Location 不能证明仅使用卫星定位；舱压与定位高度 MSL、椭球高 HAE 分开存储。
 2. 预设标记一触即存；自定义标记确认后才保存。点剖面回看历史点不会中断采集；点 **返回实时** 恢复跟踪。锁屏和快捷指令可快速标记、暂停或回前台继续。

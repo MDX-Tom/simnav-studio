@@ -20,6 +20,8 @@ export function registerSettingsPage(context) {
     applyAppIconChoice,
     applyMapSourceChoice,
     applyOnlineMapProvider,
+    applyOfflineVectorStyle,
+    applyOfflineRelief,
     setStatus,
     setErrorStatus,
     exportWorkspace,
@@ -85,6 +87,14 @@ export function registerSettingsPage(context) {
   });
   elements.onlineMapProviderButtons.forEach((button) => {
     button.addEventListener("click", () => applyOnlineMapProvider(button.dataset.onlineMapProvider));
+  });
+  elements.offlineVectorStyleButtons.forEach((button) => {
+    button.addEventListener("change", () => {
+      if (button.checked) applyOfflineVectorStyle(button.value);
+    });
+  });
+  elements.offlineReliefToggle?.addEventListener("change", () => {
+    applyOfflineRelief(elements.offlineReliefToggle.checked);
   });
   if (typeof exportWorkspace === "function") {
     (elements.settingsExportWorkspaceButton || document.getElementById("settingsExportWorkspaceBtn"))

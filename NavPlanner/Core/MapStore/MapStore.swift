@@ -54,10 +54,12 @@ struct OfflineMapResource: Identifiable {
     let vectorLayers: [String]
     let vectorSchema: String
 
-    var id: String { "local-" + url.lastPathComponent.utf8.map { String(format: "%02x", $0) }.joined() }
+    var pack: OfflinePackEntry?
+
+    var id: String { pack?.pack.id ?? "local-" + url.lastPathComponent.utf8.map { String(format: "%02x", $0) }.joined() }
 
     func payload(active: Bool) -> [String: Any] {
-        [
+        var item: [String: Any] = [
             "name": name,
             "id": id,
             "file_name": url.lastPathComponent,
@@ -79,120 +81,8 @@ struct OfflineMapResource: Identifiable {
             "vector_layers": vectorLayers,
             "vector_schema": vectorSchema
         ]
-    }
-}
-
-private struct OfflineDownloadProvider {
-    let key: String
-    let label: String
-    let kind: String
-    let format: String
-    let contentType: String
-    let templates: [String]
-    let maxZoom: Int
-    let recommendedSourceMaxZoom: Int
-    let estimatedTileBytes: Int
-    let description: String
-
-    func payload() -> [String: Any] {
-        [
-            "key": key,
-            "label": label,
-            "kind": kind,
-            "format": format,
-            "max_zoom": maxZoom,
-            "recommended_source_max_zoom": recommendedSourceMaxZoom,
-            "estimated_tile_bytes": estimatedTileBytes,
-            "description": description
-        ]
-    }
-
-    func requestURL(z: Int, x: Int, y: Int) -> URL? {
-        requestURLs(z: z, x: x, y: y).first
-    }
-
-    func requestURLs(z: Int, x: Int, y: Int) -> [URL] {
-        guard !templates.isEmpty else { return [] }
-        let startIndex = abs(z + x + y) % templates.count
-        return (0..<templates.count).compactMap { offset in
-            let template = templates[(startIndex + offset) % templates.count]
-            let text = template
-                .replacingOccurrences(of: "{z}", with: String(z))
-                .replacingOccurrences(of: "{x}", with: String(x))
-                .replacingOccurrences(of: "{y}", with: String(y))
-            return URL(string: text)
-        }
-    }
-}
-
-private struct OfflineTileRange {
-    let zoom: Int
-    let xStart: Int
-    let xEnd: Int
-    let yStart: Int
-    let yEnd: Int
-
-    var tileCount: Int {
-        max(0, xEnd - xStart + 1) * max(0, yEnd - yStart + 1)
-    }
-}
-
-private struct OfflineTileCoordinate {
-    let z: Int
-    let x: Int
-    let y: Int
-}
-
-private struct OfflineTileFetchOutcome {
-    let coordinate: OfflineTileCoordinate
-    let result: Result<Data, Error>
-}
-
-private final class OfflineTileOutcomeBuffer: @unchecked Sendable {
-    private let condition = NSCondition()
-    private var outcomes: [OfflineTileFetchOutcome] = []
-
-    func append(_ outcome: OfflineTileFetchOutcome) {
-        condition.lock()
-        outcomes.append(outcome)
-        condition.signal()
-        condition.unlock()
-    }
-
-    func drain(waitingUntil deadline: Date) -> [OfflineTileFetchOutcome] {
-        condition.lock()
-        if outcomes.isEmpty {
-            _ = condition.wait(until: deadline)
-        }
-        let drained = outcomes
-        outcomes.removeAll(keepingCapacity: true)
-        condition.unlock()
-        return drained
-    }
-}
-
-private final class OfflineTileRequestResultBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var result: Result<Data, Error>?
-
-    func store(_ result: Result<Data, Error>) {
-        lock.lock()
-        self.result = result
-        lock.unlock()
-    }
-
-    func snapshot() -> Result<Data, Error>? {
-        lock.lock()
-        defer { lock.unlock() }
-        return result
-    }
-}
-
-private struct OfflineTileHTTPError: LocalizedError {
-    let statusCode: Int
-
-    var errorDescription: String? {
-        "HTTP \(statusCode)"
+        if let pack { item.merge(pack.payload) { _, new in new } }
+        return item
     }
 }
 
@@ -201,55 +91,15 @@ private struct OfflineMapImportError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-private final class OfflineDownloadJobState {
-    private let lock = NSLock()
-    private var payload: [String: Any]
-    private var cancelled = false
-
-    init(payload: [String: Any]) {
-        self.payload = payload
-    }
-
-    var isCancelled: Bool {
-        lock.withLock { cancelled }
-    }
-
-    func snapshot() -> [String: Any] {
-        lock.withLock { payload }
-    }
-
-    func update(_ body: (inout [String: Any]) -> Void) {
-        lock.withLock {
-            body(&payload)
-        }
-    }
-
-    func requestCancel() -> [String: Any] {
-        lock.withLock {
-            cancelled = true
-            payload["aborted"] = true
-            payload["message"] = "用户已请求取消下载，正在停止当前瓦片请求。"
-            payload["cancel_requested_at"] = Self.timestamp()
-            return payload
-        }
-    }
-
-    static func timestamp() -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        return formatter.string(from: Date())
-    }
-}
-
 final class MapStore {
     private let fileManager: FileManager
     private let rootDirectory: URL
     private let queue = DispatchQueue(label: "com.navplanner.map-store", qos: .utility)
-    private let downloadQueue = DispatchQueue(label: "com.navplanner.map-store.download", qos: .utility)
-    private let downloadLock = NSLock()
     private let tileCache = NSCache<NSString, CachedOfflineTile>()
-    private var downloadJob: OfflineDownloadJobState?
+    private var atlas: OfflineAtlas?
+    private var downloadJob: OfflineTransfer?
+    private let downloadConfiguration: URLSessionConfiguration
+    private var atlasDirectory: URL { rootDirectory.appendingPathComponent(".offline-atlas", isDirectory: true) }
     private var catalog: [OfflineMapResource]?
     private var catalogByURL: [URL: (stamp: [URL: Date], resource: OfflineMapResource)] = [:]
     private var activeID: String?
@@ -310,7 +160,7 @@ final class MapStore {
         for url in [rootDirectory, activeFileURL] {
             dates[url.standardizedFileURL] = (try? fileManager.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
         }
-        for resource in resources {
+        for resource in resources where resource.pack == nil {
             for (url, date) in resourceModificationDates(for: resource.url, isDirectory: resource.isDirectory) {
                 dates[url] = date
             }
@@ -318,103 +168,9 @@ final class MapStore {
         return dates
     }
 
-    private func runningDownloadTargetSnapshot() -> (name: String, snapshot: [String: Any])? {
-        guard let snapshot = downloadLock.withLock({ downloadJob?.snapshot() }),
-              snapshot["running"] as? Bool == true,
-              let name = snapshot["name"] as? String,
-              !name.isEmpty else {
-            return nil
-        }
-        return (name, snapshot)
-    }
-
-    private let maxDownloadTiles = 5_000_000
-    private let downloadWorkers = 12
-    private let downloadInflightFactor = 2
-    private let tileTimeoutSeconds: TimeInterval = 12
-    private let tileRetries = 1
-
-    private var downloadInflightLimit: Int {
-        max(downloadWorkers, downloadWorkers * downloadInflightFactor)
-    }
-
-    private let downloadProviders: [String: OfflineDownloadProvider] = [
-        "opentopomap": OfflineDownloadProvider(
-            key: "opentopomap",
-            label: "OpenTopoMap Terrain",
-            kind: "raster",
-            format: "png",
-            contentType: "image/png",
-            templates: [
-                "https://a.tile.opentopomap.org/{z}/{x}/{y}.png",
-                "https://b.tile.opentopomap.org/{z}/{x}/{y}.png",
-                "https://c.tile.opentopomap.org/{z}/{x}/{y}.png"
-            ],
-            maxZoom: 17,
-            recommendedSourceMaxZoom: 10,
-            estimatedTileBytes: 42_000,
-            description: "全球地形栅格瓦片；iOS 本地下载后写入 SQLite 瓦片库。"
-        ),
-        "esri_topo": OfflineDownloadProvider(
-            key: "esri_topo",
-            label: "Esri World Topographic",
-            kind: "raster",
-            format: "jpg",
-            contentType: "image/jpeg",
-            templates: [
-                "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}"
-            ],
-            maxZoom: 19,
-            recommendedSourceMaxZoom: 10,
-            estimatedTileBytes: 8_500,
-            description: "全球地形/地理信息栅格瓦片，适合离线地形浏览。"
-        ),
-        "osm_standard": OfflineDownloadProvider(
-            key: "osm_standard",
-            label: "OpenStreetMap Standard",
-            kind: "raster",
-            format: "png",
-            contentType: "image/png",
-            templates: [
-                "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-            ],
-            maxZoom: 19,
-            recommendedSourceMaxZoom: 10,
-            estimatedTileBytes: 18_000,
-            description: "全球通用栅格瓦片，地形表达较弱但覆盖稳定。"
-        ),
-        "openfreemap_vector": OfflineDownloadProvider(
-            key: "openfreemap_vector",
-            label: "OpenFreeMap Vector",
-            kind: "vector",
-            format: "pbf",
-            contentType: "application/vnd.mapbox-vector-tile",
-            templates: [
-                "https://tiles.openfreemap.org/planet/20260520_001001_pt/{z}/{x}/{y}.pbf"
-            ],
-            maxZoom: 14,
-            recommendedSourceMaxZoom: 10,
-            estimatedTileBytes: 6_500,
-            description: "全球矢量瓦片资源；下载为 SQLite 瓦片库后可作为离线地形矢量底图。"
-        )
-    ]
-
-    private struct OfflineDownloadRequest {
-        let provider: OfflineDownloadProvider
-        let name: String
-        let bounds: [String: Double]
-        let baseBounds: [String: Double]
-        let tiered: Bool
-        let baseMaxZoom: Int
-        let minZoom: Int
-        let maxZoom: Int
-        let sourceMaxZoom: Int
-        let ranges: [OfflineTileRange]
-        let total: Int
-        let estimatedBytes: Int
-    }
-
-    init(fileManager: FileManager = .default, rootDirectory: URL? = nil) {
+    init(fileManager: FileManager = .default, rootDirectory: URL? = nil,
+         downloadConfiguration: URLSessionConfiguration = .ephemeral) {
+        self.downloadConfiguration = downloadConfiguration
         self.fileManager = fileManager
         if let rootDirectory {
             self.rootDirectory = rootDirectory.standardizedFileURL
@@ -427,6 +183,20 @@ final class MapStore {
         tileCache.countLimit = 512
         tileCache.totalCostLimit = 32 * 1024 * 1024
         try? fileManager.createDirectory(at: self.rootDirectory, withIntermediateDirectories: true)
+    }
+
+    deinit { downloadJob?.cancel() }
+
+    private func localAtlas() throws -> OfflineAtlas {
+        if let atlas { return atlas }
+        let newStore = try OfflineAtlas(directory: atlasDirectory)
+        atlas = newStore
+        return newStore
+    }
+
+    private func packEntries() throws -> [OfflinePackEntry] {
+        if atlas == nil && !fileManager.fileExists(atPath: atlasDirectory.path) { return [] }
+        return try localAtlas().entries()
     }
 
     func statusPayload() -> [String: Any] {
@@ -562,12 +332,18 @@ final class MapStore {
     func deleteResource(name: String) -> [String: Any] {
         queue.sync {
             let resources = scanResources()
-            guard let resource = resolve(name, in: resources) else {
-                return ["error": "未找到唯一的离线地图资源，请刷新后重试。"]
+            if let job = downloadJob?.snapshot, job["running"] as? Bool == true, job["id"] as? String == name {
+                return ["error": "busy"]
             }
-            if let job = downloadLock.withLock({ downloadJob?.snapshot() }),
-               job["running"] as? Bool == true, job["name"] as? String == resource.url.lastPathComponent {
-                return ["error": "此资源正在下载，请先取消下载。"]
+            guard let resource = resolve(name, in: resources) else {
+                do {
+                    guard try packEntries().contains(where: { $0.pack.id == name && !$0.ready }) else {
+                        return ["error": "missing"]
+                    }
+                    try localAtlas().remove(id: name)
+                    downloadJob = downloadJob?.snapshot["id"] as? String == name ? nil : downloadJob
+                    return statusPayloadLocked(resources: scanResources(forceRefresh: true))
+                } catch { return ["error": "storage"] }
             }
             let selected = activeID == resource.id
             do {
@@ -577,13 +353,16 @@ final class MapStore {
                     else if fileManager.fileExists(atPath: activeFileURL.path) { try fileManager.removeItem(at: activeFileURL) }
                 }
                 invalidateResourceCaches(for: resource.url)
-                do { try fileManager.removeItem(at: resource.url) }
-                catch {
+                do {
+                    if resource.pack != nil { try localAtlas().remove(id: resource.id) }
+                    else { try fileManager.removeItem(at: resource.url) }
+                } catch {
                     if selected { try writeActiveResource(resource) }
                     throw error
                 }
+                if downloadJob?.snapshot["id"] as? String == resource.id { downloadJob = nil }
                 return statusPayloadLocked(resources: scanResources(forceRefresh: true))
-            } catch { return ["error": error.localizedDescription] }
+            } catch { return ["error": "storage"] }
         }
     }
 
@@ -591,53 +370,119 @@ final class MapStore {
         ["supported": false, "error": "暂不支持压缩迁移；原离线地图未改变。"]
     }
 
-    func startDownload(payload: [String: Any]) -> [String: Any] {
-        guard let request = makeDownloadRequest(payload: payload) else {
-            return failedDownloadJob(message: "离线地图下载参数无效。", name: stringValue(payload["name"]) ?? "离线地图资源")
+    func estimateDownload(payload: [String: Any]) throws -> [String: Any] {
+        if let id = payload["resume_id"] as? String {
+            return try queue.sync { try localAtlas().resume(id: id).payload }
         }
-        if request.total <= 0 {
-            return failedDownloadJob(message: "下载范围内没有可用瓦片。", name: request.name)
+        let coverage = try OfflineCoverage(payload: payload)
+        var result = try queue.sync { () throws -> [String: Any] in
+            let store = try localAtlas()
+            var pack = OfflinePack(name: "", coverage: coverage)
+            pack.vectorEdition = store.latestVectorEdition
+            return try store.quote(pack: pack, cells: coverage.cells).payload
         }
-        if request.total > maxDownloadTiles {
-            return failedDownloadJob(message: "下载将包含 \(request.total) 个瓦片，超过上限 \(maxDownloadTiles)。", name: request.name)
+        // Share the exact highest-zoom footprint with the preview. Sending
+        // compact XYZ pairs avoids separate Web and native planning math.
+        result["preview"] = coverage.cells.compactMap { cell -> [Int]? in
+            guard cell.z == coverage.vectorZoom && !cell.terrain else { return nil }
+            return [cell.x, cell.y]
         }
-        let job = OfflineDownloadJobState(payload: initialDownloadJobPayload(request: request))
-        let reserved = downloadLock.withLock {
-            guard downloadJob?.snapshot()["running"] as? Bool != true else { return false }
-            downloadJob = job
-            return true
-        }
-        guard reserved else { return failedDownloadJob(message: "已有离线地图下载任务正在运行。", name: request.name) }
-        do { try probeDownloadProvider(request: request, isCancelled: { job.isCancelled }) }
-        catch {
-            let failure = failedDownloadJob(message: "\(request.provider.label) 当前无法访问：\(cleanTileError(error))", name: request.name)
-            job.update { $0 = failure }
-            return failure
-        }
-        if job.isCancelled {
-            job.update { $0["running"] = false }
-            return job.snapshot()
-        }
-        downloadQueue.async { [weak self, job] in
-            self?.runDownload(request: request, job: job)
-        }
-        return job.snapshot()
+        return result
     }
 
-    func cancelDownload() -> [String: Any] {
-        guard let job = downloadLock.withLock({ downloadJob }),
-              job.snapshot()["running"] as? Bool == true else {
-            return failedDownloadJob(message: "当前没有正在运行的离线地图下载任务。", name: "离线地图资源")
+    func startDownload(payload: [String: Any], onlineCache: SimNavOnlineTileCache? = nil) -> [String: Any] {
+        do {
+            let resume = payload["resume_id"] as? String
+            let coverage = try resume == nil ? OfflineCoverage(payload: payload) : nil
+            return try queue.sync {
+                guard downloadJob?.snapshot["running"] as? Bool != true else { throw OfflineAtlasError.busy }
+                let store = try localAtlas()
+                let quote: OfflineQuote
+                if let resume {
+                    quote = try store.resume(id: resume)
+                } else if let coverage {
+                    let name = (payload["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let fallback = "Aero · z\(coverage.vectorZoom) · \(Int(Date().timeIntervalSince1970))"
+                    let pack = OfflinePack(name: name.isEmpty ? fallback : name, coverage: coverage)
+                    var quotePack = pack
+                    quotePack.vectorEdition = store.latestVectorEdition
+                    quote = try store.quote(pack: quotePack, cells: coverage.cells)
+                } else { throw OfflineAtlasError.invalid }
+                if let reason = quote.blocked { throw reason }
+                let needsEdition = quote.missing.contains { !$0.terrain }
+                    && (resume == nil || quote.pack.vectorEdition == nil)
+                if let coverage {
+                    var pack = quote.pack
+                    // A local estimate can refer to a previous snapshot. Bind
+                    // the new selection only after metadata confirms its edition.
+                    if needsEdition { pack.vectorEdition = nil }
+                    try store.begin(pack, cells: coverage.cells)
+                }
+                if catalog == nil { _ = scanResources() }
+                let previous = activeID
+                let job = OfflineTransfer(
+                    quote: quote, cache: onlineCache, configuration: downloadConfiguration,
+                    checkEdition: needsEdition,
+                    resolveEdition: { [weak self] edition in
+                        guard let self else { throw OfflineAtlasError.cancelled }
+                        return try self.queue.sync { try store.resolveVectorEdition(packID: quote.pack.id, edition: edition) }
+                    },
+                    save: { [weak self] tiles in
+                        guard let self else { throw OfflineAtlasError.cancelled }
+                        try self.queue.sync { try store.save(tiles) }
+                    },
+                    complete: { [weak self] failure in
+                        guard let self else { return .cancelled }
+                        return self.queue.sync {
+                            if let failure { return failure }
+                            do {
+                                try store.finish(id: quote.pack.id)
+                                let shouldSelect = self.activeID == previous
+                                self.invalidateCatalog()
+                                let resources = self.scanResources(forceRefresh: true)
+                                guard let pack = resources.first(where: { $0.id == quote.pack.id }) else { return .storage }
+                                if shouldSelect { try self.writeActiveResource(pack) }
+                                return nil
+                            } catch { return .storage }
+                        }
+                    }
+                )
+                downloadJob = job
+                let initial = job.snapshot
+                job.start()
+                return initial
+            }
+        } catch {
+            let reason = (error as? OfflineAtlasError ?? .storage).rawValue
+            return ["running": false, "aborted": true, "reason": reason, "message": reason]
         }
-        return job.requestCancel()
+    }
+
+    func cancelDownload(id: String? = nil) -> [String: Any] {
+        queue.sync {
+            guard let job = downloadJob, job.snapshot["running"] as? Bool == true,
+                  id == nil || job.snapshot["id"] as? String == id else {
+                return ["running": false, "aborted": true, "reason": "missing"]
+            }
+            job.cancel()
+            return job.snapshot
+        }
+    }
+
+    func elevationTile(id: String, z: Int, x: Int, y: Int) -> Data? {
+        guard (0...13).contains(z), (0..<(1 << z)).contains(x), (0..<(1 << z)).contains(y) else { return nil }
+        return queue.sync {
+            guard let resource = scanResources().first(where: { $0.id == id }),
+                  let maxZoom = resource.pack?.pack.terrainZoom, z <= maxZoom else { return nil }
+            return try? atlas?.read(OfflineCell(z: z, x: x, y: y, terrain: true), packID: id)
+        }
     }
 
     private func scanResources(forceRefresh: Bool = false) -> [OfflineMapResource] {
-        let runningDownload = runningDownloadTargetSnapshot()
         if !forceRefresh, let catalog {
             if Date().timeIntervalSince(catalogChecked) < 1 { return catalog }
             catalogChecked = Date()
-            if runningDownload == nil && modificationDates(catalog) == catalogStamp { return catalog }
+            if modificationDates(catalog) == catalogStamp { return catalog }
         }
         try? fileManager.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
         guard let items = try? fileManager.contentsOfDirectory(
@@ -662,24 +507,17 @@ final class MapStore {
             let isRegularFile = values?.isRegularFile == true
             guard isDirectory || isRegularFile else { continue }
 
-            let isActiveDownload = isDirectory && runningDownload?.name == url.lastPathComponent
             let stamp = resourceModificationDates(for: url, isDirectory: isDirectory)
-            if !isActiveDownload,
-               let cached = catalogByURL[url],
+            if let cached = catalogByURL[url],
                cached.stamp == stamp {
                 resources.append(cached.resource)
                 continue
             }
 
-            if !isActiveDownload {
-                invalidateResourceCaches(for: url)
-            }
+            invalidateResourceCaches(for: url)
             let parsed: OfflineMapResource?
             if isDirectory {
-                parsed = directoryResource(
-                    url: url,
-                    activeDownloadSnapshot: isActiveDownload ? runningDownload?.snapshot : nil
-                )
+                parsed = directoryResource(url: url)
             } else {
                 parsed = fileResource(url: url)
             }
@@ -687,6 +525,17 @@ final class MapStore {
                 catalogByURL[url] = (stamp: stamp, resource: parsed)
                 resources.append(parsed)
             }
+        }
+        for item in (try? packEntries()) ?? [] where item.ready {
+            let pack = item.pack
+            resources.append(OfflineMapResource(
+                name: pack.name, url: atlasDirectory.appendingPathComponent(pack.id), isDirectory: false,
+                provider: "openfreemap_vector", providerLabel: "OpenFreeMap", kind: "vector",
+                storageLayout: "atlas_v2", format: "pbf", contentType: "application/vnd.mapbox-vector-tile",
+                size: item.bytes, tileCount: pack.total, bounds: pack.bounds.payload,
+                minZoom: pack.minZoom, maxZoom: 20, sourceMaxZoom: pack.vectorZoom,
+                vectorLayers: [], vectorSchema: "openmaptiles", pack: item
+            ))
         }
         resources.sort { $0.name == $1.name ? $0.id < $1.id : $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         catalog = resources
@@ -702,10 +551,7 @@ final class MapStore {
         return resources
     }
 
-    private func directoryResource(
-        url: URL,
-        activeDownloadSnapshot: [String: Any]? = nil
-    ) -> OfflineMapResource? {
+    private func directoryResource(url: URL) -> OfflineMapResource? {
         let metadata = loadMetadata(directory: url)
         let tilesSQLiteURL = url.appendingPathComponent("tiles.sqlite")
         let pmtilesURL = url.appendingPathComponent("resource.pmtiles")
@@ -737,13 +583,7 @@ final class MapStore {
         let sizeBytes: Int64
         let minZoom: Int
         let maxZoom: Int
-        if let activeDownloadSnapshot {
-            tileCount = intValue(activeDownloadSnapshot["downloaded"]) ?? intValue(metadata?["tile_count"]) ?? 0
-            let walURL = URL(fileURLWithPath: tilesSQLiteURL.path + "-wal")
-            sizeBytes = fileSize(tilesSQLiteURL) + fileSize(walURL) + fileSize(url.appendingPathComponent("metadata.json"))
-            minZoom = intValue(metadata?["min_zoom"]) ?? intValue(activeDownloadSnapshot["min_zoom"]) ?? 0
-            maxZoom = intValue(metadata?["max_zoom"]) ?? intValue(activeDownloadSnapshot["max_zoom"]) ?? 14
-        } else if hasPMTiles, let pmHeader {
+        if hasPMTiles, let pmHeader {
             tileCount = intValue(metadata?["tile_count"]) ?? pmHeader.count
             sizeBytes = directorySize(url)
             minZoom = intValue(metadata?["min_zoom"]) ?? pmHeader.min
@@ -1079,6 +919,9 @@ final class MapStore {
 
         let rawData: Data?
         switch resource.storageLayout {
+        case "atlas_v2":
+            guard resource.pack != nil, z <= resource.sourceMaxZoom else { return nil }
+            rawData = try? atlas?.read(OfflineCell(z: z, x: x, y: y), packID: resource.id)
         case "sqlite_v1":
             rawData = readSQLiteV1Tile(resource: resource, z: z, x: x, y: y)
                 ?? readFileLayoutTile(resource: resource, z: z, x: x, y: y)
@@ -1161,6 +1004,9 @@ final class MapStore {
     private func statusPayloadLocked(resources: [OfflineMapResource]) -> [String: Any] {
         let active = resources.first { $0.id == activeID }
         let groups = Dictionary(grouping: resources, by: \.name)
+        let entries = try? packEntries()
+        let partials = entries?.filter { !$0.ready }.map(\.payload) ?? []
+        let imported = resources.filter { $0.pack == nil }.reduce(Int64(0)) { $0 + $1.size }
         return [
             "active": active?.name as Any,
             "active_id": activeID as Any,
@@ -1172,674 +1018,21 @@ final class MapStore {
                 let updated = resource.isDirectory ? ["tiles.sqlite", "resource.pmtiles", "metadata.json"].compactMap {
                     catalogStamp[resource.url.appendingPathComponent($0).standardizedFileURL]
                 }.max() : nil
-                item["revision"] = max(updated ?? .distantPast, catalogStamp[resource.url.standardizedFileURL] ?? .distantPast).timeIntervalSince1970
+                item["revision"] = resource.pack?.pack.created ?? max(updated ?? .distantPast, catalogStamp[resource.url.standardizedFileURL] ?? .distantPast).timeIntervalSince1970
                 return item
             },
-            "providers": ["opentopomap", "esri_topo", "osm_standard", "openfreemap_vector"]
-                .compactMap { downloadProviders[$0]?.payload() },
-            "download_job": currentDownloadJobPayload() as Any,
-            "max_download_tiles": maxDownloadTiles,
-            "download_workers": downloadWorkers,
-            "download_inflight_factor": downloadInflightFactor,
-            "tile_timeout_seconds": Int(tileTimeoutSeconds),
-            "tile_retries": tileRetries,
-            "message": "已支持读取本地 PMTiles Range、MBTiles、SQLite 瓦片库和 Web map_offline 文件布局；下载标签可直接在 iOS 本地创建 SQLite 离线瓦片库。"
+            "providers": [["key": "openfreemap_vector", "kind": "vector", "format": "pbf",
+                           "label": "OpenFreeMap", "max_zoom": 14, "recommended_source_max_zoom": 8]],
+            "download_job": downloadJob?.snapshot as Any,
+            "partial_packs": partials,
+            "atlas_error": entries == nil,
+            "atlas_bytes": atlas?.fileBytes ?? 0,
+            "imported_bytes": imported,
+            "max_download_tiles": OfflineQuote.vectorTileLimit,
+            "max_vector_bytes": OfflineQuote.vectorBytesLimit,
+            "max_dem_bytes": OfflineQuote.terrainBytesLimit,
+            "download_workers": OfflineTransfer.workers
         ]
-    }
-
-    private func currentDownloadJobPayload() -> Any? {
-        guard let job = downloadLock.withLock({ downloadJob }) else {
-            return NSNull()
-        }
-        return job.snapshot()
-    }
-
-    private func failedDownloadJob(message: String, name: String) -> [String: Any] {
-        [
-            "name": safeResourceName(name),
-            "running": false,
-            "aborted": true,
-            "downloaded": 0,
-            "skipped": 0,
-            "total": 0,
-            "failed": 0,
-            "bytes_downloaded": 0,
-            "bytes_per_second": 0,
-            "tiles_per_second": 0,
-            "download_workers": downloadWorkers,
-            "inflight_limit": downloadInflightLimit,
-            "active_downloads": 0,
-            "message": message,
-            "finished_at": OfflineDownloadJobState.timestamp()
-        ]
-    }
-
-    private func makeDownloadRequest(payload: [String: Any]) -> OfflineDownloadRequest? {
-        let providerKey = stringValue(payload["provider"])?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard let provider = downloadProviders[providerKey] else {
-            return nil
-        }
-
-        let boundsKeys = ["west", "east", "south", "north", "base_west", "base_east", "base_south", "base_north"]
-        for key in boundsKeys where payload[key] != nil {
-            guard let number = doubleValue(payload[key]), number.isFinite else { return nil }
-        }
-        let minZoom = clampInt(intValue(payload["min_zoom"]) ?? 0, min: 0, max: provider.maxZoom)
-        let maxZoom = clampInt(intValue(payload["max_zoom"]) ?? min(14, provider.maxZoom), min: minZoom, max: provider.maxZoom)
-        let sourceMaxZoom = clampInt(
-            intValue(payload["source_max_zoom"]) ?? min(maxZoom, provider.recommendedSourceMaxZoom),
-            min: minZoom,
-            max: maxZoom
-        )
-        let baseMaxZoom = clampInt(
-            intValue(payload["base_max_zoom"]) ?? min(sourceMaxZoom, 5),
-            min: minZoom,
-            max: sourceMaxZoom
-        )
-        let bounds = normalizedBounds(
-            west: doubleValue(payload["west"]) ?? -180,
-            south: doubleValue(payload["south"]) ?? -85,
-            east: doubleValue(payload["east"]) ?? 180,
-            north: doubleValue(payload["north"]) ?? 85
-        )
-        let baseBounds = normalizedBounds(
-            west: doubleValue(payload["base_west"]) ?? -180,
-            south: doubleValue(payload["base_south"]) ?? -85,
-            east: doubleValue(payload["base_east"]) ?? 180,
-            north: doubleValue(payload["base_north"]) ?? 85
-        )
-        let tiered = boolValue(payload["tiered"])
-        let ranges = downloadTileRanges(
-            baseBounds: baseBounds,
-            detailBounds: bounds,
-            minZoom: minZoom,
-            maxZoom: sourceMaxZoom,
-            baseMaxZoom: baseMaxZoom,
-            tiered: tiered
-        )
-        let total = ranges.reduce(0) { $0 + $1.tileCount }
-        guard total <= Int.max / max(1, provider.estimatedTileBytes) else { return nil }
-        let defaultName = "\(provider.key)_z\(minZoom)_\(maxZoom)_src\(sourceMaxZoom)"
-        let requested = safeResourceName(stringValue(payload["name"]) ?? defaultName)
-        var name = requested
-        var suffix = 2
-        while fileManager.fileExists(atPath: rootDirectory.appendingPathComponent(name).path) {
-            let metadata = loadMetadata(directory: rootDirectory.appendingPathComponent(name))
-            if metadata?["provider"] as? String == provider.key,
-               metadata?["storage_layout"] as? String == "sqlite_v1",
-               metadata?["format"] as? String == provider.format { break }
-            name = "\(requested.prefix(68))-\(suffix)"
-            suffix += 1
-        }
-        return OfflineDownloadRequest(
-            provider: provider,
-            name: name,
-            bounds: bounds,
-            baseBounds: baseBounds,
-            tiered: tiered,
-            baseMaxZoom: baseMaxZoom,
-            minZoom: minZoom,
-            maxZoom: maxZoom,
-            sourceMaxZoom: sourceMaxZoom,
-            ranges: ranges,
-            total: total,
-            estimatedBytes: total * provider.estimatedTileBytes
-        )
-    }
-
-    private func initialDownloadJobPayload(request: OfflineDownloadRequest) -> [String: Any] {
-        [
-            "id": "job_\(UUID().uuidString)",
-            "running": true,
-            "name": request.name,
-            "provider": request.provider.key,
-            "provider_label": request.provider.label,
-            "kind": request.provider.kind,
-            "format": request.provider.format,
-            "bounds": request.bounds,
-            "base_bounds": request.baseBounds,
-            "tiered": request.tiered,
-            "base_max_zoom": request.baseMaxZoom,
-            "min_zoom": request.minZoom,
-            "max_zoom": request.maxZoom,
-            "source_max_zoom": request.sourceMaxZoom,
-            "total": request.total,
-            "downloaded": 0,
-            "skipped": 0,
-            "failed": 0,
-            "bytes_downloaded": 0,
-            "estimated_tile_bytes": request.provider.estimatedTileBytes,
-            "estimated_bytes": request.estimatedBytes,
-            "download_workers": downloadWorkers,
-            "inflight_limit": downloadInflightLimit,
-            "active_downloads": 0,
-            "tile_timeout_seconds": Int(tileTimeoutSeconds),
-            "tile_retries": tileRetries,
-            "bytes_per_second": 0,
-            "tiles_per_second": 0,
-            "message": "准备使用 \(downloadWorkers) 个线程下载离线地图资源，单瓦片超时 \(Int(tileTimeoutSeconds)) 秒。",
-            "started_at": OfflineDownloadJobState.timestamp()
-        ]
-    }
-
-    private func runDownload(request: OfflineDownloadRequest, job: OfflineDownloadJobState) {
-        let resourceDirectory = rootDirectory.appendingPathComponent(request.name, isDirectory: true)
-        let sqliteURL = resourceDirectory.appendingPathComponent("tiles.sqlite")
-        var db: OpaquePointer?
-        var session: URLSession?
-        var fetchQueue: OperationQueue?
-        var networkProcessedCount = 0
-        var networkBytesCount = 0
-        var processedAtLastSample = 0
-        var bytesAtLastSample = 0
-        var sampleDate = Date()
-        var pendingWrites = 0
-
-        func closeDatabaseIfOpen() {
-            guard let currentDB = db else { return }
-            db = nil
-            if sqlite3_get_autocommit(currentDB) == 0 {
-                // Preserve completed batches on cancellation, never claim a failed commit.
-                if sqlite3_exec(currentDB, "COMMIT", nil, nil, nil) != SQLITE_OK {
-                    sqlite3_exec(currentDB, "ROLLBACK", nil, nil, nil)
-                    job.update { $0["commit_failed"] = true }
-                }
-            }
-            sqlite3_exec(currentDB, "PRAGMA wal_checkpoint(TRUNCATE)", nil, nil, nil)
-            sqlite3_exec(currentDB, "PRAGMA journal_mode=DELETE", nil, nil, nil)
-            sqlite3_close(currentDB)
-        }
-
-        func finish(running: Bool = false, aborted: Bool = false, message: String? = nil) {
-            fetchQueue?.cancelAllOperations()
-            session?.invalidateAndCancel()
-            closeDatabaseIfOpen()
-            job.update { payload in
-                payload["running"] = running
-                payload["active_downloads"] = 0
-                payload["aborted"] = aborted || (payload["aborted"] as? Bool == true)
-                payload["finished_at"] = OfflineDownloadJobState.timestamp()
-                if payload["commit_failed"] as? Bool == true {
-                    payload["aborted"] = true
-                    payload["message"] = "离线瓦片提交失败；已保留此前成功写入的批次。"
-                } else if let message { payload["message"] = message }
-            }
-            queue.sync { invalidateResourceCaches(for: resourceDirectory) }
-        }
-
-        do {
-            try fileManager.createDirectory(at: resourceDirectory, withIntermediateDirectories: true)
-            db = try openSQLiteWritable(sqliteURL)
-            guard let db else {
-                finish(aborted: true, message: "无法创建离线地图 SQLite 瓦片库。")
-                return
-            }
-            try createTileStoreIfNeeded(db)
-            if loadMetadata(directory: resourceDirectory) == nil {
-                try writeDownloadMetadata(request: request, job: job, directory: resourceDirectory)
-            }
-            func transaction(_ sql: String) throws {
-                guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
-                    throw OfflineMapImportError(message: "SQLite \(sql): \(String(cString: sqlite3_errmsg(db)))")
-                }
-            }
-            try transaction("BEGIN IMMEDIATE")
-
-            session = URLSession(configuration: tileSessionConfiguration(timeout: tileTimeoutSeconds, maxConnections: downloadWorkers))
-            fetchQueue = OperationQueue()
-            fetchQueue?.name = "com.navplanner.map-store.offline-tile"
-            fetchQueue?.qualityOfService = .utility
-            fetchQueue?.maxConcurrentOperationCount = max(1, downloadWorkers)
-
-            var consecutiveFailures = 0
-            let abortThreshold = min(50, max(12, downloadWorkers * 2, request.total / 100))
-            let maxInflight = downloadInflightLimit
-            let completed = OfflineTileOutcomeBuffer()
-            var pendingCount = 0
-            var shouldAbort = false
-            var rangeIndex = 0
-            var nextX: Int?
-            var nextY: Int?
-            var lastWaitNotice = Date()
-
-            func nextCoordinate() -> OfflineTileCoordinate? {
-                while rangeIndex < request.ranges.count {
-                    let range = request.ranges[rangeIndex]
-                    guard range.xStart <= range.xEnd, range.yStart <= range.yEnd else {
-                        rangeIndex += 1
-                        nextX = nil
-                        nextY = nil
-                        continue
-                    }
-                    let x = nextX ?? range.xStart
-                    let y = nextY ?? range.yStart
-                    let coordinate = OfflineTileCoordinate(z: range.zoom, x: x, y: y)
-                    if y < range.yEnd {
-                        nextX = x
-                        nextY = y + 1
-                    } else if x < range.xEnd {
-                        nextX = x + 1
-                        nextY = range.yStart
-                    } else {
-                        rangeIndex += 1
-                        nextX = nil
-                        nextY = nil
-                    }
-                    return coordinate
-                }
-                return nil
-            }
-
-            func commitIfNeeded(force: Bool = false) throws {
-                guard force || pendingWrites >= 250 else { return }
-                try transaction("COMMIT")
-                pendingWrites = 0
-                if !force { try transaction("BEGIN IMMEDIATE") }
-            }
-
-            func markAcceptedTile(coordinate: OfflineTileCoordinate, data: Data?, size: Int) throws {
-                if let data {
-                    try writeTileStoreTile(db, z: coordinate.z, x: coordinate.x, y: coordinate.y, data: data)
-                    pendingWrites += 1
-                }
-                let byteCount = data?.count ?? size
-                consecutiveFailures = 0
-                job.update { payload in
-                    payload["downloaded"] = (intValue(payload["downloaded"]) ?? 0) + 1
-                    payload["skipped"] = (intValue(payload["skipped"]) ?? 0) + 1
-                    payload["bytes_downloaded"] = (intValue(payload["bytes_downloaded"]) ?? 0) + byteCount
-                }
-                try commitIfNeeded()
-                updateDownloadSpeed(
-                    job: job,
-                    networkProcessed: networkProcessedCount,
-                    networkBytes: networkBytesCount,
-                    processedAtLastSample: &processedAtLastSample,
-                    bytesAtLastSample: &bytesAtLastSample,
-                    sampleDate: &sampleDate
-                )
-            }
-
-            func queueRemoteTiles() throws -> Bool {
-                while !job.isCancelled && !shouldAbort && pendingCount < maxInflight {
-                    guard let coordinate = nextCoordinate() else {
-                        return true
-                    }
-                    if let existingSize = tileStoreTileSize(db, z: coordinate.z, x: coordinate.x, y: coordinate.y), existingSize > 0 {
-                        try markAcceptedTile(coordinate: coordinate, data: nil, size: existingSize)
-                        continue
-                    }
-                    if let existingData = existingDownloadFileTile(resourceDirectory: resourceDirectory, provider: request.provider, coordinate: coordinate) {
-                        try markAcceptedTile(coordinate: coordinate, data: existingData, size: existingData.count)
-                        continue
-                    }
-                    guard let session, let fetchQueue else {
-                        throw NSError(domain: "NavPlannerOfflineMap", code: -20, userInfo: [NSLocalizedDescriptionKey: "下载队列尚未初始化"])
-                    }
-                    pendingCount += 1
-                    job.update { payload in
-                        payload["active_downloads"] = pendingCount
-                    }
-                    fetchQueue.addOperation { [provider = request.provider, coordinate, session] in
-                        let result: Result<Data, Error>
-                        do {
-                            let data = try self.fetchOfflineTile(
-                                provider: provider,
-                                coordinate: coordinate,
-                                session: session,
-                                timeout: self.tileTimeoutSeconds,
-                                maxRetries: self.tileRetries,
-                                isCancelled: { job.isCancelled }
-                            )
-                            result = .success(data)
-                        } catch {
-                            result = .failure(error)
-                        }
-                        completed.append(OfflineTileFetchOutcome(coordinate: coordinate, result: result))
-                    }
-                }
-                return false
-            }
-
-            var exhausted = try queueRemoteTiles()
-            while pendingCount > 0 && !job.isCancelled && !shouldAbort {
-                let outcomes = completed.drain(waitingUntil: Date(timeIntervalSinceNow: 0.25))
-
-                guard !outcomes.isEmpty else {
-                    let now = Date()
-                    if now.timeIntervalSince(sampleDate) >= 3 {
-                        job.update { payload in
-                            payload["bytes_per_second"] = 0
-                            payload["tiles_per_second"] = 0.0
-                        }
-                    }
-                    if now.timeIntervalSince(lastWaitNotice) >= 3 {
-                        job.update { payload in
-                            payload["message"] = "等待 \(pendingCount) 个慢请求返回，单瓦片超时 \(Int(tileTimeoutSeconds)) 秒；如长期为 0 KB/s，可稍后重试或减少下载范围。"
-                        }
-                        lastWaitNotice = now
-                    }
-                    continue
-                }
-
-                for outcome in outcomes {
-                    pendingCount = max(0, pendingCount - 1)
-                    job.update { payload in
-                        payload["active_downloads"] = pendingCount
-                    }
-                    switch outcome.result {
-                    case let .success(data):
-                        try writeTileStoreTile(db, z: outcome.coordinate.z, x: outcome.coordinate.x, y: outcome.coordinate.y, data: data)
-                        pendingWrites += 1
-                        consecutiveFailures = 0
-                        networkProcessedCount += 1
-                        networkBytesCount += data.count
-                        job.update { payload in
-                            payload["downloaded"] = (intValue(payload["downloaded"]) ?? 0) + 1
-                            payload["bytes_downloaded"] = (intValue(payload["bytes_downloaded"]) ?? 0) + data.count
-                        }
-                        try commitIfNeeded()
-                    case let .failure(error):
-                        consecutiveFailures += 1
-                        networkProcessedCount += 1
-                        job.update { payload in
-                            payload["failed"] = (intValue(payload["failed"]) ?? 0) + 1
-                            payload["message"] = "下载 \(outcome.coordinate.z)/\(outcome.coordinate.x)/\(outcome.coordinate.y) 失败：\(cleanTileError(error))"
-                        }
-                        if consecutiveFailures >= abortThreshold {
-                            shouldAbort = true
-                            job.update { payload in
-                                payload["aborted"] = true
-                                payload["message"] = "连续 \(consecutiveFailures) 个瓦片下载失败，已自动中止。建议换用 Esri World Topographic 或缩小范围后重试。"
-                            }
-                            break
-                        }
-                    }
-                    updateDownloadSpeed(
-                        job: job,
-                        networkProcessed: networkProcessedCount,
-                        networkBytes: networkBytesCount,
-                        processedAtLastSample: &processedAtLastSample,
-                        bytesAtLastSample: &bytesAtLastSample,
-                        sampleDate: &sampleDate
-                    )
-                }
-
-                if !exhausted && !job.isCancelled && !shouldAbort {
-                    exhausted = try queueRemoteTiles()
-                }
-            }
-
-            if job.isCancelled {
-                finish(aborted: true, message: "离线地图下载已取消。")
-                return
-            }
-            if shouldAbort || (job.snapshot()["aborted"] as? Bool == true) {
-                finish(aborted: true)
-                return
-            }
-
-            try commitIfNeeded(force: true)
-            try writeDownloadMetadata(request: request, job: job, directory: resourceDirectory)
-            let failed = intValue(job.snapshot()["failed"]) ?? 0
-            if failed > 0 {
-                job.update { $0["partial"] = true }
-                finish(message: "有 \(failed) 张瓦片未下载，按相同设置重试可补齐。")
-                return
-            }
-            // Checkpoint WAL and close before activating resource so readers see clean DELETE mode.
-            closeDatabaseIfOpen()
-            try queue.sync {
-                invalidateResourceCaches(for: resourceDirectory)
-                guard let resource = directoryResource(url: resourceDirectory) else {
-                    throw OfflineMapImportError(message: "下载目录不可读取")
-                }
-                try writeActiveResource(resource)
-            }
-            finish(message: "离线地图下载完成。")
-        } catch {
-            finish(aborted: true, message: "离线地图下载失败：\(error.localizedDescription)")
-        }
-    }
-
-    private func probeDownloadProvider(
-        request: OfflineDownloadRequest,
-        isCancelled: @escaping () -> Bool = { false }
-    ) throws {
-        guard let coordinate = firstCoordinate(in: request.ranges) else {
-            throw NSError(domain: "NavPlannerOfflineMap", code: -21, userInfo: [NSLocalizedDescriptionKey: "下载范围内没有可探测的瓦片"])
-        }
-        let probeTimeout: TimeInterval = 4
-        let session = URLSession(configuration: tileSessionConfiguration(timeout: probeTimeout, maxConnections: 1))
-        defer { session.invalidateAndCancel() }
-        _ = try fetchOfflineTile(
-            provider: request.provider,
-            coordinate: coordinate,
-            session: session,
-            timeout: probeTimeout,
-            maxRetries: 0,
-            isCancelled: isCancelled
-        )
-    }
-
-    private func firstCoordinate(in ranges: [OfflineTileRange]) -> OfflineTileCoordinate? {
-        for range in ranges where range.xStart <= range.xEnd && range.yStart <= range.yEnd {
-            return OfflineTileCoordinate(z: range.zoom, x: range.xStart, y: range.yStart)
-        }
-        return nil
-    }
-
-    private func tileSessionConfiguration(timeout: TimeInterval, maxConnections: Int) -> URLSessionConfiguration {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = timeout
-        configuration.timeoutIntervalForResource = timeout * 2
-        configuration.httpMaximumConnectionsPerHost = max(1, maxConnections)
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.urlCache = nil
-        return configuration
-    }
-
-    private func existingDownloadFileTile(
-        resourceDirectory: URL,
-        provider: OfflineDownloadProvider,
-        coordinate: OfflineTileCoordinate
-    ) -> Data? {
-        for ext in candidateExtensions(format: provider.format) {
-            let modern = modernTileURL(resourceDir: resourceDirectory, z: coordinate.z, x: coordinate.x, y: coordinate.y, ext: ext)
-            if let data = try? Data(contentsOf: modern), isValidDownloadedTile(data, provider: provider) {
-                return data
-            }
-            let legacy = legacyTileURL(resourceDir: resourceDirectory, z: coordinate.z, x: coordinate.x, y: coordinate.y, ext: ext)
-            if let data = try? Data(contentsOf: legacy), isValidDownloadedTile(data, provider: provider) {
-                return data
-            }
-        }
-        return nil
-    }
-
-    private func cleanTileError(_ error: Error) -> String {
-        let text = error.localizedDescription
-            .replacingOccurrences(of: "\n", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .split(separator: " ")
-            .joined(separator: " ")
-        return String((text.isEmpty ? String(describing: type(of: error)) : text).prefix(220))
-    }
-
-    private func formatBytesPerSecond(_ bytesPerSecond: Int) -> String {
-        let value = max(0, bytesPerSecond)
-        if value >= 1024 * 1024 {
-            return String(format: "%.1f MB/s", Double(value) / Double(1024 * 1024))
-        }
-        return "\(value / 1024) KB/s"
-    }
-
-    private func updateDownloadSpeed(
-        job: OfflineDownloadJobState,
-        networkProcessed: Int,
-        networkBytes: Int,
-        processedAtLastSample: inout Int,
-        bytesAtLastSample: inout Int,
-        sampleDate: inout Date
-    ) {
-        let now = Date()
-        let elapsed = now.timeIntervalSince(sampleDate)
-        guard elapsed >= 1 else { return }
-        let snapshot = job.snapshot()
-        let downloaded = intValue(snapshot["downloaded"]) ?? 0
-        let failed = intValue(snapshot["failed"]) ?? 0
-        let totalProcessed = downloaded + failed
-        let bytesPerSecond = max(0, Int(Double(networkBytes - bytesAtLastSample) / elapsed))
-        let tilesPerSecond = max(0, Double(networkProcessed - processedAtLastSample) / elapsed)
-        job.update { payload in
-            payload["bytes_per_second"] = bytesPerSecond
-            payload["tiles_per_second"] = (tilesPerSecond * 100).rounded() / 100
-            let active = intValue(payload["active_downloads"]) ?? 0
-            let inflight = intValue(payload["inflight_limit"]) ?? downloadInflightLimit
-            payload["message"] = "已处理 \(totalProcessed) / \(intValue(payload["total"]) ?? 0) 个瓦片，在途 \(active) / \(inflight)，速度 \(formatBytesPerSecond(bytesPerSecond))。"
-        }
-        processedAtLastSample = networkProcessed
-        bytesAtLastSample = networkBytes
-        sampleDate = now
-    }
-
-    private func fetchOfflineTile(
-        provider: OfflineDownloadProvider,
-        coordinate: OfflineTileCoordinate,
-        session: URLSession,
-        timeout: TimeInterval,
-        maxRetries: Int = 1,
-        isCancelled: () -> Bool = { false }
-    ) throws -> Data {
-        let urls = provider.requestURLs(z: coordinate.z, x: coordinate.x, y: coordinate.y)
-        guard !urls.isEmpty else {
-            throw NSError(domain: "NavPlannerOfflineMap", code: -2, userInfo: [NSLocalizedDescriptionKey: "供应商没有可用瓦片 URL"])
-        }
-
-        var lastError: Error?
-        var permanentNotFound = false
-        for attempt in 0...max(0, maxRetries) {
-            if isCancelled() {
-                throw URLError(.cancelled)
-            }
-            for url in urls {
-                if isCancelled() {
-                    throw URLError(.cancelled)
-                }
-                do {
-                    return try fetchSingleOfflineTile(
-                        url: url,
-                        provider: provider,
-                        session: session,
-                        timeout: timeout,
-                        isCancelled: isCancelled
-                    )
-                } catch let error as OfflineTileHTTPError where error.statusCode == 404 || error.statusCode == 410 {
-                    lastError = error
-                    permanentNotFound = true
-                    break
-                } catch {
-                    lastError = error
-                    if isCancelled() {
-                        throw URLError(.cancelled)
-                    }
-                }
-            }
-            if permanentNotFound || attempt >= max(0, maxRetries) { break }
-            let sleepDuration = min(1.5, 0.25 * pow(2.0, Double(attempt)))
-            let sleepEnd = Date().addingTimeInterval(sleepDuration)
-            while Date() < sleepEnd {
-                if isCancelled() {
-                    throw URLError(.cancelled)
-                }
-                Thread.sleep(forTimeInterval: min(0.05, max(0.0, sleepEnd.timeIntervalSinceNow)))
-            }
-        }
-        throw lastError ?? NSError(domain: "NavPlannerOfflineMap", code: -5, userInfo: [NSLocalizedDescriptionKey: "瓦片请求失败"])
-    }
-
-    private func fetchSingleOfflineTile(
-        url: URL,
-        provider: OfflineDownloadProvider,
-        session: URLSession,
-        timeout: TimeInterval,
-        isCancelled: () -> Bool
-    ) throws -> Data {
-        if isCancelled() {
-            throw URLError(.cancelled)
-        }
-        let semaphore = DispatchSemaphore(value: 0)
-        let resultBox = OfflineTileRequestResultBox()
-        var request = URLRequest(url: url)
-        request.timeoutInterval = timeout
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        let userAgent = (provider.key == "osm_standard" || provider.key == "opentopomap")
-            ? "SimNav-Studio/1.0 (+https://github.com/mdxtom/SimNav-Studio)"
-            : "SimNav-Studio/1.0 (Offline Map Downloader)"
-        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue("image/png,image/jpeg,application/x-protobuf,application/octet-stream,*/*;q=0.5", forHTTPHeaderField: "Accept")
-        let task = session.dataTask(with: request) { data, response, error in
-            defer { semaphore.signal() }
-            if let error {
-                resultBox.store(.failure(error))
-                return
-            }
-            guard let httpResponse = response as? HTTPURLResponse else {
-                resultBox.store(.failure(NSError(domain: "NavPlannerOfflineMap", code: -3, userInfo: [NSLocalizedDescriptionKey: "瓦片响应无效"])))
-                return
-            }
-            guard (200..<300).contains(httpResponse.statusCode) else {
-                resultBox.store(.failure(OfflineTileHTTPError(statusCode: httpResponse.statusCode)))
-                return
-            }
-            guard let data,
-                  !data.isEmpty,
-                  self.isValidDownloadedTile(data, provider: provider) else {
-                resultBox.store(.failure(NSError(domain: "NavPlannerOfflineMap", code: -3, userInfo: [NSLocalizedDescriptionKey: "瓦片响应无效"])))
-                return
-            }
-            resultBox.store(.success(data))
-        }
-        task.resume()
-
-        let deadline = Date().addingTimeInterval(timeout + 3)
-        while true {
-            if isCancelled() {
-                task.cancel()
-                throw URLError(.cancelled)
-            }
-            let remaining = deadline.timeIntervalSinceNow
-            if remaining <= 0 {
-                task.cancel()
-                throw NSError(domain: "NavPlannerOfflineMap", code: -4, userInfo: [NSLocalizedDescriptionKey: "瓦片请求超时"])
-            }
-            if semaphore.wait(timeout: .now() + min(0.1, remaining)) == .success {
-                break
-            }
-        }
-        if isCancelled() {
-            throw URLError(.cancelled)
-        }
-        switch resultBox.snapshot() {
-        case let .success(data):
-            return data
-        case let .failure(error):
-            throw error
-        case .none:
-            throw NSError(domain: "NavPlannerOfflineMap", code: -4, userInfo: [NSLocalizedDescriptionKey: "瓦片请求超时"])
-        }
-    }
-
-    private func isValidDownloadedTile(_ data: Data, provider: OfflineDownloadProvider) -> Bool {
-        guard !data.isEmpty else { return false }
-        switch provider.format {
-        case "jpg", "jpeg":
-            return isJPEG(data) || isPNG(data)
-        case "png":
-            return isPNG(data)
-        default:
-            return true
-        }
     }
 
     private func isJPEG(_ data: Data) -> Bool {
@@ -1849,222 +1042,6 @@ final class MapStore {
     private func isPNG(_ data: Data) -> Bool {
         let signature: [UInt8] = [0x89, 0x50, 0x4e, 0x47]
         return data.starts(with: signature)
-    }
-
-    private func openSQLiteWritable(_ url: URL) throws -> OpaquePointer {
-        var db: OpaquePointer?
-        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
-        guard sqlite3_open_v2(url.path, &db, flags, nil) == SQLITE_OK, let db else {
-            if let db {
-                sqlite3_close(db)
-            }
-            throw NSError(domain: "NavPlannerOfflineMap", code: -10, userInfo: [NSLocalizedDescriptionKey: "SQLite 打开失败"])
-        }
-        sqlite3_exec(db, "PRAGMA journal_mode=WAL", nil, nil, nil)
-        sqlite3_exec(db, "PRAGMA synchronous=NORMAL", nil, nil, nil)
-        sqlite3_exec(db, "PRAGMA temp_store=MEMORY", nil, nil, nil)
-        sqlite3_exec(db, "PRAGMA busy_timeout=3000", nil, nil, nil)
-        return db
-    }
-
-    private func createTileStoreIfNeeded(_ db: OpaquePointer) throws {
-        let sql = """
-        CREATE TABLE IF NOT EXISTS tiles (
-            z INTEGER NOT NULL,
-            x INTEGER NOT NULL,
-            y INTEGER NOT NULL,
-            data BLOB NOT NULL,
-            PRIMARY KEY (z, x, y)
-        );
-        """
-        guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
-            throw NSError(domain: "NavPlannerOfflineMap", code: -11, userInfo: [NSLocalizedDescriptionKey: "SQLite 瓦片表创建失败"])
-        }
-    }
-
-    private func tileStoreTileSize(_ db: OpaquePointer, z: Int, x: Int, y: Int) -> Int? {
-        sqliteIntRow(db: db, sql: "SELECT length(data) FROM tiles WHERE z=? AND x=? AND y=?", arguments: [z, x, y]).first
-    }
-
-    private func writeTileStoreTile(_ db: OpaquePointer, z: Int, x: Int, y: Int, data: Data) throws {
-        var statement: OpaquePointer?
-        let sql = "INSERT OR REPLACE INTO tiles (z, x, y, data) VALUES (?, ?, ?, ?)"
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
-            throw NSError(domain: "NavPlannerOfflineMap", code: -12, userInfo: [NSLocalizedDescriptionKey: "SQLite 写入语句创建失败"])
-        }
-        defer { sqlite3_finalize(statement) }
-        sqlite3_bind_int64(statement, 1, sqlite3_int64(z))
-        sqlite3_bind_int64(statement, 2, sqlite3_int64(x))
-        sqlite3_bind_int64(statement, 3, sqlite3_int64(y))
-        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-        try data.withUnsafeBytes { buffer in
-            guard let baseAddress = buffer.baseAddress else {
-                throw NSError(domain: "NavPlannerOfflineMap", code: -13, userInfo: [NSLocalizedDescriptionKey: "瓦片数据为空"])
-            }
-            sqlite3_bind_blob(statement, 4, baseAddress, Int32(data.count), transient)
-            guard sqlite3_step(statement) == SQLITE_DONE else {
-                throw NSError(domain: "NavPlannerOfflineMap", code: -14, userInfo: [NSLocalizedDescriptionKey: "SQLite 瓦片写入失败"])
-            }
-        }
-    }
-
-    private func writeDownloadMetadata(request: OfflineDownloadRequest, job: OfflineDownloadJobState, directory: URL) throws {
-        let snapshot = job.snapshot()
-        let downloaded = intValue(snapshot["downloaded"]) ?? 0
-        let bytes = intValue(snapshot["bytes_downloaded"]) ?? 0
-        let metadata: [String: Any] = [
-            "name": request.name,
-            "provider": request.provider.key,
-            "provider_label": request.provider.label,
-            "kind": request.provider.kind,
-            "format": request.provider.format,
-            "content_type": request.provider.contentType,
-            "bounds": request.bounds,
-            "base_bounds": request.baseBounds,
-            "tiered": request.tiered,
-            "base_max_zoom": request.baseMaxZoom,
-            "min_zoom": request.minZoom,
-            "max_zoom": request.maxZoom,
-            "source_max_zoom": request.sourceMaxZoom,
-            "tile_count": sqliteTileCount(url: directory.appendingPathComponent("tiles.sqlite"), layout: "sqlite_v1") ?? downloaded,
-            "planned_tile_count": request.total,
-            "failed": intValue(snapshot["failed"]) ?? 0,
-            "storage_layout": "sqlite_v1",
-            "estimated_tile_bytes": request.provider.estimatedTileBytes,
-            "estimated_bytes": request.estimatedBytes,
-            "download_workers": downloadWorkers,
-            "inflight_limit": downloadInflightLimit,
-            "tile_timeout_seconds": Int(tileTimeoutSeconds),
-            "tile_retries": tileRetries,
-            "downloaded_bytes": bytes,
-            "average_tile_bytes": bytes / max(1, downloaded),
-            "created_at": snapshot["started_at"] ?? OfflineDownloadJobState.timestamp(),
-            "updated_at": OfflineDownloadJobState.timestamp()
-        ]
-        let data = try JSONSerialization.data(withJSONObject: metadata, options: [.prettyPrinted, .sortedKeys])
-        try data.write(to: directory.appendingPathComponent("metadata.json"), options: [.atomic])
-    }
-
-    private func normalizedBounds(west: Double, south: Double, east: Double, north: Double) -> [String: Double] {
-        var normalizedSouth = clampDouble(south, min: -85.05112878, max: 85.05112878)
-        var normalizedNorth = clampDouble(north, min: -85.05112878, max: 85.05112878)
-        if normalizedSouth > normalizedNorth {
-            swap(&normalizedSouth, &normalizedNorth)
-        }
-        return [
-            "west": clampDouble(west, min: -180, max: 180),
-            "south": normalizedSouth,
-            "east": clampDouble(east, min: -180, max: 180),
-            "north": normalizedNorth
-        ]
-    }
-
-    private func downloadTileRanges(
-        baseBounds: [String: Double],
-        detailBounds: [String: Double],
-        minZoom: Int,
-        maxZoom: Int,
-        baseMaxZoom: Int,
-        tiered: Bool
-    ) -> [OfflineTileRange] {
-        if !tiered {
-            return tileRanges(bounds: detailBounds, minZoom: minZoom, maxZoom: maxZoom)
-        }
-        let baseZoomEnd = min(maxZoom, max(minZoom, baseMaxZoom))
-        var ranges = tileRanges(bounds: baseBounds, minZoom: minZoom, maxZoom: baseZoomEnd)
-        if baseZoomEnd < maxZoom {
-            ranges.append(contentsOf: tileRanges(bounds: detailBounds, minZoom: baseZoomEnd + 1, maxZoom: maxZoom))
-        }
-        return mergeTileRanges(ranges)
-    }
-
-    private func tileRanges(bounds: [String: Double], minZoom: Int, maxZoom: Int) -> [OfflineTileRange] {
-        let west = bounds["west"] ?? -180
-        let east = bounds["east"] ?? 180
-        let south = bounds["south"] ?? -85
-        let north = bounds["north"] ?? 85
-        var ranges: [OfflineTileRange] = []
-        for zoom in minZoom...maxZoom {
-            let maxIndex = (1 << zoom) - 1
-            let xRanges: [(Int, Int)]
-            if west > east {
-                xRanges = [
-                    (lonToTileX(west, zoom: zoom), maxIndex),
-                    (0, lonToTileX(east, zoom: zoom))
-                ]
-            } else {
-                let x1 = lonToTileX(west, zoom: zoom)
-                let x2 = lonToTileX(east, zoom: zoom)
-                xRanges = [(min(x1, x2), max(x1, x2))]
-            }
-            let y1 = latToTileY(north, zoom: zoom)
-            let y2 = latToTileY(south, zoom: zoom)
-            for (xStart, xEnd) in xRanges {
-                ranges.append(OfflineTileRange(
-                    zoom: zoom,
-                    xStart: xStart,
-                    xEnd: xEnd,
-                    yStart: min(y1, y2),
-                    yEnd: max(y1, y2)
-                ))
-            }
-        }
-        return ranges
-    }
-
-    private func mergeTileRanges(_ ranges: [OfflineTileRange]) -> [OfflineTileRange] {
-        let grouped = Dictionary(grouping: ranges) { "\($0.zoom)|\($0.yStart)|\($0.yEnd)" }
-        return grouped.values.flatMap { group -> [OfflineTileRange] in
-            let sorted = group.sorted { lhs, rhs in
-                lhs.xStart == rhs.xStart ? lhs.xEnd < rhs.xEnd : lhs.xStart < rhs.xStart
-            }
-            var merged: [OfflineTileRange] = []
-            for range in sorted {
-                guard let last = merged.last else {
-                    merged.append(range)
-                    continue
-                }
-                if range.xStart <= last.xEnd {
-                    merged[merged.count - 1] = OfflineTileRange(
-                        zoom: last.zoom,
-                        xStart: last.xStart,
-                        xEnd: max(last.xEnd, range.xEnd),
-                        yStart: last.yStart,
-                        yEnd: last.yEnd
-                    )
-                } else {
-                    merged.append(range)
-                }
-            }
-            return merged
-        }
-        .sorted {
-            if $0.zoom != $1.zoom { return $0.zoom < $1.zoom }
-            if $0.xStart != $1.xStart { return $0.xStart < $1.xStart }
-            return $0.yStart < $1.yStart
-        }
-    }
-
-    private func lonToTileX(_ lon: Double, zoom: Int) -> Int {
-        let n = Double(1 << zoom)
-        let value = Int(((lon + 180.0) / 360.0) * n)
-        return clampInt(value, min: 0, max: Int(n) - 1)
-    }
-
-    private func latToTileY(_ lat: Double, zoom: Int) -> Int {
-        let clamped = clampDouble(lat, min: -85.05112878, max: 85.05112878)
-        let latRad = clamped * .pi / 180
-        let n = Double(1 << zoom)
-        let value = Int((1.0 - asinh(tan(latRad)) / .pi) / 2.0 * n)
-        return clampInt(value, min: 0, max: Int(n) - 1)
-    }
-
-    private func clampInt(_ value: Int, min minValue: Int, max maxValue: Int) -> Int {
-        Swift.max(minValue, Swift.min(maxValue, value))
-    }
-
-    private func clampDouble(_ value: Double, min minValue: Double, max maxValue: Double) -> Double {
-        Swift.max(minValue, Swift.min(maxValue, value))
     }
 
     private func pmtilesURL(for resource: OfflineMapResource) -> URL? {
@@ -2484,35 +1461,6 @@ final class MapStore {
         return nil
     }
 
-    private func doubleValue(_ value: Any?) -> Double? {
-        if let double = value as? Double {
-            return double
-        }
-        if let integer = value as? Int {
-            return Double(integer)
-        }
-        if let number = value as? NSNumber {
-            return number.doubleValue
-        }
-        if let string = value as? String {
-            return Double(string.trimmingCharacters(in: .whitespacesAndNewlines))
-        }
-        return nil
-    }
-
-    private func boolValue(_ value: Any?) -> Bool {
-        if let bool = value as? Bool {
-            return bool
-        }
-        if let number = value as? NSNumber {
-            return number.boolValue
-        }
-        if let string = value as? String {
-            return ["1", "true", "yes"].contains(string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
-        }
-        return false
-    }
-
     private func intFromString(_ value: String?) -> Int? {
         guard let value else { return nil }
         return Int(value.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -2521,6 +1469,17 @@ final class MapStore {
 
 enum SimNavGzipDecompressor {
     private static let maxOutputBytes = 16 * 1_024 * 1_024
+
+    static func inflateRaw(_ data: Data) -> Data? {
+        data.withUnsafeBytes { raw in
+            let input = raw.bindMemory(to: UInt8.self)
+            #if canImport(Compression)
+            return inflateWithCompression(input)
+            #else
+            return inflatePureSwift(input)
+            #endif
+        }
+    }
 
     static func decompress(_ data: Data) -> Data? {
         guard data.count >= 18 else { return nil }
@@ -2832,13 +1791,5 @@ enum SimNavGzipDecompressor {
             }
             return nil
         }
-    }
-}
-
-private extension NSLock {
-    func withLock<T>(_ body: () -> T) -> T {
-        lock()
-        defer { unlock() }
-        return body()
     }
 }

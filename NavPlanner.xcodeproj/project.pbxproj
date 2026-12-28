@@ -45,6 +45,9 @@
 		B00000000000000000000013 /* LocalDataStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000013 /* LocalDataStore.swift */; };
 		B00000000000000000000014 /* PlannerService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000014 /* PlannerService.swift */; };
 		B00000000000000000000015 /* MapStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000015 /* MapStore.swift */; };
+		AB4300000000000000000001 /* OfflineCoverage.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF4300000000000000000001 /* OfflineCoverage.swift */; };
+		AB4300000000000000000002 /* OfflineAtlas.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF4300000000000000000002 /* OfflineAtlas.swift */; };
+		AB4300000000000000000003 /* OfflineTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF4300000000000000000003 /* OfflineTransfer.swift */; };
 		B00000000000000000000016 /* NavPlannerSchemeHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000016 /* NavPlannerSchemeHandler.swift */; };
 		B00000000000000000000017 /* MapBridgeScriptHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000017 /* MapBridgeScriptHandler.swift */; };
 		B00000000000000000000018 /* RuntimeRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000018 /* RuntimeRequest.swift */; };
@@ -126,6 +129,9 @@
 		F00000000000000000000013 /* LocalDataStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalDataStore.swift; sourceTree = "<group>"; };
 		F00000000000000000000014 /* PlannerService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerService.swift; sourceTree = "<group>"; };
 		F00000000000000000000015 /* MapStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapStore.swift; sourceTree = "<group>"; };
+		AF4300000000000000000001 /* OfflineCoverage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineCoverage.swift; sourceTree = "<group>"; };
+		AF4300000000000000000002 /* OfflineAtlas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineAtlas.swift; sourceTree = "<group>"; };
+		AF4300000000000000000003 /* OfflineTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineTransfer.swift; sourceTree = "<group>"; };
 		F00000000000000000000016 /* NavPlannerSchemeHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavPlannerSchemeHandler.swift; sourceTree = "<group>"; };
 		F00000000000000000000017 /* MapBridgeScriptHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapBridgeScriptHandler.swift; sourceTree = "<group>"; };
 		F00000000000000000000018 /* RuntimeRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuntimeRequest.swift; sourceTree = "<group>"; };
@@ -326,6 +332,9 @@
 			isa = PBXGroup;
 			children = (
 				F00000000000000000000015 /* MapStore.swift */,
+				AF4300000000000000000001 /* OfflineCoverage.swift */,
+				AF4300000000000000000002 /* OfflineAtlas.swift */,
+				AF4300000000000000000003 /* OfflineTransfer.swift */,
 				F00000000000000000000024 /* OnlineTileCache.swift */,
 			);
 			path = MapStore;
@@ -539,6 +548,9 @@
 				B00000000000000000000014 /* PlannerService.swift in Sources */,
 				B00000000000000000000091 /* OverlayIndex.swift in Sources */,
 				B00000000000000000000015 /* MapStore.swift in Sources */,
+				AB4300000000000000000001 /* OfflineCoverage.swift in Sources */,
+				AB4300000000000000000002 /* OfflineAtlas.swift in Sources */,
+				AB4300000000000000000003 /* OfflineTransfer.swift in Sources */,
 				B00000000000000000000024 /* OnlineTileCache.swift in Sources */,
 				B00000000000000000000016 /* NavPlannerSchemeHandler.swift in Sources */,
 				B00000000000000000000017 /* MapBridgeScriptHandler.swift in Sources */,

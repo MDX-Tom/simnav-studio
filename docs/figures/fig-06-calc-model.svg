@@ -20,7 +20,7 @@
 <text class="t-title zh" x="220" y="34">飞行计算页垂直剖面、燃油、DEM 与气象融合模型</text><text class="t-title en" x="220" y="34">Flight Calculator — Profile, Fuel, DEM &amp; Weather Fusion Model</text>
 <text class="t-sub zh" x="28" y="62">本地计算航路剖面与计划油量 · 可选风温与地形数据 · 跟飞时显示高度偏差和距 TOD 的距离</text><text class="t-sub en" x="28" y="62">Estimate a route profile and planned fuel locally. Weather and terrain are optional. Live overlays show altitude deviation and distance to TOD.</text>
 <rect x="1068" y="17" width="184" height="24" rx="12" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1"/>
-<text class="t-badge" x="1160" y="32.8" text-anchor="middle">v142 · Calc</text>
+<text class="t-badge" x="1160" y="32.8" text-anchor="middle">v145 · Calc</text>
 <g class="pb-zone">
 <rect x="28" y="96" width="360" height="608" rx="14" fill="var(--pb-blue-fill)" stroke="var(--pb-blue-stroke)" stroke-width="1.35"/>
 <rect x="42" y="107" width="28" height="20" rx="6" fill="var(--pb-blue-badge)" stroke="var(--pb-blue-stroke)" stroke-width="0.9"/>

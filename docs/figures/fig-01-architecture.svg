@@ -26,7 +26,7 @@
 <text class="t-title zh" x="250" y="34">SimNav Studio 系统全景与核心工作流架构</text><text class="t-title en" x="250" y="34">SimNav Studio — System Panorama &amp; Core Workflows</text>
 <text class="t-sub zh" x="28" y="62">三端共用一个工作台与 Swift 核心 · 六个工作流 · 六个独立数据域 · 虚线表示可选在线服务</text><text class="t-sub en" x="28" y="62">One interface and Swift core for three platforms · Six workflows · Six data domains · Dashed lines identify optional network services</text>
 <rect x="1388" y="17" width="184" height="24" rx="12" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1"/>
-<text class="t-badge" x="1480" y="32.8" text-anchor="middle">SimNav Studio · v142</text>
+<text class="t-badge" x="1480" y="32.8" text-anchor="middle">SimNav Studio · v145</text>
 <g class="pb-zone">
 <rect x="28" y="94" width="1544" height="178" rx="14" fill="var(--pb-blue-fill)" stroke="var(--pb-blue-stroke)" stroke-width="1.35"/>
 <rect x="42" y="105" width="28" height="20" rx="6" fill="var(--pb-blue-badge)" stroke="var(--pb-blue-stroke)" stroke-width="0.9"/>
@@ -86,9 +86,9 @@
 <g class="pb-edge" data-from="local-web" data-to="sec-gate">
 <path d="M1288 195L1316 195" stroke="var(--pb-rose-stroke)" marker-end="url(#f1-arr-rose)"/>
 </g>
-<g class="pb-card" data-node="runtime-bus" data-label-zh="SimNavRuntimeRouter · 58 条核心路由 + Local Web /healthz · RuntimeFileBody 分块读取" data-label-en="SimNavRuntimeRouter · 58 core routes + Local Web /healthz · RuntimeFileBody streams" data-source="NavPlanner/Core/Runtime/SimNavRuntimeRouter.swift" data-desc-zh="导航与地图请求共用路由层；设备采集只走原生桥。" data-desc-en="Navigation and map requests share a router. Device recording uses the native bridge only.">
+<g class="pb-card" data-node="runtime-bus" data-label-zh="SimNavRuntimeRouter · 60 条核心路由 + Local Web /healthz · RuntimeFileBody 分块读取" data-label-en="SimNavRuntimeRouter · 60 core routes + Local Web /healthz · RuntimeFileBody streams" data-source="NavPlanner/Core/Runtime/SimNavRuntimeRouter.swift" data-desc-zh="导航与地图请求共用路由层；设备采集只走原生桥。" data-desc-en="Navigation and map requests share a router. Device recording uses the native bridge only.">
 <path class="pb-sh" d="M436 288.5h728a16 16 0 0 1 16 16v0a16 16 0 0 1 -16 16h-728a16 16 0 0 1 -16 -16v-0a16 16 0 0 1 16 -16z"/><rect x="420" y="286" width="760" height="32" rx="16" fill="var(--pb-teal-fill)" stroke="var(--pb-teal-stroke)" stroke-width="1.35"/>
-<text class="t-bus zh" x="800" y="306.2" text-anchor="middle">SimNavRuntimeRouter · 58 条核心路由 + Local Web /healthz · RuntimeFileBody 分块读取</text><text class="t-bus en" x="800" y="306.2" text-anchor="middle">SimNavRuntimeRouter · 58 core routes + Local Web /healthz · RuntimeFileBody streams</text>
+<text class="t-bus zh" x="800" y="306.2" text-anchor="middle">SimNavRuntimeRouter · 60 条核心路由 + Local Web /healthz · RuntimeFileBody 分块读取</text><text class="t-bus en" x="800" y="306.2" text-anchor="middle">SimNavRuntimeRouter · 60 core routes + Local Web /healthz · RuntimeFileBody streams</text>
 </g>
 <g class="pb-edge" data-from="apple-host" data-to="runtime-bus">
 <path d="M254 256L254 302L420 302" stroke="var(--pb-edge-accent)" marker-end="url(#f1-arr-teal)"/>

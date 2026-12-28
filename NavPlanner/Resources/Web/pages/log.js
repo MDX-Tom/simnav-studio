@@ -9,6 +9,7 @@ import { attachAirportAutocomplete, createLogLibrary } from "./log-library.js";
 const defaults = {
   metric: false, pressure: false, keepAwake: false, offline: false,
   liveActivity: true, lockDetails: false, power: "auto",
+  mapCoordinates: false, mapAltitude: false, lockCoordinates: false, lockAltitude: false,
 };
 const markKinds = ["taxi", "takeoff", "cruise", "descent", "turbulence", "landing", "gate", "custom"];
 const playSpeeds = [1, 5, 20, 60];
@@ -98,6 +99,7 @@ export function createFlightLog(context) {
   const settingsHost = document.getElementById("logSettings");
   const indicator = document.getElementById("logIndicator");
   const pinned = document.getElementById("logPinned");
+  const fixDisplay = document.getElementById("logFix");
   const bridge = runtime.flightLog;
   const get = id => document.getElementById("fl-" + id);
   const show = (id, visible) => { const el = get(id); if (el) el.hidden = !visible; };
@@ -110,7 +112,11 @@ export function createFlightLog(context) {
   let colorMode = "teal";
   let keepOnMap = false;
   try {
-    if (!bridge) settings.metric = localStorage.getItem("simnavLogMetric") === "true";
+    if (!bridge) {
+      settings.metric = localStorage.getItem("simnavLogMetric") === "true";
+      settings.mapCoordinates = localStorage.getItem("simnavLogCoordinates") === "true";
+      settings.mapAltitude = localStorage.getItem("simnavLogAltitude") === "true";
+    }
     const savedColor = localStorage.getItem("simnavLogColorMode");
     if (["teal", "altitude", "speed", "quality"].includes(savedColor)) colorMode = savedColor;
     keepOnMap = localStorage.getItem("simnavLogKeepOnMap") === "true";
@@ -120,6 +126,8 @@ export function createFlightLog(context) {
   let tab = "";
   let initialized = false;
   let preview = false;
+  let monitorRequested = false;
+  let monitorStopped = false;
   let record = null;
   let revision = "";
   let version = 0;
@@ -396,6 +404,17 @@ export function createFlightLog(context) {
     </label>`;
   }
 
+  function fixOptions(destination) {
+    return `<div class="log-fix-options" data-fix-target="${destination}">
+      <span data-i18n="log.${destination}Values">${tr(destination + "Values")}</span>
+      <div class="level-options">
+        ${["Coordinates", "Altitude"].map(key =>
+          `<label><input type="checkbox" data-log-setting="${destination + key}"/>
+            <span data-i18n="log.raw${key}">${tr("raw" + key)}</span></label>`).join("")}
+      </div>
+    </div>`;
+  }
+
   function kvRow(key, id = key) {
     return `<div class="log-kv-row"><span data-i18n="log.${key}">${tr(key)}</span><b id="fl-${id}">—</b></div>`;
   }
@@ -428,7 +447,7 @@ export function createFlightLog(context) {
   function build() {
     // Unified Flight Log card in Settings tab (zero duplication in Log tab)
     settingsHost.innerHTML = `
-      <div class="subheading" data-i18n="log.title">${tr("title")}</div>
+      <div class="subheading log-settings-heading" data-i18n="log.title">${tr("title")}</div>
       <div class="log-kv-row">
         <span data-i18n="log.unitMode">${tr("unitMode")}</span>
         <div class="level-options" role="radiogroup" aria-label="${tr("unitMode")}" data-i18n-aria-label="log.unitMode">
@@ -436,6 +455,7 @@ export function createFlightLog(context) {
           <label><input type="radio" name="logMetricUnit" value="metric" data-log-unit="metric"/><span data-i18n="log.unitMetric">${tr("unitMetric")}</span></label>
         </div>
       </div>
+      ${fixOptions("map")}
       <div class="fl-device-options" style="display:grid;gap:8px;">
         <div class="log-kv-row"><span data-i18n="log.power">${tr("power")}</span></div>
         <div class="log-power-group" role="group" aria-label="${tr("power")}" data-i18n-aria-label="log.power">
@@ -448,6 +468,8 @@ export function createFlightLog(context) {
           ${switchRow("pressure", "pressureHint")}
           ${switchRow("liveActivity")}
           ${switchRow("lockDetails")}
+          ${fixOptions("lock")}
+          <div id="fl-lockHint" class="helper-text" data-i18n="log.lockPrivacy">${tr("lockPrivacy")}</div>
           ${switchRow("keepAwake")}
           ${switchRow("offline")}
         </div>
@@ -459,7 +481,6 @@ export function createFlightLog(context) {
 
     // Redesigned Flight Log tab inside #logMain
     main.innerHTML = `
-      <div class="section-label" data-i18n="nav.log">${t("nav.log")}</div>
       <div id="fl-busy" class="helper-text" hidden role="status"></div>
 
       <div id="fl-mode-tabs" class="log-mode-tabs" role="tablist" hidden>
@@ -487,8 +508,8 @@ export function createFlightLog(context) {
             ${button("permissions", "permissions")}
           </div>
         </div>
-        <details class="log-details" id="fl-preflight">
-          <summary data-i18n="log.prepareOptions">${tr("prepareOptions")}</summary>
+        <section class="log-details" id="fl-preflight" aria-labelledby="fl-preflight-title">
+          <strong id="fl-preflight-title" data-i18n="log.prepareOptions">${tr("prepareOptions")}</strong>
           <div class="log-details-body">
             <div class="log-btn-row">
               ${button("preview", "preflight")}
@@ -501,6 +522,8 @@ export function createFlightLog(context) {
               ${kvRow("battery")}
               ${kvRow("layer")}
             </div>
+            ${fixOptions("map")}
+            <div class="helper-text" data-i18n="log.monitorHint">${tr("monitorHint")}</div>
             <label class="log-switch-row" id="fl-sessionMap">
               <div><strong data-i18n="log.offlineOnce">${tr("offlineOnce")}</strong></div>
               <span class="settings-switch">
@@ -510,7 +533,7 @@ export function createFlightLog(context) {
             </label>
             <div class="helper-text" data-i18n="log.privacy">${tr("privacy")}</div>
           </div>
-        </details>
+        </section>
         <details class="log-details" id="fl-always-banner" hidden>
           <summary data-i18n="log.alwaysTitle">${tr("alwaysTitle")}</summary>
           <div class="log-details-body">
@@ -780,7 +803,7 @@ export function createFlightLog(context) {
     for (const node of document.querySelectorAll("[data-log-setting]")) {
       const key = node.dataset.logSetting;
       node.checked = Boolean(settings[key]);
-      node.disabled = settingsPending || (key === "lockDetails" && !settings.liveActivity);
+      node.disabled = settingsPending || (key.startsWith("lock") && !settings.liveActivity);
       if (key === "liveActivity" || key === "lockDetails") {
         node.closest("label").hidden = !supportsActivities();
       }
@@ -801,6 +824,8 @@ export function createFlightLog(context) {
     for (const node of document.querySelectorAll(".fl-device-options")) {
       node.hidden = !capable();
     }
+    settingsHost.querySelector('[data-fix-target="lock"]').hidden = !supportsActivities() || !settings.liveActivity;
+    show("lockHint", supportsActivities() && settings.liveActivity);
     show("sessionMap", !settings.offline);
     const keepBtn = action("keepMap");
     if (keepBtn) keepBtn.ariaPressed = String(keepOnMap);
@@ -851,13 +876,13 @@ export function createFlightLog(context) {
       setPill("auth", tr("auth." + device.authorization), tone);
     }
 
-    const accText = checking && finite(age(point))
-      ? `${quality(point)} · ${tr("age", { seconds: Math.floor(age(point)) })} · ${altitude(point.altitudeM)} ${altitudeUnit()}`
+    const accText = checking && age(point) <= 15
+      ? `${quality(point)} · ${tr("age", { seconds: Math.floor(age(point)) })}`
       : "";
     put("accuracy", accText);
     show("accuracy", Boolean(accText));
 
-    put("sensor", tr("receiver." + device.receiver));
+    put("sensor", hint("receiver." + device.receiver, "receiver.unknown"));
     const powerKey = device.power === "max" ? "maxPower" : device.power === "navigation" ? "navigation" : (device.power || "auto");
     put("currentPower", hint(powerKey, "auto"));
     const session = device.backgroundSessionActive;
@@ -879,7 +904,6 @@ export function createFlightLog(context) {
     const external = device.receiver === "wifiOnly";
     show("receiver-warning", external);
     put("receiver-warning", tr("checkHint"));
-    if (external || status.authorizing || preview) get("preflight").open = true;
     show("permissions", !good && device.authorization !== "notDetermined");
     const precBtn = action("precision");
     if (precBtn) precBtn.hidden = device.authorization !== "approximate";
@@ -1272,6 +1296,7 @@ export function createFlightLog(context) {
     const s = record.summary;
     get("health").disabled = true;
     selectedIndex = -1;
+    renderMapFix();
     setPill("health", untimed() ? tr("library.noTime") : tr("modeSummary"), "is-good");
     put("errors", `${whole(s.count)} ${tr("pointsWord")}`);
     pfdLabel("alt", "maxAlt", "shortMaxAlt");
@@ -1359,6 +1384,7 @@ export function createFlightLog(context) {
       : orderedBySample() ? (finite(time) ? Math.round(time) : -1)
       : sampleIndex(points, time, intervals.gapLimit, intervals.boundaries);
     selectedIndex = index;
+    renderMapFix();
     const point = points[index];
     let health = "noSample";
     let tone = "is-warn";
@@ -1576,6 +1602,7 @@ export function createFlightLog(context) {
   }
 
   function syncMapOverlayContext() {
+    renderMapFix();
     const showOverlays = active() && (Boolean(record) || footprintsActive);
     pinned.hidden = active() || !keepOnMap || !record?.points.length;
     pinned.lastElementChild.setAttribute("aria-label", tr("unpin"));
@@ -1775,7 +1802,7 @@ export function createFlightLog(context) {
     const target = isLive() ? get("details-box") : get("preflight");
     if (!target.contains(signals)) {
       if (isLive()) target.querySelector(".log-details-body").prepend(signals);
-      else get("sessionMap").before(signals);
+      else get("preflight").querySelector(".log-fix-options").before(signals);
     }
 
     if (!record && !footprintsActive) {
@@ -1800,7 +1827,7 @@ export function createFlightLog(context) {
       }
     }
     status = next;
-    if (next.checking === false) preview = false;
+    if (next.checking !== undefined) preview = Boolean(next.checking && !next.authorizing);
     // A slow poll may predate a completed write on the independent settings lane.
     if (next.settings && !settingsPending && settingsAtRead === settings) settings = next.settings;
     syncOptions();
@@ -1814,7 +1841,41 @@ export function createFlightLog(context) {
     context.setLogOffline(Boolean(status.active && (settings.offline || status.active.offlineOnly)));
   }
 
+  function renderMapFix() {
+    const inHistory = Boolean(record && (inspecting || (!isLive() && debriefMode === "cursor")));
+    const ready = !record && capable() && viewMode === "record" && !loading;
+    const live = status.active?.state === "recording";
+    const visible = active() && !libraryVisible && !footprintsActive &&
+      (inHistory || ready || monitorRequested || (live && (!record || isLive())));
+    fixDisplay.hidden = !visible;
+    let point = null;
+    if (visible && inHistory) {
+      point = record.points[selectedIndex];
+    } else if (visible && status.device?.authorization === "precise" && (live || preview || monitorRequested)) {
+      const sample = status.observation ?? (live ? !status.warning && status.latest : status.preview);
+      if (sample && age(sample) <= 15) point = sample;
+    }
+    const h = point?.horizontalM;
+    const v = point?.verticalM;
+    const meters = value => finite(value) ? value.toFixed(1) + " m" : "—";
+    const horizontal = meters(h >= 0 ? h : null);
+    const vertical = meters(v > 0 ? v : null);
+    fixDisplay.dataset.source = inHistory ? "history" : live ? "live" : "preview";
+    fixDisplay.setAttribute("aria-label", tr("quality", { h: horizontal, v: vertical }));
+    put("fixH", (inHistory ? tr("samplePrefix") + " " : "") + "H " + horizontal);
+    put("fixV", "V " + vertical);
+    const position = settings.mapCoordinates && finite(point?.lat) && finite(point?.lon)
+      ? point.lat.toFixed(5) + "° " + point.lon.toFixed(5) + "°" : "";
+    const height = settings.mapAltitude && (finite(point?.altitudeM) || finite(point?.ellipsoidM))
+      ? "MSL " + meters(point.altitudeM) + " · HAE " + meters(point.ellipsoidM) : "";
+    put("fixPosition", position);
+    put("fixHeight", height);
+    show("fixPosition", Boolean(position));
+    show("fixHeight", Boolean(height));
+  }
+
   function renderIndicator() {
+    renderMapFix();
     const info = status.active;
     indicator.hidden = !info;
     if (info) {
@@ -1918,7 +1979,7 @@ export function createFlightLog(context) {
     put("busy", tr("loading"));
     scrollTop();
     try {
-      if (preview || status.authorizing) await stopCheck();
+      if (preview || monitorRequested || status.authorizing) await stopCheck();
       if (token !== generation || !await loadPages(id, token)) return;
       follow = isLive();
       debriefMode = isLive() ? "cursor" : "summary";
@@ -2001,7 +2062,12 @@ export function createFlightLog(context) {
   }
 
   async function stopCheck() {
+    pollSequence++;
     preview = false;
+    monitorRequested = false;
+    status.preview = null;
+    if (!status.active) status.observation = null;
+    renderMapFix();
     updateDevice();
     if (bridge) await request("stopPreview");
     pendingStart = false;
@@ -2035,7 +2101,10 @@ export function createFlightLog(context) {
       const settingsAtRead = settings;
       const includeStorage = tab === "settings" && Date.now() - lastStorageRead >= 15000;
       const listAtRead = librarySequence;
-      const next = await request(includeStorage ? "storage" : "status");
+      const monitor = active() && !record && !libraryVisible && !footprintsActive && !loading
+        && !status.active && !monitorStopped && status.device?.authorization === "precise";
+      if (monitor) monitorRequested = true;
+      const next = await request(includeStorage ? "storage" : "status", { monitor });
       if (seq !== pollSequence || busy || loading || token !== generation) return;
       if (includeStorage && listAtRead === librarySequence) updateStorage(next.bytes);
       const previous = status.active;
@@ -2083,6 +2152,7 @@ export function createFlightLog(context) {
     } else if (name === "finish") {
       await open(result.openLog || id);
     } else if (name === "start") {
+      monitorRequested = false;
       preview = false;
       if (result.active?.id) await open(result.active.id);
     } else if (record && isLive()) {
@@ -2203,7 +2273,9 @@ export function createFlightLog(context) {
 
   async function activate(name) {
     switch (name) {
-      case "preview": return preview || status.authorizing ? stopCheck() : checking();
+      case "preview":
+        monitorStopped = preview || monitorRequested || Boolean(status.authorizing);
+        return monitorStopped ? stopCheck() : checking();
       case "recheck": return control(status.device.authorization === "approximate" ? "precision" : "permissions");
       case "always":
         await control("always");
@@ -2283,10 +2355,10 @@ export function createFlightLog(context) {
         return loadLibraryList();
       case "edit":
       case "export":
-        if (preview || status.authorizing) await stopCheck();
+        if (preview || monitorRequested || status.authorizing) await stopCheck();
         return libraryPage(name);
       case "import":
-        if (preview || status.authorizing) await stopCheck();
+        if (preview || monitorRequested || status.authorizing) await stopCheck();
         return importFile();
       case "footprints":
         return toggleFootprints();
@@ -2344,9 +2416,14 @@ export function createFlightLog(context) {
         // Apply the saved options, not a possibly older recorder snapshot.
         syncOfflinePolicy();
       } else {
-        try { localStorage.setItem("simnavLogMetric", String(next.metric)); } catch {}
+        try {
+          localStorage.setItem("simnavLogMetric", String(next.metric));
+          localStorage.setItem("simnavLogCoordinates", String(next.mapCoordinates));
+          localStorage.setItem("simnavLogAltitude", String(next.mapAltitude));
+        } catch {}
         settings = next;
       }
+      renderMapFix();
       renderCareerAndLogbook();
       if (record) render();
       library.refreshPreview?.();
@@ -2383,11 +2460,12 @@ export function createFlightLog(context) {
     if (next === tab) return;
     tab = next;
     if (!initialized) return;
+    monitorStopped = false;
     if (next !== "log") {
       footprintsVersion++;
       stopPlayback();
       profile.cancelGesture();
-      if (preview || status.authorizing) stopCheck().catch(error => notify(error.message));
+      if (preview || monitorRequested || status.authorizing) stopCheck().catch(error => notify(error.message));
       syncMapOverlayContext();
       if (next === "settings") {
         if (bridge) poll();
@@ -2436,11 +2514,12 @@ export function createFlightLog(context) {
       const modeBtn = event.target.closest("[data-log-mode]");
       if (modeBtn) {
         viewMode = modeBtn.dataset.logMode;
+        monitorStopped = false;
         showBookExplicitly = viewMode === "logbook";
         if (!showBookExplicitly) {
           clearFootprints();
           if (status.active) return run(() => open(status.active.id));
-        } else if (preview || status.authorizing) {
+        } else if (preview || monitorRequested || status.authorizing) {
           stopCheck().catch(error => notify(error.message));
         }
         viewModeChosen = true;
@@ -2537,10 +2616,11 @@ export function createFlightLog(context) {
 
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
+      renderMapFix();
       stopPlayback();
       profile.cancelGesture();
       clearTimeout(timer);
-      if (preview || status.authorizing) stopCheck().catch(() => {});
+      if (preview || monitorRequested || status.authorizing) stopCheck().catch(() => {});
       return;
     }
     if (bridge) poll();

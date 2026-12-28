@@ -93,8 +93,8 @@ CHAPTER = {
             "title_en": "SimNavRuntimeRouter, RuntimeFileBody & Web Assembly Order",
             "body": "\n".join([
                 p_bi(
-                    '<code>NavPlanner/Core/Runtime/SimNavRuntimeRouter.swift</code> 声明 <strong>58 条 <code>coreRoutes</code></strong>，包括导航、机场识别、航路、地图、气象、模拟器遥测、FR24 和记录库。Local Web 另行处理 <code>/healthz</code>，共 <a href="reference.html#ref-routes">59 条路由记录</a>。<code>RuntimeFileBody</code> 从打开的文件分块写出 PMTiles Range 或记录导出文件，<code>HEAD</code> 不读正文。',
-                    '<code>NavPlanner/Core/Runtime/SimNavRuntimeRouter.swift</code> declares <strong>58 <code>coreRoutes</code></strong> for navigation, airport detection, routing, maps, weather, telemetry, FR24 and the log library. Local Web handles <code>/healthz</code> separately, for <a href="reference.html#ref-routes">59 entries in the index</a>. <code>RuntimeFileBody</code> streams PMTiles ranges and log exports from open files. <code>HEAD</code> skips body reads.',
+                    '<code>NavPlanner/Core/Runtime/SimNavRuntimeRouter.swift</code> 声明 <strong>60 条 <code>coreRoutes</code></strong>，包括导航、机场识别、航路、地图、离线 Atlas 预算与 DEM、气象、模拟器遥测、FR24 和记录库。Local Web 另行处理 <code>/healthz</code>，共 <a href="reference.html#ref-routes">61 条路由记录</a>。<code>RuntimeFileBody</code> 从打开的文件分块写出 PMTiles Range 或记录导出文件，<code>HEAD</code> 不读正文。',
+                    '<code>NavPlanner/Core/Runtime/SimNavRuntimeRouter.swift</code> declares <strong>60 <code>coreRoutes</code></strong> for navigation, airport detection, routing, maps, Offline Atlas estimation and DEM, weather, telemetry, FR24 and the log library. Local Web handles <code>/healthz</code> separately, for <a href="reference.html#ref-routes">61 entries in the index</a>. <code>RuntimeFileBody</code> streams PMTiles ranges and log exports from open files. <code>HEAD</code> skips body reads.',
                 ),
                 interpret(
                     [

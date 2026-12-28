@@ -9,7 +9,7 @@ struct FlightLogWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: FlightLogAttributes.self) { context in
             let log = FlightLogDisplay(context)
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 5) {
                 HStack {
                     log.title
                     Spacer(minLength: 6)
@@ -19,7 +19,7 @@ struct FlightLogWidget: Widget {
                 log.controls
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.vertical, 8)
             .activityBackgroundTint(Color(uiColor: .secondarySystemBackground))
             .widgetURL(context.attributes.url)
         } dynamicIsland: { context in
@@ -152,7 +152,7 @@ private struct FlightLogDisplay {
     }
 
     var summary: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 3) {
             HStack(spacing: 8) {
                 Label {
                     Text(status.label)
@@ -167,6 +167,9 @@ private struct FlightLogDisplay {
                 if phase != .stale {
                     timer.font(.title2.weight(.semibold))
                 }
+            }
+            if phase == .recording || phase == .waiting {
+                precision
             }
             if phase == .recording, let readings = state.readings {
                 let isMetric = state.metric == true
@@ -184,6 +187,37 @@ private struct FlightLogDisplay {
                 .privacySensitive()
             }
         }
+    }
+
+    // ActivityKit gets no raw fields when their lock-screen switches are off.
+    // Keep MSL and ellipsoid height distinct, never substitute cabin pressure.
+    private var precision: some View {
+        let fix = state.accuracy
+        let horizontal = value(fix?.horizontalM)
+        let vertical = value(fix?.verticalM)
+        return VStack(spacing: 2) {
+            HStack(spacing: 14) {
+                Text(verbatim: (chinese ? "水平 " : "H ") + horizontal)
+                Text(verbatim: (chinese ? "垂直 " : "V ") + vertical)
+            }
+            .accessibilityLabel(Text(verbatim: (chinese ? "水平精度 " : "Horizontal accuracy ") + horizontal
+                                      + (chinese ? "，垂直精度 " : ", vertical accuracy ") + vertical))
+            if let lat = fix?.latitude, let lon = fix?.longitude {
+                Text(verbatim: String(format: "%.5f°  %.5f°", lat, lon))
+            }
+            if let fix, fix.hasAltitude {
+                Text(verbatim: "MSL " + value(fix.mslM) + "   HAE " + value(fix.haeM))
+            }
+        }
+        .font(.caption2.monospacedDigit().weight(.medium))
+        .lineLimit(1)
+        .minimumScaleFactor(0.75)
+        .privacySensitive()
+    }
+
+    private func value(_ meters: Double?) -> String {
+        guard let meters, meters.isFinite else { return "—" }
+        return String(format: "%.1f m", meters)
     }
 
     @ViewBuilder var expandedReadings: some View {

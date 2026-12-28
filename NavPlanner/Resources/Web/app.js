@@ -11,6 +11,7 @@ import { registerAirportPage } from "./pages/airport.js";
 import * as calculateModule from "./pages/calculate.js";
 import { registerPlanPage } from "./pages/plan.js";
 import { registerQueryPage } from "./pages/query.js";
+import { createOfflineManager } from "./pages/offline.js";
 import { createFlightLog } from "./pages/log.js";
 import { registerSettingsPage } from "./pages/settings.js";
 import * as routeExchange from "./shared/route-exchange.js";
@@ -99,6 +100,10 @@ const LOCAL_SETTING_KEYS = Object.freeze([
   "simnavLogColorMode",
   "simnavLogKeepOnMap",
   "simnavLogMetric",
+  "simnavLogCoordinates",
+  "simnavLogAltitude",
+  "simnavOfflineStyle",
+  "simnavOfflineRelief",
 ]);
 const ONLINE_MAP_PROVIDERS = Object.freeze({
   arcgis: {
@@ -327,7 +332,8 @@ const state = {
   refreshingNavPopup: false,
   activeSelectionProcedure: null,
   offlineMapStatus: null,
-  offlineMapManagerTab: "manage",
+  offlineStyle: readLocalStorageValue("simnavOfflineStyle") === "vector" ? "vector" : "aero",
+  offlineRelief: readLocalStorageValue("simnavOfflineRelief") !== "false",
   offlineMapPollTimer: 0,
   offlineMapTileVersion: Date.now(),
   mapCacheStatus: null,
@@ -409,10 +415,7 @@ const state = {
   preTrackMatchRoutePayload: null,
   preTrackMatchAirports: null,
   preTrackMatchRouteLayerKind: null,
-  offlineDownloadError: "",
   offlineSelectionRequested: false,
-  offlineDownloadBounds: null,
-  offlineBoundsSelecting: false,
   searchSuppressedUntil: 0,
   mapSourceMode: normalizeMapSourceMode(savedMapSourceMode),
   baseMap: normalizeMapSourceMode(savedMapSourceMode) === "offline" ? "offline" : "terrain",
@@ -907,12 +910,21 @@ const MAP_OVERLAY_CONTROLS = Object.freeze([
 ]);
 
 const VECTOR_MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty";
-const VECTOR_ATTRIBUTION = 'Map data: &copy; <a href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a>';
+const VECTOR_ATTRIBUTION = 'Map data: <a href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a> · © <a href="https://openmaptiles.org/" target="_blank" rel="noreferrer">OpenMapTiles</a> · © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>';
 function vectorAttributionText() {
   return tFallback("map.vectorAttribution", {}, VECTOR_ATTRIBUTION, VECTOR_ATTRIBUTION);
 }
 function offlineVectorAttributionText() {
-  return tFallback("map.offlineVectorAttribution", {}, "离线矢量地形来自 map_offline", "Offline vector terrain from map_offline");
+  const resource = activeOfflineResource();
+  if (resource?.storage_layout !== "atlas_v2") {
+    return tFallback("map.offlineVectorAttribution", {}, "离线矢量地图", "Offline vector map");
+  }
+  const vector = '<a href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a> · '
+    + '© <a href="https://openmaptiles.org/" target="_blank" rel="noreferrer">OpenMapTiles</a> · '
+    + '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>';
+  const demZoom = Number(resource.dem_zoom);
+  if (!Number.isInteger(demZoom) || demZoom < 1) return vector;
+  return `${vector} · Terrain: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noreferrer">Mapzen / source credits</a>`;
 }
 const VECTOR_IDLE_DISPOSE_MS = 45_000;
 const VECTOR_TERRAIN_DEM_TILE_URL = apiResourceUrl("/api/terrain/terrarium/{z}/{x}/{y}.png");
@@ -1072,6 +1084,9 @@ const elements = {
   settingsOverlayDensity: document.querySelector("#settingsOverlayDensity"),
   onlineMapSettingsPanel: document.querySelector("#onlineMapSettingsPanel"),
   offlineMapSettingsPanel: document.querySelector("#offlineMapSettingsPanel"),
+  offlineVectorChoices: document.querySelector("#offlineVectorChoices"),
+  offlineVectorStyleButtons: document.querySelectorAll("input[name='offlineVectorStyle']"),
+  offlineReliefToggle: document.querySelector("#offlineRelief"),
   offlineMapSummaryTitle: document.querySelector("#offlineMapSummaryTitle"),
   offlineMapSummaryText: document.querySelector("#offlineMapSummaryText"),
   manageOfflineMapsButton: document.querySelector("#manageOfflineMapsButton"),
@@ -1191,7 +1206,7 @@ function applyStaticTranslations() {
 }
 
 const map = L.map("map", {
-  attributionControl: false,
+  attributionControl: true,
   zoomControl: false,
   zoomSnap: 0,
   zoomDelta: MAP_ZOOM.controlStep,
@@ -1204,6 +1219,7 @@ const map = L.map("map", {
   preferCanvas: false,
   worldCopyJump: true,
 }).setView([28.6, 104.0], 4);
+map.attributionControl?.setPrefix(false);
 
 map.getContainer().dataset.baseMap = state.baseMap;
 map.getPane("popupPane").classList.add("planner-popup-pane");
@@ -1267,12 +1283,6 @@ let telemetryHudRefs = null;
 let telemetryUiCache = null;
 let telemetrySettingsRefreshFrame = 0;
 let telemetrySettingsRefreshTimer = 0;
-let offlineMapModalElement = null;
-let offlineMapModalTriggerElement = null;
-let offlineBoundsMiniMap = null;
-let offlineBoundsMiniMapContainer = null;
-let offlineBoundsRectangle = null;
-let offlineBoundsDraftRectangle = null;
 
 function createOnlineBaseLayer() {
   const layer = createAsyncCachedTileLayer(onlineMapTileUrl(), {
@@ -1755,8 +1765,10 @@ function buildOfflineVectorStyle(resource, layerNames) {
       vectorLayers,
       vectorSchema,
       darkMode,
+      mode: state.offlineStyle === "aero" ? "aero" : "terrain",
       glyphs: isLocalGlyphUrl ? rawLocalGlyphs : false,
-      includeLabels: Boolean(isLocalGlyphUrl),
+      includeLabels: true,
+      localFontStack: !isLocalGlyphUrl,
     });
     if (built && Array.isArray(built.layers)) {
       if (!isLocalGlyphUrl && built.glyphs) {
@@ -1845,7 +1857,7 @@ function currentVectorStyleKey() {
   const darkSuffix = nativeDarkMapRequested() ? ":dark" : ":light";
   const resource = activeOfflineResource();
   if (state.baseMap === "offline" && resource?.kind === "vector") {
-    return `offline:${resource.id || resource.name}:${resource.format}:${resource.vector_schema || ""}:${offlineResourceSourceMaxZoom(resource)}:${state.offlineMapTileVersion}${darkSuffix}`;
+    return `offline:${resource.id || resource.name}:${resource.format}:${resource.vector_schema || ""}:${offlineResourceSourceMaxZoom(resource)}:${state.offlineStyle}:${state.offlineRelief ? "relief" : "plain"}:${state.offlineMapTileVersion}${darkSuffix}`;
   }
   return `${state.baseMap}${darkSuffix}`;
 }
@@ -2028,7 +2040,44 @@ function resolveVectorTerrainSpec(mode, darkMode) {
  * 输出：函数处理结果，或对应的界面/地图副作用。
  */
 function installVectorTerrainLayers() {
-  if (!vectorMap || !terrainDemSource || state.baseMap === "offline" || vectorMap.getSource("terrain-dem")) {
+  if (!vectorMap) return;
+  if (state.baseMap === "offline") {
+    const resource = activeOfflineResource();
+    const zoom = Number(resource?.dem_zoom);
+    if (!state.offlineRelief || resource?.storage_layout !== "atlas_v2"
+        || !resource?.id || !Number.isInteger(zoom) || zoom < 1) {
+      removeOfflineTerrainLayers();
+      return;
+    }
+    if (!vectorMap.getSource("terrain-dem")) {
+      vectorMap.addSource("terrain-dem", {
+        type: "raster-dem",
+        encoding: "terrarium",
+        tiles: [apiResourceUrl(`/api/offline-maps/elevation/${encodeURIComponent(resource.id)}/{z}/{x}/{y}.png`)],
+        maxzoom: zoom,
+        tileSize: 256,
+      });
+    }
+    if (!vectorMap.getLayer("terrain-hillshade")) {
+      const styleLayers = vectorMap.getStyle()?.layers || [];
+      const beforeWaterLayer = styleLayers.find((layer) => {
+        const sourceLayer = String(layer?.["source-layer"] || "").toLowerCase();
+        const id = String(layer?.id || "").toLowerCase();
+        return sourceLayer === "water" || sourceLayer === "waterway" || sourceLayer === "aeroway"
+          || id.includes("water") || id.includes("runway") || id.includes("taxiway") || id.includes("apron");
+      })?.id;
+      const mode = state.offlineStyle === "aero" ? "aero" : "terrain";
+      const spec = resolveVectorTerrainSpec(mode, nativeDarkMapRequested());
+      vectorMap.addLayer({
+        id: "terrain-hillshade",
+        type: "hillshade",
+        source: "terrain-dem",
+        paint: { ...(spec.hillshade?.paint || {}) },
+      }, beforeWaterLayer);
+    }
+    return;
+  }
+  if (!terrainDemSource || vectorMap.getSource("terrain-dem")) {
     return;
   }
   const styleLayers = vectorMap.getStyle()?.layers || [];
@@ -2124,8 +2173,28 @@ function installVectorTerrainLayers() {
   applyVectorTerrainStyle();
 }
 
+function removeOfflineTerrainLayers() {
+  if (!vectorMap) return;
+  for (const id of ["terrain-contour-labels", "terrain-contour-lines", "terrain-hillshade"]) {
+    if (vectorMap.getLayer(id)) vectorMap.removeLayer(id);
+  }
+  for (const id of ["terrain-contours", "terrain-dem"]) {
+    if (vectorMap.getSource(id)) vectorMap.removeSource(id);
+  }
+}
+
 function applyVectorTerrainStyle() {
-  if (!vectorMap || state.baseMap === "offline") return;
+  if (!vectorMap) return;
+  if (state.baseMap === "offline") {
+    installVectorTerrainLayers();
+    if (!state.offlineRelief || !vectorMap.getLayer("terrain-hillshade")) return;
+    const mode = state.offlineStyle === "aero" ? "aero" : "terrain";
+    const spec = resolveVectorTerrainSpec(mode, nativeDarkMapRequested());
+    Object.entries(spec.hillshade?.paint || {}).forEach(([property, value]) => {
+      vectorMap.setPaintProperty("terrain-hillshade", property, value);
+    });
+    return;
+  }
   const darkMode = nativeDarkMapRequested();
   const spec = resolveVectorTerrainSpec(state.baseMap, darkMode);
   const applyPaintMap = (layerId, paintMap) => {
@@ -2298,7 +2367,9 @@ function markVectorStyleReady() {
   if (vectorMapStyleReady || !isVectorBaseMap() || currentVectorStyleKey() !== vectorMapStyleMode) return;
   vectorMapStyleReady = true;
   applyTopoVectorStyle();
-  if (state.baseMap !== "offline") {
+  if (state.baseMap === "offline") {
+    installVectorTerrainLayers();
+  } else {
     if (vectorMap.getSource("terrain-dem")) {
       applyVectorTerrainStyle();
     } else if (vectorMapContainer?.classList.contains("is-visible")) {
@@ -2401,33 +2472,31 @@ function hasRenderedBaseVectorFeatures(mapInstance = vectorMap) {
 }
 
 function hasLoadedBaseVectorTiles(mapInstance = vectorMap) {
-  if (!mapInstance) {
-    return false;
+  if (!mapInstance) return false;
+  const tileManagers = mapInstance.style?.tileManagers;
+  if (tileManagers && typeof tileManagers === "object") {
+    let inspectedBaseSource = false;
+    for (const [sourceID, manager] of Object.entries(tileManagers)) {
+      const sourceType = manager?.getSource?.()?.type;
+      if (sourceID === "terrain-contours" || sourceID === "terrain-dem" || sourceType !== "vector") continue;
+      inspectedBaseSource = true;
+      const ids = manager.getIds?.() || manager.getRenderableIds?.() || [];
+      if (ids.some(id => manager.getTileByID?.(id)?.state === "loaded")) return true;
+    }
+    if (inspectedBaseSource) return false;
   }
+
+  // Compatibility for a MapLibre build that still exposes SourceCache.
   const sourceCaches = mapInstance.style?.sourceCaches;
   if (sourceCaches && typeof sourceCaches === "object") {
     let inspectedBaseSource = false;
-    for (const [sourceId, cache] of Object.entries(sourceCaches)) {
-      if (sourceId === "terrain-contours" || sourceId === "terrain-dem") {
-        continue;
-      }
-      const sourceType = cache?._source?.type || mapInstance.getSource?.(sourceId)?.type;
-      if (sourceType && sourceType !== "vector") {
-        continue;
-      }
+    for (const [sourceID, cache] of Object.entries(sourceCaches)) {
+      const sourceType = cache?._source?.type || mapInstance.getSource?.(sourceID)?.type;
+      if (sourceID === "terrain-contours" || sourceID === "terrain-dem" || sourceType !== "vector") continue;
       inspectedBaseSource = true;
-      const tiles = cache?._tiles;
-      if (tiles && typeof tiles === "object") {
-        for (const tile of Object.values(tiles)) {
-          if (tile && tile.state === "loaded") {
-            return true;
-          }
-        }
-      }
+      if (Object.values(cache?._tiles || {}).some(tile => tile?.state === "loaded")) return true;
     }
-    if (inspectedBaseSource) {
-      return hasRenderedBaseVectorFeatures(mapInstance);
-    }
+    if (inspectedBaseSource) return false;
   }
   return hasRenderedBaseVectorFeatures(mapInstance);
 }
@@ -2542,7 +2611,11 @@ function revealVectorMap() {
       }
     });
   });
-  if (state.baseMap === "offline" || vectorMap.getSource("terrain-dem")) return;
+  if (state.baseMap === "offline") {
+    installVectorTerrainLayers();
+    return;
+  }
+  if (vectorMap.getSource("terrain-dem")) return;
   try {
     if (!ensureTerrainDemSource()) throw new Error("Terrain renderer unavailable");
     installVectorTerrainLayers();
@@ -2734,6 +2807,7 @@ function displayVectorStyle(style) {
       // world to the padded GL canvas on tall phones or at the date line.
       minZoom: -1,
       transformConstrain: (center, zoom) => ({ center, zoom }),
+      localIdeographFontFamily: "sans-serif",
       attributionControl: false,
       antialias: false,
       preserveDrawingBuffer: false,
@@ -2748,9 +2822,8 @@ function displayVectorStyle(style) {
     vectorCameraSync = connectVectorCamera(map, vectorMap, container);
     vectorMap.on("style.load", markVectorStyleReady);
     vectorMap.on("sourcedata", (event) => {
-      if (event.source?.type !== "vector" || event.sourceId === "terrain-contours") return;
-      const loadedTileEvent = Boolean(event.tile && event.tile.state === "loaded");
-      if (loadedTileEvent || (event.isSourceLoaded && hasLoadedBaseVectorTiles(vectorMap))) {
+      if (event.sourceId === "terrain-contours") return;
+      if (hasLoadedBaseVectorTiles(vectorMap)) {
         vectorHasTiles = true;
         if (pendingVectorLoad) pendingVectorLoad.waitForTile = false;
       }
@@ -2767,7 +2840,7 @@ function displayVectorStyle(style) {
     if (changed) {
       if (canDiffInPlace) {
         vectorMap.setStyle(style, { diff: true });
-        if (vectorMap.style?._loaded || vectorMap.isStyleLoaded?.()) {
+        if (vectorMap.isStyleLoaded?.()) {
           vectorHasTiles = hasLoadedBaseVectorTiles(vectorMap);
           markVectorStyleReady();
           revealVectorMap();
@@ -3021,9 +3094,50 @@ function updateMapTypeOptionState() {
     button.classList.toggle("active", active);
     button.setAttribute("aria-checked", String(active));
   });
+  const offlineResource = activeOfflineResource();
+  const offlineVectorActive = offlineResource?.kind === "vector";
+  if (elements.offlineVectorChoices) elements.offlineVectorChoices.hidden = !offlineVectorActive;
+  elements.offlineVectorStyleButtons.forEach((button) => {
+    button.checked = button.value === state.offlineStyle;
+  });
+  if (elements.offlineReliefToggle) {
+    elements.offlineReliefToggle.checked = state.offlineRelief;
+    elements.offlineReliefToggle.disabled = !offlineVectorActive
+      || offlineResource?.storage_layout !== "atlas_v2"
+      || Number(offlineResource?.dem_tiles) <= 0
+      || Number(offlineResource?.dem_zoom) < 1;
+  }
   elements.onlineMapSettingsPanel?.classList.toggle("hidden", currentMapSourceMode() !== "online");
   elements.offlineMapSettingsPanel?.classList.toggle("hidden", currentMapSourceMode() !== "offline");
   elements.mapTileZoomOffsetInput.closest(".level-control").classList.toggle("hidden", onlineBaseType() !== "terrain");
+}
+
+function applyOfflineVectorStyle(value, { persist = true } = {}) {
+  const normalized = value === "vector" ? "vector" : "aero";
+  if (normalized === state.offlineStyle) {
+    updateMapTypeOptionState();
+    return;
+  }
+  state.offlineStyle = normalized;
+  if (persist) writeLocalStorageValue("simnavOfflineStyle", normalized);
+  updateMapTypeOptionState();
+  if (state.baseMap === "offline" && activeOfflineResource()?.kind === "vector") {
+    setBaseMap("offline", { persist: false, openManagerWhenUnavailable: false });
+  }
+}
+
+function applyOfflineRelief(enabled, { persist = true } = {}) {
+  const normalized = Boolean(enabled);
+  if (normalized === state.offlineRelief) {
+    updateMapTypeOptionState();
+    return;
+  }
+  state.offlineRelief = normalized;
+  if (persist) writeLocalStorageValue("simnavOfflineRelief", String(normalized));
+  updateMapTypeOptionState();
+  if (state.baseMap === "offline" && activeOfflineResource()?.kind === "vector") {
+    setBaseMap("offline", { persist: false, openManagerWhenUnavailable: false });
+  }
 }
 
 function updateMapTypeOptionLabels() {
@@ -3144,8 +3258,7 @@ function handleOfflineTerrainUnavailable({ openManager = false, preserveSettings
   if (preserveSettingsMode && !openManager) messageKey = "offline.noBaseMap";
   setStatus(t(messageKey), true, "warning", { toast: Boolean(preserveSettingsMode) });
   if (openManager) {
-    state.offlineMapManagerTab = "manage";
-    openOfflineMapManager();
+    offlineManager.open();
   }
 }
 
@@ -5908,146 +6021,23 @@ function createTelemetryControl() {
   return control;
 }
 
-/**
- * 功能：确保离线地图管理弹窗 DOM 已创建。
- * 输入：无。
- * 输出：离线地图管理弹窗根节点。
- */
-function ensureOfflineMapModal() {
-  if (offlineMapModalElement) {
-    return offlineMapModalElement;
-  }
-  offlineMapModalElement = document.createElement("div");
-  offlineMapModalElement.id = "offlineMapModal";
-  offlineMapModalElement.className = "offline-map-modal hidden";
-  offlineMapModalElement.innerHTML = `
-    <div class="offline-map-backdrop" data-offline-close="true"></div>
-    <section class="offline-map-dialog" role="dialog" aria-modal="true" aria-label="${escapeHtml(t("offline.modalAria"))}">
-      <header class="offline-map-head">
-        <div>
-          <div class="offline-map-kicker">${escapeHtml(t("offline.modalKicker"))}</div>
-          <h2>${escapeHtml(t("offline.modalTitle"))}</h2>
-          <p>${escapeHtml(t("offline.modalDescription"))}</p>
-        </div>
-        <button type="button" class="offline-map-close" data-offline-close="true" aria-label="${escapeHtml(t("offline.modalClose"))}">&times;</button>
-      </header>
-      <div class="offline-map-tabs" role="tablist">
-        <button type="button" class="offline-map-tab active" role="tab" aria-selected="true" data-offline-tab="manage">${escapeHtml(t("offline.tabManage"))}</button>
-        <button type="button" class="offline-map-tab" role="tab" aria-selected="false" data-offline-tab="download">${escapeHtml(t("offline.tabDownload"))}</button>
-      </div>
-      <div class="offline-map-panels">
-        <div id="offlineMapManagePanel" class="offline-map-panel"></div>
-        <div id="offlineMapDownloadPanel" class="offline-map-panel hidden"></div>
-      </div>
-    </section>
-  `;
-  offlineMapModalElement.addEventListener("click", handleOfflineModalClick);
-  offlineMapModalElement.addEventListener("input", handleOfflineDownloadFormChange);
-  offlineMapModalElement.addEventListener("change", handleOfflineDownloadFormChange);
-  offlineMapModalElement.addEventListener("submit", handleOfflineDownloadSubmit);
-  offlineMapModalElement.addEventListener("keydown", handleOfflineModalKeydown);
-  document.body.appendChild(offlineMapModalElement);
-  return offlineMapModalElement;
-}
-
-function offlineModalFocusableElements() {
-  const dialog = offlineMapModalElement?.querySelector(".offline-map-dialog");
-  if (!dialog) {
-    return [];
-  }
-  return Array.from(dialog.querySelectorAll(
-    'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-  )).filter((element) => (
-    element instanceof HTMLElement
-    && !element.closest(".hidden")
-    && element.offsetParent !== null
-  ));
-}
-
-function handleOfflineModalKeydown(event) {
-  if (!offlineMapModalElement || offlineMapModalElement.classList.contains("hidden")) {
-    return;
-  }
-  if (event.key === "Escape") {
-    event.preventDefault();
-    event.stopPropagation();
-    closeOfflineMapManager();
-    return;
-  }
-  if (event.key !== "Tab") {
-    return;
-  }
-  const focusables = offlineModalFocusableElements();
-  if (!focusables.length) {
-    event.preventDefault();
-    return;
-  }
-  const first = focusables[0];
-  const last = focusables[focusables.length - 1];
-  const active = document.activeElement;
-  if (event.shiftKey) {
-    if (active === first || !offlineMapModalElement.contains(active)) {
-      event.preventDefault();
-      last.focus();
-    }
-  } else if (active === last || !offlineMapModalElement.contains(active)) {
-    event.preventDefault();
-    first.focus();
-  }
-}
-
-/**
- * 功能：打开离线地图管理弹窗并刷新资源状态。
- * 输入：无。
- * 输出：无返回值；显示弹窗并触发状态请求。
- */
-function openOfflineMapManager() {
-  const wasHidden = !offlineMapModalElement || offlineMapModalElement.classList.contains("hidden");
-  if (wasHidden && document.activeElement instanceof HTMLElement) {
-    offlineMapModalTriggerElement = document.activeElement;
-  }
-  const modal = ensureOfflineMapModal();
-  modal.classList.remove("hidden");
-  renderOfflineMapModal();
-  if (wasHidden) {
-    window.requestAnimationFrame(() => {
-      const target = modal.querySelector(".offline-map-tab.active") || modal.querySelector(".offline-map-close");
-      target?.focus?.({ preventScroll: true });
-    });
-  }
-  refreshOfflineMapStatus().catch(setErrorStatus);
-}
-
-/**
- * 功能：关闭离线地图管理弹窗。
- * 输入：无。
- * 输出：无返回值；隐藏弹窗并停止界面轮询。
- */
-function closeOfflineMapManager() {
-  const wasVisible = Boolean(offlineMapModalElement && !offlineMapModalElement.classList.contains("hidden"));
-  setOfflineBoundsSelecting(false);
-  offlineMapModalElement?.classList.add("hidden");
-  window.clearTimeout(state.offlineMapPollTimer);
-  state.offlineMapPollTimer = 0;
-  if (wasVisible && offlineMapModalTriggerElement?.isConnected) {
-    try {
-      offlineMapModalTriggerElement.focus({ preventScroll: true });
-    } catch (_error) {
-      offlineMapModalTriggerElement.focus();
-    }
-  }
-  offlineMapModalTriggerElement = null;
-}
-
-/**
- * 功能：切换离线地图管理弹窗中的标签页。
- * 输入：tab 为 `manage` 或 `download`。
- * 输出：无返回值；更新弹窗内容区显隐。
- */
-function setOfflineMapManagerTab(tab) {
-  state.offlineMapManagerTab = tab === "download" ? "download" : "manage";
-  renderOfflineMapModal();
-}
+const offlineManager = createOfflineManager({
+  L, map, state, t, runtime, escapeHtml, fetchJson, formatBytes, formatCount,
+  language: currentLanguage,
+  boundsText: formatOfflineBounds,
+  refresh: refreshOfflineMapStatus,
+  imported: handleNativeOfflineMapImported,
+  apply: applyOfflineCatalog,
+  saveWeather: () => calculatePage.saveWeatherSnapshot(),
+  poll: scheduleOfflineMapPoll,
+  setJob(job) {
+    invalidateDetailRefresh("offline-map-status");
+    state.offlineMapStatus = { ...state.offlineMapStatus, download_job: job };
+    updateOfflineMapSettingsSummary();
+    offlineManager.render();
+    scheduleOfflineMapPoll();
+  },
+});
 
 /**
  * 功能：把字节数格式化为便于阅读的大小文本。
@@ -6082,6 +6072,7 @@ function offlineProviderLabel(resource = {}) {
  * 输出：无返回值；只刷新设置页文本，不重建地图。
  */
 function updateOfflineMapSettingsSummary(status = state.offlineMapStatus) {
+  updateMapTypeOptionState();
   if (!elements.offlineMapSummaryTitle || !elements.offlineMapSummaryText) {
     return;
   }
@@ -6122,8 +6113,7 @@ function updateOfflineMapSettingsSummary(status = state.offlineMapStatus) {
  * 输出：无返回值；先切换到设置语境，再打开原有管理弹窗。
  */
 function openOfflineMapManagerFromSettings(tab = "manage") {
-  state.offlineMapManagerTab = tab === "download" ? "download" : "manage";
-  openOfflineMapManager();
+  offlineManager.open(tab === "download" ? "download" : "manage");
 }
 
 /**
@@ -6221,6 +6211,8 @@ async function resetAllSettingsAndCaches() {
     hideVectorMap();
     setRasterBaseLayer("");
     state.onlineMapProvider = DEFAULT_ONLINE_MAP_PROVIDER;
+    state.offlineStyle = "aero";
+    state.offlineRelief = true;
     if (logOfflinePrevious) {
       logOfflinePrevious = { type: onlineBaseType(), mode: "online" };
     } else {
@@ -6291,15 +6283,6 @@ function formatOfflineBounds(bounds) {
 }
 
 /**
- * 功能：查找当前下载表单所选的离线地图供应商配置。
- * 输入：providerKey 为供应商 key。
- * 输出：供应商配置对象；不存在时返回 null。
- */
-function offlineProviderByKey(providerKey) {
-  return (state.offlineMapStatus?.providers || []).find((provider) => provider.key === providerKey) || null;
-}
-
-/**
  * 功能：把数值限制在指定范围内。
  * 输入：value 为原值，min/max 为边界。
  * 输出：限制后的数值。
@@ -6326,1478 +6309,6 @@ function deviceFontSizeReductionPx() {
 }
 
 /**
- * 功能：把经度转换为离线估算用的瓦片 x 坐标。
- * 输入：lon 为经度，zoom 为缩放等级。
- * 输出：Web Mercator 瓦片 x 坐标。
- */
-function offlineLonToTileX(lon, zoom) {
-  const n = 2 ** zoom;
-  const value = Math.floor(((Number(lon) + 180) / 360) * n);
-  return Math.max(0, Math.min(n - 1, value));
-}
-
-/**
- * 功能：把纬度转换为离线估算用的瓦片 y 坐标。
- * 输入：lat 为纬度，zoom 为缩放等级。
- * 输出：Web Mercator 瓦片 y 坐标。
- */
-function offlineLatToTileY(lat, zoom) {
-  const clamped = clampNumber(lat, -85.05112878, 85.05112878);
-  const latRad = clamped * Math.PI / 180;
-  const n = 2 ** zoom;
-  const value = Math.floor((1 - Math.asinh(Math.tan(latRad)) / Math.PI) / 2 * n);
-  return Math.max(0, Math.min(n - 1, value));
-}
-
-/**
- * 功能：计算指定范围和缩放等级覆盖的瓦片数量。
- * 输入：bounds 为 west/south/east/north，minZoom/maxZoom 为缩放范围。
- * 输出：预计下载瓦片数量。
- */
-function offlineBoxesForBounds(bounds) {
-  if (!bounds) {
-    return [];
-  }
-  if (Array.isArray(bounds.boxes) && bounds.boxes.length) {
-    return bounds.boxes
-      .filter((box) => box && Number.isFinite(Number(box.south)) && Number.isFinite(Number(box.north))
-        && Number.isFinite(Number(box.west)) && Number.isFinite(Number(box.east)))
-      .map((box) => ({
-        south: clampNumber(Number(box.south), -85.0511, 85.0511),
-        north: clampNumber(Number(box.north), -85.0511, 85.0511),
-        west: clampNumber(Number(box.west), -180, 180),
-        east: clampNumber(Number(box.east), -180, 180),
-      }));
-  }
-  const south = parseNullableNumber(bounds.south);
-  const north = parseNullableNumber(bounds.north);
-  const west = parseNullableNumber(bounds.west);
-  const east = parseNullableNumber(bounds.east);
-  if (south === null || north === null || west === null || east === null) {
-    return [];
-  }
-  const safeSouth = clampNumber(Math.min(south, north), -85.0511, 85.0511);
-  const safeNorth = clampNumber(Math.max(south, north), -85.0511, 85.0511);
-  const safeWest = clampNumber(west, -180, 180);
-  const safeEast = clampNumber(east, -180, 180);
-  if (safeWest > safeEast) {
-    return [
-      { south: safeSouth, north: safeNorth, west: safeWest, east: 180 },
-      { south: safeSouth, north: safeNorth, west: -180, east: safeEast },
-    ];
-  }
-  return [{ south: safeSouth, north: safeNorth, west: safeWest, east: safeEast }];
-}
-
-function estimateOfflineTileCount(bounds, minZoom, maxZoom) {
-  if (!bounds) {
-    return 0;
-  }
-  if (Array.isArray(bounds.boxes) && bounds.boxes.length) {
-    return bounds.boxes.reduce((sum, box) => sum + estimateOfflineTileCount(box, minZoom, maxZoom), 0);
-  }
-  let total = 0;
-  for (let zoom = minZoom; zoom <= maxZoom; zoom += 1) {
-    const maxIndex = 2 ** zoom;
-    const xRanges = bounds.west > bounds.east
-      ? [
-          [offlineLonToTileX(bounds.west, zoom), maxIndex - 1],
-          [0, offlineLonToTileX(bounds.east, zoom)],
-        ]
-      : [[
-          Math.min(offlineLonToTileX(bounds.west, zoom), offlineLonToTileX(bounds.east, zoom)),
-          Math.max(offlineLonToTileX(bounds.west, zoom), offlineLonToTileX(bounds.east, zoom)),
-        ]];
-    const y1 = offlineLatToTileY(bounds.north, zoom);
-    const y2 = offlineLatToTileY(bounds.south, zoom);
-    const yCount = Math.abs(y2 - y1) + 1;
-    xRanges.forEach(([x1, x2]) => {
-      total += (Math.abs(x2 - x1) + 1) * yCount;
-    });
-  }
-  return total;
-}
-
-/**
- * 功能：按分级混合策略估算瓦片数。
- * 输入：detailBounds 为高缩放区域，min/sourceMax/baseMaxZoom 为实际下载缩放参数，tiered 表示是否启用分级。
- * 输出：预计瓦片数量。
- */
-function estimateOfflineDownloadTileCount(detailBounds, minZoom, sourceMaxZoom, baseMaxZoom, tiered) {
-  if (!tiered) {
-    return estimateOfflineTileCount(detailBounds, minZoom, sourceMaxZoom);
-  }
-  const baseZoomEnd = Math.min(sourceMaxZoom, Math.max(minZoom, baseMaxZoom));
-  const baseTiles = estimateOfflineTileCount(OFFLINE_MAP_GLOBAL_BOUNDS, minZoom, baseZoomEnd);
-  const detailTiles = baseZoomEnd < sourceMaxZoom
-    ? estimateOfflineTileCount(detailBounds, baseZoomEnd + 1, sourceMaxZoom)
-    : 0;
-  return baseTiles + detailTiles;
-}
-
-/**
- * 功能：获取供应商推荐的实际下载源瓦片最大级别。
- * 输入：provider 为离线地图供应商，displayMaxZoom 为用户希望显示到的最大级别。
- * 输出：适合估算和默认表单值的源瓦片最大级别。
- */
-function recommendedOfflineSourceMaxZoom(provider, displayMaxZoom) {
-  const fallback = provider?.kind === "vector" ? OFFLINE_MAP_DEFAULT_DOWNLOAD.sourceMaxZoom : displayMaxZoom;
-  const providerValue = Number(provider?.recommended_source_max_zoom ?? fallback);
-  return clampNumber(providerValue, 0, displayMaxZoom);
-}
-
-/**
- * 功能：估算单个离线地图瓦片的平均大小。
- * 输入：provider 为离线地图供应商配置。
- * 输出：估计字节数。
- */
-function estimatedBytesPerOfflineTile(provider) {
-  if (!provider) {
-    return 32000;
-  }
-  const matchingResources = (state.offlineMapStatus?.resources || []).filter((resource) => (
-    resource.provider === provider.key
-    && Number(resource.tile_count) > 0
-    && Number(resource.size_bytes) > 0
-  ));
-  const calibratedBytes = matchingResources.reduce((sum, resource) => sum + Number(resource.size_bytes || 0), 0);
-  const calibratedTiles = matchingResources.reduce((sum, resource) => sum + Number(resource.tile_count || 0), 0);
-  if (calibratedBytes > 0 && calibratedTiles > 0) {
-    return calibratedBytes / calibratedTiles;
-  }
-  const providerEstimate = Number(provider.estimated_tile_bytes);
-  if (Number.isFinite(providerEstimate) && providerEstimate > 0) {
-    return providerEstimate;
-  }
-  return provider.kind === "vector" ? 6500 : 32000;
-}
-
-/**
- * 功能：把边界参数格式化为资源名片段。
- * 输入：value 为边界数值。
- * 输出：适合资源名使用的短文本。
- */
-function offlineNameNumber(value) {
-  return String(Math.round(Number(value) * 100) / 100).replace("-", "m").replace(".", "p");
-}
-
-/**
- * 功能：根据供应商、缩放和范围自动生成离线资源名。
- * 输入：providerKey、minZoom、maxZoom、bounds/sourceMaxZoom 为下载参数。
- * 输出：只含安全字符的资源名称。
- */
-function buildOfflineResourceName(providerKey, minZoom, maxZoom, bounds, sourceMaxZoom = maxZoom) {
-  const zoomPart = sourceMaxZoom < maxZoom ? `z${minZoom}_${maxZoom}_src${sourceMaxZoom}` : `z${minZoom}_${maxZoom}`;
-  if (!bounds) {
-    return `${providerKey || "offline"}_${zoomPart}_unselected`;
-  }
-  return [
-    providerKey || "offline",
-    zoomPart,
-    `w${offlineNameNumber(bounds.west)}`,
-    `s${offlineNameNumber(bounds.south)}`,
-    `e${offlineNameNumber(bounds.east)}`,
-    `n${offlineNameNumber(bounds.north)}`,
-  ].join("_").slice(0, 80);
-}
-
-/**
- * 功能：从下载表单读取供应商、缩放和范围参数。
- * 输入：form 为离线下载表单元素。
- * 输出：参数对象，包含 provider、zoom 和 bounds。
- */
-function readOfflineDownloadFormValues(form) {
-  const providerKey = form.elements.provider?.value || "";
-  const provider = offlineProviderByKey(providerKey);
-  const maxProviderZoom = Number(provider?.max_zoom ?? 19);
-  const minZoom = clampNumber(form.elements.min_zoom?.value, 0, maxProviderZoom);
-  const maxZoom = clampNumber(form.elements.max_zoom?.value, minZoom, maxProviderZoom);
-  const recommendedSourceMax = recommendedOfflineSourceMaxZoom(provider, maxZoom);
-  const sourceMaxRaw = form.elements.source_max_zoom?.value;
-  const sourceMaxZoom = clampNumber(sourceMaxRaw === undefined || sourceMaxRaw === "" ? recommendedSourceMax : sourceMaxRaw, minZoom, maxZoom);
-  const tiered = Boolean(form.elements.tiered?.checked);
-  const baseMaxZoom = clampNumber(form.elements.base_max_zoom?.value, minZoom, sourceMaxZoom);
-  const parseBound = (key) => {
-    const raw = String(form.elements[key]?.value ?? "").trim();
-    return raw === "" ? Number.NaN : Number(raw);
-  };
-  const values = {
-    west: parseBound("west"),
-    south: parseBound("south"),
-    east: parseBound("east"),
-    north: parseBound("north"),
-  };
-  const hasBounds = Object.values(values).every(Number.isFinite);
-  const bounds = hasBounds
-    ? {
-        west: clampNumber(values.west, -180, 180),
-        south: clampNumber(values.south, -85.0511, 85.0511),
-        east: clampNumber(values.east, -180, 180),
-        north: clampNumber(values.north, -85.0511, 85.0511),
-      }
-    : null;
-  if (bounds && bounds.south > bounds.north) {
-    [bounds.south, bounds.north] = [bounds.north, bounds.south];
-  }
-  return { providerKey, provider, minZoom, maxZoom, sourceMaxZoom, baseMaxZoom, tiered, bounds };
-}
-
-/**
- * 功能：把范围参数写回下载表单输入框。
- * 输入：form 为下载表单，bounds 为范围对象或 null。
- * 输出：无返回值；更新表单显示。
- */
-function writeOfflineBoundsToForm(form, bounds) {
-  ["west", "south", "east", "north"].forEach((key) => {
-    if (!form.elements[key]) {
-      return;
-    }
-    form.elements[key].value = bounds ? String(Math.round(bounds[key] * 10000) / 10000) : "";
-  });
-}
-
-/**
- * 功能：同步离线下载表单的资源名、最大缩放限制、估算和按钮状态。
- * 输入：form 为离线下载表单。
- * 输出：无返回值；直接更新表单 DOM。
- */
-function syncOfflineDownloadForm(form) {
-  if (!form) {
-    return;
-  }
-  let values = readOfflineDownloadFormValues(form);
-  if (form.dataset.offlineProviderKey !== values.providerKey && form.elements.source_max_zoom) {
-    form.dataset.offlineProviderKey = values.providerKey;
-    form.elements.source_max_zoom.value = String(recommendedOfflineSourceMaxZoom(values.provider, values.maxZoom));
-    values = readOfflineDownloadFormValues(form);
-  }
-  const maxProviderZoom = Number(values.provider?.max_zoom ?? 19);
-  form.elements.min_zoom.max = String(maxProviderZoom);
-  form.elements.max_zoom.max = String(maxProviderZoom);
-  form.elements.min_zoom.value = String(values.minZoom);
-  form.elements.max_zoom.value = String(values.maxZoom);
-  if (form.elements.source_max_zoom) {
-    form.elements.source_max_zoom.min = String(values.minZoom);
-    form.elements.source_max_zoom.max = String(values.maxZoom);
-    form.elements.source_max_zoom.value = String(values.sourceMaxZoom);
-  }
-  if (form.elements.base_max_zoom) {
-    form.elements.base_max_zoom.min = String(values.minZoom);
-    form.elements.base_max_zoom.max = String(values.sourceMaxZoom);
-    form.elements.base_max_zoom.value = String(values.baseMaxZoom);
-  }
-  if (values.bounds) {
-    const boxes = offlineBoxesForBounds(values.bounds);
-    state.offlineDownloadBounds = {
-      ...values.bounds,
-      boxes,
-      crossesAntimeridian: values.bounds.west > values.bounds.east,
-      minZoom: values.minZoom,
-      maxZoom: values.maxZoom,
-      sourceMaxZoom: values.sourceMaxZoom,
-    };
-    writeOfflineBoundsToForm(form, values.bounds);
-  }
-  const resourceName = buildOfflineResourceName(values.providerKey, values.minZoom, values.maxZoom, values.bounds, values.sourceMaxZoom);
-  form.elements.name.value = resourceName;
-  form.elements.name.title = resourceName;
-  const tileCount = estimateOfflineDownloadTileCount(values.bounds, values.minZoom, values.sourceMaxZoom, values.baseMaxZoom, values.tiered);
-  const bytesPerTile = estimatedBytesPerOfflineTile(values.provider);
-  const bytes = tileCount * bytesPerTile;
-  const limit = Number(state.offlineMapStatus?.max_download_tiles || 0);
-  const tooLarge = Boolean(limit && tileCount > limit);
-  const invalid = !values.providerKey || !values.bounds || tileCount <= 0 || tooLarge;
-  const estimate = form.querySelector("#offlineDownloadEstimate");
-  if (estimate) {
-    const baseZoomEnd = Math.min(values.sourceMaxZoom, Math.max(values.minZoom, values.baseMaxZoom));
-    const overzoomText = values.sourceMaxZoom < values.maxZoom
-      ? t("offline.estimate.overzoomDisplay", { min: values.minZoom, max: values.maxZoom, source: values.sourceMaxZoom })
-      : t("offline.estimate.displayDownload", { min: values.minZoom, max: values.maxZoom });
-    const strategyText = values.tiered
-      ? (baseZoomEnd < values.sourceMaxZoom
-        ? t("offline.estimate.strategyTiered", { min: values.minZoom, base: baseZoomEnd, next: baseZoomEnd + 1, source: values.sourceMaxZoom })
-        : t("offline.estimate.strategyGlobal", { min: values.minZoom, source: values.sourceMaxZoom }))
-      : t("offline.estimate.strategyBounds", { min: values.minZoom, source: values.sourceMaxZoom });
-    const rasterWarning = values.provider?.kind === "raster" && (values.sourceMaxZoom >= 13 || values.sourceMaxZoom < values.maxZoom);
-    const warningText = values.provider?.kind === "raster"
-      ? (values.sourceMaxZoom < values.maxZoom
-        ? t("offline.estimate.rasterOverzoom")
-        : (values.sourceMaxZoom >= 13 ? t("offline.estimate.rasterLarge") : ""))
-      : (values.sourceMaxZoom < values.maxZoom ? t("offline.estimate.vectorOverzoom") : "");
-    estimate.innerHTML = values.bounds
-      ? escapeHtml(t("offline.estimate.summary", {
-          count: formatCount(tileCount),
-          size: formatBytes(bytes),
-          tileSize: formatBytes(bytesPerTile),
-          overzoom: overzoomText,
-          strategy: strategyText,
-          warning: warningText,
-          limit: tooLarge ? t("offline.estimate.limitExceeded", { limit: formatCount(limit) }) : "",
-        }))
-      : escapeHtml(t("offline.estimate.needsBounds"));
-    estimate.classList.toggle("error", tooLarge || !values.bounds);
-    estimate.classList.toggle("warning", !tooLarge && Boolean(values.bounds) && rasterWarning);
-  }
-  const button = form.querySelector("button[type='submit']");
-  if (button) {
-    button.disabled = invalid;
-    button.textContent = values.bounds
-      ? t("offline.startDownloadWithCount", { count: formatCount(tileCount), size: formatBytes(bytes) })
-      : t("offline.startDownloadNeedsBounds");
-  }
-  updateOfflineBoundsRectangle(values.bounds);
-}
-
-/**
- * 功能：获取离线下载弹窗内的表单元素。
- * 输入：无。
- * 输出：表单元素；不存在时返回 null。
- */
-function offlineDownloadFormElement() {
-  return offlineMapModalElement?.querySelector("#offlineDownloadForm") || null;
-}
-
-/**
- * 功能：把普通 bounds 对象转换为 Leaflet LatLngBounds。
- * 输入：bounds 为 west/south/east/north 对象。
- * 输出：Leaflet LatLngBounds；无范围时返回 null。
- */
-function leafletBoundsFromOfflineBounds(bounds) {
-  if (!bounds) {
-    return null;
-  }
-  return L.latLngBounds(
-    [bounds.south, bounds.west],
-    [bounds.north, bounds.east],
-  );
-}
-
-/**
- * 功能：把 Leaflet LatLngBounds 转换为离线下载范围对象。
- * 输入：bounds 为 Leaflet LatLngBounds。
- * 输出：west/south/east/north 范围对象。
- */
-function offlineBoundsFromLeafletBounds(bounds) {
-  return {
-    west: clampNumber(bounds.getWest(), -180, 180),
-    south: clampNumber(bounds.getSouth(), -85.0511, 85.0511),
-    east: clampNumber(bounds.getEast(), -180, 180),
-    north: clampNumber(bounds.getNorth(), -85.0511, 85.0511),
-  };
-}
-
-/**
- * 功能：更新离线范围小地图上的选择矩形。
- * 输入：bounds 为当前下载范围。
- * 输出：无返回值；直接更新小地图图层。
- */
-function updateOfflineBoundsRectangle(bounds) {
-  if (!offlineBoundsMiniMap) {
-    return;
-  }
-  if (offlineBoundsRectangle) {
-    offlineBoundsMiniMap.removeLayer(offlineBoundsRectangle);
-    offlineBoundsRectangle = null;
-  }
-  const boxes = offlineBoxesForBounds(bounds);
-  if (!boxes.length) {
-    return;
-  }
-  const group = L.layerGroup();
-  boxes.forEach((box) => {
-    const leafletBounds = leafletBoundsFromOfflineBounds(box);
-    if (!leafletBounds?.isValid()) {
-      return;
-    }
-    L.rectangle(leafletBounds, {
-      color: "#54bdff",
-      weight: 2,
-      fillColor: "#54bdff",
-      fillOpacity: 0.16,
-      interactive: false,
-    }).addTo(group);
-  });
-  offlineBoundsRectangle = group.addTo(offlineBoundsMiniMap);
-}
-
-/**
- * 功能：把小地图框选结果写入下载表单并刷新估算。
- * 输入：bounds 为 Leaflet LatLngBounds 或普通/跨日界线范围对象。
- * 输出：无返回值；更新表单和估算。
- */
-function applyOfflineBoundsSelection(bounds) {
-  const form = offlineDownloadFormElement();
-  if (!form || !bounds) {
-    return;
-  }
-  let nextBounds = null;
-  if (typeof bounds?.getWest === "function" && typeof bounds?.isValid === "function") {
-    if (!bounds.isValid()) {
-      return;
-    }
-    nextBounds = offlineBoundsFromLeafletBounds(bounds);
-  } else {
-    const boxes = offlineBoxesForBounds(bounds);
-    if (!boxes.length) {
-      return;
-    }
-    if (boxes.length >= 2) {
-      nextBounds = {
-        west: boxes[0].west,
-        east: boxes[1].east,
-        south: Math.min(...boxes.map((box) => box.south)),
-        north: Math.max(...boxes.map((box) => box.north)),
-        boxes,
-        crossesAntimeridian: true,
-      };
-    } else {
-      nextBounds = {
-        west: boxes[0].west,
-        east: boxes[0].east,
-        south: boxes[0].south,
-        north: boxes[0].north,
-        boxes,
-        crossesAntimeridian: false,
-      };
-    }
-  }
-  state.offlineDownloadBounds = {
-    ...nextBounds,
-    minZoom: Number(form.elements.min_zoom?.value || 0),
-    maxZoom: Number(form.elements.max_zoom?.value || 0),
-    sourceMaxZoom: Number(form.elements.source_max_zoom?.value || 0),
-  };
-  writeOfflineBoundsToForm(form, nextBounds);
-  syncOfflineDownloadForm(form);
-}
-
-/**
- * 功能：进入或退出离线范围小地图框选模式。
- * 输入：enabled 表示是否启用框选。
- * 输出：无返回值；更新状态和小地图样式。
- */
-function setOfflineBoundsSelecting(enabled) {
-  state.offlineBoundsSelecting = Boolean(enabled);
-  offlineBoundsMiniMapContainer?.classList.toggle("is-selecting", state.offlineBoundsSelecting);
-  if (offlineBoundsMiniMapContainer) {
-    offlineBoundsMiniMapContainer.style.touchAction = state.offlineBoundsSelecting ? "none" : "";
-  }
-  offlineMapModalElement
-    ?.querySelector("[data-offline-bounds-action='select']")
-    ?.classList.toggle("active", state.offlineBoundsSelecting);
-}
-
-function offlineMiniMapLatLngFromPointer(event) {
-  if (!offlineBoundsMiniMap || !offlineBoundsMiniMapContainer) {
-    return null;
-  }
-  const rect = offlineBoundsMiniMapContainer.getBoundingClientRect();
-  if (!rect.width || !rect.height) {
-    return null;
-  }
-  const scaleX = (offlineBoundsMiniMapContainer.clientWidth || rect.width) / rect.width;
-  const scaleY = (offlineBoundsMiniMapContainer.clientHeight || rect.height) / rect.height;
-  const x = (event.clientX - rect.left) * scaleX;
-  const y = (event.clientY - rect.top) * scaleY;
-  return offlineBoundsMiniMap.containerPointToLatLng([x, y]);
-}
-
-let activeOfflineBoundsDragCleanup = null;
-
-/**
- * 功能：处理离线范围小地图的指针拖拽框选（兼容鼠标与触屏，窗口级收尾防出界卡死）。
- * 输入：event 为 PointerEvent。
- * 输出：无返回值；拖拽结束后写入范围。
- */
-function beginOfflineBoundsDrag(event) {
-  if (!offlineBoundsMiniMap || !state.offlineBoundsSelecting) {
-    return;
-  }
-  if (event.pointerType === "mouse" && event.button !== 0) {
-    return;
-  }
-  const start = offlineMiniMapLatLngFromPointer(event);
-  if (!start) {
-    return;
-  }
-  activeOfflineBoundsDragCleanup?.();
-  event.preventDefault();
-  event.stopPropagation();
-  const pointerId = event.pointerId;
-  offlineBoundsMiniMapContainer?.setPointerCapture?.(pointerId);
-  if (offlineBoundsDraftRectangle) {
-    offlineBoundsMiniMap.removeLayer(offlineBoundsDraftRectangle);
-  }
-  offlineBoundsDraftRectangle = L.rectangle(L.latLngBounds(start, start), {
-    color: "#ffd166",
-    weight: 2,
-    dashArray: "5 5",
-    fillColor: "#ffd166",
-    fillOpacity: 0.12,
-    interactive: false,
-  }).addTo(offlineBoundsMiniMap);
-  offlineBoundsMiniMap.dragging.disable();
-  let lastLatLng = start;
-
-  const finish = (endEvent, commit) => {
-    if (endEvent && endEvent.pointerId !== pointerId) {
-      return;
-    }
-    cleanup();
-    const finalLatLng = (endEvent && offlineMiniMapLatLngFromPointer(endEvent)) || lastLatLng;
-    const selected = L.latLngBounds(start, finalLatLng);
-    setOfflineBoundsSelecting(false);
-    if (commit) {
-      applyOfflineBoundsSelection(selected);
-    }
-  };
-  const onMove = (moveEvent) => {
-    if (moveEvent.pointerId !== pointerId) {
-      return;
-    }
-    moveEvent.preventDefault();
-    const nextLatLng = offlineMiniMapLatLngFromPointer(moveEvent);
-    if (!nextLatLng || !offlineBoundsDraftRectangle) {
-      return;
-    }
-    lastLatLng = nextLatLng;
-    offlineBoundsDraftRectangle.setBounds(L.latLngBounds(start, nextLatLng));
-  };
-  const onUp = (upEvent) => finish(upEvent, true);
-  const onCancel = (cancelEvent) => finish(cancelEvent, false);
-  const cleanup = () => {
-    window.removeEventListener("pointermove", onMove, true);
-    window.removeEventListener("pointerup", onUp, true);
-    window.removeEventListener("pointercancel", onCancel, true);
-    if (offlineBoundsMiniMapContainer?.hasPointerCapture?.(pointerId)) {
-      offlineBoundsMiniMapContainer.releasePointerCapture(pointerId);
-    }
-    offlineBoundsMiniMap?.dragging?.enable();
-    if (offlineBoundsDraftRectangle && offlineBoundsMiniMap) {
-      offlineBoundsMiniMap.removeLayer(offlineBoundsDraftRectangle);
-    }
-    offlineBoundsDraftRectangle = null;
-    if (activeOfflineBoundsDragCleanup === cleanup) {
-      activeOfflineBoundsDragCleanup = null;
-    }
-  };
-  activeOfflineBoundsDragCleanup = cleanup;
-  window.addEventListener("pointermove", onMove, { capture: true, passive: false });
-  window.addEventListener("pointerup", onUp, true);
-  window.addEventListener("pointercancel", onCancel, true);
-}
-
-/**
- * 功能：创建或刷新离线范围选择小地图。
- * 输入：无。
- * 输出：无返回值；初始化后可在小地图中框选下载范围。
- */
-function ensureOfflineBoundsMiniMap() {
-  const container = offlineMapModalElement?.querySelector("#offlineBoundsMap");
-  if (!container) {
-    return;
-  }
-  if (offlineBoundsMiniMapContainer !== container) {
-    activeOfflineBoundsDragCleanup?.();
-    offlineBoundsMiniMap?.remove();
-    offlineBoundsMiniMapContainer = container;
-    offlineBoundsMiniMap = L.map(container, {
-      attributionControl: false,
-      zoomControl: false,
-      scrollWheelZoom: true,
-      doubleClickZoom: false,
-      boxZoom: false,
-      worldCopyJump: true,
-    }).setView([20, 0], 1);
-    disableDoubleTapZoom(offlineBoundsMiniMap);
-    createAsyncCachedTileLayer(onlineMapTileUrl(), {
-      maxZoom: 6,
-      minZoom: 0,
-      keepBuffer: 2,
-    }).addTo(offlineBoundsMiniMap);
-    container.addEventListener("pointerdown", beginOfflineBoundsDrag, { capture: true, passive: false });
-  }
-  window.setTimeout(() => {
-    const form = offlineDownloadFormElement();
-    offlineBoundsMiniMap?.invalidateSize();
-    updateOfflineBoundsRectangle(form ? readOfflineDownloadFormValues(form).bounds : null);
-  }, 80);
-}
-
-/**
- * 功能：处理离线范围快捷按钮。
- * 输入：action 为 global、clear 或 select。
- * 输出：无返回值；更新表单或框选模式。
- */
-function computeRouteCorridorBoundsCompat(points, radiusNm = 50) {
-  if (typeof routeExchange.computeRouteCorridorBounds === "function") {
-    const computed = routeExchange.computeRouteCorridorBounds(points, radiusNm);
-    if (computed && (
-      computed.polarUnsupported
-      || (Array.isArray(computed.boxes) && computed.boxes.length > 0)
-      || (Number.isFinite(computed.south) && Number.isFinite(computed.north)
-        && Number.isFinite(computed.west) && Number.isFinite(computed.east))
-    )) {
-      return computed;
-    }
-  }
-  const valid = (points || []).filter((pt) => Number.isFinite(Number(pt?.lat)) && Number.isFinite(Number(pt?.lon)));
-  if (!valid.length) return null;
-  const maxMercatorLat = 85.0511;
-  const latPad = radiusNm / 60;
-  let south = 90;
-  let north = -90;
-  let minLon = Infinity;
-  let maxLon = -Infinity;
-  let prevLon = normalizeLongitude(Number(valid[0].lon));
-  valid.forEach((pt) => {
-    const lat = Number(pt.lat);
-    let lon = normalizeLongitude(Number(pt.lon));
-    while (lon - prevLon > 180) lon -= 360;
-    while (lon - prevLon < -180) lon += 360;
-    prevLon = lon;
-    const cosLat = Math.max(0.0871557, Math.cos((Math.min(maxMercatorLat, Math.abs(lat) + latPad) * Math.PI) / 180));
-    const lonPad = radiusNm / (60 * cosLat);
-    south = Math.min(south, lat - latPad);
-    north = Math.max(north, lat + latPad);
-    minLon = Math.min(minLon, lon - lonPad);
-    maxLon = Math.max(maxLon, lon + lonPad);
-  });
-  const polarUnsupported = north <= -maxMercatorLat || south >= maxMercatorLat;
-  const polarClipped = !polarUnsupported && (south < -maxMercatorLat || north > maxMercatorLat);
-  if (polarUnsupported) {
-    return {
-      south: null,
-      north: null,
-      west: null,
-      east: null,
-      boxes: [],
-      crossesAntimeridian: false,
-      polarUnsupported: true,
-      polarClipped: false,
-    };
-  }
-  const clampedSouth = Number(clampNumber(south, -maxMercatorLat, maxMercatorLat).toFixed(4));
-  const clampedNorth = Number(clampNumber(north, -maxMercatorLat, maxMercatorLat).toFixed(4));
-  if (maxLon - minLon >= 359.5) {
-    const box = { south: clampedSouth, north: clampedNorth, west: -180, east: 180 };
-    return { ...box, boxes: [box], crossesAntimeridian: false, polarUnsupported: false, polarClipped };
-  }
-  const normWest = Number(normalizeLongitude(minLon).toFixed(4));
-  const normEast = Number(normalizeLongitude(maxLon).toFixed(4));
-  if (minLon < -180 || maxLon > 180 || normWest > normEast) {
-    const boxes = [
-      { south: clampedSouth, north: clampedNorth, west: normWest, east: 180 },
-      { south: clampedSouth, north: clampedNorth, west: -180, east: normEast },
-    ];
-    return {
-      south: clampedSouth,
-      north: clampedNorth,
-      west: normWest,
-      east: normEast,
-      boxes,
-      crossesAntimeridian: true,
-      polarUnsupported: false,
-      polarClipped,
-    };
-  }
-  const box = { south: clampedSouth, north: clampedNorth, west: normWest, east: normEast };
-  return { ...box, boxes: [box], crossesAntimeridian: false, polarUnsupported: false, polarClipped };
-}
-
-function getCalculateWeatherSnapshotStatusCompat() {
-  const fn = calculatePage?.getCalculateWeatherSnapshotStatus
-    || calculatePage?.getWeatherSnapshotStatus
-    || calculateModule?.getCalculateWeatherSnapshotStatus;
-  try {
-    return typeof fn === "function" ? fn(state) : null;
-  } catch (_) {
-    return null;
-  }
-}
-
-function saveCalculateWeatherSnapshotCompat() {
-  const fn = calculatePage?.saveCalculateWeatherSnapshot
-    || calculatePage?.saveWeatherSnapshot
-    || calculateModule?.saveCalculateWeatherSnapshot;
-  try {
-    return typeof fn === "function" ? fn(state) : null;
-  } catch (_) {
-    return null;
-  }
-}
-
-async function warmCorridorDemTiles(points) {
-  const valid = (points || []).filter((pt) => Number.isFinite(Number(pt?.lat)) && Number.isFinite(Number(pt?.lon)));
-  if (valid.length < 2) return;
-  const zoom = 10;
-  const tileKeys = new Set();
-  const samplePoint = (lat, lon) => {
-    const x = offlineLonToTileX(lon, zoom);
-    const y = offlineLatToTileY(lat, zoom);
-    tileKeys.add(`${x}/${y}`);
-  };
-  for (let i = 0; i < valid.length - 1; i += 1) {
-    const a = valid[i];
-    const b = valid[i + 1];
-    const startLon = normalizeLongitude(Number(a.lon));
-    const endLon = unwrapLongitudeNear(normalizeLongitude(Number(b.lon)), startLon);
-    const distNm = greatCircleDistanceNm(a, b);
-    const steps = Math.max(1, Math.min(20, Math.ceil(distNm / 15)));
-    for (let s = 0; s <= steps; s += 1) {
-      const ratio = s / steps;
-      samplePoint(
-        Number(a.lat) + (Number(b.lat) - Number(a.lat)) * ratio,
-        normalizeLongitude(startLon + (endLon - startLon) * ratio),
-      );
-      if (tileKeys.size >= 64) break;
-    }
-    if (tileKeys.size >= 64) break;
-  }
-  const list = Array.from(tileKeys).slice(0, 64);
-  for (let idx = 0; idx < list.length; idx += 4) {
-    const batch = list.slice(idx, idx + 4);
-    await Promise.all(batch.map(async (xy) => {
-      try {
-        const res = await fetch(apiResourceUrl(`/api/terrain/terrarium/${zoom}/${xy}.png`), runtime.authorizeFetchOptions());
-        await res.arrayBuffer().catch(() => {});
-      } catch (_) {
-        // Offline or DEM unavailable: degrade silently.
-      }
-    }));
-  }
-}
-
-function handleOfflineBoundsAction(action) {
-  const form = offlineDownloadFormElement();
-  if (!form) {
-    return;
-  }
-  if (action === "corridor") {
-    const points = state.currentRoutePayload?.points || [];
-    if (points.length < 2) {
-      showGlobalToast(
-        tFallback("offline.corridor.needRoute", {}, "请先在计划页生成航路，再自动框选走廊范围。", "Build a route on Plan first to select the corridor."),
-        "warning",
-      );
-      return;
-    }
-    const corridor = computeRouteCorridorBoundsCompat(points, 50);
-    if (!corridor) return;
-    if (corridor.polarUnsupported) {
-      showGlobalToast(
-        tFallback(
-          "offline.corridor.polarUnsupported",
-          {},
-          "当前航路位于极区（超出 Web Mercator ±85.05° 瓦片覆盖范围），暂不支持自动走廊下载。",
-          "Route lies in polar latitudes beyond Web Mercator (±85.05°) tile coverage; corridor download is unsupported.",
-        ),
-        "warning",
-      );
-      return;
-    }
-    const boxes = offlineBoxesForBounds(corridor);
-    if (!boxes.length) return;
-    setOfflineBoundsSelecting(false);
-    const normalizedCorridor = boxes.length >= 2
-      ? {
-          south: Math.min(...boxes.map((box) => box.south)),
-          north: Math.max(...boxes.map((box) => box.north)),
-          west: boxes[0].west,
-          east: boxes[1].east,
-          boxes,
-          crossesAntimeridian: true,
-        }
-      : {
-          ...boxes[0],
-          boxes,
-          crossesAntimeridian: false,
-        };
-    applyOfflineBoundsSelection(normalizedCorridor);
-    if (offlineBoundsMiniMap) {
-      if (normalizedCorridor.crossesAntimeridian && boxes.length >= 2) {
-        const shiftedBounds = L.latLngBounds(
-          [normalizedCorridor.south, boxes[0].west],
-          [normalizedCorridor.north, boxes[1].east + 360],
-        );
-        if (shiftedBounds.isValid()) {
-          offlineBoundsMiniMap.fitBounds(shiftedBounds, { padding: [18, 18], maxZoom: 6 });
-        }
-      } else {
-        const leafletBounds = leafletBoundsFromOfflineBounds(normalizedCorridor);
-        if (leafletBounds?.isValid?.()) {
-          offlineBoundsMiniMap.fitBounds(leafletBounds, { padding: [18, 18], maxZoom: 8 });
-        }
-      }
-    }
-    if (corridor.polarClipped) {
-      showGlobalToast(
-        tFallback(
-          "offline.corridor.polarClipped",
-          {},
-          "已沿当前航路 ±50 NM 自动框选（超出 ±85.05° 的极区部分已裁剪）。",
-          "Selected ±50 NM corridor bounds (polar latitudes beyond ±85.05° were clipped).",
-        ),
-        "warning",
-      );
-    } else if (normalizedCorridor.crossesAntimeridian) {
-      showGlobalToast(
-        tFallback(
-          "offline.corridor.antimeridianSelected",
-          {},
-          "已沿跨日界线航路 ±50 NM 拆分为东西两段走廊范围。",
-          "Selected ±50 NM antimeridian-crossing corridor across both split longitude boxes.",
-        ),
-        "success",
-      );
-    } else {
-      showGlobalToast(
-        tFallback("offline.corridor.selected", {}, "已沿当前航路 ±50 NM 自动框选下载区域。", "Selected ±50 NM corridor bounds along the active route."),
-        "success",
-      );
-    }
-    return;
-  }
-  if (action === "global") {
-    setOfflineBoundsSelecting(false);
-    writeOfflineBoundsToForm(form, OFFLINE_MAP_DEFAULT_DOWNLOAD);
-    syncOfflineDownloadForm(form);
-    offlineBoundsMiniMap?.setView([20, 0], 1);
-    return;
-  }
-  if (action === "clear") {
-    setOfflineBoundsSelecting(false);
-    state.offlineDownloadBounds = null;
-    writeOfflineBoundsToForm(form, null);
-    syncOfflineDownloadForm(form);
-    return;
-  }
-  if (action === "select") {
-    setOfflineBoundsSelecting(!state.offlineBoundsSelecting);
-  }
-}
-
-/**
- * 功能：计算离线下载任务进度百分比。
- * 输入：job 为后端返回的下载任务。
- * 输出：0 到 100 的百分比数值。
- */
-function offlineJobPercent(job) {
-  const total = Number(job?.total || 0);
-  if (!total) {
-    return 0;
-  }
-  return Math.max(0, Math.min(100, (Number(job.downloaded || 0) / total) * 100));
-}
-
-/**
- * 功能：渲染离线下载任务进度区域。
- * 输入：job 为后端返回的下载任务。
- * 输出：HTML 字符串。
- */
-function offlineJobHtml(job) {
-  if (!job) {
-    return `<div class="offline-map-empty">${escapeHtml(t("offline.noJob"))}</div>`;
-  }
-  const percent = offlineJobPercent(job);
-  const isAborted = Boolean(job.aborted);
-  const hasFailed = isAborted || (!job.running && Number(job.failed || 0) > 0);
-  const stateText = isAborted
-    ? (job.running ? t("offline.state.canceling") : t("offline.state.aborted"))
-    : (job.running ? t("offline.state.running") : t("offline.state.done"));
-  const workerText = Number(job.download_workers || 0) > 1 ? t("offline.workers", { count: Number(job.download_workers) }) : t("offline.singleWorker");
-  const speedText = t("offline.speed", { speed: formatBytes(Number(job.bytes_per_second || 0)) });
-  const inflightText = Number(job.inflight_limit || 0) > 0
-    ? t("offline.inflight", { active: Number(job.active_downloads || 0), limit: Number(job.inflight_limit || 0) })
-    : "";
-  const zoomText = Number(job.source_max_zoom) < Number(job.max_zoom)
-    ? t("offline.displaySourceZoom", { min: job.min_zoom, max: job.max_zoom, source: job.source_max_zoom })
-    : t("offline.zoomRange", { min: job.min_zoom, max: job.max_zoom });
-  const actualBytes = Number(job.bytes_downloaded || job.downloaded_bytes || 0);
-  const estimatedBytes = Number(job.estimated_bytes || 0);
-  const sizeText = actualBytes > 0
-    ? t("offline.writtenSize", { size: formatBytes(actualBytes) })
-    : (estimatedBytes > 0 ? t("offline.estimatedSize", { size: formatBytes(estimatedBytes) }) : "");
-  const cancelButton = job.running && !isAborted
-    ? `<button type="button" class="offline-action-button danger compact" data-offline-action="cancel-download">${escapeHtml(t("offline.cancelDownload"))}</button>`
-    : "";
-  return `
-    <div class="offline-download-job ${hasFailed ? "failed" : ""}">
-      <div class="offline-download-job-head">
-        <div>
-          <strong>${escapeHtml(job.name || t("offline.defaultName"))}</strong>
-          <span>${escapeHtml(stateText)}</span>
-        </div>
-        ${cancelButton}
-      </div>
-      <div class="offline-progress" aria-label="${escapeHtml(t("offline.progress"))}">
-        <span style="width:${percent.toFixed(1)}%"></span>
-      </div>
-      <div class="offline-download-meta">
-        <span>${escapeHtml(String(offlineProviderLabel(job)))}</span>
-        <span>${escapeHtml(zoomText)}</span>
-        <span>${escapeHtml(t("offline.tileProgress", { downloaded: formatCount(job.downloaded || 0), total: formatCount(job.total || 0) }))}</span>
-        <span>${escapeHtml(t("offline.failedCount", { count: Number(job.failed || 0) }))}</span>
-        ${sizeText ? `<span>${escapeHtml(sizeText)}</span>` : ""}
-        <span>${escapeHtml(workerText)}</span>
-        <span>${escapeHtml(speedText)}</span>
-        ${inflightText ? `<span>${escapeHtml(inflightText)}</span>` : ""}
-      </div>
-      <p>${escapeHtml(job.message || "")}</p>
-    </div>
-  `;
-}
-
-/**
- * 功能：渲染单个离线地图资源卡片。
- * 输入：resource 为离线地图资源元数据。
- * 输出：HTML 字符串。
- */
-function offlineResourceCardHtml(resource) {
-  const isVector = resource.kind === "vector";
-  const isDisplayable = resource.kind === "raster" || isVector;
-  const canSelect = isDisplayable && !resource.active;
-  const canCompact = resource.can_compact === true;
-  const activeText = resource.active ? `<span class="offline-badge active">${escapeHtml(t("offline.current"))}</span>` : "";
-  const kindText = !isDisplayable ? t("offline.unsupported")
-    : isVector ? t("offline.kind.vectorDesc") : t("offline.kind.rasterDesc");
-  const storageText = resource.storage_layout === "sqlite_v1"
-    ? t("offline.storageSQLite")
-    : (resource.storage_layout === "pmtiles_v1"
-      ? t("offline.storagePMTiles")
-      : (resource.storage_layout === "files_legacy" ? t("offline.storageLegacy") : (resource.storage_layout || t("common.unknown"))));
-  const displayMaxZoom = offlineResourceDisplayMaxZoom(resource);
-  const sourceMaxZoom = offlineResourceSourceMaxZoom(resource);
-  const zoomText = sourceMaxZoom < displayMaxZoom
-    ? `${t("offline.form.maxZoom")} ${resource.min_zoom ?? "--"} - ${displayMaxZoom} / ${t("offline.form.sourceMaxZoom")} ${resource.min_zoom ?? "--"} - ${sourceMaxZoom}`
-    : `${resource.min_zoom ?? "--"} - ${displayMaxZoom}`;
-  return `
-    <article class="offline-resource-card">
-      <div class="offline-resource-head">
-        <div>
-          <strong>${escapeHtml(resource.label || resource.name)}</strong>
-          <span>${escapeHtml(offlineProviderLabel(resource))}</span>
-        </div>
-        ${activeText || `<span class="offline-badge">${escapeHtml(offlineKindLabel(resource.kind))}</span>`}
-      </div>
-      <div class="offline-resource-grid">
-        <span>${escapeHtml(t("offline.field.type"))}</span><strong>${escapeHtml(kindText)}</strong>
-        <span>${escapeHtml(t("offline.field.zoom"))}</span><strong>${escapeHtml(zoomText)}</strong>
-        <span>${escapeHtml(t("offline.field.tiles"))}</span><strong>${escapeHtml(String(resource.tile_count ?? "--"))}</strong>
-        <span>${escapeHtml(t("offline.field.size"))}</span><strong>${escapeHtml(formatBytes(resource.size_bytes))}</strong>
-        <span>${escapeHtml(t("offline.field.storage"))}</span><strong>${escapeHtml(storageText)}</strong>
-        ${resource.average_tile_bytes ? `<span>${escapeHtml(t("offline.field.average"))}</span><strong>${escapeHtml(formatBytes(resource.average_tile_bytes))} / ${escapeHtml(t("offline.field.tiles"))}</strong>` : ""}
-        <span>${escapeHtml(t("offline.field.bounds"))}</span><strong>${escapeHtml(formatOfflineBounds(resource.bounds))}</strong>
-      </div>
-      <div class="offline-resource-actions">
-        <button type="button" class="offline-action-button primary" data-offline-action="select" data-name="${escapeHtml(resource.label || resource.name)}" data-resource-id="${escapeHtml(resource.id || resource.name)}" ${canSelect ? "" : "disabled"}>
-          ${escapeHtml(resource.active ? t("offline.action.enabled") : (isDisplayable ? t("offline.action.setBase") : t("offline.action.unavailable")))}
-        </button>
-        ${canCompact ? `<button type="button" class="offline-action-button" data-offline-action="compact" data-name="${escapeHtml(resource.label || resource.name)}" data-resource-id="${escapeHtml(resource.id || resource.name)}">${escapeHtml(t("offline.action.compact"))}</button>` : ""}
-        <button type="button" class="offline-action-button danger" data-offline-action="delete" data-name="${escapeHtml(resource.label || resource.name)}" data-resource-id="${escapeHtml(resource.id || resource.name)}">${escapeHtml(t("offline.action.delete"))}</button>
-      </div>
-    </article>
-  `;
-}
-
-/**
- * 功能：渲染离线地图资源管理标签页。
- * 输入：status 为离线地图 API 状态。
- * 输出：HTML 字符串。
- */
-function offlineManagePanelHtml(status) {
-  const resources = status?.resources || [];
-  const active = status?.active || "";
-  const resourceHtml = resources.length
-    ? resources.map(offlineResourceCardHtml).join("")
-    : `<div class="offline-map-empty">${escapeHtml(t("offline.emptyManage"))}</div>`;
-  return `
-    <div class="offline-panel-toolbar">
-      <div>
-        <strong>${escapeHtml(t("offline.localResource"))}</strong>
-        <span>${escapeHtml(t("offline.activeResource", { name: active || t("offline.unset") }))}</span>
-      </div>
-      <div class="offline-toolbar-actions">
-        <button type="button" class="offline-action-button primary" data-offline-action="import">${escapeHtml(t("offline.action.import"))}</button>
-        <button type="button" class="offline-action-button" data-offline-action="refresh">${escapeHtml(t("offline.action.refresh"))}</button>
-      </div>
-    </div>
-    <div class="offline-resource-list">${resourceHtml}</div>
-  `;
-}
-
-/**
- * 功能：渲染离线地图下载供应商选项。
- * 输入：providers 为后端返回的供应商列表。
- * 输出：HTML 字符串。
- */
-function offlineProviderOptionsHtml(providers) {
-  if (!providers?.length) {
-    return `<option value="">${escapeHtml(t("offline.noProviders"))}</option>`;
-  }
-  const defaultProvider = providers.find((provider) => provider.key === "openfreemap_vector") || providers.find((provider) => provider.key === "esri_topo") || providers[0];
-  return providers.map((provider) => `
-    <option value="${escapeHtml(provider.key)}" ${provider.key === defaultProvider?.key ? "selected" : ""}>${escapeHtml(provider.label)} · ${escapeHtml(offlineKindLabel(provider.kind))}</option>
-  `).join("");
-}
-
-/**
- * 功能：渲染离线地图供应商说明卡片。
- * 输入：providers 为后端返回的供应商列表。
- * 输出：HTML 字符串。
- */
-function offlineProviderNotesHtml(providers) {
-  if (!providers?.length) {
-    return "";
-  }
-  return providers.map((provider) => `
-    <div class="offline-provider-card">
-      <div>
-        <strong>${escapeHtml(provider.label)}</strong>
-        <span>${escapeHtml(offlineKindLabel(provider.kind))} · ${escapeHtml(offlineFormatLabel(provider.format))} · ${escapeHtml(t("offline.maxZoom", { zoom: provider.max_zoom }))}${provider.recommended_source_max_zoom ? ` · ${escapeHtml(t("offline.recommendedSource", { zoom: provider.recommended_source_max_zoom }))}` : ""}</span>
-      </div>
-      <p>${escapeHtml(provider.description || "")}</p>
-    </div>
-  `).join("");
-}
-
-/**
- * 功能：渲染离线地图下载标签页。
- * 输入：status 为离线地图 API 状态。
- * 输出：HTML 字符串。
- */
-function offlineDownloadPanelHtml(status) {
-  const providers = status?.providers || [];
-  const defaultProvider = providers.find((provider) => provider.key === "openfreemap_vector") || providers.find((provider) => provider.key === "esri_topo") || providers[0] || null;
-  const defaultMaxZoom = Math.min(OFFLINE_MAP_DEFAULT_DOWNLOAD.maxZoom, Number(defaultProvider?.max_zoom ?? OFFLINE_MAP_DEFAULT_DOWNLOAD.maxZoom));
-  const defaultSourceMaxZoom = recommendedOfflineSourceMaxZoom(defaultProvider, defaultMaxZoom);
-  const defaultBaseMaxZoom = Math.min(OFFLINE_MAP_DEFAULT_DOWNLOAD.baseMaxZoom, defaultSourceMaxZoom);
-  const initialBounds = state.offlineDownloadBounds || null;
-  const defaultName = buildOfflineResourceName(defaultProvider?.key || "", OFFLINE_MAP_DEFAULT_DOWNLOAD.minZoom, defaultMaxZoom, initialBounds, defaultSourceMaxZoom);
-  const downloadError = state.offlineDownloadError ? localizedErrorMessage(state.offlineDownloadError) : "";
-  const hasRoute = (state.currentRoutePayload?.points?.length || 0) >= 2;
-  const weatherSnapshotStatus = getCalculateWeatherSnapshotStatusCompat();
-  const weatherSnapshotHint = weatherSnapshotStatus?.saved
-    ? tFallback("offline.corridor.snapshotReady", {}, "已有离线气象快照", "Weather snapshot saved")
-    : "";
-  return `
-    <form id="offlineDownloadForm" class="offline-download-form">
-      <div id="offlineDownloadError" class="offline-download-alert ${downloadError ? "" : "hidden"}" role="alert">
-        ${escapeHtml(downloadError)}
-      </div>
-      <div class="offline-corridor-bar">
-        <button
-          type="button"
-          id="offlineCorridorBoundsBtn"
-          class="offline-action-button"
-          data-offline-bounds-action="corridor"
-          ${hasRoute ? "" : "disabled"}
-        >${escapeHtml(tFallback("offline.corridor.selectBounds", {}, "沿当前航路 ±50 NM 自动框选", "Auto-select ±50 NM Route Corridor"))}</button>
-        <label class="offline-inline-check">
-          <input id="offlineCorridorCacheDem" name="cache_dem" type="checkbox" ${hasRoute ? "checked" : ""} />
-          <span>${escapeHtml(tFallback("offline.corridor.cacheDem", {}, "同时缓存沿线 Terrarium DEM", "Also cache corridor Terrarium DEM"))}</span>
-        </label>
-        <label class="offline-inline-check">
-          <input id="offlineCorridorSaveWeather" name="save_weather_snapshot" type="checkbox" ${hasRoute ? "checked" : ""} />
-          <span>${escapeHtml(tFallback("offline.corridor.saveWeather", {}, "保存当前气象快照", "Save current weather snapshot"))}</span>
-        </label>
-        <span id="offlineCorridorStatus" class="offline-corridor-status">${escapeHtml(weatherSnapshotHint)}</span>
-      </div>
-      <div class="offline-download-layout">
-        <div class="offline-form-grid">
-          <label>
-            <span>${escapeHtml(t("offline.form.provider"))}</span>
-            <select name="provider" required>${offlineProviderOptionsHtml(providers)}</select>
-          </label>
-          <label>
-            <span>${escapeHtml(t("offline.form.name"))}</span>
-            <input name="name" value="${escapeHtml(defaultName)}" autocomplete="off" readonly />
-          </label>
-          <label>
-            <span>${escapeHtml(t("offline.form.minZoom"))}</span>
-            <input name="min_zoom" type="number" min="0" max="${escapeHtml(defaultProvider?.max_zoom ?? 19)}" value="${OFFLINE_MAP_DEFAULT_DOWNLOAD.minZoom}" />
-          </label>
-          <label>
-            <span>${escapeHtml(t("offline.form.maxZoom"))}</span>
-            <input name="max_zoom" type="number" min="0" max="${escapeHtml(defaultProvider?.max_zoom ?? 19)}" value="${defaultMaxZoom}" />
-          </label>
-          <label>
-            <span>${escapeHtml(t("offline.form.sourceMaxZoom"))}</span>
-            <input name="source_max_zoom" type="number" min="0" max="${escapeHtml(defaultProvider?.max_zoom ?? 19)}" value="${defaultSourceMaxZoom}" />
-          </label>
-          <label>
-            <span>${escapeHtml(t("offline.form.baseMaxZoom"))}</span>
-            <input name="base_max_zoom" type="number" min="0" max="${escapeHtml(defaultProvider?.max_zoom ?? 19)}" value="${defaultBaseMaxZoom}" />
-          </label>
-          <label class="offline-tiered-field">
-            <span>${escapeHtml(t("offline.form.strategy"))}</span>
-            <label class="offline-inline-check">
-              <input name="tiered" type="checkbox" checked />
-              <span>${escapeHtml(t("offline.form.tiered"))}</span>
-            </label>
-          </label>
-          <label>
-            <span>${escapeHtml(t("offline.form.west"))}</span>
-            <input name="west" type="number" step="0.0001" value="${initialBounds?.west ?? ""}" />
-          </label>
-          <label>
-            <span>${escapeHtml(t("offline.form.south"))}</span>
-            <input name="south" type="number" step="0.0001" value="${initialBounds?.south ?? ""}" />
-          </label>
-          <label>
-            <span>${escapeHtml(t("offline.form.east"))}</span>
-            <input name="east" type="number" step="0.0001" value="${initialBounds?.east ?? ""}" />
-          </label>
-          <label>
-            <span>${escapeHtml(t("offline.form.north"))}</span>
-            <input name="north" type="number" step="0.0001" value="${initialBounds?.north ?? ""}" />
-          </label>
-        </div>
-        <div class="offline-bounds-picker">
-          <div id="offlineBoundsMap" class="offline-bounds-map" aria-label="${escapeHtml(t("offline.boundsMap"))}"></div>
-          <div class="offline-bounds-actions">
-            <button type="button" class="offline-action-button" data-offline-bounds-action="global">${escapeHtml(t("offline.bounds.global"))}</button>
-            <button type="button" class="offline-action-button" data-offline-bounds-action="clear">${escapeHtml(t("offline.bounds.clear"))}</button>
-            <button type="button" class="offline-action-button primary" data-offline-bounds-action="select">${escapeHtml(t("offline.bounds.select"))}</button>
-          </div>
-        </div>
-      </div>
-      <div id="offlineDownloadEstimate" class="offline-download-estimate"></div>
-      <div class="offline-download-note">
-        ${escapeHtml(t("offline.downloadNote", { limit: status?.max_download_tiles || "--" })).replace(/\n/g, "<br />")}
-      </div>
-      <button type="submit" class="offline-action-button primary wide">${escapeHtml(t("offline.startDownload"))}</button>
-    </form>
-    <div class="offline-provider-notes">${offlineProviderNotesHtml(providers)}</div>
-    <div id="offlineDownloadJobArea">${offlineJobHtml(status?.download_job)}</div>
-  `;
-}
-
-function offlineProvidersSignature(status) {
-  const providers = status?.providers || [];
-  return `${currentLanguage()}|${status?.max_download_tiles || ""}|${providers.map((p) => `${p.key}:${p.max_zoom}:${p.kind}`).join(",")}`;
-}
-
-/**
- * 功能：渲染离线地图管理弹窗当前状态。
- * 输入：options.partial 为 true 时（如 1.4s 进度轮询）仅局部更新进度区，避免销毁重建表单与小地图。
- * 输出：无返回值；更新弹窗 DOM。
- */
-function renderOfflineMapModal({ partial = false } = {}) {
-  const modal = ensureOfflineMapModal();
-  const status = state.offlineMapStatus;
-  updateOfflineMapSettingsSummary(status);
-  const dialog = modal.querySelector(".offline-map-dialog");
-  dialog?.setAttribute("aria-label", t("offline.modalAria"));
-  const kicker = modal.querySelector(".offline-map-kicker");
-  if (kicker) kicker.textContent = t("offline.modalKicker");
-  const title = modal.querySelector(".offline-map-head h2");
-  if (title) title.textContent = t("offline.modalTitle");
-  const description = modal.querySelector(".offline-map-head p");
-  if (description) description.textContent = t("offline.modalDescription");
-  const closeButton = modal.querySelector(".offline-map-close");
-  closeButton?.setAttribute("aria-label", t("offline.modalClose"));
-  modal.querySelectorAll(".offline-map-tab").forEach((button) => {
-    const active = button.dataset.offlineTab === state.offlineMapManagerTab;
-    button.classList.toggle("active", active);
-    button.setAttribute("aria-selected", String(active));
-    button.textContent = button.dataset.offlineTab === "download" ? t("offline.tabDownload") : t("offline.tabManage");
-  });
-  const managePanel = modal.querySelector("#offlineMapManagePanel");
-  const downloadPanel = modal.querySelector("#offlineMapDownloadPanel");
-  managePanel.classList.toggle("hidden", state.offlineMapManagerTab !== "manage");
-  downloadPanel.classList.toggle("hidden", state.offlineMapManagerTab !== "download");
-  if (!status) {
-    managePanel.innerHTML = `<div class="offline-map-empty">${escapeHtml(t("offline.readingResources"))}</div>`;
-    downloadPanel.innerHTML = `<div class="offline-map-empty">${escapeHtml(t("offline.readingProviders"))}</div>`;
-    delete downloadPanel.dataset.providersSignature;
-    return;
-  }
-  const providersSignature = offlineProvidersSignature(status);
-  const hasExistingDownloadDom = Boolean(
-    downloadPanel.querySelector("#offlineDownloadForm")
-    && downloadPanel.querySelector("#offlineDownloadJobArea"),
-  );
-  const canUpdateDownloadPartially = hasExistingDownloadDom
-    && (partial || downloadPanel.dataset.providersSignature === providersSignature);
-
-  if (!partial || state.offlineMapManagerTab === "manage" || !status.download_job?.running) {
-    managePanel.innerHTML = offlineManagePanelHtml(status);
-  }
-  if (canUpdateDownloadPartially) {
-    const jobArea = downloadPanel.querySelector("#offlineDownloadJobArea");
-    if (jobArea) {
-      jobArea.innerHTML = offlineJobHtml(status.download_job);
-    }
-    const alert = downloadPanel.querySelector("#offlineDownloadError");
-    if (alert) {
-      const downloadError = state.offlineDownloadError ? localizedErrorMessage(state.offlineDownloadError) : "";
-      alert.textContent = downloadError;
-      alert.classList.toggle("hidden", !downloadError);
-    }
-    if (!partial && state.offlineMapManagerTab === "download") {
-      const corridorBtn = downloadPanel.querySelector("#offlineCorridorBoundsBtn");
-      if (corridorBtn) {
-        corridorBtn.disabled = (state.currentRoutePayload?.points?.length || 0) < 2;
-      }
-      const corridorStatus = downloadPanel.querySelector("#offlineCorridorStatus");
-      if (corridorStatus) {
-        const snapshotStatus = getCalculateWeatherSnapshotStatusCompat();
-        corridorStatus.textContent = snapshotStatus?.saved
-          ? tFallback("offline.corridor.snapshotReady", {}, "已有离线气象快照", "Weather snapshot saved")
-          : "";
-      }
-      ensureOfflineBoundsMiniMap();
-    }
-    return;
-  }
-  downloadPanel.innerHTML = offlineDownloadPanelHtml(status);
-  downloadPanel.dataset.providersSignature = providersSignature;
-  if (state.offlineMapManagerTab === "download") {
-    const form = offlineDownloadFormElement();
-    syncOfflineDownloadForm(form);
-    ensureOfflineBoundsMiniMap();
-  }
-}
-
-/**
- * 功能：从离线地图下载表单读取并规范化参数。
- * 输入：form 为下载表单元素。
- * 输出：可提交给后端的下载任务参数。
- */
-function offlineDownloadPayloadFromForm(form) {
-  syncOfflineDownloadForm(form);
-  const values = readOfflineDownloadFormValues(form);
-  const boxes = offlineBoxesForBounds(values.bounds);
-  return {
-    provider: values.providerKey,
-    name: form.elements.name.value,
-    min_zoom: values.minZoom,
-    max_zoom: values.maxZoom,
-    source_max_zoom: values.sourceMaxZoom,
-    base_max_zoom: values.baseMaxZoom,
-    tiered: values.tiered,
-    base_west: OFFLINE_MAP_GLOBAL_BOUNDS.west,
-    base_south: OFFLINE_MAP_GLOBAL_BOUNDS.south,
-    base_east: OFFLINE_MAP_GLOBAL_BOUNDS.east,
-    base_north: OFFLINE_MAP_GLOBAL_BOUNDS.north,
-    west: values.bounds?.west,
-    south: values.bounds?.south,
-    east: values.bounds?.east,
-    north: values.bounds?.north,
-    boxes,
-    crosses_antimeridian: Boolean(values.bounds && values.bounds.west > values.bounds.east),
-  };
-}
-
-/**
- * 功能：处理离线地图弹窗中的按钮点击。
- * 输入：event 为点击事件。
- * 输出：无返回值；根据按钮动作调用对应 API。
- */
-function handleOfflineModalClick(event) {
-  const target = event.target instanceof Element ? event.target : null;
-  if (!target) {
-    return;
-  }
-  if (target.closest("[data-offline-close]")) {
-    closeOfflineMapManager();
-    return;
-  }
-  const tabButton = target.closest("[data-offline-tab]");
-  if (tabButton) {
-    setOfflineMapManagerTab(tabButton.dataset.offlineTab);
-    return;
-  }
-  const boundsButton = target.closest("[data-offline-bounds-action]");
-  if (boundsButton) {
-    handleOfflineBoundsAction(boundsButton.dataset.offlineBoundsAction);
-    return;
-  }
-  const actionButton = target.closest("[data-offline-action]");
-  if (!actionButton) {
-    return;
-  }
-  handleOfflineResourceAction(actionButton).catch(setErrorStatus);
-}
-
-/**
- * 功能：处理离线下载表单参数变化。
- * 输入：event 为 input/change 事件。
- * 输出：无返回值；同步资源名、范围、估算和按钮状态。
- */
-function handleOfflineDownloadFormChange(event) {
-  const form = event.target instanceof Element ? event.target.closest("#offlineDownloadForm") : null;
-  if (!form) {
-    return;
-  }
-  state.offlineDownloadError = "";
-  syncOfflineDownloadForm(form);
-}
-
-/**
- * 功能：处理离线地图资源管理动作。
- * 输入：button 为带 data-offline-action 的按钮。
- * 输出：Promise，完成后刷新弹窗状态。
- */
-async function handleOfflineResourceAction(button) {
-  const action = button.dataset.offlineAction;
-  const id = button.dataset.resourceId;
-  const name = button.dataset.name || "";
-  if (action === "import") {
-    button.disabled = true;
-    button.textContent = t("offline.action.importing");
-    try {
-      const payload = await runtime.importOfflineMap();
-      if (!payload?.pending_native) {
-        await handleNativeOfflineMapImported(payload || {});
-      }
-    } catch (error) {
-      await handleNativeOfflineMapImported({
-        error: true,
-        message: cleanErrorMessage(error?.message || t("offline.importFailed")),
-      });
-    }
-    return;
-  }
-  if (action === "refresh") {
-    await refreshOfflineMapStatus();
-    return;
-  }
-  if (action === "cancel-download") {
-    button.disabled = true;
-    button.textContent = t("offline.state.canceling");
-    try {
-      const response = await fetchJson("/api/offline-maps/cancel", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-      });
-      invalidateDetailRefresh("offline-map-status");
-      state.offlineMapStatus = {
-        ...(state.offlineMapStatus || {}),
-        download_job: response.download_job,
-      };
-      renderOfflineMapModal({ partial: true });
-      scheduleOfflineMapPoll();
-      setStatus(t("offline.cancelRequested"));
-    } catch (error) {
-      button.disabled = false;
-      button.textContent = t("offline.cancelDownload");
-      throw error;
-    }
-    return;
-  }
-  if (action === "select") {
-    const result = await fetchJson("/api/offline-maps/select", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, name }),
-    });
-    invalidateDetailRefresh("offline-map-status");
-    applyOfflineCatalog(result, true);
-    setStatus(t("offline.selectedResource", { name }));
-    return;
-  }
-  if (action === "delete") {
-    if (!window.confirm(t("offline.deleteConfirm", { name }))) {
-      return;
-    }
-    const result = await fetchJson("/api/offline-maps/delete", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, name }),
-    });
-    invalidateDetailRefresh("offline-map-status");
-    applyOfflineCatalog(result);
-    setStatus(t("offline.deletedResource", { name }));
-    return;
-  }
-  if (action === "compact") {
-    button.disabled = true;
-    button.textContent = t("offline.compacting");
-    try {
-      const result = await fetchJson("/api/offline-maps/compact", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, name }),
-      });
-      invalidateDetailRefresh("offline-map-status");
-      applyOfflineCatalog(result);
-      setStatus(result.message || t("offline.compactedResource", { name }), !result.supported);
-    } finally {
-      if (button.isConnected) {
-        button.disabled = false;
-        button.textContent = t("offline.action.compact");
-      }
-    }
-  }
-}
-
-/**
- * 功能：处理离线地图下载表单提交。
- * 输入：event 为表单提交事件。
- * 输出：无返回值；启动后端下载任务并开启轮询。
- */
-function handleOfflineDownloadSubmit(event) {
-  if (!(event.target instanceof HTMLFormElement) || event.target.id !== "offlineDownloadForm") {
-    return;
-  }
-  event.preventDefault();
-  state.offlineDownloadError = "";
-  const payload = offlineDownloadPayloadFromForm(event.target);
-  fetchJson("/api/offline-maps/download", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  })
-    .then((response) => {
-      if (!response.download_job?.running || response.download_job.aborted) {
-        throw new Error(response.download_job?.message || t("offline.unavailable"));
-      }
-      invalidateDetailRefresh("offline-map-status");
-      state.offlineMapStatus = {
-        ...(state.offlineMapStatus || {}),
-        download_job: response.download_job,
-      };
-      renderOfflineMapModal({ partial: true });
-      scheduleOfflineMapPoll();
-      setStatus(t("offline.startedDownload", { name: response.download_job.name }));
-      if (event.target.elements.cache_dem?.checked && (state.currentRoutePayload?.points?.length || 0) >= 2) {
-        warmCorridorDemTiles(state.currentRoutePayload.points).catch(() => {});
-      }
-      if (event.target.elements.save_weather_snapshot?.checked) {
-        const saved = saveCalculateWeatherSnapshotCompat();
-        const statusNode = event.target.querySelector("#offlineCorridorStatus");
-        if (statusNode && saved) {
-          statusNode.textContent = tFallback("offline.corridor.snapshotReady", {}, "已有离线气象快照", "Weather snapshot saved");
-        }
-      }
-    })
-    .catch((error) => {
-      const message = localizedErrorMessage(error.message);
-      state.offlineDownloadError = message;
-      const alert = event.target.querySelector("#offlineDownloadError");
-      if (alert) {
-        alert.textContent = message;
-        alert.classList.remove("hidden");
-      }
-      const estimate = event.target.querySelector("#offlineDownloadEstimate");
-      if (estimate) {
-        estimate.textContent = t("offline.downloadNotStarted", { message });
-        estimate.classList.add("error");
-      }
-      if (state.offlineMapStatus?.download_job && !state.offlineMapStatus.download_job.running) {
-        state.offlineMapStatus.download_job = null;
-        const jobArea = offlineMapModalElement?.querySelector("#offlineDownloadJobArea");
-        if (jobArea) {
-          jobArea.innerHTML = offlineJobHtml(null);
-        }
-      }
-      setStatus(message, true);
-    });
-}
-
-/**
  * 功能：刷新离线地图管理状态。
  * 输入：无。
  * 输出：Promise，解析为最新离线地图状态。
@@ -7814,11 +6325,12 @@ function applyOfflineCatalog(payload, activate = false, { poll = false } = {}) {
   const previous = activeOfflineResource();
   const current = activeOfflineResource(payload);
   const changed = (previous?.id || previous?.name) !== (current?.id || current?.name)
-    || previous?.kind !== current?.kind || previous?.revision !== current?.revision
-    || (previousJob?.running && !payload.download_job?.running);
+    || previous?.kind !== current?.kind || previous?.revision !== current?.revision;
+  const finished = previousJob?.running && !payload.download_job?.running;
   state.offlineMapStatus = payload;
   updateOfflineMapSettingsSummary(payload);
-  renderOfflineMapModal({ partial: poll && !changed });
+  offlineManager.render({ partial: poll && !changed && !finished });
+  if (finished && payload.download_job) offlineManager.finished(payload.download_job);
   if (state.baseMap === "offline" && !hasActiveOfflineDisplayResource(payload)) {
     const noInstalledOfflineMaps = !hasOfflineResources(payload);
     const shouldOpenManager = !logOfflinePrevious && state.offlineSelectionRequested && noInstalledOfflineMaps;
@@ -7834,10 +6346,6 @@ function applyOfflineCatalog(payload, activate = false, { poll = false } = {}) {
   if (changed) refreshOfflineBaseLayer();
   if (activate || (changed && state.baseMap === "offline")) setBaseMap("offline");
   state.offlineSelectionRequested = false;
-  if (previousJob?.running && payload.download_job && !payload.download_job.running) {
-    const failed = Boolean(payload.download_job.aborted || payload.download_job.partial);
-    setStatus(failed || currentLanguage() === "zh-Hans" ? payload.download_job.message : t("offline.downloadEnded"), failed);
-  }
   scheduleOfflineMapPoll();
   return payload;
 }
@@ -7850,14 +6358,12 @@ function applyOfflineCatalog(payload, activate = false, { poll = false } = {}) {
 function scheduleOfflineMapPoll() {
   window.clearTimeout(state.offlineMapPollTimer);
   state.offlineMapPollTimer = 0;
-  const modalHidden = offlineMapModalElement?.classList.contains("hidden") ?? true;
-  const settingsVisible = state.activeMobileTab === "settings" || state.activeDetailTab === "settings";
-  if (!state.offlineMapStatus?.download_job?.running || (modalHidden && !settingsVisible)) {
+  if (!state.offlineMapStatus?.download_job?.running || document.hidden) {
     return;
   }
   state.offlineMapPollTimer = window.setTimeout(() => {
-    refreshOfflineMapStatus({ poll: true }).catch(setErrorStatus);
-  }, 1400);
+    refreshOfflineMapStatus({ poll: true }).catch(scheduleOfflineMapPoll);
+  }, offlineManager.isOpen() ? 1000 : 4000);
 }
 
 /**
@@ -9795,12 +8301,12 @@ async function handleNativeDatabaseSelected(payload = {}) {
  */
 async function handleNativeOfflineMapImported(payload = {}) {
   if (payload.local_status === "cancelled") {
-    renderOfflineMapModal();
+    offlineManager.render();
     setStatus(t("offline.importCancelled"));
     return;
   }
   if (payload.error || !Array.isArray(payload.resources)) {
-    renderOfflineMapModal();
+    offlineManager.render();
     setStatus(localizedErrorMessage(payload.message || t("offline.importFailed")), true);
     return;
   }
@@ -9900,9 +8406,7 @@ function refreshLocalizedDynamicText() {
   } else {
     setFR24QueryStatus(t("query.statusInitial"));
   }
-  if (offlineMapModalElement && !offlineMapModalElement.classList.contains("hidden")) {
-    renderOfflineMapModal();
-  }
+  offlineManager.render();
   syncCalculateControls();
   scheduleCalculateRender();
   refreshActiveNavPopup();
@@ -19494,6 +17998,8 @@ registerSettingsPage({
   applyAppIconChoice,
   applyMapSourceChoice,
   applyOnlineMapProvider,
+  applyOfflineVectorStyle,
+  applyOfflineRelief,
   setStatus,
   setErrorStatus,
   applyTelemetryUdpConfig: configureTelemetryUdp,
@@ -19818,12 +18324,12 @@ document.addEventListener("keydown", (event) => {
   const active = document.activeElement;
   const isTextEditable = active instanceof Element
     && Boolean(active.closest("input, textarea, [contenteditable='true']"));
-  const offlineModalOpen = Boolean(offlineMapModalElement && !offlineMapModalElement.classList.contains("hidden"));
+  const offlineModalOpen = offlineManager.isOpen();
 
   if (key === "Escape") {
     if (offlineModalOpen) {
       event.preventDefault();
-      closeOfflineMapManager();
+      offlineManager.close();
       return;
     }
     const openSearch = [elements.departureResults, elements.arrivalResults, elements.alternateResults, elements.manualResults]

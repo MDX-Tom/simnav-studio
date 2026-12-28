@@ -27,10 +27,24 @@ struct FlightLogAttributes: ActivityAttributes, Sendable {
         let timerStart: Date
         let updatedAt: Date
         let paused: Bool
-        let fix: Date?
+        var fix: Date?
         var readings: Readings?
         var metric: Bool?
         var language: String?
+        var accuracy: Accuracy?
+    }
+
+    struct Accuracy: Codable, Hashable, Sendable {
+        let sample: Date
+        let horizontalM: Double?
+        let verticalM: Double?
+        let latitude: Double?
+        let longitude: Double?
+        let mslM: Double?
+        let haeM: Double?
+
+        var hasCoordinates: Bool { latitude != nil && longitude != nil }
+        var hasAltitude: Bool { mslM != nil || haeM != nil }
     }
 
     enum Phase: Sendable {
@@ -46,7 +60,8 @@ struct FlightLogAttributes: ActivityAttributes, Sendable {
     func staleDate(for state: ContentState) -> Date {
         // A delayed batch must not buy an old measurement another freshness interval.
         guard !state.paused else { return expiresAt }
-        return min(expiresAt, (state.fix ?? state.updatedAt).addingTimeInterval(Self.freshness))
+        let sample = min(state.fix ?? state.updatedAt, state.accuracy?.sample ?? state.updatedAt)
+        return min(expiresAt, sample.addingTimeInterval(Self.freshness))
     }
 }
 #endif

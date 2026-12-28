@@ -20,7 +20,7 @@
 <text class="t-title zh" x="216" y="34">九层验证矩阵与三端同库公开发布流水线</text><text class="t-title en" x="216" y="34">9-Layer Validation Matrix &amp; Single-DB Public Release Pipeline</text>
 <text class="t-sub zh" x="28" y="62">从静态检查到应用构建与工件审计 · 全库测试和模拟数据不能替代真机与实网验收</text><text class="t-sub en" x="28" y="62">From static checks to app builds and package audits. Database and synthetic tests are not a substitute for hardware and network acceptance.</text>
 <rect x="1068" y="17" width="184" height="24" rx="12" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1"/>
-<text class="t-badge" x="1160" y="32.8" text-anchor="middle">v142 · QA gates</text>
+<text class="t-badge" x="1160" y="32.8" text-anchor="middle">v145 · QA gates</text>
 <g class="pb-zone">
 <rect x="28" y="96" width="548" height="608" rx="14" fill="var(--pb-teal-fill)" stroke="var(--pb-teal-stroke)" stroke-width="1.35"/>
 <rect x="42" y="107" width="28" height="20" rx="6" fill="var(--pb-teal-badge)" stroke="var(--pb-teal-stroke)" stroke-width="0.9"/>

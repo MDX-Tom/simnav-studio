@@ -862,22 +862,26 @@ export function buildOfflineVectorStyle(options = {}) {
     vectorLayers = null,
     vectorSchema = 'unknown',
     darkMode = false,
+    mode = 'aero',
     glyphs,
     includeLabels,
+    localFontStack = false,
   } = options || {};
 
   const layerSet = normalizeVectorLayerSet(vectorLayers);
   const schema = detectOfflineVectorSchema(vectorSchema, layerSet);
+  const terrainMode = mode === 'terrain';
   const resolvedGlyphs = resolveOfflineGlyphs(glyphs, includeLabels);
+  const renderLabels = Boolean(resolvedGlyphs) || (includeLabels !== false && localFontStack);
 
   const palette = darkMode
     ? {
       water: '#0f1a2a',
       waterway: '#18304a',
-      land: '#162231',
-      green: '#1a2c2d',
+      land: terrainMode ? '#202b2d' : '#162231',
+      green: terrainMode ? '#24372f' : '#1a2c2d',
       greenOpacity: 0.42,
-      landuse: '#1c2a3c',
+      landuse: terrainMode ? '#273635' : '#1c2a3c',
       landuseOpacity: 0.36,
       park: '#1b312f',
       parkOpacity: 0.44,
@@ -890,15 +894,15 @@ export function buildOfflineVectorStyle(options = {}) {
       boundaryRegion: 'rgba(116, 142, 172, 0.22)',
       labelCity: '#cbd5e1',
       labelCountry: 'rgba(203, 213, 225, 0.84)',
-      labelHalo: 'rgba(15, 26, 42, 0.90)',
+      labelHalo: terrainMode ? 'rgba(20, 28, 30, 0.94)' : 'rgba(15, 26, 42, 0.90)',
     }
     : {
-      water: '#9fc2d0',
-      waterway: '#85b3c5',
-      land: '#e7eee8',
-      green: '#cfe0bd',
+      water: terrainMode ? '#a7bdc7' : '#9fc2d0',
+      waterway: terrainMode ? '#89aebc' : '#85b3c5',
+      land: terrainMode ? '#e7e2d4' : '#e7eee8',
+      green: terrainMode ? '#c4cfb0' : '#cfe0bd',
       greenOpacity: 0.36,
-      landuse: '#d6e2c6',
+      landuse: terrainMode ? '#d1d9bf' : '#d6e2c6',
       landuseOpacity: 0.26,
       park: '#b8d7a3',
       parkOpacity: 0.34,
@@ -915,10 +919,19 @@ export function buildOfflineVectorStyle(options = {}) {
     };
 
   const rawLayers = schema === 'protomaps'
-    ? buildProtomapsV4Layers(sourceName, palette, Boolean(resolvedGlyphs))
-    : buildOpenMapTilesLayers(sourceName, palette, Boolean(resolvedGlyphs));
+    ? buildProtomapsV4Layers(sourceName, palette, renderLabels)
+    : buildOpenMapTilesLayers(sourceName, palette, renderLabels);
 
   const layers = rawLayers.filter((layer) => !layer.source || !layerSet || layerSet.has(layer['source-layer']));
+  if (!resolvedGlyphs && renderLabels) {
+    // MapLibre GL JS 5.11+ shapes labels locally when a style omits `glyphs`.
+    // Use a platform stack rather than Open Sans/Noto font identifiers that
+    // are meaningful only to remote glyph servers.
+    for (const layer of layers) {
+      if (layer.type !== 'symbol' || !layer.layout?.['text-field']) continue;
+      layer.layout = { ...layer.layout, 'text-font': ['sans-serif'] };
+    }
+  }
   const hasSymbolLabels = layers.some((layer) => layer.type === 'symbol' && layer.layout?.['text-field']);
 
   const style = {
@@ -926,6 +939,7 @@ export function buildOfflineVectorStyle(options = {}) {
     metadata: {
       simnavSchema: schema,
       simnavDarkMode: Boolean(darkMode),
+      simnavOfflineMode: terrainMode ? 'terrain' : 'aero',
     },
     sources: {
       [sourceName]: {

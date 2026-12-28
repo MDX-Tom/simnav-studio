@@ -164,8 +164,8 @@ CHAPTER = {
             "title_en": "Exact GL z = Leaflet z − 1 Sync & Shared dem-shared Terrain",
             "body": "\n".join([
                 inbrief(
-                    "<code>map/vector-runtime.js</code> 按需懒加载本地打包的 <code>maplibre-gl</code>（5.10.0）、<code>pmtiles</code> 与 <code>maplibre-contour</code>（零 CDN）。在保持 Leaflet 为唯一主相机与手势真值的前提下，实现了 WebGL 矢量底图与航路叠加层的亚像素锁步同步。",
-                    "<code>map/vector-runtime.js</code> lazily loads vendored <code>maplibre-gl</code> (5.10.0), <code>pmtiles</code>, and <code>maplibre-contour</code> with zero CDN calls, keeping Leaflet as the single camera source of truth while locking WebGL vector tiles to navigation overlays with sub-pixel precision.",
+                    "<code>map/vector-runtime.js</code> 按需懒加载本地打包的 <code>maplibre-gl</code>（5.11.0）、<code>pmtiles</code> 与 <code>maplibre-contour</code>（零 CDN）。在保持 Leaflet 为唯一主相机与手势真值的前提下，实现 WebGL 矢量底图与航路叠加层的亚像素锁步同步；5.11 的本地字体 fallback 让离线 MVT 可显示地名而不请求远程 glyph。",
+                    "<code>map/vector-runtime.js</code> lazily loads vendored <code>maplibre-gl</code> (5.11.0), <code>pmtiles</code> and <code>maplibre-contour</code> with zero CDN calls, keeping Leaflet as the single camera source of truth while locking WebGL vector tiles to navigation overlays at sub-pixel precision. MapLibre 5.11 local font fallback keeps offline MVT labels available without remote glyph requests.",
                 ),
                 interpret(
                     [
@@ -178,14 +178,14 @@ CHAPTER = {
                         (
                             "Aero vs Topo 矢量分化与语义排序",
                             "Aero vs. Topo Styling &amp; Semantic Ordering",
-                            f"{role('v122', 'v123–v125 升级', 'v123–v125 Upgrade')} 首次启动、图源偏好无效或重置设置时使用 <code>Aero</code>。既有选择与离线模式不变。在线矢量图加载失败时仅临时回退至 ArcGIS，不改写偏好。在线 OpenFreeMap 由 <code>buildOnlineVectorStyle</code> 与 <code>getVectorTerrainPaintSpec</code> 明确分化两种模式：<strong><code>Aero</code></strong> 通过 8 类 <code>AERO_SUPPRESSED_SOURCE_LAYERS</code>（<code>transportation</code>、<code>transportation_name</code>、<code>building</code>、<code>poi</code>、<code>park</code>、<code>landuse</code>、<code>aerodrome_label</code>、<code>housenumber</code>）与 28 个 <code>AERO_SUPPRESSED_LAYER_IDS</code> 隐藏地面道路、建筑、POI 与杂项标签，提供统一 ICAO/Jeppesen 日间与低眩光夜间配色；<strong><code>Topo Vector</code></strong> 保留道路与建筑几何以便地貌对照。地形插入点由 <code>resolveVectorTerrainInsertionIds</code> 按 <code>source-layer</code> 与图层语义定位最早可见 <code>water/waterway/aeroway</code>（并单独定位标签层插入等高线标注），不再脆弱依赖硬编码单图源 ID。离线 <strong>Protomaps v4</strong> 与 <strong>OpenMapTiles</strong> 矢量包由 <code>buildOfflineVectorStyle</code> 原地切换日/夜样式，默认省略远程字体模板。",
-                            f"{role('v122', 'v123–v125 Upgrade', 'v123–v125 Upgrade')} First launch, invalid source preferences and a settings reset select <code>Aero</code>. Existing choices and offline mode are preserved. Online vector failure falls back to ArcGIS without changing the saved preference. Online OpenFreeMap differentiates two explicit paths in <code>buildOnlineVectorStyle</code> &amp; <code>getVectorTerrainPaintSpec</code>: <strong><code>Aero</code></strong> hides clutter via 8 <code>AERO_SUPPRESSED_SOURCE_LAYERS</code> categories (<code>transportation</code>, <code>transportation_name</code>, <code>building</code>, <code>poi</code>, <code>park</code>, <code>landuse</code>, <code>aerodrome_label</code>, <code>housenumber</code>) plus 28 explicit <code>AERO_SUPPRESSED_LAYER_IDS</code> for a unified light/dark ICAO/Jeppesen palette, while <strong><code>Topo Vector</code></strong> retains road and building geometry. Terrain insertion uses <code>resolveVectorTerrainInsertionIds</code> to locate the earliest visible semantic <code>water/waterway/aeroway</code> layer (and places contour labels separately before semantic labels) instead of relying on brittle hardcoded IDs. Offline <strong>Protomaps v4</strong> and <strong>OpenMapTiles</strong> packs switch themes in place via <code>buildOfflineVectorStyle</code> without pulling remote glyphs unless explicitly configured.",
+                            f"{role('v122', 'v123–v125 升级', 'v123–v125 Upgrade')} 首次启动、图源偏好无效或重置设置时使用 <code>Aero</code>。既有选择与离线模式不变。在线矢量图加载失败时仅临时回退至 ArcGIS，不改写偏好。在线 OpenFreeMap 由 <code>buildOnlineVectorStyle</code> 与 <code>getVectorTerrainPaintSpec</code> 明确分化两种模式：<strong><code>Aero</code></strong> 通过 8 类 <code>AERO_SUPPRESSED_SOURCE_LAYERS</code>（<code>transportation</code>、<code>transportation_name</code>、<code>building</code>、<code>poi</code>、<code>park</code>、<code>landuse</code>、<code>aerodrome_label</code>、<code>housenumber</code>）与 28 个 <code>AERO_SUPPRESSED_LAYER_IDS</code> 隐藏地面道路、建筑、POI 与杂项标签；<strong><code>Topo Vector</code></strong> 保留道路与建筑几何。离线 Atlas 仍以 Aero 为默认，也可选择地形矢量调色，并按包内 DEM 开启本地 hillshade；离线样式省略 glyph URL，5.11 使用系统字体显示标签。",
+                            f"{role('v122', 'v123–v125 Upgrade', 'v123–v125 Upgrade')} First launch, invalid preferences and a settings reset select <code>Aero</code>. Existing choices and offline mode are preserved. Online vector failure temporarily falls back to ArcGIS without changing the saved preference. Online OpenFreeMap uses <code>buildOnlineVectorStyle</code> and <code>getVectorTerrainPaintSpec</code> for distinct Aero and Topo styles: <strong>Aero</strong> hides clutter via 8 <code>AERO_SUPPRESSED_SOURCE_LAYERS</code> and 28 explicit <code>AERO_SUPPRESSED_LAYER_IDS</code>, while <strong>Topo Vector</strong> retains roads and buildings. Offline Atlas also defaults to Aero, offers a terrain-vector palette and optional local hillshade when its package contains DEM. Offline styles omit glyph URLs and use system fonts for labels.",
                         ),
                         (
                             "真实基础瓦片就绪与严格离线恢复",
                             "Genuine Tile Readiness &amp; Strict Offline Recovery",
-                            "因为 MapLibre <code>areTilesLoaded()</code> 在瓦片缓存为空或仅含错误瓦片时也会返回 <code>true</code>，前端新增 <code>hasLoadedBaseVectorTiles()</code> 验证至少存在处于 <code>state === \"loaded\"</code> 的基础矢量瓦片（或已渲染基础要素），才允许移除旧栅格兜底；同源样式切换通过 <code>vectorStylesShareBaseSource()</code> 尽量保留兼容图源。选择<strong>离线地图</strong>时，若无可用地图包，立即卸载原在线底图，保留本地导航叠加层并提示管理离线资源。离线矢量故障或 WebGL 上下文持续丢失时也保持离线。",
-                            "Because MapLibre's <code>areTilesLoaded()</code> returns <code>true</code> even when the tile cache is empty or contains only errored tiles, <code>hasLoadedBaseVectorTiles()</code> verifies at least one genuinely <code>state === \"loaded\"</code> base vector tile (or rendered base feature) before retiring the fallback raster, and <code>vectorStylesShareBaseSource()</code> preserves compatible base sources across palette swaps. Choosing <strong>Offline</strong> with no usable package detaches the previous online basemap, keeps local navigation overlays and offers offline map management. Offline vector failures and persistent WebGL context loss also stay offline.",
+                            "前端使用 MapLibre 的公开 <code>isSourceLoaded()</code> 与 <code>queryRenderedFeatures()</code> 共同确认可见基础矢量图层确实有内容，才允许移除旧栅格兜底；不再读取 5.11 已重构的内部 SourceCache / TileManager 结构。选择<strong>离线地图</strong>时，若无可用地图包，立即卸载原在线底图，保留本地导航叠加层并提示管理离线资源。离线矢量故障、DEM 未下载或 WebGL 上下文持续丢失时都不回退联网。",
+                            "The app combines MapLibre's public <code>isSourceLoaded()</code> and <code>queryRenderedFeatures()</code> to confirm visible base-vector content before retiring the fallback raster; it does not inspect the SourceCache / TileManager internals refactored in 5.11. Choosing <strong>Offline</strong> without a usable package detaches the previous online basemap and keeps local navigation overlays. Vector failures, missing local DEM and persistent WebGL context loss never enable online fallback.",
                         ),
                         (
                             "共享地形源",
@@ -337,47 +337,63 @@ CHAPTER = {
         {
             "id": "sec-06",
             "num": "06",
-            "kicker_zh": "06 · 离线地图格式识别与 ±50 NM 航路走廊包",
-            "kicker_en": "06 · Offline Formats & ±50 NM Route Corridor Packs",
-            "title_zh": "PMTiles v3、MBTiles、SQLite 魔数探测与航路走廊离线打包",
-            "title_en": "PMTiles v3, MBTiles, SQLite Magic Detection & Route Corridors",
+            "kicker_zh": "06 · Offline Atlas、航空矢量与可选地形 DEM",
+            "kicker_en": "06 · Offline Atlas, Aviation Vector & Optional Terrain DEM",
+            "title_zh": "导入地图兼容、按区域打包、版本隔离与严格离线读取",
+            "title_en": "Imported Map Compatibility, Regional Packages, Edition Isolation & Strict Offline Reads",
             "body": "\n".join([
                 p_bi(
-                    "<code>MapStore/MapStore.swift</code> 统一管理 <code>MapOffline/</code> 下的四大离线存储布局，通过文件头魔数与元数据严格区分栅格与矢量格式，绝不将栅格包误判为 MVT 矢量瓦片。每项离线资源均以文件名的十六进制唯一 ID（<code>local-&lt;hex&gt;</code>）寻址，避免同名冲突。",
-                    "<code>MapStore/MapStore.swift</code> unifies four offline storage layouts under <code>MapOffline/</code>, inspecting binary headers and metadata to separate raster from MVT vector packs cleanly. Every resource is addressed by a unique hex-encoded filename ID (<code>local-&lt;hex&gt;</code>) to eliminate duplicate-name collisions.",
+                    "<code>MapStore.swift</code> 同时管理既有的 PMTiles v3、MBTiles、SQLite / Legacy 目录导入资源，以及新的本机 <code>atlas_v2</code> 瓦片库。导入资源继续只读，校验魔数与元数据后严格区分 raster / MVT；Atlas 下载包则用 UUID、包成员关系与共享瓦片内容分开管理，不改写用户导入包。",
+                    "<code>MapStore.swift</code> retains imported PMTiles v3, MBTiles, SQLite and legacy directory resources while adding the local <code>atlas_v2</code> tile library. Imports stay read-only and are classified from file magic and metadata; downloaded packages use UUID membership records over shared tile content without rewriting imported packages.",
                 ),
                 table(
                     [
-                        ("离线格式", "Offline Format"),
-                        ("探测与读取方式", "Detection &amp; Reading"),
-                        ("关键能力与细节", "Key Capabilities"),
+                        ("资源类型", "Resource Type"),
+                        ("读取与存储", "Read &amp; Storage"),
+                        ("边界", "Boundary"),
                     ],
                     [
                         [
                             ("<strong>PMTiles v3</strong><br><code>.pmtiles</code>", "<strong>PMTiles v3</strong><br><code>.pmtiles</code>"),
                             ("校验 127 字节小端固定头（魔数 <code>\"PMTiles\"</code> + 版本 <code>3</code>）与 JSON 元数据", "Validates 127-byte little-endian header (<code>\"PMTiles\"</code> + v3) &amp; JSON metadata"),
-                            ("由 <code>/api/offline-maps/pmtiles/{name}.pmtiles</code> 经 <code>RuntimeFileBody</code> 流式响应 HTTP Range；自动解析 <code>vector_layers</code> 并归类 <code>vector_schema</code>（<code>protomaps</code> / <code>openmaptiles</code> / <code>unknown</code>）", "Served via streaming Range through <code>RuntimeFileBody</code>; extracts <code>vector_layers</code> and classifies <code>vector_schema</code> (<code>protomaps</code> / <code>openmaptiles</code> / <code>unknown</code>)"),
+                            ("作为用户导入的只读本地资源，经 HTTP Range 按需读取；不由内置下载器批量拉取", "User-imported, read-only local resource served by HTTP Range; not bulk-fetched by the app"),
                         ],
                         [
                             ("<strong>MBTiles</strong><br><code>.mbtiles</code>", "<strong>MBTiles</strong><br><code>.mbtiles</code>"),
                             ("只读 SQLite <code>tiles</code> / <code>metadata</code> 表查询 + TMS Y 轴翻转", "Read-only SQLite <code>tiles</code>/<code>metadata</code> lookup + TMS Y-flip"),
-                            ("自动识别 gzip 压缩的 MVT PBF 并在读取时按需 gunzip 解压；同步探测 <code>vector_schema</code> 支持原生暗色矢量渲染", "Detects gzip-compressed MVT PBF and gunzips transparently; extracts <code>vector_schema</code> for native dark vector styling"),
+                            ("保留原格式、文件名与 provider 元数据；按需读取并解压 MVT PBF", "Preserves the original format, filename and provider metadata; reads and inflates MVT PBF on demand"),
                         ],
                         [
-                            ("<strong>SQLite 瓦片库</strong><br><code>tiles.sqlite</code> / <code>.sqlite</code>", "<strong>SQLite Tile Store</strong><br><code>tiles.sqlite</code> / <code>.sqlite</code>"),
-                            ("SQLite 魔数探测与内置下载器本地生成（<code>sqlite_v1</code>）", "SQLite magic detection &amp; built-in downloader output (<code>sqlite_v1</code>)"),
-                            ("支持单文件或目录包导入；与内置在线下载器直接生成的区域包同构", "Supports single-file or directory bundles; identical schema to regional packs created by the built-in downloader"),
+                            ("<strong>Offline Atlas</strong><br><code>atlas.sqlite</code>", "<strong>Offline Atlas</strong><br><code>atlas.sqlite</code>"),
+                            ("SQLite WAL 单库存储；内容键为 XYZ + layer + provider edition，包只保存成员映射", "One SQLite WAL database; content keys include XYZ, layer and provider edition, while packages store membership"),
+                            ("同一版本的矢量瓦片及 Terrarium PNG 可跨包复用；移除包后仅回收无人引用的内容。新版本不会误复用旧数据", "Vector tiles of the same edition and Terrarium PNGs deduplicate across packages; deletion reclaims only unreferenced content, and editions never mix"),
                         ],
                         [
-                            ("<strong>Legacy 目录</strong><br><code>tiles/{z}/{x}/{y}</code>", "<strong>Legacy Directory</strong><br><code>tiles/{z}/{x}/{y}</code>"),
-                            ("向下兼容旧版 <code>files_legacy</code> 文件树结构", "Backward-compatible with legacy <code>files_legacy</code> trees"),
-                            ("缺失瓦片返回透明 PNG 占位，绝不阻断导航叠加层刷新，亦不暗中回退请求在线底图", "Missing tiles return transparent PNG without blocking overlays or silently leaking requests online"),
+                            ("<strong>区域覆盖规划</strong><br><code>View / Rectangle / Route</code>", "<strong>Coverage planning</strong><br><code>View / Rectangle / Route</code>"),
+                            ("当前视野、手绘矩形或当前航路走廊；同一算法输出预览、预算、下载与包成员", "Current view, drawn rectangle or active route corridor; one calculation feeds preview, budget, download and membership"),
+                            ("取消或中断保留已完成瓦片并可续传；无可用离线 tile 时返回缺失，不静默请求联网底图", "Completed tiles survive cancellation and interruption; missing offline tiles stay missing rather than silently requesting an online basemap"),
                         ],
                     ],
                 ),
                 inbrief(
-                    f"{role('v122', 'v122–v125 航路走廊包', 'v122–v125 Route Corridors')} 当工作台存在活动航路时，离线下载弹窗可直接调用 <code>shared/route-exchange.js</code> 的 <code>computeRouteCorridorBounds(points, 50)</code>，沿航段连续解缠绕经度以框选 <strong>±50 NM 航路走廊</strong>：跨 ±180° 日界线航路自动拆分为东西两个有效非环绕 <code>candidateBoxes</code>（避免误选 359° 全球框），超出 Web Mercator ±85.0511° 边界时显式标记 <code>polarClipped</code>，而整条航线位于极区之外时标记 <code>polarUnsupported</code> 并给出清晰提示而非返回坍缩的 <code>south = north = 85</code>；同时支持一键预热沿线 Terrarium DEM z10 瓦片与保存离线气象快照。",
-                    f"{role('v122', 'v122–v125 Corridors', 'v122–v125 Corridors')} With an active route, the offline download modal calls <code>computeRouteCorridorBounds(points, 50)</code> in <code>shared/route-exchange.js</code>, unwrapping longitudes sequentially to frame a <strong>±50 NM route corridor</strong>: antimeridian-crossing routes split into two non-wrapping west/east <code>candidateBoxes</code> (avoiding 359° global selections), routes exceeding Web Mercator ±85.0511° flag <code>polarClipped</code>, and routes lying entirely outside Mercator limits report <code>polarUnsupported</code> explicitly instead of collapsed <code>south = north = 85</code> bounds—paired with optional Terrarium DEM z10 pre-caching and offline weather snapshots.",
+                    "<code>OfflineCoverage</code> spherical-samples route segments, pads each by the selected 10 / 25 / 50 / 100 NM side width, unwraps the antimeridian and rejects unsupported polar caps. It enumerates parent zooms and deduplicates route intersections before reporting a conservative per-zoom estimate; the estimate is not a promise of compressed download size. The durable store keeps partial coverage resumable and migrates older atlases transactionally.",
+                    "<code>OfflineCoverage</code> spherical-samples route segments, pads each by the selected 10 / 25 / 50 / 100 NM side width, unwraps the antimeridian and rejects unsupported polar caps. It enumerates parent zooms and deduplicates route intersections before reporting a conservative per-zoom estimate; estimates are not a guarantee of compressed transfer size. The durable store keeps partial coverage resumable and transactionally migrates older atlases.",
+                ),
+                p_bi(
+                    "默认离线样式为航空矢量；地形矢量调色和山影开关可单独选择。<code>MapLibre GL JS 5.11</code> 使用本地字体 fallback，离线样式不带远程 glyph URL；可选 Terrarium DEM 只在用户勾选后下载，供本地 hillshade 与计算剖面共用。缺失或超出包范围的 DEM 不从网络补取。",
+                    "Aviation vector is the default offline style; terrain-vector colors and hillshade can be selected separately. <code>MapLibre GL JS 5.11</code> uses local font fallbacks for styles with no remote glyph URL. Terrarium DEM downloads only when selected and is shared by local hillshade and calculation profiles; missing or uncovered DEM tiles are never fetched from the network.",
+                ),
+                p_bi(
+                    "OpenFreeMap 的现行服务条款要求每次由用户发起的离线下载不超过 3,000 张矢量瓦片且不超过 50 MB，最多 4 个并发请求，并用可识别应用的 User-Agent。Atlas 用可靠的 Content-Length 预留在途预算；长度未知时按每瓦片上限预留，并再次按实际收到字节硬性限额。超出范围需由用户分次启动独立下载。Terrarium DEM 来自 AWS Terrain Tiles，使用单独的 3,000 张 / 250 MB 本机预算与来源署名。不会批量下载 OSM 公共标准瓦片。",
+                    "OpenFreeMap's current Terms of Service limit each user-started offline download to 3,000 vector tiles and 50 MB, at most four concurrent requests, and an identifying User-Agent. Atlas reserves reliable Content-Length values, reserves the per-tile ceiling when length is unknown, and also caps bytes actually received. Larger coverage requires separate user-started downloads. Terrarium DEM comes from AWS Terrain Tiles with a separate local 3,000-tile / 250 MB budget and source credits. Public OSM standard tiles are not bulk-downloaded.",
+                ),
+                p_bi(
+                    "预览不下载网络地图瓦片：它用随包的公有领域 Natural Earth 1:110m 陆地轮廓做轻量定位图层；覆盖数量、范围与费用估算统一由 Swift 的球面采样器计算。SQLite WAL 数据库按 XYZ、DEM / 矢量层和地图版本去重；包只保存成员映射，航路点不会写入离线包。选择已有全覆盖时无需联网；部分包在同一版本下续传，若服务版本改变，重新估算后再继续，已保存瓦片不会被静默改绑。没有 DEM 的包会禁用地形阴影，离线计算剖面只读本地 Terrarium 数据。",
+                    "The picker downloads no preview tiles. It uses bundled public-domain Natural Earth 1:110m land outlines; Swift's spherical sampler is the single source for coverage and budget. A SQLite WAL store deduplicates by XYZ, vector/DEM layer and edition; packages keep membership only, not route waypoints. Fully covered selections need no network. Partial packages resume on a pinned edition; after a provider rotation, revised estimates are shown before proceeding and saved tiles are not silently rebound. Relief is disabled for packages without DEM, and offline profile sampling reads only local Terrarium data.",
+                ),
+                p_bi(
+                    "审阅依据（访问日期 2026-12-28）：<a href=\"https://openfreemap.org/tos/\">OpenFreeMap Terms of Service</a>、<a href=\"https://registry.opendata.aws/terrain-tiles/\">AWS Terrain Tiles Registry</a>、<a href=\"https://github.com/tilezen/joerd/blob/master/docs/attribution.md\">Tilezen / Mapzen Terrain attribution</a>、<a href=\"https://operations.osmfoundation.org/policies/tiles/\">OpenStreetMap Tile Usage Policy</a> 和 <a href=\"https://www.naturalearthdata.com/about/terms-of-use/\">Natural Earth Terms of Use</a>。这些通用地图与 DEM 不等于经认证的航空航图，也不保证用于地形净空或实际飞行导航。",
+                    "Research sources checked 2026-12-28: <a href=\"https://openfreemap.org/tos/\">OpenFreeMap Terms of Service</a>, <a href=\"https://registry.opendata.aws/terrain-tiles/\">AWS Terrain Tiles Registry</a>, <a href=\"https://github.com/tilezen/joerd/blob/master/docs/attribution.md\">Tilezen / Mapzen Terrain attribution</a>, <a href=\"https://operations.osmfoundation.org/policies/tiles/\">OpenStreetMap Tile Usage Policy</a> and <a href=\"https://www.naturalearthdata.com/about/terms-of-use/\">Natural Earth Terms of Use</a>. These general map and DEM data are not certified aeronautical charts and do not guarantee terrain clearance or real-flight navigation suitability.",
                 ),
             ]),
         },

@@ -44,6 +44,7 @@ final class FlightLogActivity {
         elapsed: Double,
         paused: Bool,
         fix: Date?,
+        observation: FlightLogObservation?,
         altitudeM: Double?,
         speedMps: Double?,
         course: Double?,
@@ -78,17 +79,28 @@ final class FlightLogActivity {
             altitudeM: altitudeM, speedMps: speedMps, course: course,
             distanceM: distanceM, showDetails: showDetails, metric: metric
         )
+        if !paused, let observation {
+            let sample = Date(timeIntervalSince1970: observation.time)
+            if (-FlightLogPoint.futureTolerance...15).contains(now.timeIntervalSince(sample)) {
+                state.accuracy = .init(
+                    sample: min(sample, now), horizontalM: observation.horizontalM, verticalM: observation.verticalM,
+                    latitude: observation.lat, longitude: observation.lon,
+                    mslM: observation.altitudeM, haeM: observation.ellipsoidM
+                )
+            }
+        }
         if let latest = pending ?? lastSent, let lastFix = latest.fix,
            let sample = state.fix, sample < lastFix, lastFix <= now {
-            // Ignore out-of-order samples, but never ignore a privacy change.
-            guard !showDetails, latest.readings != nil else { return }
-            state = latest
-            state.readings = nil
+            // Keep the newer fix, but respect privacy changes immediately.
+            state.fix = lastFix
+            state.readings = showDetails ? latest.readings : nil
         }
         pending = state
         if let lastSent, ContinuousClock.now < nextRefresh,
            attributes.phase(for: lastSent, at: now) == attributes.phase(for: state, at: now),
            (lastSent.readings == nil) == (state.readings == nil),
+           lastSent.accuracy?.hasCoordinates == state.accuracy?.hasCoordinates,
+           lastSent.accuracy?.hasAltitude == state.accuracy?.hasAltitude,
            lastSent.language == state.language, (lastSent.metric ?? false) == (state.metric ?? false) {
             scheduleRefresh()
             return
@@ -156,7 +168,10 @@ final class FlightLogActivity {
                 continue
             }
             let staleDate = attributes.staleDate(for: state)
-            if staleDate <= now { state.readings = nil }
+            if staleDate <= now {
+                state.readings = nil
+                state.accuracy = nil
+            }
             let content = ActivityContent(state: state, staleDate: staleDate)
             lastSent = state
             nextRefresh = ContinuousClock.now.advanced(by: .seconds(15))

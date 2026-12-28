@@ -46,7 +46,7 @@ SimNav Studio ships a self-contained, zero-dependency **bilingual (EN / 中文) 
 
 - **[Documentation Portal (`docs/index.html`)](docs/index.html)** — Front door, 7-volume directory, and 8-diagram visual gallery
 - **[Combined 7-Volume Reader (`docs/reader.html`)](docs/reader.html)** — All 37 sections and 8 diagrams in one continuous searchable page (`Cmd+F` &amp; live keyword filter)
-- **[Live Reference Index (`docs/reference.html`)](docs/reference.html)** — Filter 58 core routes plus `/healthz`, source modules, PMDG SQLite schema, env vars &amp; CLI checks
+- **[Live Reference Index (`docs/reference.html`)](docs/reference.html)** — Filter 60 core routes plus `/healthz`, source modules, PMDG SQLite schema, env vars &amp; CLI checks
 - **Individual Volumes**: [01 Overview](docs/overview.html) · [02 Architecture &amp; Security](docs/architecture.html) · [03 Map Kernel &amp; Offline Maps](docs/map-engine.html) · [04 Route Engine &amp; Calc](docs/planner-calc.html) · [05 Telemetry, FR24 &amp; Sim Ecosystem](docs/ecosystem.html) · [06 Development &amp; SQLite](docs/development.html) · [07 Nine-Layer Validation &amp; Release](docs/validation-release.html)
 
 <a id="overview"></a>
@@ -85,8 +85,8 @@ The Apple Apps use a SwiftUI shell around the shared Web workspace; Local Web se
 | 🗺️ | **Layered map & Moving Map** | Toggle basemaps, route types, procedures, FR24 tracks, nav overlays (five density levels and one-way airway arrows), and ETOPS rings; undo, redo, or clear drawings; follow simulator flights via loopback `127.0.0.1` UDP (X-Plane `DATA` / JSON), HTTP push, or built-in offline demo playback with slim HUD, Aviation Magenta trail, `gs/20` 3-min vector, and shared along-route TOD sync. |
 | 📐 | **Flight calculation desk** | Configure aircraft, weights, fuel, cruise, Cost Index (preserving manual Mach on unchanged blur), step-climb hints, climb/descent-preserving step-altitude overrides, real upper-air OAT/ISA temperatures, ALTN fuel, self-consistent one-click minimum takeoff fuel fill, and custom importable JSON aircraft performance packs. |
 | 📡 | **FR24 track comparison** | Query first through the shared backend. Only if FR24 requests verification, open the App-owned WebKit session on Apple/macOS Local Web or a private Chromium session on Windows/Linux Local Web; Local Web syncs and closes it automatically. Download, draw, and match tracks without an official API credential; Apple file pickers import GPX; Local Web also imports FR24 CSV and KML. |
-| 📓 | **[Log · Flight Log](docs/ecosystem.html#sec-06)** (source `20261224-flight-log-v142`, not in v1.0.0) | Record on a compatible iPhone or iPad, then review on any platform. Inspect history without stopping acquisition, annotate fixes, compare tracks, explore visited airports and transfer full flights locally with `.simnavlog`. |
-| 💾 | **Offline maps, vector dark & corridors** | Import or download PMTiles (Protomaps v4 & OpenMapTiles with native dark aviation vector styles), MBTiles, SQLite tile stores, legacy Web `tiles/`, and ±50 NM route corridor packs (tiles + Terrarium DEM + offline weather snapshots). |
+| 📓 | **[Log · Flight Log](docs/ecosystem.html#sec-06)** (source `20261228-offline-atlas-v145`, not in v1.0.0) | Record on a compatible iPhone or iPad, then review on any platform. Inspect history without stopping acquisition, annotate fixes, compare tracks, explore visited airports and transfer full flights locally with `.simnavlog`. |
+| 💾 | **Offline maps, vector dark & optional terrain** | Import PMTiles (Protomaps v4 / OpenMapTiles), MBTiles, SQLite or legacy tile directories. Build shared OpenFreeMap vector packages from the viewport, a drawn region, or ±10/25/50/100 NM route corridors; optional Terrarium DEM enables local hillshade and terrain samples in the calculation profile. |
 | 🗄️ | **Local navigation databases** | Import `.s3db`, `.sqlite`, `.sqlite3`, or `.db`, switch databases, remove unused copies, and restore the bundled database. |
 
 <a id="showcase"></a>
@@ -227,12 +227,14 @@ Use the sliders button at the bottom of the left map toolbar or **Settings → M
 
 The clarity setting appears only for raster sources. On high-density screens, **Map Clarity Offset 0** shows an available preview while finer raster tiles load, unless the browser reports Data Saver. Choose **−1** to reduce traffic. **+1** and **+2** request higher levels up to the source limit. Raster clarity changes image detail, not the map scale or the size of route labels. Airway badges remain attached to their visible segments while zooming and panning.
 
-**Offline maps & ±50 NM route corridors**
+**Offline Atlas, Aero vector & optional terrain**
 
 1. Open **Settings** → **Manage Offline Maps**.
-2. Import or download PMTiles (including Protomaps v4 and OpenMapTiles vector packs), MBTiles, or SQLite tile resources.
-3. With an active route, use **Auto-select ±50 NM Route Corridor** in the download modal to frame the corridor and optionally pre-cache along-route Terrarium DEM tiles and save an offline weather snapshot.
-4. Select an active resource to make the map prefer local tiles.
+2. Import PMTiles, MBTiles, SQLite tile stores or legacy tile directories, or create a local **OpenFreeMap vector** package for the current view, a drawn rectangle, or the active route corridor (±10/25/50/100 NM). **Aero vector** is the default offline style; an optional Terrarium DEM package enables terrain shading and calculation-profile sampling.
+3. Vector transfer is limited to **3,000 tiles and 50 MB per user-started download**, with no more than four concurrent requests. Limits are enforced against reserved in-flight and received bytes; the preview is an estimate. DEM is optional and has a separate local budget (3,000 tiles / 250 MB). Interrupted packages can resume on their pinned map edition; same-edition vector tiles and DEM tiles deduplicate across packages.
+4. Offline mode serves only local package tiles. Missing coverage does not silently fall back to network. Imported map packages remain separate from the shared Atlas store; deleting an Atlas package preserves any tile still referenced elsewhere.
+
+OpenFreeMap source data and attribution follow its [current Terms of Service](https://openfreemap.org/tos/). Optional Terrarium tiles come from [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) with [Mapzen/Tilezen source credits](https://github.com/tilezen/joerd/blob/master/docs/attribution.md). Public OSM standard tiles are not bulk-downloaded. The picker preview uses local, public-domain [Natural Earth 1:110m land geometry](https://www.naturalearthdata.com/downloads/110m-physical-vectors/110m-land/); it is not part of downloaded map coverage. These general vector/DEM resources are not certified aeronautical charts or terrain-clearance data.
 
 Online map cache and offline packages are managed separately. Clearing the online cache does not remove imported maps or navigation databases.
 
@@ -325,7 +327,7 @@ database.
 </details>
 
 <details>
-<summary><strong>6 · Record, review and move a flight (v142 source)</strong></summary>
+<summary><strong>6 · Record, review and move a flight (v145 source)</strong></summary>
 
 1. On a compatible iPhone or iPad, open **Log → Start recording**. Choose precision, optionally enable cabin pressure or attach a plan. Core Location does not establish a GNSS-only fix. Pressure is stored separately from MSL and HAE.
 2. Tap a mark preset to save immediately. Custom marks are saved only on confirmation. Inspect a past point in the profile without interrupting capture; **Go live** restores tracking. Lock Screen controls and Shortcuts offer mark, pause and foreground resume.

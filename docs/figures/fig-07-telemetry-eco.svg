@@ -23,7 +23,7 @@
 <text class="t-title zh" x="216" y="34">模拟器跟飞、航班查询与个人飞行记录</text><text class="t-title en" x="216" y="34">Simulator telemetry, flight lookup and personal logs</text>
 <text class="t-sub zh" x="28" y="62">模拟器遥测、演示飞行与设备实录是不同数据源 · 设备定位仅由 iOS / iPadOS 宿主管理</text><text class="t-sub en" x="28" y="62">Simulator telemetry, offline demos and device recordings are distinct sources. Only the iOS / iPadOS host acquires device fixes.</text>
 <rect x="1068" y="17" width="184" height="24" rx="12" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1"/>
-<text class="t-badge" x="1160" y="32.8" text-anchor="middle">v142 · Live &amp; Log</text>
+<text class="t-badge" x="1160" y="32.8" text-anchor="middle">v145 · Live &amp; Log</text>
 <g class="pb-zone">
 <rect x="28" y="96" width="308" height="608" rx="14" fill="var(--pb-teal-fill)" stroke="var(--pb-teal-stroke)" stroke-width="1.35"/>
 <rect x="42" y="107" width="28" height="20" rx="6" fill="var(--pb-teal-badge)" stroke="var(--pb-teal-stroke)" stroke-width="0.9"/>
@@ -56,7 +56,7 @@
 <text class="t-detail zh" x="61" y="454.5">回填计划与计算参数</text><text class="t-detail en" x="61" y="454.5">Populate Plan and Calc</text>
 </g>
 <g class="pb-card" data-node="eco-sc" data-label-zh="快捷指令与实时活动" data-label-en="Shortcuts &amp; Live Activities" data-source="NavPlanner/FlightActivity/FlightLogIntents.swift" data-desc-zh="PlanFlightRouteIntent · 规划 · LiveActivityIntent · 标记与暂停 · 继续时在前台恢复定位 · FlightLog.appex · 不采集位置" data-desc-en="PlanFlightRouteIntent · routing · LiveActivityIntent · mark / pause · Resume capture in the foreground · FlightLog.appex · no sensors">
-<path class="pb-sh" d="M56 526.5h252a10 10 0 0 1 10 10v142a10 10 0 0 1 -10 10h-252a10 10 0 0 1 -10 -10v-142a10 10 0 0 1 10 -10z"/><rect x="46" y="524" width="272" height="162" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
+<path class="pb-sh" d="M56 526.5h252a10 10 0 0 1 10 10v145a10 10 0 0 1 -10 10h-252a10 10 0 0 1 -10 -10v-142a10 10 0 0 1 10 -10z"/><rect x="46" y="524" width="272" height="162" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="46" y="534" width="4" height="142" rx="2" fill="var(--pb-blue-stroke)"/>
 <rect x="60" y="536" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
 <g class="pb-ic" transform="translate(64,540)" stroke="var(--pb-blue-ink)"><path d="M9 2L3.8 8.8h4L7 14l5.2-6.8h-4L9 2z"/></g>
@@ -163,7 +163,7 @@
 <text class="t-zone zh" x="994" y="121.5" fill="var(--pb-violet-ink)">FR24 与个人记录</text><text class="t-zone en" x="994" y="121.5" fill="var(--pb-violet-ink)">FR24 and personal logs</text>
 </g>
 <g class="pb-card" data-node="fr-back" data-label-zh="后端优先只读轨迹抓取" data-label-en="Backend-First Track Fetch" data-source="NavPlanner/Core/FR24/FR24Service.swift" data-desc-zh="优先由 Swift 后端直接抓取历史航班，严格区分实飞轨迹与未起飞计划航线。" data-desc-en="Backend-first FR24 flight retrieval separating real flown tracks from scheduled stubs.">
-<path class="pb-sh" d="M972 140.5h252a10 10 0 0 1 10 10v142a10 10 0 0 1 -10 10h-252a10 10 0 0 1 -10 -10v-142a10 10 0 0 1 10 -10z"/><rect x="962" y="138" width="272" height="162" rx="10" fill="var(--pb-card)" stroke="var(--pb-violet-stroke)" stroke-width="1.15" stroke-dasharray="5 3"/>
+<path class="pb-sh" d="M972 140.5h252a10 10 0 0 1 10 10v145a10 10 0 0 1 -10 10h-252a10 10 0 0 1 -10 -10v-142a10 10 0 0 1 10 -10z"/><rect x="962" y="138" width="272" height="162" rx="10" fill="var(--pb-card)" stroke="var(--pb-violet-stroke)" stroke-width="1.15" stroke-dasharray="5 3"/>
 <rect x="962" y="148" width="4" height="142" rx="2" fill="var(--pb-violet-stroke)"/>
 <rect x="976" y="150" width="24" height="24" rx="6" fill="var(--pb-violet-badge)"/>
 <g class="pb-ic" transform="translate(980,154)" stroke="var(--pb-violet-ink)"><path d="M4.8 12.2h6.8a2.7 2.7 0 0 0 .3-5.4A3.8 3.8 0 0 0 4.6 5.6a2.8 2.8 0 0 0 .2 6.6z"/></g>

@@ -42,8 +42,8 @@ FIGURES_META = [
         "reader_anchor": "map-engine-sec-01",
         "title_zh": "图 3 · 地图多源加载、缓存域与离线格式管线",
         "title_en": "Fig. 3 · Multi-Source Map Loading, Cache Domains & Offline Formats",
-        "subtitle_zh": "默认 Aero · 384 项等待队列与磁盘 LRU · PMTiles v3 / MBTiles / SQLite 识别 · ±50 NM 航路走廊",
-        "subtitle_en": "Aero Default · 384 Queued Tiles and Disk LRU · PMTiles v3 / MBTiles / SQLite Detection · ±50 NM Corridors",
+        "subtitle_zh": "默认 Aero · 384 项等待队列与磁盘 LRU · PMTiles v3 / MBTiles / SQLite 识别 · 视野/手绘/±10–100 NM 航路走廊与 DEM 限额",
+        "subtitle_en": "Aero Default · 384 Queued Tiles and Disk LRU · PMTiles v3 / MBTiles / SQLite Detection · viewport/drawn/±10–100 NM Corridors & DEM caps",
     },
     {
         "id": "fig-04",

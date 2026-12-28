@@ -20,7 +20,7 @@
 <text class="t-title zh" x="225" y="34">地图多源加载、在线缓存域与离线格式管线</text><text class="t-title en" x="225" y="34">Multi-Source Map Loading, Online Cache &amp; Offline Format Pipeline</text>
 <text class="t-sub zh" x="28" y="62">新偏好默认航空矢量图；保留已有选择与离线模式。实时定位与底图加载相互独立。</text><text class="t-sub en" x="28" y="62">Aero is the default for new profiles. Saved choices and offline mode take precedence. Map loading is independent of location capture.</text>
 <rect x="1068" y="17" width="184" height="24" rx="12" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1"/>
-<text class="t-badge" x="1160" y="32.8" text-anchor="middle">v142 · Aero default</text>
+<text class="t-badge" x="1160" y="32.8" text-anchor="middle">v145 · Aero default</text>
 <g class="pb-zone">
 <rect x="28" y="96" width="376" height="290" rx="14" fill="var(--pb-violet-fill)" stroke="var(--pb-violet-stroke)" stroke-width="1.35" stroke-dasharray="6 4"/>
 <rect x="42" y="107" width="28" height="20" rx="6" fill="var(--pb-violet-badge)" stroke="var(--pb-violet-stroke)" stroke-width="0.9"/>
@@ -169,15 +169,15 @@
 <text class="t-detail zh" x="909" y="446.5">离线模式不自动切换到在线图源</text><text class="t-detail en" x="909" y="446.5">No online fallback in offline mode</text>
 <text class="t-detail zh" x="909" y="464">记录时可临时仅用离线底图</text><text class="t-detail en" x="909" y="464">Offline-only option while recording</text>
 </g>
-<g class="pb-card" data-node="fe-corridor-ui" data-label-zh="按航路准备离线数据" data-label-en="Prepare offline route data" data-source="NavPlanner/Resources/Web/pages/settings.js" data-desc-zh="以计划航路 ±50 NM 生成范围 · 按需预热 Terrarium DEM 瓦片 · 保存风温快照供 Calc 使用 · 缓存清理不影响飞行记录库" data-desc-en="Build a ±50 NM route corridor · Preload Terrarium DEM as needed · Save a forecast snapshot for Calc · Cache cleanup preserves the logbook">
+<g class="pb-card" data-node="fe-corridor-ui" data-label-zh="按航路准备离线数据" data-label-en="Prepare offline route data" data-source="NavPlanner/Resources/Web/pages/settings.js" data-desc-zh="视野/手绘/航路 ±10–100 NM 区域 · 可选 Terrain DEM；默认不下载 · 保存风温快照供 Calc 使用 · 缓存清理不影响飞行记录库" data-desc-en="View, drawn area or ±10–100 NM corridor · Optional Terrarium DEM; off by default · Save a forecast snapshot for Calc · Cache cleanup preserves the logbook">
 <path class="pb-sh" d="M904 536.5h320a10 10 0 0 1 10 10v132a10 10 0 0 1 -10 10h-320a10 10 0 0 1 -10 -10v-132a10 10 0 0 1 10 -10z"/><rect x="894" y="534" width="340" height="152" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="894" y="544" width="4" height="132" rx="2" fill="var(--pb-blue-stroke)"/>
 <rect x="908" y="546" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
 <g class="pb-ic" transform="translate(912,550)" stroke="var(--pb-blue-ink)"><path d="M8 2L2.5 5v6L8 14l5.5-3V5L8 2z"/><path d="M2.5 5L8 8l5.5-3M8 8v6"/></g>
 <text class="t-card-title zh" x="940" y="562">按航路准备离线数据</text><text class="t-card-title en" x="940" y="562">Prepare offline route data</text>
 <line x1="908" y1="576" x2="1220" y2="576" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-<text class="t-detail zh" x="909" y="592">以计划航路 ±50 NM 生成范围</text><text class="t-detail en" x="909" y="592">Build a ±50 NM route corridor</text>
-<text class="t-detail zh" x="909" y="609.5">按需预热 Terrarium DEM 瓦片</text><text class="t-detail en" x="909" y="609.5">Preload Terrarium DEM as needed</text>
+<text class="t-detail zh" x="909" y="592">视野/手绘/航路 ±10–100 NM 区域</text><text class="t-detail en" x="909" y="592">View, drawn area or ±10–100 NM corridor</text>
+<text class="t-detail zh" x="909" y="609.5">可选 Terrain DEM；默认不下载</text><text class="t-detail en" x="909" y="609.5">Optional Terrarium DEM; off by default</text>
 <text class="t-detail zh" x="909" y="627">保存风温快照供 Calc 使用</text><text class="t-detail en" x="909" y="627">Save a forecast snapshot for Calc</text>
 <text class="t-detail zh" x="909" y="644.5">缓存清理不影响飞行记录库</text><text class="t-detail en" x="909" y="644.5">Cache cleanup preserves the logbook</text>
 </g>

@@ -132,6 +132,10 @@ required_files=(
   app/NavPlanner/Resources/Web/pages/query.js
   app/NavPlanner/Resources/Web/pages/settings.js
   app/NavPlanner/Resources/Web/pages/log.js
+  app/NavPlanner/Resources/Web/pages/offline.js
+  app/NavPlanner/Resources/Web/styles/offline-atlas.css
+  app/NavPlanner/Resources/Web/vendor/natural-earth/land.json
+  app/NavPlanner/Resources/Web/vendor/natural-earth/README.md
   app/NavPlanner/Resources/Web/pages/log-library.js
   app/NavPlanner/Resources/Web/pages/log-map.js
   app/NavPlanner/Resources/Web/pages/log-profile.js
@@ -156,6 +160,9 @@ required_files=(
   app/NavPlanner/Core/LocalDataStore/LocalDataStore.swift
   app/NavPlanner/Core/LocalDataStore/SQLiteDatabase.swift
   app/NavPlanner/Core/MapStore/MapStore.swift
+  app/NavPlanner/Core/MapStore/OfflineCoverage.swift
+  app/NavPlanner/Core/MapStore/OfflineAtlas.swift
+  app/NavPlanner/Core/MapStore/OfflineTransfer.swift
   app/NavPlanner/Core/MapStore/OnlineTileCache.swift
   app/NavPlanner/Core/Models/NavModels.swift
   app/NavPlanner/Core/PlannerCore/OverlayIndex.swift
@@ -184,6 +191,7 @@ required_files=(
   app/LocalWeb/Support/CSQLite/module.modulemap
   app/LocalWeb/Support/CSQLite/shim.h
   app/LocalWeb/Tests/SimNavCoreTests/Fixtures/Synthetic.sql
+  app/LocalWeb/Tests/SimNavCoreTests/Fixtures/valid-terrarium.png
   app/LocalWeb/Sources/SimNavLocalWeb/LocalWebFR24BrowserFetch.swift
   app/LocalWeb/Sources/SimNavLocalWeb/LocalWebFR24WebKitVerification.swift
   app/LocalWeb/Sources/SimNavLocalWeb/LocalWebHTTPServer.swift
@@ -197,6 +205,7 @@ required_files=(
   app/LocalWeb/Tests/SimNavCoreTests/FlightLogAnalysisTests.swift
   app/LocalWeb/Tests/SimNavCoreTests/FlightLogExchangeTests.swift
   app/LocalWeb/Tests/SimNavCoreTests/FlightLogServiceTests.swift
+  app/LocalWeb/Tests/SimNavCoreTests/OfflineAtlasTests.swift
   app/LocalWeb/Tests/SimNavCoreTests/PackageBoundaryTests.swift
   app/LocalWeb/Tests/SimNavCoreTests/PerformanceRemediationTests.swift
   app/LocalWeb/Tests/SimNavCoreTests/ResourceLifecycleTests.swift

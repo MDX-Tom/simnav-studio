@@ -641,6 +641,73 @@ async function checkProfileWindow() {
   await page.close();
 }
 
+async function checkLocationReadouts() {
+  const page = await createPage(375, 667, { isMobile: true, hasTouch: true });
+  await nativeLayout(page, 'phone');
+  await page.addInitScript(() => {
+    localStorage.setItem('navplannerMapSourceMode', 'offline');
+    let settings = { metric: false, power: 'auto', liveActivity: true };
+    window.locationCommands = [];
+    window.lockSettings = null;
+    window.fixOffset = 0;
+    let checking = false;
+    window.webkit = { messageHandlers: { flightLog: { async postMessage(payload) {
+      const cmd = JSON.parse(payload);
+      window.locationCommands.push(cmd.action);
+      if (cmd.action === 'list') return '{"records":[]}';
+      if (cmd.action === 'takeLink') return '{}';
+      if (cmd.action === 'settings') {
+        settings = cmd.settings;
+        window.lockSettings = settings;
+      }
+      if (cmd.monitor) checking = true;
+      if (cmd.action === 'stopPreview') checking = false;
+      const observation = { time: Date.now() / 1000 + window.fixOffset, lat: 0, lon: -179.125,
+        horizontalM: 4.25, verticalM: 6.1, altitudeM: -2, ellipsoidM: 12.5 };
+      return JSON.stringify({ device: { capable: true, receiver: 'builtIn', receiving: checking,
+        authorization: 'precise', supportsLiveActivities: true }, settings, checking,
+        observation: checking ? observation : undefined });
+    } } } };
+  });
+  try {
+    await page.goto(origin);
+    await page.locator('[data-mobile-tab="log"]').first().click();
+    const fix = page.locator('#logFix');
+    await page.waitForFunction(() => document.querySelector('#fl-fixH').textContent.includes('4.3'));
+    assert.match(await fix.innerText(), /6\.1 m/);
+    assert.doesNotMatch(await fix.innerText(), /179|MSL|HAE/);
+    assert.equal(await page.locator('#logSection > .section-label, details#fl-preflight, #logMain > .section-label').count(), 0);
+    assert.ok(await page.locator('#fl-preflight').isVisible());
+    assert.ok(await page.locator('#fl-signal-details').isVisible());
+    for (const key of ['mapCoordinates', 'mapAltitude']) {
+      await page.locator('#fl-preflight [data-log-setting=' + key + ']').check();
+    }
+    assert.match(await fix.innerText(), /0\.00000° -179\.12500°/);
+    assert.match(await fix.innerText(), /MSL -2\.0 m · HAE 12\.5 m/);
+    assert.ok(!await page.locator('[data-log-setting=lockCoordinates]').isChecked());
+    assert.ok(!await page.locator('[data-log-setting=lockAltitude]').isChecked());
+    await snapshot(page, 'phone-raw-position');
+    await page.evaluate(() => { window.fixOffset = -40; });
+    await page.waitForFunction(() => document.querySelector('#fl-fixH').textContent.includes('—'));
+    assert.doesNotMatch(await fix.innerText(), /179|MSL|HAE/);
+    await page.locator('#fl-preflight [data-log=preview]').click();
+    await page.evaluate(() => { window.fixOffset = 0; });
+    await page.waitForTimeout(1150);
+    assert.doesNotMatch(await fix.innerText(), /179|MSL|HAE/);
+    await page.locator('[data-mobile-tab="settings"]').first().click();
+    assert.ok(!await fix.isVisible());
+    for (const key of ['lockCoordinates', 'lockAltitude']) {
+      await page.locator('#logSettings [data-log-setting=' + key + ']').check();
+    }
+    await page.waitForFunction(() => window.lockSettings?.lockCoordinates && window.lockSettings?.lockAltitude);
+    assert.ok(await page.locator('#logSettings [data-log-setting=lockCoordinates]').isChecked());
+    assert.ok(await page.locator('#logSettings [data-log-setting=lockAltitude]').isChecked());
+    assert.ok(!await page.evaluate(() => window.locationCommands.some(action => ['preview', 'start', 'precision'].includes(action))));
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkStartHandoff() {
   const page = await createPage(1400, 930);
   await page.addInitScript(() => {
@@ -657,7 +724,7 @@ async function checkStartHandoff() {
       if (action === 'open') return JSON.stringify({revision:'fixed', record:{summary:info,points,pressure:[],events:[]},offset:0,pressureOffset:0});
       return JSON.stringify({
         authorizing: window.authorizing && !window.started, active: window.started ? info : null, latest: points[1],
-        device: { capable: true, receiver: 'internal', authorization: window.started ? "precise" : 'notDetermined' },
+        device: { capable: true, receiver: 'builtIn', authorization: window.started ? "precise" : 'notDetermined' },
         settings: { power: 'auto', offline: false, metric: false },
       });
     }}}};
@@ -665,7 +732,7 @@ async function checkStartHandoff() {
   await page.goto(origin);
   await page.locator('#detailLogTab').click();
   await page.locator('#fl-ready').waitFor();
-  assert.deepEqual(await page.locator('#fl-ready button:visible').evaluateAll(nodes => nodes.map(n => n.dataset.log)), ['start']);
+  assert.deepEqual(await page.locator('#fl-ready button:visible').evaluateAll(nodes => nodes.map(n => n.dataset.log)), ['start', 'preview', 'maps']);
   await snapshot(page, 'ready');
   await page.evaluate(() => {
     document.querySelector('#fl-flight').value = 'QA123';
@@ -1420,6 +1487,7 @@ try {
   await checkReviewWithoutPlayback();
   await checkLibrary();
   await checkReviewBoundaries();
+  await checkLocationReadouts();
   await checkStartHandoff();
   await checkDeviceBridge();
   assert.deepEqual(errors, []);

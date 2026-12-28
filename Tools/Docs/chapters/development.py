@@ -246,19 +246,19 @@ Tools/LocalWeb/audit_web_release.sh "$work/web" --expected-database "$work/ci.sq
             "num": "05",
             "kicker_zh": "05 · 第三方 Vendor 与历史本地补丁台账",
             "kicker_en": "05 · Vendored Dependencies & Local Patch Inventory",
-            "title_zh": "零 CDN 内置前端库 SHA-256 指纹与 MapLibre WebP 补丁说明",
-            "title_en": "Zero-CDN Vendored Library SHA-256 Registry & MapLibre WebP Patch",
+            "title_zh": "零 CDN 内置前端库 SHA-256 指纹、MapLibre WebP 补丁与离线字体",
+            "title_en": "Zero-CDN Vendor SHA-256 Registry, MapLibre WebP Guard & Offline Fonts",
             "body": "\n".join([
                 p_bi(
-                    "SimNav Studio 将所有地图前端库直接打包于 <code>NavPlanner/Resources/Web/vendor/</code>，启动零外部 CDN 请求：包含 <strong>Leaflet 1.9.4</strong>、<strong>MapLibre GL JS 5.10.0</strong>、<strong>maplibre-contour</strong> 与 <strong>PMTiles</strong>（未可靠标明发行的打包文件严格以实际字节 SHA-256 定位，不猜测版本）。",
-                    "All frontend map libraries are vendored under <code>NavPlanner/Resources/Web/vendor/</code> with zero runtime CDN calls: <strong>Leaflet 1.9.4</strong>, <strong>MapLibre GL JS 5.10.0</strong>, <strong>maplibre-contour</strong>, and <strong>PMTiles</strong> (anchored strictly by exact file SHA-256).",
+                    "SimNav Studio 将所有地图前端库直接打包于 <code>NavPlanner/Resources/Web/vendor/</code>，启动零外部 CDN 请求：包含 <strong>Leaflet 1.9.4</strong>、<strong>MapLibre GL JS 5.11.0</strong>、<strong>maplibre-contour</strong> 与 <strong>PMTiles</strong>。升级 MapLibre 时复核当前 source-cache 迁移、离线本地字体和 WKWebView WebP 探测保护；所有打包文件均由实际字节 SHA-256 锚定。",
+                    "All frontend map libraries are vendored under <code>NavPlanner/Resources/Web/vendor/</code> with zero runtime CDN calls: <strong>Leaflet 1.9.4</strong>, <strong>MapLibre GL JS 5.11.0</strong>, <strong>maplibre-contour</strong>, and <strong>PMTiles</strong>. MapLibre upgrades re-verify the source-cache refactor, offline local fonts, and WKWebView WebP guard; every artifact is anchored by its exact SHA-256.",
                 ),
                 callout(
                     "note",
                     "重要历史本地补丁：vendor/maplibre-gl/maplibre-gl.js",
                     "Critical Local Patch: vendor/maplibre-gl/maplibre-gl.js",
-                    "当前随库携带的 MapLibre GL JS 5.10.0 包含一处有意的本地补丁——在 <code>getImage</code> 初始化前直接将内部 WebP 探测完成标记置位（<code>\"undefined\"!=typeof document&amp;&amp;(_=!0)</code>），从而禁用启动阶段的内联 <code>data:image/webp</code> 能力探测并保持 <code>webpSupported = false</code>。此举避免 Apple <code>WKWebView</code> 自定义 <code>navplanner://</code> 协议与 iOS ImageIO 模拟器在探测片段上打印 <code>makeImagePlus 'WEBP'</code> 异常红字；实际底图瓦片仍正常按 JPEG/PNG/PBF 解码。<strong>升级 MapLibre GL JS 或 Leaflet 前，必须复核该补丁、<code>map/camera.js</code> 钩子与离线首次矢量切换，重跑完整回归并刷新下表 SHA-256。</strong>",
-                    "The vendored MapLibre GL JS 5.10.0 carries one deliberate local patch: setting the internal WebP probe flag before <code>getImage</code> initializes (<code>\"undefined\"!=typeof document&amp;&amp;(_=!0)</code>), disabling runtime inline <code>data:image/webp</code> probing and keeping <code>webpSupported = false</code>. This prevents noisy <code>makeImagePlus 'WEBP'</code> errors under Apple <code>WKWebView</code>'s custom <code>navplanner://</code> scheme while normal JPEG/PNG/PBF tiles decode normally. <strong>Re-verify this patch, <code>map/camera.js</code> hooks, and vector regressions before any vendor upgrade and refresh the SHA-256 table below.</strong>",
+                    "当前随库携带的 MapLibre GL JS 5.11.0 在上游字节上保留 WKWebView WebP 探测保护：在 <code>getImage</code> 初始化前置位内部标记（<code>\"undefined\"!=typeof document&amp;&amp;(_=!0)</code>），跳过启动内联 <code>data:image/webp</code> 探测，避免自定义 <code>navplanner://</code> 协议下的 ImageIO 探测错误。此版本还允许无 <code>glyphs</code> 的 style 使用本地系统字体；离线矢量只指定 <code>sans-serif</code> fallback，绝不附带远程 glyph endpoint。运行时 JS 不保留上游 <code>.map</code> 引用。<strong>MapLibre 升级需复核字体标签、该探测保护、camera sync 和离线首次切换，并刷新 SHA-256。</strong>",
+                    "The vendored MapLibre GL JS 5.11.0 retains the WKWebView WebP probe guard: it sets the internal flag before <code>getImage</code> initializes (<code>\"undefined\"!=typeof document&amp;&amp;(_=!0)</code>), skipping inline <code>data:image/webp</code> startup detection that is noisy under the custom <code>navplanner://</code> scheme. This version also supports local system fonts when a style omits <code>glyphs</code>; offline vector styles use only the <code>sans-serif</code> fallback and contain no remote glyph endpoint. The shipped JS has no upstream source-map reference. <strong>Re-verify local labels, the probe guard, camera sync and first offline style activation on upgrades, then refresh SHA-256.</strong>",
                 ),
                 table(
                     [
@@ -272,8 +272,8 @@ Tools/LocalWeb/audit_web_release.sh "$work/web" --expected-database "$work/ci.sq
                         [("<code>leaflet/leaflet.css</code>", "<code>leaflet/leaflet.css</code>"), ("<code>337bfca5cabd03b39815b2700febe2b3b7edf55921c59cd49f88ecb328212303</code>", "<code>337bfca5cabd03b39815b2700febe2b3b7edf55921c59cd49f88ecb328212303</code>")],
                         [("<code>leaflet/leaflet.js</code>", "<code>leaflet/leaflet.js</code>"), ("<code>dc71f8a6880bc3ca1bd9fa8dc5f1af48c702dc510b0a78240a07c5feed7ce935</code>", "<code>dc71f8a6880bc3ca1bd9fa8dc5f1af48c702dc510b0a78240a07c5feed7ce935</code>")],
                         [("<code>maplibre-contour/index.min.js</code>", "<code>maplibre-contour/index.min.js</code>"), ("<code>3aefa03f39326ad81b1809dce540dc8f50f5f2b84921dbc24da1d531b7ecf638</code>", "<code>3aefa03f39326ad81b1809dce540dc8f50f5f2b84921dbc24da1d531b7ecf638</code>")],
-                        [("<code>maplibre-gl/maplibre-gl.css</code>", "<code>maplibre-gl/maplibre-gl.css</code>"), ("<code>43c1d886b5fdf0aac4e7135bd6f84b823d9f48283a648012665f9be52c01389f</code>", "<code>43c1d886b5fdf0aac4e7135bd6f84b823d9f48283a648012665f9be52c01389f</code>")],
-                        [("<code>maplibre-gl/maplibre-gl.js</code>（含本地 WebP 补丁）", "<code>maplibre-gl/maplibre-gl.js</code> (local WebP patch)"), ("<code>9711df89702c353ce88d6d145a38d313e6887028514c0961a6218f9c6d895d84</code>", "<code>9711df89702c353ce88d6d145a38d313e6887028514c0961a6218f9c6d895d84</code>")],
+                        [("<code>maplibre-gl/maplibre-gl.css</code>", "<code>maplibre-gl/maplibre-gl.css</code>"), ("<code>1dae8925ee5906e442f0fd7028dded2884381b9acd7a780e5270025e09fc7c5e</code>", "<code>1dae8925ee5906e442f0fd7028dded2884381b9acd7a780e5270025e09fc7c5e</code>")],
+                        [("<code>maplibre-gl/maplibre-gl.js</code>（5.11.0，本地 WebP 补丁）", "<code>maplibre-gl/maplibre-gl.js</code> (5.11.0, local WebP guard)"), ("<code>44a4894b9e238439eeb144da8fb78ee5a23c34bba63861d5483c4d9889853f0a</code>", "<code>44a4894b9e238439eeb144da8fb78ee5a23c34bba63861d5483c4d9889853f0a</code>")],
                         [("<code>pmtiles/pmtiles.js</code>", "<code>pmtiles/pmtiles.js</code>"), ("<code>367c19f8936d1d6c1b1820b0dee053f793fc29277655c3e471f5ed4d37b5f045</code>", "<code>367c19f8936d1d6c1b1820b0dee053f793fc29277655c3e471f5ed4d37b5f045</code>")],
                     ],
                     cls="numbers",

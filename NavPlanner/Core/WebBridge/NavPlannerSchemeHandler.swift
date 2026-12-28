@@ -138,6 +138,7 @@ final class NavPlannerSchemeHandler: NSObject, WKURLSchemeHandler {
             || normalizedPath.hasPrefix("/fr24/")
             || normalizedPath.hasPrefix("/databases/")
             || normalizedPath.hasPrefix("/offline-maps/download")
+            || normalizedPath.hasPrefix("/offline-maps/estimate")
             || normalizedPath.hasPrefix("/offline-maps/import")
     }
 

@@ -74,6 +74,15 @@ final class FlightLogLocationSource: NSObject, FlightLogSource {
     }
 
     func start(_ options: FlightLogSettings, preview: Bool) {
+        configure(options, preview: preview, allowPrompt: true)
+    }
+
+    func monitor(_ options: FlightLogSettings) {
+        guard authorization == "precise" else { return }
+        configure(options, preview: true, allowPrompt: false)
+    }
+
+    private func configure(_ options: FlightLogSettings, preview: Bool, allowPrompt: Bool) {
         guard status.capable else { return }
         let next: Mode = preview ? .preview : .recording
         if mode != next {
@@ -86,7 +95,7 @@ final class FlightLogLocationSource: NSObject, FlightLogSource {
             futureBatches = 0
             pressureAttempts = 0
             status.error = nil
-            mayRequestAuthorization = true
+            mayRequestAuthorization = allowPrompt
         }
         if options.pressure != settings.pressure { pressureAttempts = 0 }
         settings = options

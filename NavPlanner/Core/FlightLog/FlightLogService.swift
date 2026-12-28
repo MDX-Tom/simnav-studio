@@ -29,6 +29,7 @@ struct FlightLogCommand: Decodable, Sendable {
     var markTime: Double?
     var revision: String?
     var settings: FlightLogSettings?
+    var monitor: Bool?
     var imageBase64: String?
     var filename: String?
     var sampleIndex: Int?
@@ -77,6 +78,7 @@ struct FlightLogState: Codable, Sendable {
     var bytes: Int64 = 0
     var device: FlightLogDevice?
     var preview: FlightLogPoint?
+    var observation: FlightLogObservation?
     var checking: Bool?
     var authorizing: Bool?
     var startError: String?
