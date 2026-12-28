@@ -23,6 +23,10 @@ final class FlightLogLocationSource: NSObject, FlightLogSource {
     private var requestingPrecision = false
     private var servicesCheck: Task<Void, Never>?
     private var altimeter: CMAltimeter?
+    private var pressureRetry: Task<Void, Never>?
+    private var pressureAttempts = 0
+    private var sessionDiagnostics: Task<Void, Never>?
+    private var futureBatches = 0
     private lazy var pressureQueue: OperationQueue = {
         let q = OperationQueue()
         q.name = "com.simnav.flight-log.pressure"
@@ -50,11 +54,22 @@ final class FlightLogLocationSource: NSObject, FlightLogSource {
         refresh()
     }
 
-    isolated deinit {
+    deinit {
         servicesCheck?.cancel()
-        if mode != nil {
-            stopSensors()
-            endMonitoring()
+        sessionDiagnostics?.cancel()
+        pressureRetry?.cancel()
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        #if DEBUG
+        liveTask?.cancel()
+        endServiceSession?()
+        #endif
+        let battery = enabledBatteryMonitoring
+        Task { @MainActor [manager, altimeter, backgroundSession] in
+            manager.delegate = nil
+            manager.stopUpdatingLocation()
+            altimeter?.stopRelativeAltitudeUpdates()
+            backgroundSession?.invalidate()
+            if battery { UIDevice.current.isBatteryMonitoringEnabled = false }
         }
     }
 
@@ -68,9 +83,12 @@ final class FlightLogLocationSource: NSObject, FlightLogSource {
                 stopSensors()
             }
             mode = next
+            futureBatches = 0
+            pressureAttempts = 0
             status.error = nil
             mayRequestAuthorization = true
         }
+        if options.pressure != settings.pressure { pressureAttempts = 0 }
         settings = options
         refresh()
     }
@@ -216,12 +234,36 @@ final class FlightLogLocationSource: NSObject, FlightLogSource {
         // during active recording so When-In-Use stays active across lock screen
         // and transient fuselage GNSS signal dropouts.
         if background, backgroundSession == nil {
-            backgroundSession = CLBackgroundActivitySession()
+            let session = CLBackgroundActivitySession()
+            backgroundSession = session
+            if #available(iOS 18, *) {
+                // The Swift overlay exposes the diagnostic handler as an
+                // AsyncSequence. A session object alone is not proof of use.
+                status.backgroundSessionActive = nil
+                sessionDiagnostics = Task { [weak self] in
+                    do {
+                        for try await diagnostic in session.diagnostics {
+                            guard !Task.isCancelled, let self, self.backgroundSession === session else { return }
+                            let denied = diagnostic.authorizationDenied || diagnostic.authorizationDeniedGlobally
+                                || diagnostic.authorizationRestricted
+                            self.status.backgroundSessionActive = !denied && !diagnostic.insufficientlyInUse
+                                && !diagnostic.serviceSessionRequired && !diagnostic.authorizationRequestInProgress
+                            if denied { self.refresh() }
+                            self.publishStatus()
+                        }
+                    } catch {}
+                    guard !Task.isCancelled, let self, self.backgroundSession === session else { return }
+                    self.status.backgroundSessionActive = false
+                    self.publishStatus()
+                }
+            } else {
+                // iOS 17 reports no diagnostics: requested, not verified.
+                status.backgroundSessionActive = nil
+            }
         }
-        status.backgroundSessionActive = backgroundSession != nil
         #if DEBUG
         if useLiveUpdates {
-            startLiveUpdates(background: background)
+            startLiveUpdates()
             return
         }
         #endif
@@ -232,6 +274,8 @@ final class FlightLogLocationSource: NSObject, FlightLogSource {
 
     private func stopSensors() {
         stopPressure()
+        sessionDiagnostics?.cancel()
+        sessionDiagnostics = nil
         if let session = backgroundSession {
             session.invalidate()
             backgroundSession = nil
@@ -257,12 +301,11 @@ final class FlightLogLocationSource: NSObject, FlightLogSource {
     #if DEBUG
     // Mutually exclusive with standard updates. Keep the manager for permission
     // observation only; a session must never implicitly request full accuracy.
-    private func startLiveUpdates(background: Bool) {
+    private func startLiveUpdates() {
         if #available(iOS 18.0, *) {
             let session = CLServiceSession(authorization: .whenInUse)
             endServiceSession = { session.invalidate() }
         }
-        if background, backgroundSession == nil { backgroundSession = CLBackgroundActivitySession() }
         liveTask = Task { [weak self] in
             guard !Task.isCancelled else { return }
             do {
@@ -392,17 +435,22 @@ final class FlightLogLocationSource: NSObject, FlightLogSource {
     }
 
     private func stopPressure() {
+        pressureRetry?.cancel()
+        pressureRetry = nil
         altimeter?.stopRelativeAltitudeUpdates()
         altimeter = nil
         status.pressure = pressureAvailability
     }
 
     private func updatePressure() {
-        guard locationStart != nil, settings.pressure, pressureAvailability == "off" else {
+        guard mode == .recording, locationStart != nil, settings.pressure, pressureAvailability == "off" else {
             stopPressure()
             return
         }
-        guard altimeter == nil, UIApplication.shared.applicationState == .active else { return }
+        guard altimeter == nil, pressureRetry == nil, pressureAttempts < 4 else { return }
+        guard UIApplication.shared.applicationState == .active ||
+                CMAltimeter.authorizationStatus() == .authorized else { return }
+        pressureAttempts += 1
         let sensor = CMAltimeter()
         let start = ProcessInfo.processInfo.systemUptime
         altimeter = sensor
@@ -412,16 +460,27 @@ final class FlightLogLocationSource: NSObject, FlightLogSource {
                 guard let self, let sensor, self.altimeter === sensor else { return }
                 guard error == nil, let data else {
                     self.stopPressure()
-                    let code = (error as NSError?)?.code
-                    if code == Int(CMErrorNotAuthorized.rawValue) || code == Int(CMErrorMotionActivityNotAuthorized.rawValue) {
+                    if let error = error as NSError?, error.domain == CMErrorDomain,
+                       error.code == Int(CMErrorNotAuthorized.rawValue) || error.code == Int(CMErrorMotionActivityNotAuthorized.rawValue) {
                         self.status.pressure = "denied"
+                        self.pressureAttempts = 4
                     } else if self.status.pressure == "off" {
                         self.status.pressure = "unavailable"
+                        if self.pressureAttempts < 4 {
+                            let delay = max(1, self.pressureAttempts) * 2
+                            self.pressureRetry = Task { [weak self] in
+                                try? await Task.sleep(for: .seconds(delay))
+                                guard !Task.isCancelled, let self else { return }
+                                self.pressureRetry = nil
+                                self.updatePressure()
+                                self.publishStatus()
+                            }
+                        }
                     }
                     self.publishStatus()
                     return
                 }
-                guard data.timestamp >= start else { return }
+                guard data.timestamp >= start - 1 else { return }
                 self.receivePressure(data)
             }
         }
@@ -431,12 +490,13 @@ final class FlightLogLocationSource: NSObject, FlightLogSource {
         // Core Motion timestamps are in seconds since boot, not callback time.
         let age = ProcessInfo.processInfo.systemUptime - data.timestamp
         let hPa = data.pressure.doubleValue * 10
-        guard age.isFinite, age >= -1, hPa.isFinite, hPa > 0 else { return }
+        guard age.isFinite, age >= -FlightLogPoint.futureTolerance, hPa.isFinite, hPa > 0 else { return }
         let relative = data.relativeAltitude.doubleValue
         let sample = FlightLogPressure(
             time: Date().timeIntervalSince1970 - age, hPa: hPa,
             relativeM: relative.isFinite ? relative : nil
         )
+        pressureAttempts = 0
         status.pressure = "active"
         onEvent?(.pressure(sample))
         publishStatus()
@@ -464,7 +524,13 @@ final class FlightLogLocationSource: NSObject, FlightLogSource {
         // source per batch, even if a single callback switches A → B → A.
         for location in locations {
             let time = location.timestamp.timeIntervalSince1970
-            guard time >= locationStart, time <= received + 1 else { continue }
+            if time > received + FlightLogPoint.futureTolerance {
+                futureBatches += 1
+                if futureBatches == 3 { report("futureClock", interrupt: true) }
+                continue
+            }
+            guard time >= locationStart else { continue }
+            futureBatches = 0
             let source = Self.source(of: location)
             if let last = batch.last, last.source != source {
                 deliver(batch)

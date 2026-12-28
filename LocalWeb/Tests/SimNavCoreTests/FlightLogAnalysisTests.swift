@@ -3,6 +3,76 @@ import XCTest
 @testable import SimNavCore
 
 final class FlightLogAnalysisTests: XCTestCase {
+    func testShortAirborneOutagePreservesFlightButPauseDoesNot() {
+        var log = makeRecord()
+        for i in 0...12 {
+            let altitude = i < 2 || i > 10 ? 100.0 : 3000.0
+            let speed = i == 0 || i == 12 ? 8.0 : 110.0
+            log.points.append(.init(time: Double(i * 10 + (i > 5 ? 45 : 0)),
+                                    lat: 1, lon: Double(i) / 100, altitudeM: altitude,
+                                    speedMps: speed, segment: i > 5 ? 2 : 1))
+        }
+        let phases = FlightLogPhaseSummary.analyze(log)
+        XCTAssertEqual(phases.takeoffTime, 10)
+        XCTAssertEqual(phases.landingTime, 155)
+        XCTAssertEqual(phases.tocTime, 20)
+        XCTAssertEqual(phases.todTime, 145)
+        XCTAssertEqual(phases.cruiseAltitudeM, 3000)
+        log.events = [.init(time: 52, kind: "pause"), .init(time: 100, kind: "resume")]
+        XCTAssertNil(FlightLogPhaseSummary.analyze(log).takeoffTime)
+    }
+
+    func testMeasuredTaxiAndInferredCruiseShareOneTimeBase() {
+        var log = makeRecord()
+        log.summary.maxSpeedMps = 6
+        log.points = [.init(time: 0, lat: 0, lon: 0, speedMps: 4, segment: 1),
+                      .init(time: 10, lat: 0, lon: 0.00045, speedMps: 6, segment: 1),
+                      .init(time: 60, lat: 0, lon: 0.09045, segment: 1)]
+        let expected = (50 + FlightLogAnalysis.distance(log.points[1], log.points[2])) / 60
+        XCTAssertEqual(FlightLogPhaseSummary.analyze(log).avgGroundSpeedMps ?? 0, expected, accuracy: 0.01)
+
+        // Five-minute import cadence is still usable for implied speed,
+        // but moving time cannot extend across a segment break or an outage.
+        log.points[2].time = 310
+        log.points[2].lon = 0.50045
+        let sparse = (50 + FlightLogAnalysis.distance(log.points[1], log.points[2])) / 310
+        XCTAssertEqual(FlightLogPhaseSummary.analyze(log).avgGroundSpeedMps ?? 0, sparse, accuracy: 0.01)
+        log.points[2].segment = 2
+        XCTAssertEqual(FlightLogPhaseSummary.analyze(log).avgGroundSpeedMps, 5)
+        log.points[2].segment = 1
+        log.points[2].time = 1000
+        XCTAssertEqual(FlightLogPhaseSummary.analyze(log).avgGroundSpeedMps, 5)
+    }
+
+    func testGapTimingHonorsPauseBeforeInspectedInterval() {
+        var log = makeRecord()
+        log.events = [.init(time: 2, kind: "pause"), .init(time: 40, kind: "resume")]
+        log.points = [.init(time: 0, lat: 0, lon: 0, segment: 1),
+                      .init(time: 3, lat: 0, lon: 0, segment: 1),
+                      .init(time: 45, lat: 0, lon: 0, segment: 2)]
+        XCTAssertEqual(FlightLogTiming(log).longest, 0)
+    }
+
+    func testFootprintsPreserveLongUnwrappedArcsAndPolarTurns() throws {
+        var points: [FlightLogPoint] = []
+        for i in 0...240 {
+            let longitude = Double(i < 161 ? i + 20 : i - 340)
+            points.append(.init(time: Double(i), lat: Double(i) * 0.02, lon: longitude, segment: 1))
+        }
+        let arc = try XCTUnwrap(FlightLogAnalysis.simplifyTrack(points, maxPerSegment: 8).first)
+        XCTAssertLessThanOrEqual(arc.count, 4)
+        let travelled = zip(arc, arc.dropFirst()).reduce(0.0) { sum, pair in
+            let dx = pair.1.lon - pair.0.lon
+            return sum + dx - 360 * (dx / 360).rounded()
+        }
+        XCTAssertEqual(travelled, 240, accuracy: 0.01)
+        let polar = (0...30).map { i in
+            FlightLogPoint(time: Double(i), lat: 89 + Double(i) / 100,
+                           lon: i == 12 ? 0.05 : 0, segment: 1)
+        }
+        XCTAssertEqual(FlightLogAnalysis.simplifyTrack(polar, maxPerSegment: 6).first?.count, 2)
+    }
+
     private func makeRecord() -> FlightLogRecord {
         FlightLogRecord(summary: FlightLogSummary(id: "test", state: "recording", started: 0))
     }

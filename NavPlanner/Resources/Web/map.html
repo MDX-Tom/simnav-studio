@@ -11,7 +11,7 @@
       })();
     </script>
     <meta name="simnav-write-token" content="__SIMNAV_WRITE_TOKEN__" />
-    <meta name="navplanner-resource-version" content="20261224-panel-layout-v140" />
+    <meta name="navplanner-resource-version" content="20261224-flight-log-v142" />
     <title>SimNav Studio</title>
     <link data-simnav-runtime-icon="true" rel="icon" href="/app-icons/style1-day-medium.png" />
     <script>
@@ -71,7 +71,6 @@
           mode = "system";
         }
         const prefersDay = window.matchMedia?.("(prefers-color-scheme: light)")?.matches;
-        document.documentElement.dataset.themeMode = mode;
         document.documentElement.dataset.theme = mode === "system" ? (prefersDay ? "day" : "night") : mode;
         let darkMapEnabled = false;
         try {
@@ -277,7 +276,15 @@
       <main class="map-wrap">
         <div id="map"></div>
         <button type="button" id="logIndicator" hidden></button>
+        <div id="logPinned" hidden>
+          <button type="button" data-i18n="log.pinned"></button>
+          <button type="button" data-i18n-aria-label="log.unpin">×</button>
+        </div>
+        <div id="globalToastHost" class="global-toast-host" aria-live="polite" aria-atomic="true"></div>
       </main>
+
+      <div id="desktopPanelHandle" role="separator" aria-orientation="horizontal" tabindex="0"
+           aria-label="调整下方面板高度" data-i18n-aria-label="mobile.dragHandle"></div>
 
       <button id="mapExpandButton" class="layout-rail-button map-expand-button" type="button" aria-label="展开地图" title="展开地图" data-i18n-aria-label="layout.expandMap" data-i18n-title="layout.expandMap">
         <svg class="layout-rail-icon" viewBox="0 0 24 64" aria-hidden="true">
@@ -1134,7 +1141,6 @@
         </button>
       </nav>
     </div>
-    <div id="globalToastHost" class="global-toast-host" aria-live="polite" aria-atomic="true"></div>
 
     <script src="/vendor/leaflet/leaflet.js"></script>
     <script src="/runtime.js"></script>

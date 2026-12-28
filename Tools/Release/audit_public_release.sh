@@ -60,6 +60,22 @@ search_tree_binary_q() {
   fi
 }
 
+assert_no_binary_match() {
+  local pattern="$1" match_message="$2" status
+  shift 2
+  if search_tree_binary_q "$pattern" "$@"; then
+    echo "$match_message" >&2
+    exit 4
+  else
+    status=$?
+    # 1 means no match. I/O errors and other scanner failures are not passes.
+    if [ "$status" -ne 1 ]; then
+      echo "Could not complete the application binary scan (exit $status)." >&2
+      exit 4
+    fi
+  fi
+}
+
 search_tree_re_q() {
   local pattern="$1"
   shift
@@ -153,12 +169,13 @@ fi
   --expected-database "$PROJECT_ROOT/database/e_dfd_PMDG_release.s3db"
 
 unzip -tq "$IPA_PATH" >/dev/null
-if unzip -Z1 "$IPA_PATH" | grep -Eq '(^|/)embedded\.mobileprovision$|(^|/)_CodeSignature(/|$)'; then
-  echo "Unsigned IPA contains a provisioning profile or bundle CodeResources signature." >&2
+IOS_EXTRACT_DIR="$TEMP_DIR/ipa"
+unzip -q "$IPA_PATH" -d "$IOS_EXTRACT_DIR"
+if [ -n "$(find "$IOS_EXTRACT_DIR" \( -name embedded.mobileprovision -o -name _CodeSignature \) -print -quit)" ]; then
+  echo "Unsigned IPA contains a provisioning profile or bundle signature." >&2
   exit 4
 fi
-unzip -q "$IPA_PATH" -d "$TEMP_DIR"
-IOS_APP="$(find "$TEMP_DIR/Payload" -maxdepth 1 -type d -name '*.app' -print -quit)"
+IOS_APP="$(find "$IOS_EXTRACT_DIR/Payload" -maxdepth 1 -type d -name '*.app' -print -quit)"
 
 if [ -z "$IOS_APP" ] || [ ! -f "$IOS_APP/Info.plist" ]; then
   echo "IPA does not contain the expected device application bundle." >&2
@@ -185,20 +202,48 @@ assert_plist_value "$IOS_APP/Info.plist" CFBundleDisplayName "$EXPECTED_DISPLAY_
 assert_plist_value "$IOS_APP/Info.plist" UIDeviceFamily:0 1
 assert_plist_value "$IOS_APP/Info.plist" UIDeviceFamily:1 2
 
-IOS_SIGNING="$(codesign -dvv "$IOS_APP" 2>&1 || true)"
-if printf '%s' "$IOS_SIGNING" | grep -Eq '^Authority=|^TeamIdentifier=[A-Z0-9]'; then
-  echo "Unsigned IPA contains a certificate authority or TeamIdentifier." >&2
+assert_unsigned_ios_binary() {
+  local bundle="$1" executable binary build_info
+  executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$bundle/Info.plist")"
+  binary="$bundle/$executable"
+  if [ -z "$executable" ] || [[ "$executable" == */* ]] || [ ! -f "$binary" ] || [ -L "$binary" ] || \
+     [ "$(lipo -archs "$binary")" != arm64 ] || \
+     ! build_info="$(xcrun vtool -show-build "$binary")" || \
+     ! grep -Eq 'platform IOS[[:space:]]*$' <<< "$build_info"; then
+    echo "Invalid arm64 iOS device executable in $(basename "$bundle")." >&2
+    exit 4
+  fi
+  if codesign -d "$binary" >/dev/null 2>&1; then
+    echo "Unexpected signature in $(basename "$bundle")." >&2
+    exit 4
+  fi
+  assert_no_binary_match '/Users/|/home/' "Unexpected local path in $(basename "$bundle")." "$binary"
+}
+
+assert_unsigned_ios_binary "$IOS_APP"
+LOG_EXTENSION="$IOS_APP/PlugIns/FlightLog.appex"
+if [ ! -d "$LOG_EXTENSION" ] || [ -L "$LOG_EXTENSION" ] || [ ! -f "$LOG_EXTENSION/Info.plist" ]; then
+  echo "IPA is missing the bundled FlightLog extension." >&2
   exit 4
 fi
-IOS_BINARY="$IOS_APP/$(
-  /usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$IOS_APP/Info.plist"
-)"
-if [ "$(lipo -archs "$IOS_BINARY")" != "arm64" ]; then
-  echo "Unsigned IPA executable is not the expected arm64 device binary." >&2
+assert_plist_value "$LOG_EXTENSION/Info.plist" CFBundleIdentifier "${EXPECTED_BUNDLE_ID}.FlightLog"
+assert_plist_value "$LOG_EXTENSION/Info.plist" CFBundleShortVersionString "$EXPECTED_VERSION"
+assert_plist_value "$LOG_EXTENSION/Info.plist" CFBundleVersion "$EXPECTED_BUILD"
+ios_appex_link="$(find "$IOS_APP" -type l -name '*.appex' -print -quit)"
+if [ -n "$ios_appex_link" ]; then
+  echo "IPA contains a symbolic link for an app extension." >&2
   exit 4
 fi
-if ! xcrun vtool -show-build "$IOS_BINARY" | grep -q 'platform IOS'; then
-  echo "Unsigned IPA executable is not built for iphoneos." >&2
+for bundle in "$IOS_APP"/PlugIns/*.appex; do
+  if [ ! -d "$bundle" ] || [ -L "$bundle" ] || [ ! -f "$bundle/Info.plist" ]; then
+    echo "IPA contains an invalid app extension." >&2
+    exit 4
+  fi
+  assert_unsigned_ios_binary "$bundle"
+done
+mac_appex="$(find "$MAC_APP" -name '*.appex' -print -quit)"
+if [ -n "$mac_appex" ]; then
+  echo "App extensions must not be embedded in Catalyst." >&2
   exit 4
 fi
 
@@ -229,7 +274,8 @@ if ! printf ' %s ' "$MAC_ARCHS" | grep -q ' arm64 ' || ! printf ' %s ' "$MAC_ARC
   echo "Mac app is not a universal arm64 + x86_64 Catalyst build." >&2
   exit 4
 fi
-if ! xcrun vtool -show-build "$MAC_BINARY" | grep -q 'platform MACCATALYST'; then
+mac_build_info="$(xcrun vtool -show-build "$MAC_BINARY")"
+if ! grep -Eq 'platform MACCATALYST[[:space:]]*$' <<< "$mac_build_info"; then
   echo "Mac app executable is not built for Mac Catalyst." >&2
   exit 4
 fi
@@ -257,10 +303,8 @@ if [ "$(sqlite3 -readonly "$IOS_DATABASE" 'PRAGMA quick_check;')" != "ok" ] \
   exit 4
 fi
 
-if search_tree_binary_q '/Users/[^/]+/|/home/[^/]+/' "$IOS_APP" "$MAC_APP"; then
-  echo "Public application bundle contains a developer home-directory path." >&2
-  exit 4
-fi
+assert_no_binary_match '/Users/[^/]+/|/home/[^/]+/' \
+  "Public application bundle contains a developer home-directory path." "$IOS_APP" "$MAC_APP"
 
 verify_dmg() {
   for _ in 1 2 3 4 5; do

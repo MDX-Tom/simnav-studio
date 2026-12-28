@@ -31,12 +31,14 @@ struct FlightLogCommand: Decodable, Sendable {
     var settings: FlightLogSettings?
     var imageBase64: String?
     var filename: String?
+    var sampleIndex: Int?
+    var selection: [FlightLogSelection]?
 
     func apply(to summary: inout FlightLogSummary) throws {
         if let name { summary.name = String(name.prefix(120)) }
         if let flight { summary.flight = String(flight.prefix(24)) }
-        if let departure { summary.departure = String(departure.prefix(8)).uppercased() }
-        if let arrival { summary.arrival = String(arrival.prefix(8)).uppercased() }
+        if let departure { summary.departure = Self.airportCode(departure) }
+        if let arrival { summary.arrival = Self.airportCode(arrival) }
         if let notes { summary.notes = String(notes.prefix(2000)) }
         if let favorite { summary.favorite = favorite }
         if let plan, action == "start" {
@@ -45,6 +47,10 @@ struct FlightLogCommand: Decodable, Sendable {
             }) else { throw FlightLogError("invalid") }
             summary.plan = plan
         }
+    }
+
+    private static func airportCode(_ value: String) -> String {
+        String(value.trimmingCharacters(in: .whitespacesAndNewlines).uppercased().prefix(8))
     }
 }
 
@@ -99,6 +105,9 @@ final class FlightLogService: @unchecked Sendable {
         var wallAnchor = ContinuousClock.now
         var pressureWindowStart = 0
         var pointWindowStart = 0
+        var clockPointStart = 0
+        var clockEventStart = 0
+        var futureBatches = 0
         var baseDuration: Double
         var startClock = ContinuousClock.now
         var failedPacket: FlightLogBatch?
@@ -111,6 +120,10 @@ final class FlightLogService: @unchecked Sendable {
             since = record.summary.started
             lastWallTime = record.summary.ended ?? record.summary.started
             baseDuration = record.summary.duration
+            // The analyzer cannot replay samples from before a restart.
+            // Keep the matching journal prefix immutable as well.
+            clockPointStart = record.points.count
+            clockEventStart = record.events.count
         }
 
         func clockRolledBack(at now: Double) -> Bool {
@@ -139,7 +152,11 @@ final class FlightLogService: @unchecked Sendable {
     private let directory: URL
     private let lock = NSLock()
     private var storage: FlightLogStore?
-    private var active: Session?
+    // Track only transitions that change which row is active, not every fix.
+    private var lifecycle = 0
+    private var active: Session? {
+        didSet { lifecycle &+= 1 }
+    }
     // Historical reads, JSON decoding and imports do not own the acquisition
     // lock. Only the writer lane touches an in-progress record.
     private let libraryLock = NSLock()
@@ -149,9 +166,11 @@ final class FlightLogService: @unchecked Sendable {
     // the compact paths, keyed by the immutable UUID of the original log.
     private let footprintLock = NSLock()
     private var footprintPaths: [String: [[FlightLogCoordinate]]] = [:]
-    private var recovered = false
+    private var footprintStorage: FlightLogStore?
+    private var recovered: Bool
 
-    init(root: URL) {
+    init(root: URL, deviceHost: Bool = true) {
+        recovered = !deviceHost
         directory = root.appendingPathComponent("FlightLog", isDirectory: true)
     }
 
@@ -239,7 +258,9 @@ final class FlightLogService: @unchecked Sendable {
                                     session.record.events.last?.time ?? -.infinity,
                                     session.record.points.last?.time ?? -.infinity,
                                     session.record.pressure.last?.time ?? -.infinity)
-            let rollback = now < lastCommitted - 2
+            // Compare wall clocks, not GPS time: a valid, slightly early fix
+            // must not be interpreted as a clock rollback on pause or finish.
+            let rollback = now < session.lastWallTime - 2
             let eventTime = rollback ? now : max(now, lastCommitted)
             var annotationIndex: Int?
             switch command.action {
@@ -295,11 +316,15 @@ final class FlightLogService: @unchecked Sendable {
                 session.record.events[annotationIndex] = mark
             }
             session.record.summary = next
+            if rollback {
+                session.clockPointStart = session.record.points.count
+                session.clockEventStart = session.record.events.count
+            }
+            session.lastWallTime = now
+            session.wallAnchor = .now
             if command.action == "resume" || rollback {
                 session.since = rollback || next.discontinuousTime == true
                     ? now : max(eventTime, session.record.points.last?.time.nextUp ?? eventTime)
-                session.lastWallTime = now
-                session.wallAnchor = .now
                 session.pointWindowStart = session.record.points.count
                 session.rejectedThrough = -.infinity
                 session.pressureWindowStart = session.record.pressure.count
@@ -332,6 +357,8 @@ final class FlightLogService: @unchecked Sendable {
                 // Never retime a measurement. Open a new acquisition window,
                 // leave UTC intact and use sample order for overlapping clocks.
                 session.since = now - 2
+                session.clockPointStart = session.record.points.count
+                session.clockEventStart = session.record.events.count + 1 // Includes the clock event below.
                 session.pointWindowStart = session.record.points.count
                 session.rejectedThrough = -.infinity
                 session.pressureWindowStart = session.record.pressure.count
@@ -351,7 +378,11 @@ final class FlightLogService: @unchecked Sendable {
                 session.warning = reason
                 packet.events.append(.init(time: now, kind: "interruption", text: reason))
             case .pressure(let value):
-                guard value.time >= session.since, value.time <= now + 1, value.hPa.isFinite,
+                // Accept a first sensor sample from the preceding boot-clock
+                // second, never a measurement from a pause or earlier window.
+                let initial = session.record.pressure.isEmpty && session.since == session.record.summary.started
+                let floor = initial ? session.since - 1 : session.since
+                guard value.time >= floor, value.time <= now + FlightLogPoint.futureTolerance, value.hPa.isFinite,
                       value.hPa > 0, value.relativeM?.isFinite != false,
                       session.record.pressure.count == session.pressureWindowStart ||
                         value.time > (session.record.pressure.last?.time ?? 0) else { break }
@@ -379,9 +410,21 @@ final class FlightLogService: @unchecked Sendable {
 
     private func append(_ input: [FlightLogPoint], to session: Session, packet: inout FlightLogBatch, now: Double) {
         let samples = input.filter {
-            $0.time >= session.since && $0.time <= now + 1 && $0.lat.isFinite && $0.lon.isFinite
+            $0.time >= session.since && $0.time <= now + FlightLogPoint.futureTolerance && $0.lat.isFinite && $0.lon.isFinite
         }
-        guard !samples.isEmpty else { return }
+        if samples.isEmpty {
+            if input.contains(where: { $0.time > now + FlightLogPoint.futureTolerance }) {
+                session.futureBatches += 1
+                if session.futureBatches == 3 {
+                    session.warning = "futureClock"
+                    packet.events.append(.init(time: now, kind: "interruption", text: "futureClock"))
+                    session.boundary = true
+                    session.pointWindowStart = session.record.points.count
+                }
+            }
+            return
+        }
+        session.futureBatches = 0
         packet.boundary = session.boundary
         if session.strict {
             for point in samples.sorted(by: { $0.time < $1.time }) {
@@ -409,7 +452,7 @@ final class FlightLogService: @unchecked Sendable {
         let replay = !packet.boundary && (packet.points.contains { $0.time <= latestTime }
             || packet.rejectedTimes?.contains { $0 < latestTime } == true)
         let first = session.record.raw.count
-        let firstChanged = replay ? 1 : max(1, session.record.points.count)
+        let firstChanged = max(1, replay ? session.clockPointStart : session.record.points.count)
         session.analysis.append(packet, to: &session.record)
         packet.points = Array(session.record.raw.dropFirst(first))
         if !session.boundary, let latest = session.record.points.last, latest != prior, latest.time > session.rejectedThrough {
@@ -426,10 +469,12 @@ final class FlightLogService: @unchecked Sendable {
         }
         if replay {
             session.revision = UUID().uuidString
-            var events = session.record.events.filter { $0.kind != "source" }
-            events.append(contentsOf: packet.events)
-            events.sort { $0.time < $1.time }
-            packet.replacementEvents = events
+            let journal = session.record.events
+            let start = session.clockEventStart
+            var current = journal[start...].filter { $0.kind != "source" }
+            current.append(contentsOf: packet.events)
+            current.sort { $0.time < $1.time }
+            packet.replacementEvents = Array(journal[..<start]) + current
         }
     }
 
@@ -459,9 +504,9 @@ final class FlightLogService: @unchecked Sendable {
             if reset { phases = FlightLogPhaseSummary.analyze(data) }
         } else {
             phases = FlightLogPhaseSummary()
-            if info.covered > 0 {
-                let speed = info.distanceM / info.covered
-                phases?.avgGroundSpeedMps = min(speed, info.maxSpeedMps ?? speed)
+            phases?.avgGroundSpeedMps = info.motion?.average
+            if info.motion == nil, info.covered > 0 {
+                phases?.avgGroundSpeedMps = info.distanceM / info.covered
             }
         }
         let partial = FlightLogRecord(
@@ -475,11 +520,31 @@ final class FlightLogService: @unchecked Sendable {
                              phases: phases)
     }
 
+    func releaseCaches() {
+        libraryLock.withLock {
+            cached = nil
+            libraryStorage = nil
+        }
+        footprintLock.withLock {
+            footprintPaths.removeAll()
+            footprintStorage = nil
+        }
+    }
+
     func importGPX(from url: URL) throws -> FlightLogReply {
         try importTrack(from: url)
     }
 
     func importTrack(from url: URL) throws -> FlightLogReply {
+        if url.pathExtension.lowercased() == "simnavlog" {
+            let report = try libraryLock.withLock {
+                let result = try archive().importArchive(url)
+                cached = nil
+                return result
+            }
+            if report.imported > 0 { footprintLock.withLock { footprintPaths.removeAll() } }
+            return try .json(report)
+        }
         var record = try FlightLogExchange.readTrack(at: url)
         guard !record.points.isEmpty else { throw FlightLogError("empty") }
         record.summary.id = UUID().uuidString
@@ -497,21 +562,33 @@ final class FlightLogService: @unchecked Sendable {
 
     func library(_ request: FlightLogCommand) throws -> FlightLogReply {
         let id = request.id ?? ""
+        if request.action == "archive" || request.action == "deleteMany" {
+            guard let items = request.selection, (1...10_000).contains(items.count),
+                  items.allSatisfy({ UUID(uuidString: $0.id) != nil }),
+                  Set(items.map { $0.id.uppercased() }).count == items.count else { throw FlightLogError("invalid") }
+            if request.action == "deleteMany" {
+                try libraryLock.withLock {
+                    try archive().delete(items)
+                    cached = nil
+                }
+                return FlightLogReply()
+            }
+            return try FlightLogExports.stage(name: "Flight-Log.simnavlog") { url in
+                try FlightLogArchive.write(items, to: url) { item in
+                    let flight = try libraryLock.withLock { try savedRecord(item.id) }
+                    guard (flight.summary.revision ?? item.id) == item.revision else { throw FlightLogError("stale") }
+                    return flight
+                }
+            }
+        }
         if request.action == "export" {
             guard let options = request.options, ["gpx","geojson","csv","kml"].contains(options.format) else {
                 throw FlightLogError("invalid")
             }
             let record = try libraryLock.withLock { try savedRecord(id) }
             guard record.summary.state == "finished" else { throw FlightLogError("active") }
-            let url = FileManager.default.temporaryDirectory
-                .appendingPathComponent("Flight-Log-" + UUID().uuidString)
-                .appendingPathExtension(options.format)
-            do {
+            return try FlightLogExports.stage(name: "Flight-Log." + options.format) { url in
                 try FlightLogExchange.write(record, options: options, to: url)
-                return FlightLogReply(file: url)
-            } catch {
-                try? FileManager.default.removeItem(at: url)
-                throw error
             }
         }
         if request.action == "footprints" {
@@ -519,7 +596,8 @@ final class FlightLogService: @unchecked Sendable {
                 // Decoding a cold archive must not serialize list/edit/open.
                 // Take a second metadata snapshot after the slow pass so a
                 // concurrent deletion or rename doesn't reappear on the map.
-                let database = try FlightLogStore(directory: directory)
+                let database = try footprintStorage ?? FlightLogStore(directory: directory)
+                footprintStorage = database
                 let initial = try database.list().filter { $0.state == "finished" }
                 for summary in initial where footprintPaths[summary.id] == nil {
                     do {
@@ -540,8 +618,12 @@ final class FlightLogService: @unchecked Sendable {
                 var peakAlt: Double?
                 var peakSpeed: Double?
                 for summary in summaries {
-                    totalDistance += summary.distanceM
-                    totalDuration += summary.duration
+                    // Leave existing records intact, but ignore invalid totals
+                    // admitted by older archive validators.
+                    let distanceM = FlightLogArchive.summaryDistanceRange.contains(summary.distanceM) ? summary.distanceM : 0
+                    let duration = FlightLogArchive.summaryElapsedRange.contains(summary.duration) ? summary.duration : 0
+                    totalDistance += distanceM
+                    totalDuration += duration
                     if !summary.departure.isEmpty { airportSet.insert(summary.departure) }
                     if !summary.arrival.isEmpty { airportSet.insert(summary.arrival) }
                     if let alt = summary.maxAltitudeM { peakAlt = max(peakAlt ?? alt, alt) }
@@ -550,8 +632,8 @@ final class FlightLogService: @unchecked Sendable {
                         tracks.append(FlightLogFootprint(
                             id: summary.id, name: summary.name, flight: summary.flight,
                             departure: summary.departure, arrival: summary.arrival,
-                            started: summary.started, duration: summary.duration,
-                            distanceM: summary.distanceM, maxAltitudeM: summary.maxAltitudeM,
+                            started: summary.started, duration: duration,
+                            distanceM: distanceM, maxAltitudeM: summary.maxAltitudeM,
                             maxSpeedMps: summary.maxSpeedMps, favorite: summary.favorite,
                             untimed: summary.untimed, segments: simplified
                         ))
@@ -565,9 +647,12 @@ final class FlightLogService: @unchecked Sendable {
             }
         }
         if request.action == "open" {
-            let live = lock.withLock { () -> FlightLogPage? in
+            let live = try lock.withLock { () -> FlightLogPage? in
+                try recover()
                 guard let active, active.record.summary.id == id else { return nil }
-                return page(request, data: active.record, revision: active.revision)
+                var snapshot = active.record
+                snapshot.summary = active.summary
+                return page(request, data: snapshot, revision: active.revision)
             }
             if let live { return try .json(live) }
             let data = try libraryLock.withLock { try savedRecord(id) }
@@ -577,13 +662,50 @@ final class FlightLogService: @unchecked Sendable {
             let database = try archive()
             switch request.action {
             case "list":
-                var entries = try database.list()
-                let current = lock.withLock { active?.summary.compact }
+                // Never hold the writer lock while SQLite decodes a large
+                // library. Retry only if a start/finish crossed the snapshot.
+                var entries: [FlightLogSummary]
+                var current: FlightLogSummary?
+                while true {
+                    let before = try lock.withLock { try recover(); return lifecycle }
+                    entries = try database.list()
+                    let snapshot = lock.withLock { (lifecycle, active?.summary.compact) }
+                    if snapshot.0 == before {
+                        current = snapshot.1
+                        break
+                    }
+                }
                 for i in entries.indices {
                     if let current, current.id == entries[i].id { entries[i] = current }
                     entries[i].plan = []
                 }
                 return try .json(FlightLogIndex(records: entries, bytes: database.bytes, activeId: current?.id))
+            case "addMark":
+                var record = try savedRecord(id)
+                let expected = record.summary.revision ?? id
+                guard request.revision == expected else { throw FlightLogError("stale") }
+                guard let time = request.markTime, (-62_135_596_800..<253_402_300_800).contains(time),
+                      let text = request.name?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
+                      record.events.count < 10_000 else { throw FlightLogError("invalid") }
+                let index = request.sampleIndex
+                let point: FlightLogPoint?
+                if let index {
+                    guard record.points.indices.contains(index), record.points[index].segment > 0,
+                          record.points[index].time == time else { throw FlightLogError("stale") }
+                    point = record.points[index]
+                } else {
+                    guard record.summary.untimed != true, record.summary.discontinuousTime != true,
+                          time >= record.summary.started, time <= (record.summary.ended ?? record.points.last?.time ?? time)
+                    else { throw FlightLogError("invalid") }
+                    point = nil
+                }
+                let mark = FlightLogEvent(time: time, kind: "mark", text: String(text.prefix(256)),
+                                          lat: point?.lat, lon: point?.lon, positionTime: point?.time, sampleIndex: index)
+                record.events.append(mark)
+                record.summary.revision = UUID().uuidString
+                try database.edit(record.summary, events: record.events, expected: expected)
+                cached = record
+                return try .json(record.summary)
             case "edit", "delete":
                 var record = try savedRecord(id)
                 let expected = record.summary.revision ?? id

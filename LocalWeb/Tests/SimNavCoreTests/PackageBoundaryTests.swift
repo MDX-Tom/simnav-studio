@@ -270,6 +270,21 @@ final class PackageBoundaryTests: XCTestCase {
         XCTAssertEqual(adapted.body, body)
     }
 
+    func testFlightLogSeparatesUnavailableStorageAndInvalidRequests() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("FlightLog/log.sqlite"),
+                                                withIntermediateDirectories: true)
+        let planner = PlannerService(dataStore: LocalDataStore(databaseURL: root.appendingPathComponent("navdata.sqlite")))
+        let withoutLibrary = SimNavRuntimeRouter(plannerService: planner)
+        let post = RuntimeRequest(method: "POST", path: "/api/log", body: Data(#"{"action":"list"}"#.utf8))
+        XCTAssertEqual(withoutLibrary.handle(post).status, 503)
+        XCTAssertEqual(withoutLibrary.handle(.init(method: "GET", path: "/api/log")).status, 405)
+        let service = SimNavRuntimeRouter(plannerService: planner, flightLog: FlightLogService(root: root, deviceHost: false))
+        XCTAssertEqual(service.handle(post).status, 500)
+        XCTAssertEqual(service.handle(.init(method: "POST", path: "/api/log")).status, 400)
+    }
+
     func testCoreRouteListIsExplicitAndDuplicateFree() {
         let routes = SimNavRuntimeRouter.coreRoutes
         XCTAssertEqual(routes.count, Set(routes).count)

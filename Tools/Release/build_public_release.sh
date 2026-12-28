@@ -169,14 +169,19 @@ if [ ! -d "$IOS_APP" ]; then
   echo "Unsigned iOS app not found: $IOS_APP" >&2
   exit 3
 fi
-if [ -e "$IOS_APP/embedded.mobileprovision" ] || [ -e "$IOS_APP/_CodeSignature" ]; then
-  echo "Unsigned iOS build unexpectedly contains provisioning/signature material." >&2
+if [ ! -d "$IOS_APP/PlugIns/FlightLog.appex" ] || \
+   [ -n "$(find "$IOS_APP" \( -name embedded.mobileprovision -o -name _CodeSignature \) -print -quit)" ]; then
+  echo "Expected an unsigned iOS app and FlightLog extension without provisioning material." >&2
   exit 3
 fi
-IOS_EXECUTABLE="$IOS_APP/$(
-  /usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$IOS_APP/Info.plist"
-)"
-xcrun strip -S -x "$IOS_EXECUTABLE"
+for bundle in "$IOS_APP" "$IOS_APP"/PlugIns/*.appex; do
+  executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$bundle/Info.plist")"
+  if [ -z "$executable" ] || [[ "$executable" == */* ]] || [ ! -f "$bundle/$executable" ] || [ -L "$bundle/$executable" ]; then
+    echo "Missing or invalid iOS executable in $(basename "$bundle")." >&2
+    exit 3
+  fi
+  xcrun strip -S -x "$bundle/$executable"
+done
 
 /usr/bin/ditto "$IOS_APP" "$WORK_DIR/ios-stage/Payload/$APP_DISPLAY_NAME.app"
 find "$WORK_DIR/ios-stage" -name '.DS_Store' -delete

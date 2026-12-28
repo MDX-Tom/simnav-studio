@@ -7,6 +7,8 @@ struct FlightLogCoordinate: Codable, Equatable, Sendable {
 }
 
 struct FlightLogPoint: Codable, Equatable, Sendable {
+    static let futureTolerance: TimeInterval = 5
+
     var time: Double
     var lat: Double
     var lon: Double
@@ -38,6 +40,7 @@ struct FlightLogEvent: Codable, Equatable, Sendable {
     var lat: Double?
     var lon: Double?
     var positionTime: Double?
+    var sampleIndex: Int?
 }
 
 struct FlightLogPressure: Codable, Equatable, Sendable {
@@ -66,6 +69,7 @@ struct FlightLogSummary: Codable, Equatable, Sendable {
     var covered: Double = 0
     var altitudeCovered: Double = 0
     var longestGap: Double = 0
+    var motion: FlightLogMotion?
     var untimed: Bool?
     var discontinuousTime: Bool?
     var revision: String?
@@ -98,6 +102,7 @@ struct FlightLogBatch: Codable, Sendable {
     var annotation: FlightLogEvent?
     var replacementEvents: [FlightLogEvent]?
     var imported: Bool?
+    var importedRaw: [FlightLogPoint]?
     var breaks: [Int]?
     var rejectedTimes: [Double]?
 }
@@ -133,6 +138,7 @@ struct FlightLogPhaseSummary: Codable, Equatable, Sendable {
     var maxCabinAltitudeM: Double?
     var minCabinPressureHPa: Double?
     var maxCabinRateMps: Double?
+    var maxCabinRateTime: Double?
 }
 
 struct FlightLogFootprint: Codable, Equatable, Sendable {
@@ -192,6 +198,7 @@ struct FlightLogDevice: Codable, Equatable, Sendable {
     var pressure = "unavailable"
     var error: String?
     var receiving = false
+    var canResumeAccessory: Bool?
 }
 
 enum FlightLogSourceEvent: Sendable {

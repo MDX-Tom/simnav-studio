@@ -7,22 +7,40 @@ enum FlightLogExchange {
     static let maximumBytes = 512 * 1024 * 1024
     static let maximumPoints = 1_000_000
     private static let forbidden = [Data([0]), Data("<!DOCTYPE".utf8), Data("<!ENTITY".utf8)]
+    private static let xmlScanOverlap = (forbidden.map(\.count).max() ?? 1) - 1
 
     static func readGPX(at url: URL) throws -> FlightLogRecord {
-        let file = try FileHandle(forReadingFrom: url)
-        defer { try? file.close() }
-        var size = 0
-        var overlap = Data()
-        while let chunk = try file.read(upToCount: 256 * 1024), !chunk.isEmpty {
-            size += chunk.count
-            guard size <= maximumBytes else { throw FlightLogError("size") }
-            overlap.append(chunk)
-            try validate(overlap)
-            overlap = Data(overlap.suffix(8))
-        }
-        guard size > 0 else { throw FlightLogError("size") }
+        try parse(validatedXMLStream(at: url))
+    }
+
+    private static func validatedXMLStream(at url: URL) throws -> InputStream {
         guard let stream = InputStream(url: url) else { throw FlightLogError("invalid") }
-        return try parse(stream)
+        stream.open()
+        defer { stream.close() }
+        var buffer = [UInt8](repeating: 0, count: 256 * 1024 + xmlScanOverlap)
+        var prefix = 0
+        var total = 0
+        while true {
+            let length = buffer.withUnsafeMutableBufferPointer { bytes in
+                stream.read(bytes.baseAddress!.advanced(by: prefix), maxLength: bytes.count - prefix)
+            }
+            guard length >= 0 else { throw FlightLogError("invalid") }
+            if length == 0 { break }
+            total += length
+            guard total <= maximumBytes else { throw FlightLogError("size") }
+            let count = prefix + length
+            // FileHandle.read(upToCount:) can retain every bridged chunk in
+            // the caller's autorelease pool. Scan one recycled buffer instead.
+            // The no-copy view never escapes this synchronous validation.
+            try buffer.withUnsafeMutableBufferPointer { bytes in
+                try validate(Data(bytesNoCopy: bytes.baseAddress!, count: count, deallocator: .none))
+            }
+            prefix = min(xmlScanOverlap, count)
+            for i in 0..<prefix { buffer[i] = buffer[count - prefix + i] }
+        }
+        guard total > 0 else { throw FlightLogError("size") }
+        guard let input = InputStream(url: url) else { throw FlightLogError("invalid") }
+        return input
     }
 
     static func readGPX(_ data: Data) throws -> FlightLogRecord {
@@ -71,20 +89,7 @@ enum FlightLogExchange {
     }
 
     static func readKML(at url: URL) throws -> FlightLogRecord {
-        let file = try FileHandle(forReadingFrom: url)
-        defer { try? file.close() }
-        var size = 0
-        var overlap = Data()
-        while let chunk = try file.read(upToCount: 256 * 1024), !chunk.isEmpty {
-            size += chunk.count
-            guard size <= maximumBytes else { throw FlightLogError("size") }
-            overlap.append(chunk)
-            try validate(overlap)
-            overlap = Data(overlap.suffix(8))
-        }
-        guard size > 0 else { throw FlightLogError("size") }
-        guard let stream = InputStream(url: url) else { throw FlightLogError("invalid") }
-        return try parseKML(stream)
+        try parseKML(validatedXMLStream(at: url))
     }
 
     static func readKML(_ data: Data) throws -> FlightLogRecord {
@@ -125,7 +130,7 @@ enum FlightLogExchange {
         do {
             try Data().write(to: staging, options: .withoutOverwriting)
             defer { try? FileManager.default.removeItem(at: staging) }
-            let output = try Output(staging)
+            let output = try FlightLogOutput(staging)
             switch options.format {
             case "gpx": try export.gpx(output)
             case "csv": try export.csv(output)
@@ -133,10 +138,6 @@ enum FlightLogExchange {
             default: try export.geoJSON(output)
             }
             try output.finish()
-            if ["gpx", "csv", "kml"].contains(options.format) {
-                let size = try staging.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-                guard size <= maximumBytes else { throw FlightLogError("range") }
-            }
             if FileManager.default.fileExists(atPath: url.path) {
                 // FileManager.replaceItemAt is unavailable on Windows.
                 try Data(contentsOf: staging, options: .alwaysMapped).write(to: url, options: .atomic)
@@ -173,11 +174,18 @@ private func validTime(_ time: Double) -> Bool {
 // original UNIX value, not a rounded Date, for the fractional digits.
 private func timestamp(_ time: Double) -> String {
     let seconds = time.rounded(.down)
+    let remainder = time - seconds
+    // Tiny negative epochs can round the remainder up to 1. Keep that
+    // carry rather than formatting a timestamp one second too early.
+    if remainder == 1 { return utc.format(Date(timeIntervalSince1970: seconds + 1)) }
     let text = utc.format(Date(timeIntervalSince1970: seconds))
-    guard time != seconds else { return text }
-    let fraction = decimal(time >= 0 ? time : time - seconds)
+    guard remainder > 0 else { return text }
+    let fraction = decimal(time >= 0 ? time : remainder)
     guard let dot = fraction.firstIndex(of: ".") else { return text }
-    return text.dropLast() + fraction[dot...] + "Z"
+    // Match parseTime's 48-byte limit (21 bytes before fractional digits).
+    let digits = fraction[fraction.index(after: dot)...].prefix(27)
+    guard digits.contains(where: { $0 != "0" }) else { return text }
+    return text.dropLast() + "." + digits + "Z"
 }
 
 private func parseTime(_ text: String) -> Double? {
@@ -227,15 +235,17 @@ private func decimal(_ value: Double) -> String {
     return sign + digits.prefix(split) + "." + digits.dropFirst(split)
 }
 
-private extension FlightLogPoint {
-    var untimed: Bool { quality == "untimed" }
+extension FlightLogPoint {
+    fileprivate var untimed: Bool { quality == "untimed" }
 
-    var usable: Bool {
+    var usableForExchange: Bool {
         segment > 0 && validTime(time) && validCoordinate(lat, lon)
             && source != "simulated" && (quality == "good" || quality == "weak" || untimed)
             && (0...100).contains(horizontalM ?? 0) && fix != "none"
     }
+}
 
+private extension FlightLogPoint {
     // A GPX elevation need not carry a vertical accuracy. A supplied
     // invalid accuracy, however, invalidates both datums independently of XY.
     var usableHeight: Bool {
@@ -411,7 +421,7 @@ private final class TrackReader: NSObject, XMLParserDelegate {
         // genuine 1970-01-01 fix. Never promote a rejected fix to "untimed".
         let missingTime = point.time.isNaN
         if missingTime { point.time = 0 }
-        guard point.usable, missingTime || !point.untimed else {
+        guard point.usableForExchange, missingTime || !point.untimed else {
             newSegment = true
             return
         }
@@ -528,16 +538,21 @@ private extension FlightLogEvent {
 
 // MARK: - Shared export selection and bounded output
 
-private final class Output {
+final class FlightLogOutput {
     private let handle: FileHandle
+    private var remainingBytes: Int
     private var buffer = Data()
 
-    init(_ url: URL) throws {
+    init(_ url: URL, maximumBytes: Int = FlightLogExchange.maximumBytes) throws {
         handle = try FileHandle(forWritingTo: url)
+        remainingBytes = maximumBytes
     }
 
     func append(_ text: String) throws {
-        buffer.append(contentsOf: text.utf8)
+        let bytes = text.utf8
+        guard bytes.count <= remainingBytes else { throw FlightLogError("range") }
+        remainingBytes -= bytes.count
+        buffer.append(contentsOf: bytes)
         if buffer.count >= 64 * 1024 {
             try handle.write(contentsOf: buffer)
             buffer.removeAll(keepingCapacity: true)
@@ -561,7 +576,7 @@ private struct Export {
     init(_ record: FlightLogRecord, _ options: FlightLogExportOptions) throws {
         guard options.trim.isFinite, options.trim >= 0,
               options.from?.isFinite != false, options.to?.isFinite != false else { throw FlightLogError("invalid") }
-        var selected = record.points.indices.filter { record.points[$0].usable }
+        var selected = record.points.indices.filter { record.points[$0].usableForExchange }
         let times = selected.lazy.map { record.points[$0].time }
         guard let first = times.min(), let last = times.max() else { throw FlightLogError("empty") }
         // Overlapping UTC windows have no reliable notion of acquisition-order ends.
@@ -648,7 +663,7 @@ private func location(_ lat: Double, _ lon: Double) -> String {
 }
 
 private extension Export {
-    func gpx(_ out: Output) throws {
+    func gpx(_ out: FlightLogOutput) throws {
         try out.append("""
         <?xml version="1.0" encoding="UTF-8"?>
         <gpx version="1.1" creator="SimNav Studio" xmlns="\(gpxNamespace)" xmlns:log="\(logNamespace)">
@@ -729,7 +744,7 @@ private func number(_ value: Double?) -> String {
 }
 
 private extension Export {
-    func csv(_ out: Output) throws {
+    func csv(_ out: FlightLogOutput) throws {
         var header = "record,segment,sequence,type,time_utc,lat_deg,lon_deg,msl_m,hae_m,"
             + "horizontal_accuracy_m,vertical_accuracy_m,speed_mps,course_deg,speed_accuracy_mps,"
             + "course_accuracy_deg,source,quality,received_utc,fix,satellites,hdop"
@@ -839,7 +854,7 @@ private extension Export {
         }
     }
 
-    func geoJSON(_ out: Output) throws {
+    func geoJSON(_ out: FlightLogOutput) throws {
         try out.append("{\"type\":\"FeatureCollection\",\"features\":[")
         var separator = ""
         try segments { segment, group in
@@ -892,7 +907,7 @@ private extension Export {
 
     // MARK: - KML 2.2 (3D Google Earth)
 
-    func kml(_ out: Output) throws {
+    func kml(_ out: FlightLogOutput) throws {
         let extrude = options.kmlExtrude ?? true
         try out.append("""
         <?xml version="1.0" encoding="UTF-8"?>
@@ -985,7 +1000,7 @@ private extension Export {
 
 private final class KMLTrackReader: NSObject, XMLParserDelegate {
     private enum Node {
-        case root, document, placemark, lineString, point, gxTrack, field, ignored
+        case root, document, placemark, lineString, point, gxMultiTrack, gxTrack, field, ignored
     }
 
     private var path: [Node] = []
@@ -999,6 +1014,7 @@ private final class KMLTrackReader: NSObject, XMLParserDelegate {
     private var exportedSegment: String?
     private var previousExportedSegment: String?
     private var absoluteAltitude = false
+    private var multiTrackAltitude: [Bool] = []
     private var gxWhens: [Double?] = []
     private var gxCoords: [(lat: Double, lon: Double, alt: Double?)] = []
     private var points: [FlightLogPoint] = []
@@ -1014,7 +1030,8 @@ private final class KMLTrackReader: NSObject, XMLParserDelegate {
 
     func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI uri: String?,
                 qualifiedName: String?, attributes attrs: [String: String]) {
-        guard path.count < 32, attrs.count <= 64, name.utf8.count <= 256 else { return fail(parser, "size") }
+        guard path.count < 32, attrs.count <= 64, name.utf8.count <= 256,
+              attrs.values.allSatisfy({ $0.utf8.count <= 16_384 }) else { return fail(parser, "size") }
         let local = name.lowercased()
         if path.isEmpty {
             guard local == "kml" else { return fail(parser, "invalid") }
@@ -1033,8 +1050,11 @@ private final class KMLTrackReader: NSObject, XMLParserDelegate {
             trackStyle = false
             let id = attrs["id"] ?? ""
             exportedSegment = id.hasPrefix("simnav-s") ? id.components(separatedBy: "-p").first : nil
+        case "multitrack":
+            node = .gxMultiTrack
+            multiTrackAltitude.append(false)
         case "linestring", "point", "track":
-            absoluteAltitude = false
+            absoluteAltitude = local == "track" && parent == .gxMultiTrack && multiTrackAltitude.last == true
             if local == "linestring" { node = .lineString }
             else if local == "point" { node = .point }
             else {
@@ -1043,7 +1063,7 @@ private final class KMLTrackReader: NSObject, XMLParserDelegate {
                 gxCoords.removeAll(keepingCapacity: true)
             }
         case "styleurl", "altitudemode", "name", "description", "coordinates", "when", "coord":
-            if parent == .document || parent == .placemark || parent == .lineString || parent == .point || parent == .gxTrack || local == "when" {
+            if parent == .document || parent == .placemark || parent == .lineString || parent == .point || parent == .gxTrack || parent == .gxMultiTrack || local == "when" {
                 node = .field
                 field = local
                 text = ""
@@ -1078,7 +1098,9 @@ private final class KMLTrackReader: NSObject, XMLParserDelegate {
             case "styleurl":
                 if parent == .placemark { trackStyle = trimmed == "#simnavTrack" }
             case "altitudemode":
-                if parent == .lineString || parent == .point || parent == .gxTrack {
+                if parent == .gxMultiTrack {
+                    multiTrackAltitude[multiTrackAltitude.count - 1] = trimmed.lowercased() == "absolute"
+                } else if parent == .lineString || parent == .point || parent == .gxTrack {
                     absoluteAltitude = trimmed.lowercased() == "absolute"
                 }
             case "name":
@@ -1114,6 +1136,8 @@ private final class KMLTrackReader: NSObject, XMLParserDelegate {
             default:
                 break
             }
+        case .gxMultiTrack:
+            multiTrackAltitude.removeLast()
         case .gxTrack:
             previousExportedSegment = nil
             consumeGxTrack(parser: parser)
@@ -1230,7 +1254,22 @@ private enum CSVTrackReader {
         private var count = 0
         private var total = 0
 
-        init(_ stream: InputStream) { self.stream = stream }
+        init(_ stream: InputStream) throws {
+            self.stream = stream
+            // Fill at least the three-byte UTF-8 prefix before checking for a
+            // BOM. A short first read must not shrink all subsequent buffers.
+            while count < 3 && stream.streamStatus != .atEnd {
+                let offset = count
+                let read = buffer.withUnsafeMutableBufferPointer { bytes in
+                    stream.read(bytes.baseAddress!.advanced(by: offset), maxLength: bytes.count - offset)
+                }
+                guard read >= 0 else { throw FlightLogError("invalid") }
+                if read == 0 { break }
+                count += read
+            }
+            total = count
+            if count >= 3 && buffer.starts(with: [0xef, 0xbb, 0xbf]) { index = 3 }
+        }
 
         private mutating func nextByte() throws -> UInt8? {
             if index == count {
@@ -1251,6 +1290,7 @@ private enum CSVTrackReader {
             var field: [UInt8] = []
             var quoted = false
             var afterQuote = false
+            var quotePadding = false
             var bytes = 0
             func finishField() throws {
                 guard row.count < 1024 else { throw FlightLogError("size") }
@@ -1258,6 +1298,7 @@ private enum CSVTrackReader {
                 row.append(value)
                 field.removeAll(keepingCapacity: true)
                 afterQuote = false
+                quotePadding = false
             }
             while let byte = try nextByte() {
                 bytes += 1
@@ -1269,10 +1310,13 @@ private enum CSVTrackReader {
                         afterQuote = true
                     } else { field.append(byte) }
                 } else if byte == 34, afterQuote {
+                    guard !quotePadding else { throw FlightLogError("invalid") }
                     field.append(byte)
                     quoted = true
                     afterQuote = false
-                } else if byte == 34, field.isEmpty {
+                } else if byte == 34 {
+                    guard field.allSatisfy({ $0 == 32 || $0 == 9 }) else { throw FlightLogError("invalid") }
+                    field.removeAll(keepingCapacity: true)
                     quoted = true
                 } else if byte == 44 {
                     try finishField()
@@ -1282,6 +1326,7 @@ private enum CSVTrackReader {
                     return row
                 } else if afterQuote {
                     guard byte == 32 || byte == 9 else { throw FlightLogError("invalid") }
+                    quotePadding = true
                 } else {
                     field.append(byte)
                 }
@@ -1296,7 +1341,7 @@ private enum CSVTrackReader {
     static func parse(_ stream: InputStream) throws -> FlightLogRecord {
         stream.open()
         defer { stream.close() }
-        var rows = Rows(stream)
+        var rows = try Rows(stream)
         guard let first = try rows.next() else { throw FlightLogError("empty") }
         let header = first.map {
             $0.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1331,6 +1376,7 @@ private enum CSVTrackReader {
         let pressureIdx = col("pressure_hpa")
         let relAltIdx = col("relative_m")
         let qualityIdx = col("quality")
+        let sourceIdx = col("source")
         let receivedIdx = col("received_utc")
         let speedAccuracyIdx = col("speed_accuracy_mps")
         let courseAccuracyIdx = col("course_accuracy_deg")
@@ -1403,9 +1449,17 @@ private enum CSVTrackReader {
                 lat = finite(Double(value(latIdx)))
                 lon = finite(Double(value(lonIdx)))
             }
-            let hAcc = finite(Double(value(hAccIdx)))
+            func accuracy(_ column: Int?) -> Double? {
+                let raw = value(column)
+                return raw.isEmpty ? nil : finite(Double(raw)) ?? -1
+            }
+            let hAcc = accuracy(hAccIdx)
+            let qualityCode = value(qualityIdx).lowercased()
             guard let lat, let lon, validCoordinate(lat, lon), (0...100).contains(hAcc ?? 0),
-                  value(fixIdx) != "none", rawTime.isEmpty || parsedTime != nil else {
+                  value(fixIdx).lowercased() != "none", value(sourceIdx).lowercased() != "simulated",
+                  ["", "good", "weak", "untimed"].contains(qualityCode),
+                  qualityCode != "untimed" || parsedTime == nil,
+                  (rawTime.isEmpty && rawUnix.isEmpty) || parsedTime != nil else {
                 breakBeforeNext = true
                 continue
             }
@@ -1440,13 +1494,13 @@ private enum CSVTrackReader {
                 guard let c = finite(Double(value(courseIdx))), (0...360).contains(c) else { return nil }
                 return c == 360 ? 0 : c
             }()
-            let vAcc = finite(Double(value(vAccIdx)))
+            let vAcc = accuracy(vAccIdx)
             let hae = finite(Double(value(haeIdx)))
 
             let isTimed = parsedTime != nil
             if isTimed { timed = true }
             var quality = isTimed ? "good" : "untimed"
-            if isTimed, value(qualityIdx) == "weak" { quality = "weak" }
+            if isTimed, qualityCode == "weak" { quality = "weak" }
             if isTimed, let hAcc, hAcc == 0 || hAcc > 30 { quality = "weak" }
             if isTimed, let vAcc, vAcc <= 0 || vAcc > 50 { quality = "weak" }
 
@@ -1454,8 +1508,8 @@ private enum CSVTrackReader {
             var point = FlightLogPoint(
                 time: parsedTime ?? 0, lat: lat, lon: lon, altitudeM: msl, ellipsoidM: hae,
                 horizontalM: hAcc, verticalM: vAcc, speedMps: speedMps, course: course,
-                speedAccuracy: finite(Double(value(speedAccuracyIdx))),
-                courseAccuracy: finite(Double(value(courseAccuracyIdx))),
+                speedAccuracy: accuracy(speedAccuracyIdx),
+                courseAccuracy: accuracy(courseAccuracyIdx),
                 source: "import", quality: quality, segment: segmentNumber,
                 received: parseTime(value(receivedIdx)), fix: fix.isEmpty ? nil : String(fix.prefix(32)),
                 satellites: Int(value(satellitesIdx)).flatMap { $0 >= 0 ? $0 : nil },

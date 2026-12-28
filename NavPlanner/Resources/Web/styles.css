@@ -1,4 +1,10 @@
+html[data-theme-switching] :is(button, input, select, textarea, .level-options span, .settings-switch-track, .status, .global-toast, .leaflet-control a) {
+  transition-duration: 0s !important;
+}
+
 :root {
+  --scroll-track: color-mix(in srgb, var(--muted) 7%, transparent);
+  --scroll-thumb: color-mix(in srgb, var(--muted) 52%, transparent);
   color-scheme: dark;
   --device-font-size-reduction: 0px;
   --ui-zoom-scale: 1;
@@ -84,8 +90,7 @@
     linear-gradient(180deg, #0d1422 0%, var(--bg) 100%);
 }
 
-html[data-theme="day"],
-html[data-theme-mode="day"] {
+html[data-theme="day"] {
   color-scheme: light;
   --bg: #edf1f6;
   --panel: rgba(255, 255, 255, 0.96);
@@ -170,7 +175,7 @@ html[data-theme="night"][data-dark-map-enabled="false"] {
 
 /* UI controls use the same active blue as the mobile tab bar. These scoped
    variables stop the map renderer from inheriting the product control color. */
-html[data-theme="day"] :is(.planner-panel, .detail-panel, .mobile-bottom-tabs) {
+html[data-theme="day"] :is(.planner-panel, .detail-panel, .mobile-bottom-tabs, #overlayDensityPopover) {
   --action-active-border: rgba(10, 88, 136, 0.72);
   --action-active-background:
     linear-gradient(180deg, rgba(26, 116, 164, 0.98), rgba(8, 76, 121, 0.96));
@@ -194,8 +199,7 @@ html[data-theme="day"] :is(.planner-panel, .detail-panel, .mobile-bottom-tabs) {
 }
 
 @media (prefers-color-scheme: light) {
-  html:not([data-theme]),
-  html[data-theme-mode="system"] {
+  html:not([data-theme]) {
     color-scheme: light;
     --bg: #edf1f6;
     --panel: rgba(255, 255, 255, 0.96);
@@ -341,12 +345,12 @@ svg {
 }
 
 ::-webkit-scrollbar-track {
-  background: rgba(255, 255, 255, 0.035);
+  background: var(--scroll-track);
   border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: linear-gradient(180deg, rgba(8, 86, 151, 0.5), rgba(4, 54, 104, 0.42));
+  background: var(--scroll-thumb);
   background-clip: padding-box;
   border: 2px solid transparent;
   border-radius: 999px;
@@ -442,58 +446,6 @@ html[data-runtime="web"] .shell {
   transform: scale3d(0.92, 0.96, 1);
 }
 
-html[data-theme="day"] .layout-rail-button,
-html[data-theme-mode="day"] .layout-rail-button {
-  border-color: rgba(47, 92, 116, 0.18);
-  background:
-    radial-gradient(circle at 50% 18%, rgba(52, 146, 180, 0.12), transparent 44%),
-    linear-gradient(180deg, rgba(252, 254, 255, 0.96), rgba(225, 240, 247, 0.9));
-  color: rgba(43, 84, 108, 0.86);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.9),
-    inset 0 -1px 0 rgba(36, 125, 162, 0.06),
-    0 8px 16px rgba(43, 67, 89, 0.08);
-}
-
-html[data-theme="day"] .layout-rail-button:hover,
-html[data-theme-mode="day"] .layout-rail-button:hover {
-  border-color: rgba(36, 125, 162, 0.34);
-  background:
-    radial-gradient(circle at 50% 18%, rgba(44, 139, 176, 0.18), transparent 46%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(232, 245, 250, 0.94));
-  color: #183041;
-  box-shadow:
-    0 0 14px rgba(36, 125, 162, 0.1),
-    inset 0 1px 0 rgba(255, 255, 255, 0.96);
-}
-
-@media (prefers-color-scheme: light) {
-  html:not([data-theme]) .layout-rail-button,
-  html[data-theme-mode="system"] .layout-rail-button {
-    border-color: rgba(47, 92, 116, 0.18);
-    background:
-      radial-gradient(circle at 50% 18%, rgba(52, 146, 180, 0.12), transparent 44%),
-      linear-gradient(180deg, rgba(252, 254, 255, 0.96), rgba(225, 240, 247, 0.9));
-    color: rgba(43, 84, 108, 0.86);
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.9),
-      inset 0 -1px 0 rgba(36, 125, 162, 0.06),
-      0 8px 16px rgba(43, 67, 89, 0.08);
-  }
-
-  html:not([data-theme]) .layout-rail-button:hover,
-  html[data-theme-mode="system"] .layout-rail-button:hover {
-    border-color: rgba(36, 125, 162, 0.34);
-    background:
-      radial-gradient(circle at 50% 18%, rgba(44, 139, 176, 0.18), transparent 46%),
-      linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(232, 245, 250, 0.94));
-    color: #183041;
-    box-shadow:
-      0 0 14px rgba(36, 125, 162, 0.1),
-      inset 0 1px 0 rgba(255, 255, 255, 0.96);
-  }
-}
-
 .layout-rail-icon {
   width: 11px;
   height: 38px;
@@ -574,6 +526,7 @@ html[data-theme-mode="day"] .layout-rail-button:hover {
 }
 
 .map-wrap {
+  container: map-workspace / inline-size;
   grid-area: map;
   position: relative;
   overflow: hidden;
@@ -625,7 +578,7 @@ html[data-dark-map-active="true"] #map {
 /* Lightweight global toast host for cross-tab & mobile feedback */
 #globalToastHost,
 .global-toast-host {
-  position: fixed;
+  position: absolute;
   top: max(14px, env(safe-area-inset-top));
   left: 50%;
   transform: translateX(-50%);
@@ -634,8 +587,20 @@ html[data-dark-map-active="true"] #map {
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  width: min(440px, calc(100vw - 24px));
+  width: min(440px, max(100% - 100px, 70%));
+  max-width: calc(100% - 12px);
+  max-height: calc(100% - 60px);
+  overflow-wrap: anywhere;
   pointer-events: none;
+}
+
+#map:is([data-map-height-band="compact"], [data-map-height-band="tight"]) ~ #globalToastHost,
+body[data-mobile-keyboard="open"] #globalToastHost {
+  width: min(440px, max(112px, 100% - 210px));
+}
+
+@container map-workspace (max-width: 399px) {
+  #globalToastHost .global-toast { padding: 6px 8px; font-size: 10.5px; text-wrap: balance; }
 }
 
 body[data-telemetry-active="true"] #globalToastHost,
@@ -652,9 +617,10 @@ body[data-telemetry-active="true"] .global-toast-host {
 
 .global-toast {
   pointer-events: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
+  min-width: 0;
+  max-height: 100%;
+  overflow: auto;
+  display: block;
   max-width: 100%;
   padding: 9px 14px;
   border-radius: 12px;

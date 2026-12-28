@@ -33,9 +33,43 @@
   min-width: 0;
 }
 
+.log-manage-menu select {
+  min-width: 0;
+  width: 100%;
+  font: inherit;
+  font-size: 12px;
+  padding: 6px;
+}
+.log-manage-menu .log-lib-row { flex-wrap: wrap; }
+.log-manage-menu button { min-height: 32px; flex: 1 1 auto; margin: 0; }
+.log-manage-menu button[aria-pressed="true"] {
+  color: var(--action-active-color);
+  background: var(--action-active-background);
+}
+.log-lib-search-row .log-manage {
+  min-height: 36px;
+  min-width: 38px;
+  padding: 0 9px;
+  margin: 0;
+}
+.log-visit-filter { display: flex; flex-wrap: wrap; gap: 5px; max-height: 160px; overflow: auto; }
+.log-visit-filter button { font-size: 11px; padding: 5px 7px; }
+.log-flight-card.is-selected {
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.log-flight-open[aria-pressed="true"] .log-flight-title::before {
+  content: "✓ ";
+  color: var(--accent);
+}
+#logSection [role="option"][aria-selected="true"] {
+  background: var(--action-active-background);
+  color: var(--action-active-color);
+}
+
 .log-lib-search-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 7px;
   align-items: center;
 }
@@ -330,6 +364,41 @@ html[data-theme="day"] .log-lib-card {
 .log-library input:disabled {
   text-decoration: line-through;
   opacity: 0.6;
+}
+
+.log-card-options {
+  display: flex;
+  gap: 5px 12px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.log-card-options .level-options { min-width: 104px; }
+.log-card-options .log-lib-switch { flex: 1 1 auto; }
+
+@container (max-width: 260px) {
+  .log-flight-card, .log-lib-card { padding: 7px; }
+  .log-flight-actions {
+    grid-template-columns: 34px repeat(2, minmax(0, 1fr));
+    gap: 4px;
+  }
+  /* The card itself is the open action in a narrow landscape panel. */
+  .log-flight-actions .log-open-again { display: none; }
+  #logSection .log-flight-actions .log-lib-btn:not(.log-star-btn) {
+    min-width: 0;
+    padding-inline: 2px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .log-flight-actions.is-confirm { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .log-flight-actions.is-confirm > :first-child { grid-column: 1 / -1; }
+  .log-lib-filter-row { flex-wrap: wrap; gap: 3px; }
+  .log-lib-filter-btn { padding-inline: 6px; }
+  .log-lib-body .level-options:has(input[name="format"]) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 /* Souvenir Flight Card Canvas preview */

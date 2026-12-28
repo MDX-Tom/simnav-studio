@@ -1,4 +1,4 @@
-import { importedGapLimit, startsSegment } from "./log-profile.js";
+import { importedGapLimit, niceScale, startsSegment } from "./log-profile.js";
 
 const STAR_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2 14.8 8.9l6.3.9-4.5 4.4 1.1 6.3L12 17.5 6.3 20.5l1.1-6.3-4.5-4.4 6.3-.9Z"/></svg>`;
 
@@ -88,7 +88,17 @@ export function attachAirportAutocomplete(input, searchAirports) {
 
   let timer = 0;
   let seq = 0;
+  let highlighted = -1;
+  input.setAttribute("role", "combobox");
+  input.setAttribute("aria-autocomplete", "list");
+  input.setAttribute("aria-expanded", "false");
+  menu.id = "fl-candidates-" + (input.id || input.name || "airport");
+  input.setAttribute("aria-controls", menu.id);
+  menu.setAttribute("role", "listbox");
   function hide() {
+    highlighted = -1;
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
     seq++;
     clearTimeout(timer);
     menu.classList.add("hidden");
@@ -116,14 +126,18 @@ export function attachAirportAutocomplete(input, searchAirports) {
         const code = element("strong", "", ap.ident || "");
         const detail = element("span", "", [ap.iata, ap.name].filter(Boolean).join(" · "));
         btn.append(code, detail);
-        btn.addEventListener("pointerdown", e => {
-          e.preventDefault();
+        btn.id = menu.id + "-" + menu.childElementCount;
+        btn.setAttribute("role", "option");
+        btn.tabIndex = -1;
+        btn.addEventListener("mousedown", e => e.preventDefault());
+        btn.addEventListener("click", () => {
           input.value = ap.ident || "";
           input.dispatchEvent(new Event("input", { bubbles: true }));
           hide();
         });
         menu.append(btn);
       }
+      input.setAttribute("aria-expanded", "true");
       menu.classList.remove("hidden");
     } catch {
       if (id === seq) hide();
@@ -136,7 +150,22 @@ export function attachAirportAutocomplete(input, searchAirports) {
   };
   const onBlur = hide;
   const onKeyDown = (e) => {
-    if (e.key === "Escape") hide();
+    if (e.isComposing || menu.classList.contains("hidden")) return;
+    if (e.key === "Escape") return hide();
+    if (e.key === "Enter" && highlighted >= 0) {
+      e.preventDefault();
+      menu.children[highlighted].click();
+      return;
+    }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    const total = menu.childElementCount;
+    highlighted = e.key === "ArrowDown" ? (highlighted + 1) % total
+      : highlighted <= 0 ? total - 1 : highlighted - 1;
+    [...menu.children].forEach((button, index) => button.ariaSelected = String(index === highlighted));
+    const choice = menu.children[highlighted];
+    input.setAttribute("aria-activedescendant", choice.id);
+    choice.scrollIntoView({ block: "nearest" });
   };
   input.addEventListener("input", onInput);
   input.addEventListener("blur", onBlur);
@@ -167,7 +196,7 @@ function exportIndices(points) {
 }
 
 // Render high-DPI bilingual Flight Souvenir Card onto a 1200x720 canvas.
-function drawSouvenirCard(canvas, record, { metric, t, formatDistance, formatDuration }) {
+export function drawSouvenirCard(canvas, record, { metric, t, formatDistance, formatDuration, theme, redact }) {
   const W = 1200;
   const H = 720;
   canvas.width = W;
@@ -175,7 +204,7 @@ function drawSouvenirCard(canvas, record, { metric, t, formatDistance, formatDur
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
 
-  const isDay = document.documentElement.dataset.theme === "day";
+  const isDay = (theme || document.documentElement.dataset.theme) === "day";
   const summary = record.summary || {};
   const points = (record.points || []).filter(p => p.segment > 0 && Number.isFinite(p.lat) && Number.isFinite(p.lon));
   const phases = record.phases || null;
@@ -232,19 +261,19 @@ function drawSouvenirCard(canvas, record, { metric, t, formatDistance, formatDur
   ctx.fillStyle = muted;
   ctx.textAlign = "right";
   ctx.font = "700 21px -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif";
-  ctx.fillText(dateText, W - 52, 66);
+  if (!redact) ctx.fillText(dateText, W - 52, 66);
   ctx.textAlign = "left";
 
   // Route & Flight title
   const dep = summary.departure || "----";
   const arr = summary.arrival || "----";
   const hasAirports = Boolean(summary.departure || summary.arrival);
-  const headline = hasAirports ? `${dep}  →  ${arr}` : (summary.name || t("log.untitled"));
+  const headline = hasAirports ? `${dep}  →  ${arr}` : ((!redact && summary.name) || t("log.title"));
   ctx.fillStyle = ink;
   ctx.font = "800 50px -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif";
   titleText(headline, 128);
 
-  const subParts = [summary.flight, hasAirports && summary.name !== summary.flight ? summary.name : "", phases?.cruiseAltitudeM
+  const subParts = [summary.flight, !redact && hasAirports && summary.name !== summary.flight ? summary.name : "", Number.isFinite(phases?.cruiseAltitudeM)
     ? (metric ? Math.round(phases.cruiseAltitudeM) + " m MSL" : Math.round(phases.cruiseAltitudeM / 0.3048).toLocaleString("en-US") + " ft MSL")
     : ""].filter(Boolean);
   if (subParts.length) {
@@ -277,7 +306,7 @@ function drawSouvenirCard(canvas, record, { metric, t, formatDistance, formatDur
     ctx.stroke();
   }
 
-  if (points.length >= 2) {
+  if (points.length) {
     // Unwrap longitude safely around antimeridian
     const unwrapped = [];
     let prevLon = points[0].lon;
@@ -306,13 +335,13 @@ function drawSouvenirCard(canvas, record, { metric, t, formatDistance, formatDur
     const cosLat = Math.max(0.25, Math.cos(midLatRad));
     const spanX = Math.max(0.02, (maxLon - minLon) * cosLat);
     const spanY = Math.max(0.02, maxLat - minLat);
-    const pad = 34;
+    const pad = 51;
     const scale = Math.min((mapBox.w - pad * 2) / spanX, (mapBox.h - pad * 2) / spanY);
     const offsetX = mapBox.x + (mapBox.w - spanX * scale) / 2;
     const offsetY = mapBox.y + (mapBox.h - spanY * scale) / 2;
     const toXY = (lat, lon) => [
-      offsetX + (lon - minLon) * cosLat * scale,
-      offsetY + (maxLat - lat) * scale,
+      offsetX + (spanX / 2 + (lon - (minLon + maxLon) / 2) * cosLat) * scale,
+      offsetY + (spanY / 2 + (maxLat + minLat) / 2 - lat) * scale,
     ];
 
     // Halo stroke
@@ -338,7 +367,16 @@ function drawSouvenirCard(canvas, record, { metric, t, formatDistance, formatDur
     // Start & End dots
     const [sx, sy] = toXY(unwrapped[0].lat, unwrapped[0].lon);
     const [ex, ey] = toXY(unwrapped.at(-1).lat, unwrapped.at(-1).lon);
-    for (const [cx, cy, color] of [[sx, sy, teal], [ex, ey, "#ed546c"]]) {
+    const endpoints = [[sx, sy, teal, dep, -16]];
+    if (points.length > 1) endpoints.push([ex, ey, "#d55567", arr, 32]);
+    for (const [cx, cy, color, code, dy] of endpoints) {
+      if (code !== "----") {
+        ctx.fillStyle = ink;
+        ctx.textAlign = "center";
+        ctx.font = "750 17px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.fillText(code, cx, cy + dy, 82);
+        ctx.textAlign = "left";
+      }
       ctx.beginPath();
       ctx.arc(cx, cy, 7, 0, Math.PI * 2);
       ctx.fillStyle = color;
@@ -370,16 +408,22 @@ function drawSouvenirCard(canvas, record, { metric, t, formatDistance, formatDur
     const spanT = points.at(-1).time - minT;
     const bySample = summary.untimed || summary.discontinuousTime || !(spanT > 0);
     const cadence = importedGapLimit(points);
-    let maxAlt = 0, minAlt = 0;
+    let maxAlt = -Infinity, minAlt = Infinity;
     for (const p of points) {
       if (!Number.isFinite(p.altitudeM)) continue;
       maxAlt = Math.max(maxAlt, p.altitudeM * unitScale);
       minAlt = Math.min(minAlt, p.altitudeM * unitScale);
     }
-    const ceilAlt = Math.max(1000, Math.ceil(maxAlt / 2000) * 2000);
-    const floorAlt = Math.floor(minAlt / 100) * 100;
+    const { high: ceilAlt, low: floorAlt } = niceScale({ low: minAlt, high: maxAlt });
+    const chart = { x: profBox.x + 86, y: profBox.y + 82, w: profBox.w - 116, h: profBox.h - 128 };
+    const cruise = phases?.cruiseAltitudeM;
+    if (Number.isFinite(cruise)) {
+      ctx.fillStyle = gold;
+      ctx.font = "700 15px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.fillText(`${t("log.phase.cruise")} · ${Math.round(cruise * unitScale).toLocaleString("en-US")} ${unitLabel}`,
+        profBox.x + 22, profBox.y + 58, profBox.w - 44);
+    }
 
-    const chart = { x: profBox.x + 22, y: profBox.y + 52, w: profBox.w - 44, h: profBox.h - 86 };
     // Horizontal grid lines
     ctx.strokeStyle = isDay ? "rgba(47,80,103,0.1)" : "rgba(130,178,224,0.12)";
     ctx.lineWidth = 1;
@@ -392,7 +436,9 @@ function drawSouvenirCard(canvas, record, { metric, t, formatDistance, formatDur
       ctx.lineTo(chart.x + chart.w, gy);
       ctx.stroke();
       const val = Math.round(ceilAlt - (ceilAlt - floorAlt) * i / 2);
-      ctx.fillText(val.toLocaleString("en-US"), chart.x + 4, gy - 4);
+      ctx.textAlign = "right";
+      ctx.fillText(val.toLocaleString("en-US"), chart.x - 10, gy + 5, 63);
+      ctx.textAlign = "left";
     }
 
     // Use the same sample-order fallback and segment gaps as the debrief.
@@ -408,11 +454,14 @@ function drawSouvenirCard(canvas, record, { metric, t, formatDistance, formatDur
     for (const [i, p] of points.entries()) {
       const prev = points[i - 1];
       if (!Number.isFinite(p.altitudeM)) { moving = false; continue; }
-      const ratio = bySample ? i / Math.max(1, points.length - 1) : (p.time - minT) / spanT;
+      const ratio = points.length === 1 ? 0.5 : bySample ? i / (points.length - 1) : (p.time - minT) / spanT;
       const x = chart.x + ratio * chart.w;
       const y = chart.y + chart.h * (ceilAlt - p.altitudeM * unitScale) / (ceilAlt - floorAlt);
       if (!prev || startsSegment(prev, p) || p.time - prev.time > cadence) moving = false;
-      if (!moving) ctx.moveTo(x, y);
+      if (!moving) {
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + 0.01, y);
+      }
       else if (x - previousX < 0.5 && i + 1 < points.length) continue;
       else ctx.lineTo(x, y);
       previousX = x;
@@ -420,6 +469,25 @@ function drawSouvenirCard(canvas, record, { metric, t, formatDistance, formatDur
     }
     ctx.stroke();
     ctx.restore();
+    if (!bySample) {
+      const markers = [["TOC", phases?.tocTime], ["TOD", phases?.todTime]];
+      for (const [label, time] of markers) {
+        if (!Number.isFinite(time) || time < minT || time > minT + spanT) continue;
+        const x = chart.x + chart.w * ((time - minT) / spanT);
+        ctx.fillStyle = gold;
+        ctx.strokeStyle = gold;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 5]);
+        ctx.beginPath();
+        ctx.moveTo(x, chart.y);
+        ctx.lineTo(x, chart.y + chart.h);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.textAlign = label === "TOC" ? "right" : "left";
+        ctx.fillText(label, x + (label === "TOC" ? -3 : 3), chart.y + chart.h + 24);
+        ctx.textAlign = "left";
+      }
+    }
   } else {
     ctx.fillText("—", profBox.x + profBox.w / 2, profBox.y + profBox.h / 2);
   }
@@ -433,7 +501,9 @@ function drawSouvenirCard(canvas, record, { metric, t, formatDistance, formatDur
     : "—";
   const kpis = [
     { label: t("log.actual"), value: formatDistance(summary.distanceM) },
-    { label: phases?.airborneSeconds ? t("log.phase.airborne") : t("log.duration"), value: formatDuration(phases?.airborneSeconds || summary.duration) },
+    { label: t("log.duration"), value: summary.untimed ? "—" : formatDuration(summary.duration) },
+    ...(Number.isFinite(phases?.airborneSeconds)
+      ? [{ label: t("log.library.airborne"), value: formatDuration(phases.airborneSeconds) }] : []),
     { label: t("log.maxAlt"), value: altText },
     { label: t("log.maxSpeed"), value: spdText },
   ];
@@ -459,16 +529,74 @@ function drawSouvenirCard(canvas, record, { metric, t, formatDistance, formatDur
     ctx.font = "800 34px -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif";
     ctx.fillText(kpi.value, tx + 18, tileY + 86, tileW - 36);
   });
+  if (!redact && summary.notes?.trim()) {
+    ctx.fillStyle = muted;
+    ctx.font = "500 16px -apple-system, BlinkMacSystemFont, sans-serif";
+    titleText(summary.notes.trim().replace(/\s+/g, " ").slice(0, 160), 687);
+  }
+}
+
+// Prefix segment counts make both trim handles O(log n). For a reversed
+// clock the selected UTC window may intersect several disjoint samples,
+// so use the original geometry order in that exceptional case.
+function trimCounter(points, indices, discontinuous) {
+  const order = discontinuous ? indices.slice().sort((a, b) => a - b) : indices;
+  const starts = new Uint32Array(order.length + 1);
+  const split = (a, b) => b !== a + 1 || points[a].segment !== points[b].segment || points[a].source !== points[b].source;
+  let hasUntimed = false;
+  for (let i = 0; i < order.length; i++) {
+    starts[i + 1] = starts[i] + (i === 0 || split(order[i - 1], order[i]) ? 1 : 0);
+    if (points[order[i]].quality === "untimed") hasUntimed = true;
+  }
+  function bound(time, inclusive) {
+    let low = 0, high = indices.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      const value = points[indices[mid]].time;
+      if (value < time || (inclusive && value === time)) low = mid + 1;
+      else high = mid;
+    }
+    return low;
+  }
+  return (clipped, start, end) => {
+    if (clipped && (discontinuous || hasUntimed)) {
+      let previous, count = 0, segments = 0, first = Infinity, final = -Infinity;
+      for (const index of order) {
+        const point = points[index];
+        if (point.time < start || point.time > end || point.quality === "untimed") continue;
+        if (!count || split(previous, index)) segments++;
+        previous = index;
+        count++;
+        first = Math.min(first, point.time);
+        final = Math.max(final, point.time);
+      }
+      return { count, segments, first, final };
+    }
+    const from = clipped ? bound(start, false) : 0;
+    const to = clipped ? bound(end, true) : indices.length;
+    if (to <= from) return { count: 0, segments: 0 };
+    return { count: to - from, segments: 1 + starts[to] - starts[from + 1],
+      first: points[indices[from]].time, final: points[indices[to - 1]].time };
+  };
 }
 
 export function createLogLibrary({
   host, t, request, open, back, refresh, notify, exportFile, shareSouvenir,
-  searchAirports, onTrimPreview,
+  searchAirports, onTrimPreview, manage, importArchive,
   formatTime, formatDuration, formatDistance, isMetric,
 }) {
   const tr = (key, vars) => t("log.library." + key, vars);
   let query = "";
   let favoritesOnly = false;
+  let sortKey = "started";
+  let filterYear = "";
+  let manageOpen = false;
+  let multi = false;
+  const selected = new Map();
+  let showAirports = null;
+  let refreshPreview = null;
+  let cardTheme = null;
+  let redactCard = false;
   const batchSize = 50;
   let visibleLimit = batchSize;
   let redraw = null;
@@ -476,6 +604,12 @@ export function createLogLibrary({
   const renameDrafts = new Map();
   const suspendedEdits = new Map();
   let editing = null;
+
+  function clearDraft(id) {
+    renameDrafts.delete(id);
+    suspendedEdits.delete(id);
+    selected.delete(id);
+  }
 
   function suspendEdit() {
     if (!editing) return;
@@ -525,6 +659,7 @@ export function createLogLibrary({
   function destroy() {
     runCleanups();
     redraw = null;
+    refreshPreview = null;
     editing = null;
     onTrimPreview?.(null);
     host.replaceChildren();
@@ -534,7 +669,10 @@ export function createLogLibrary({
     runCleanups();
     const root = element("div", "log-library");
     const header = element("div", "log-nav-bar");
-    const backBtn = button("← " + tr("back"), () => run(back), "ghost-button");
+    const backBtn = button("← " + tr("back"), () => {
+      if (editing?.dirty?.() && !window.confirm(tr("unsaved"))) return;
+      run(back);
+    }, "ghost-button");
     const heading = element("strong", "log-card-title", tr(titleKey));
     header.append(backBtn, heading);
     const body = element("fieldset", "log-lib-body");
@@ -568,7 +706,11 @@ export function createLogLibrary({
     search.placeholder = tr("search");
     search.setAttribute("aria-label", tr("search"));
     search.value = query;
-    searchRow.append(search);
+    const manageBtn = button("•••", toggleMenu, "ghost-button log-manage");
+    manageBtn.setAttribute("aria-label", tr("manage"));
+    manageBtn.title = tr("manage");
+    manageBtn.ariaExpanded = String(manageOpen);
+    searchRow.append(search, manageBtn);
 
     const filterRow = element("div", "log-lib-filter-row");
     const filterPills = element("div", "log-lib-filter-pills");
@@ -581,8 +723,116 @@ export function createLogLibrary({
     const count = element("span", "log-lib-meta");
     count.setAttribute("role", "status");
     filterRow.append(filterPills, count);
-    toolbar.hidden = !records.length;
-    toolbar.append(searchRow, filterRow);
+    const menu = element("div", "log-lib-card log-manage-menu");
+    menu.hidden = !manageOpen;
+    function toggleMenu() {
+      manageOpen = !manageOpen;
+      menu.hidden = !manageOpen;
+      manageBtn.ariaExpanded = String(manageOpen);
+      if (!manageOpen && multi) {
+        multi = false;
+        selected.clear();
+        drawCards();
+      }
+    }
+    function menuSelect(label, items, value, change) {
+      const select = element("select");
+      select.setAttribute("aria-label", label);
+      for (const [key, text] of items) select.add(new Option(text, key));
+      select.value = value;
+      select.addEventListener("change", () => {
+        change(select.value);
+        filter(favoritesOnly);
+      });
+      return select;
+    }
+    const yearFor = item => item.untimed ? "undated" : String(new Date(item.started * 1000).getUTCFullYear());
+    const years = [...new Set(records.map(yearFor))].sort().reverse();
+    if (!years.includes(filterYear)) filterYear = "";
+    const year = menuSelect(tr("year"), [["", tr("allYears")],
+      ...years.map(y => [y, y === "undated" ? tr("noYear") : y])], filterYear, value => filterYear = value);
+    const sort = menuSelect(tr("sort"), [
+      ["started", tr("byTime")], ["distanceM", tr("byDistance")],
+      ["duration", tr("byDuration")], ["maxAltitudeM", tr("byAltitude")],
+    ], sortKey, value => sortKey = value);
+    const selectors = element("div", "log-fields-2");
+    selectors.append(sort, year);
+    const multiToggle = button(tr("multi"), () => {
+      multi = !multi;
+      selected.clear();
+      updateSelection();
+      drawCards();
+    });
+    multiToggle.dataset.library = "multi";
+    const importBtn = button(tr("importArchive"), importArchive);
+    importBtn.dataset.library = "importArchive";
+    const batch = element("div", "log-lib-list log-batch");
+    const selectAll = button(tr("selectAll"), () => {
+      const rows = filtered.filter(selectable);
+      if (rows.every(item => selected.has(item.id))) {
+        for (const item of rows) selected.delete(item.id);
+      } else {
+        for (const item of rows) selected.set(item.id, item.revision ?? item.id);
+      }
+      drawCards();
+    });
+    const archive = button(tr("archive"), () => applyBatch("archive"));
+    archive.dataset.library = "archive";
+    const remove = button(tr("deleteMany"), () => applyBatch("deleteMany"), "ghost-button danger-button");
+    remove.dataset.library = "deleteMany";
+    batch.append(selectAll, row(archive, remove), element("span", "log-lib-meta", tr("archiveHint")));
+    menu.append(selectors, row(multiToggle, importBtn), batch);
+    toolbar.append(searchRow, filterRow, menu);
+    const selectable = item => item.state === "finished" && item.id !== activeId;
+    const validIds = new Set(records.filter(selectable).map(item => item.id));
+    for (const id of selected.keys()) if (!validIds.has(id)) selected.delete(id);
+    let filtered = [];
+    function updateSelection() {
+      multiToggle.textContent = tr(multi ? "exitMulti" : "multi");
+      multiToggle.ariaPressed = String(multi);
+      batch.hidden = !multi;
+      archive.disabled = remove.disabled = selected.size === 0;
+      const selectableRows = filtered.filter(selectable);
+      selectAll.disabled = !selectableRows.length;
+      selectAll.ariaPressed = String(selectableRows.length > 0 && selectableRows.every(item => selected.has(item.id)));
+      count.textContent = multi ? tr("selected", { count: selected.size }) : `${filtered.length} / ${records.length}`;
+    }
+    async function applyBatch(action) {
+      const selection = [...selected].map(([id, revision]) => ({ id, revision }));
+      if (!selection.length) return;
+      if (action === "deleteMany" && !window.confirm(tr("confirmMany", { count: selection.length }))) return;
+      archive.disabled = remove.disabled = true;
+      try {
+        await manage(action, selection);
+      } finally {
+        if (toolbar.isConnected) updateSelection();
+      }
+    }
+    const airports = element("div", "log-visit-filter");
+    airports.hidden = true;
+    toolbar.append(airports);
+    showAirports = () => {
+      if (!airports.hidden) { airports.hidden = true; return; }
+      const visits = new Map();
+      for (const item of records.filter(selectable)) {
+        for (const airport of [item.departure, item.arrival]) {
+          const code = airport?.trim().toUpperCase();
+          if (code) visits.set(code, (visits.get(code) || 0) + 1);
+        }
+      }
+      function visit(code) {
+        search.value = code;
+        year.value = filterYear = "";
+        airports.hidden = true;
+        filter(false);
+      }
+      airports.replaceChildren(button(tr("showAll"), () => visit("")));
+      for (const [code, total] of [...visits].sort((a, b) => b[1] - a[1])) {
+        airports.append(button(code + " · " + total, () => visit(code)));
+      }
+      airports.hidden = false;
+      airports.scrollIntoView({ block: "nearest" });
+    };
 
     const list = element("div", "log-lib-list log-flight-list");
     const more = button(t("log.more"), () => {
@@ -592,11 +842,16 @@ export function createLogLibrary({
     more.classList.add("log-lib-more");
     container.append(toolbar, list, more);
 
-    const refreshCards = onChanged ?? drawCards;
+    function refreshCards(item) {
+      searchText.delete(item);
+      onChanged?.();
+      drawCards();
+    }
     const searchText = new Map();
 
     function matches(item, terms) {
       if (favoritesOnly && !item.favorite) return false;
+      if (filterYear && yearFor(item) !== filterYear) return false;
       if (!terms.length) return true;
       if (!searchText.has(item)) {
         const dates = item.untimed ? tr("noTime") : formatTime(item.started) + " " + timestamp(item.started);
@@ -615,6 +870,10 @@ export function createLogLibrary({
       favBtn.ariaPressed = String(favoritesOnly);
       const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
       const matchesFilter = records.filter(item => matches(item, terms));
+      if (sortKey !== "started") {
+        matchesFilter.sort((a, b) => (b[sortKey] ?? -Infinity) - (a[sortKey] ?? -Infinity));
+      }
+      filtered = matchesFilter;
       if (!append) list.replaceChildren();
 
       for (const item of matchesFilter.slice(list.childElementCount, visibleLimit)) {
@@ -622,9 +881,25 @@ export function createLogLibrary({
         const route = [item.departure, item.arrival].filter(Boolean).join(" → ");
         const flightMeta = [item.flight, route].filter(Boolean).join(" · ");
         const card = element("article", "log-flight-card" + (item.id === currentId ? " is-current-drawn" : ""));
+        card.dataset.flightId = item.id;
         const openBtn = element("button", "log-flight-open");
         openBtn.type = "button";
-        openBtn.addEventListener("click", () => open(item.id));
+        if (multi && selectable(item)) {
+          const sync = () => {
+            openBtn.ariaPressed = String(selected.has(item.id));
+            card.classList.toggle("is-selected", selected.has(item.id));
+          };
+          sync();
+          openBtn.addEventListener("click", () => {
+            if (selected.has(item.id)) selected.delete(item.id);
+            else selected.set(item.id, item.revision ?? item.id);
+            sync();
+            updateSelection();
+          });
+        } else {
+          openBtn.disabled = multi;
+          openBtn.addEventListener("click", () => open(item.id));
+        }
 
         const head = element("div", "log-flight-head");
         const titleEl = element("strong", "log-flight-title", item.name || flightMeta || tr("untitled"));
@@ -646,7 +921,7 @@ export function createLogLibrary({
         openBtn.append(element("div", "log-flight-meta", metaLine));
         card.append(openBtn);
 
-        if (item.state === "finished" && item.id !== activeId) {
+        if (!multi && selectable(item)) {
           const actions = element("div", "log-flight-actions");
           const renderActions = () => {
             actions.classList.remove("is-confirm");
@@ -660,12 +935,16 @@ export function createLogLibrary({
               try {
                 const updated = await request("edit", { id: item.id, revision: item.revision ?? item.id, favorite: !item.favorite });
                 Object.assign(item, updated);
-                refreshCards();
+                if (favoritesOnly) refreshCards(item);
+                else {
+                  star.setAttribute("aria-pressed", String(Boolean(item.favorite)));
+                  onChanged?.();
+                }
               } catch (e) { notify(e.message || String(e)); }
               finally { star.disabled = false; }
             });
 
-            const openAction = button(tr("open"), () => open(item.id), "ghost-button");
+            const openAction = button(tr("open"), () => open(item.id), "ghost-button log-open-again");
             function rename(focus) {
               actions.classList.add("is-confirm");
               actions.replaceChildren();
@@ -685,7 +964,7 @@ export function createLogLibrary({
                   const updated = await request("edit", { id: item.id, revision: item.revision ?? item.id, name: input.value.trim() });
                   Object.assign(item, updated);
                   renameDrafts.delete(item.id);
-                  refreshCards();
+                  refreshCards(item);
                 } catch (e) { notify(e.message || String(e)); }
                 finally { save.disabled = false; }
               }, "primary-button");
@@ -706,12 +985,10 @@ export function createLogLibrary({
                 confirm.disabled = true;
                 try {
                   await request("delete", { id: item.id, revision: item.revision ?? item.id });
-                  renameDrafts.delete(item.id);
-                  suspendedEdits.delete(item.id);
                   notify(tr("deleted"), "success");
                   const idx = records.indexOf(item);
                   if (idx >= 0) records.splice(idx, 1);
-                  refreshCards();
+                  refreshCards(item);
                 } catch (e) { notify(e.message || String(e)); }
                 finally { confirm.disabled = false; }
               }, "ghost-button danger-button");
@@ -728,7 +1005,7 @@ export function createLogLibrary({
         list.append(card);
       }
       const matched = matchesFilter.length;
-      count.textContent = `${matched} / ${records.length}`;
+      updateSelection();
       more.hidden = matched <= visibleLimit;
       if (!more.hidden) more.textContent = t("log.more") + " · " + (matched - visibleLimit);
       if (!list.childElementCount) {
@@ -800,7 +1077,8 @@ export function createLogLibrary({
     events.forEach((event, index) => {
       if (event.kind !== "mark") return;
       const item = element("div", "log-lib-card");
-      const title = timestamp(event.time);
+      const title = summary.untimed ? (event.sampleIndex == null ? tr("noTime") : "#" + (event.sampleIndex + 1))
+        : timestamp(event.time);
       const { input } = field(item, title, "mark", event.text, 256);
       const remove = button(tr("remove"), () => {
         input.disabled = !input.disabled;
@@ -813,6 +1091,9 @@ export function createLogLibrary({
     if (!marks.size) marksCard.append(element("span", "log-lib-meta", tr("noMarks")));
     body.append(marksCard);
 
+    editing.dirty = () => fields.some(input => input.value !== (summary[input.name] ?? ""))
+      || favorite.checked !== Boolean(summary.favorite)
+      || [...marks].some(([index, input]) => input.disabled || input.value !== events[index].text.replace(/\r\n?/g, "\n"));
     const saveBtn = button(tr("save"), () => run(async () => {
       const changes = { id: summary.id };
       for (const input of fields) {
@@ -831,6 +1112,7 @@ export function createLogLibrary({
       if (markChanges.length) changes.markChanges = markChanges;
       if (Object.keys(changes).length === 1) return back();
       await request("edit", { ...changes, revision: summary.revision ?? summary.id });
+      clearDraft(summary.id);
       if (!current()) return;
       notify(tr("saved"), "success");
       await refresh();
@@ -854,7 +1136,7 @@ export function createLogLibrary({
     }
 
     const indices = exportIndices(points);
-    const geometry = summary.discontinuousTime ? [...indices].sort((a, b) => a - b) : indices;
+    const countTrim = trimCounter(points, indices, summary.discontinuousTime);
     const point = index => points[indices[index]];
     const last = indices.length - 1;
     const timed = indices.length > 0 && point(0).quality !== "untimed";
@@ -917,13 +1199,26 @@ export function createLogLibrary({
     const souvenirCard = element("div", "log-lib-card");
     souvenirCard.append(element("div", "subheading", tr("souvenirTitle")));
     souvenirCard.append(element("span", "log-lib-meta", tr("souvenirHint")));
+    const controls = element("div", "log-card-options");
+    const themes = choices(controls, tr("theme"), "cardTheme", [["night", tr("dark")], ["day", tr("light")]]);
+    const redact = toggle(controls, tr("redact"), "redact", redactCard).input;
     const canvas = element("canvas", "log-souvenir-canvas");
-    souvenirCard.append(canvas);
-    drawSouvenirCard(canvas, record, { metric: isMetric(), t, formatDistance, formatDuration });
+    souvenirCard.append(controls, canvas);
+    refreshPreview = () => {
+      const theme = cardTheme ?? document.documentElement.dataset.theme;
+      for (const radio of themes.querySelectorAll("input")) radio.checked = radio.value === theme;
+      drawSouvenirCard(canvas, record, { metric: isMetric(), t, formatDistance, formatDuration, theme, redact: redactCard });
+    };
+    controls.addEventListener("change", event => {
+      if (event.target.name === "cardTheme") cardTheme = event.target.value;
+      redactCard = redact.checked;
+      refreshPreview();
+    });
+    refreshPreview();
     const routeSlug = [summary.departure, summary.arrival].filter(Boolean).join("-") || summary.id.slice(0, 8);
     const souvenirBtn = button(tr("souvenirExport"), () => run(async () => {
       if (souvenirCard.hidden || !indices.length) return;
-      drawSouvenirCard(canvas, record, { metric: isMetric(), t, formatDistance, formatDuration });
+      refreshPreview();
       await shareSouvenir(canvas, `SimNav-Flight-${routeSlug}.png`);
     }), "ghost-button");
     souvenirCard.append(souvenirBtn);
@@ -969,19 +1264,7 @@ export function createLogLibrary({
       const end = (options.to ?? point(last)?.time) - seconds;
       onTrimPreview?.(clipped && Number.isFinite(start) && Number.isFinite(end) ? { start, end } : null);
 
-      let first, final, previous;
-      let count = 0;
-      let segments = 0;
-      for (const index of geometry) {
-        const p = points[index];
-        if (clipped && (p.time < start || p.time > end || p.quality === "untimed")) continue;
-        if (!count || previous + 1 !== index || points[previous].segment !== p.segment
-            || points[previous].source !== p.source) segments++;
-        previous = index;
-        first = Math.min(first ?? Infinity, p.time);
-        final = Math.max(final ?? -Infinity, p.time);
-        count++;
-      }
+      const { count, segments, first, final } = countTrim(clipped, start, end);
       submit.disabled = !count;
       souvenirCard.hidden = clipped || !count;
       souvenirBtn.disabled = souvenirCard.hidden;
@@ -1001,5 +1284,9 @@ export function createLogLibrary({
     update();
   }
 
-  return { renderLogbook, edit, exportRecord, destroy, localize, suspendEdit, invalidateDetection };
+  return {
+    renderLogbook, edit, exportRecord, destroy, localize, clearDraft, suspendEdit, invalidateDetection,
+    showAirports: () => showAirports?.(),
+    refreshPreview: () => refreshPreview?.(),
+  };
 }

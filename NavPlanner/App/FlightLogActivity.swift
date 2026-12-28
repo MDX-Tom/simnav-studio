@@ -10,7 +10,9 @@ final class FlightLogActivity {
     private static let lastShownKey = "NavPlannerFlightLogLastShownLogID"
     private let authorization = ActivityAuthorizationInfo()
     private var lastAttemptID: String?
+    private var retryAfter = ContinuousClock.now
     private var attributes: FlightLogAttributes?
+    var hasSession: Bool { attributes != nil }
     private var activityID: String?
     private var observation: Task<Void, Never>?
 
@@ -57,11 +59,10 @@ final class FlightLogActivity {
         }
 
         // Absence is not an invitation to re-create a swiped or expired card.
-        if !restart, attributes == nil, lastAttemptID == id { return }
+        if !restart, attributes == nil, lastAttemptID == id || ContinuousClock.now < retryAfter { return }
         let now = Date()
         if restart || attributes?.logID != id {
             end()
-            lastAttemptID = id
             guard authorization.areActivitiesEnabled else { return }
             // Bound even a paused or continuously refreshed card before the system's
             // eight-hour cutoff. A manual restart has its own clock, not the flight's.
@@ -88,7 +89,7 @@ final class FlightLogActivity {
         if let lastSent, ContinuousClock.now < nextRefresh,
            attributes.phase(for: lastSent, at: now) == attributes.phase(for: state, at: now),
            (lastSent.readings == nil) == (state.readings == nil),
-           (lastSent.metric ?? false) == (state.metric ?? false) {
+           lastSent.language == state.language, (lastSent.metric ?? false) == (state.metric ?? false) {
             scheduleRefresh()
             return
         }
@@ -171,9 +172,11 @@ final class FlightLogActivity {
                 // A denied request or missing extension must not affect recording,
                 // or cause a fresh request on each location callback.
                 guard let started = try? LiveActivity.request(attributes: attributes, content: content, pushType: nil) else {
+                    retryAfter = ContinuousClock.now.advanced(by: .seconds(60))
                     end()
                     continue
                 }
+                lastAttemptID = attributes.logID
                 activityID = started.id
                 UserDefaults.standard.set(attributes.logID, forKey: Self.lastShownKey)
                 observe(started)
@@ -205,11 +208,13 @@ private extension FlightLogAttributes.ContentState {
         updatedAt = now
         self.paused = paused
         self.metric = metric
-        guard !paused, let fix, fix.timeIntervalSinceReferenceDate.isFinite, fix <= now else {
+        language = UserDefaults.standard.string(forKey: "SimNavLanguage")
+        guard !paused, let fix, fix.timeIntervalSinceReferenceDate.isFinite,
+              fix.timeIntervalSince(now) <= FlightLogPoint.futureTolerance else {
             self.fix = nil
             return
         }
-        self.fix = fix
+        self.fix = min(fix, now)
         guard showDetails, now.timeIntervalSince(fix) < FlightLogAttributes.freshness else { return }
         readings = FlightLogAttributes.Readings(
             altitudeFeet: altitudeM.flatMap { Int(exactly: ($0 / 0.3048).rounded()) },
@@ -218,7 +223,8 @@ private extension FlightLogAttributes.ContentState {
                 return Int(exactly: (speed * 3600 / 1852).rounded())
             },
             trueTrack: course.flatMap { (0..<360).contains($0) ? Int($0.rounded()) % 360 : nil },
-            distanceNM: Int(exactly: (distanceM / 1852).rounded())
+            distanceNM: Int(exactly: (distanceM / 1852).rounded()),
+            distanceM: distanceM.isFinite ? distanceM : nil, altitudeM: altitudeM, speedMps: speedMps
         )
     }
 }

@@ -126,7 +126,7 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
             fr24Service: fr24Service,
             weatherProxy: SimNavWeatherProxy(),
             telemetryService: TelemetryService(),
-            flightLog: FlightLogService(root: configuration.dataRoot),
+            flightLog: FlightLogService(root: configuration.dataRoot, deviceHost: false),
             exposesLocalFilePaths: false
         )
     }
@@ -186,8 +186,11 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
 
         if path == "/log" || path == "/log/import" {
             // HTTP only has a local file library. Device commands never go through the router.
-            guard let flightLog, request.method == "POST" else {
+            guard request.method == "POST" else {
                 return jsonResponse(["error": "unavailable"], status: 405)
+            }
+            guard let flightLog else {
+                return jsonResponse(["error": "unavailable"], status: 503)
             }
             do {
                 let reply: FlightLogReply
@@ -208,13 +211,14 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
                             "Content-Length": String(size)
                         ], fileBody: body)
                     } catch {
-                        try? FileManager.default.removeItem(at: file)
+                        FlightLogExports.remove(file)
                         throw error
                     }
                 }
                 return RuntimeResponse(status: 200, headers: ["Cache-Control": "no-store", "Content-Type": "application/json"], body: reply.data)
             } catch {
-                return jsonResponse(["error": (error as? FlightLogError)?.code ?? "invalid"], status: 400)
+                let code = (error as? FlightLogError)?.code ?? "invalid"
+                return jsonResponse(["error": code], status: code == "storage" ? 500 : 400)
             }
         }
         if path == "/header" {
@@ -235,6 +239,8 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
                 endLat: navDouble(body["end_lat"]),
                 endLon: navDouble(body["end_lon"]),
                 endCourse: navDouble(body["end_course"]),
+                startTrack: body["start_track"] as? [[String: Any]] ?? [],
+                endTrack: body["end_track"] as? [[String: Any]] ?? [],
                 maxDistanceNM: navDouble(body["max_distance_nm"]) ?? 15.0
             )
             return jsonResponse(payload)

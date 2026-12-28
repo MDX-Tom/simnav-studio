@@ -85,7 +85,7 @@ The Apple Apps use a SwiftUI shell around the shared Web workspace; Local Web se
 | 🗺️ | **Layered map & Moving Map** | Toggle basemaps, route types, procedures, FR24 tracks, nav overlays (five density levels and one-way airway arrows), and ETOPS rings; undo, redo, or clear drawings; follow simulator flights via loopback `127.0.0.1` UDP (X-Plane `DATA` / JSON), HTTP push, or built-in offline demo playback with slim HUD, Aviation Magenta trail, `gs/20` 3-min vector, and shared along-route TOD sync. |
 | 📐 | **Flight calculation desk** | Configure aircraft, weights, fuel, cruise, Cost Index (preserving manual Mach on unchanged blur), step-climb hints, climb/descent-preserving step-altitude overrides, real upper-air OAT/ISA temperatures, ALTN fuel, self-consistent one-click minimum takeoff fuel fill, and custom importable JSON aircraft performance packs. |
 | 📡 | **FR24 track comparison** | Query first through the shared backend. Only if FR24 requests verification, open the App-owned WebKit session on Apple/macOS Local Web or a private Chromium session on Windows/Linux Local Web; Local Web syncs and closes it automatically. Download, draw, and match tracks without an official API credential; Apple file pickers import GPX; Local Web also imports FR24 CSV and KML. |
-| 📓 | **[Log · Flight Log](docs/ecosystem.html#sec-06)** (source: `20261224-panel-layout-v140`, not in v1.0.0) | Redesigned 3-view logbook (**Logbook / Live / Debrief**) with career stats and interactive **Global Footprints**. On iPhone/capable iPad, one-tap **Start recording** with `CLBackgroundActivitySession`, 3-tier accuracy (`auto/max/best`), optional Always upgrade, and quick marks (Core Location does not prove GNSS-only). On all platforms, import `.gpx/.kml/.csv`, auto-detect airports & match to Sim Route, view track-estimated OOOI phases, independent ISA cabin altitude, quantified XTE/ΔAlt/ΔDist comparison, 4-mode track coloring, and export GPX, 3D KML, CSV, GeoJSON, or local PNG Souvenir Card. |
+| 📓 | **[Log · Flight Log](docs/ecosystem.html#sec-06)** (source `20261224-flight-log-v142`, not in v1.0.0) | Record on a compatible iPhone or iPad, then review on any platform. Inspect history without stopping acquisition, annotate fixes, compare tracks, explore visited airports and transfer full flights locally with `.simnavlog`. |
 | 💾 | **Offline maps, vector dark & corridors** | Import or download PMTiles (Protomaps v4 & OpenMapTiles with native dark aviation vector styles), MBTiles, SQLite tile stores, legacy Web `tiles/`, and ±50 NM route corridor packs (tiles + Terrarium DEM + offline weather snapshots). |
 | 🗄️ | **Local navigation databases** | Import `.s3db`, `.sqlite`, `.sqlite3`, or `.db`, switch databases, remove unused copies, and restore the bundled database. |
 
@@ -324,11 +324,23 @@ database.
 
 </details>
 
+<details>
+<summary><strong>6 · Record, review and move a flight (v142 source)</strong></summary>
+
+1. On a compatible iPhone or iPad, open **Log → Start recording**. Choose precision, optionally enable cabin pressure or attach a plan. Core Location does not establish a GNSS-only fix. Pressure is stored separately from MSL and HAE.
+2. Tap a mark preset to save immediately. Custom marks are saved only on confirmation. Inspect a past point in the profile without interrupting capture; **Go live** restores tracking. Lock Screen controls and Shortcuts offer mark, pause and foreground resume.
+3. On all three platforms, import GPX, KML or CSV tracks, or open a saved record. Zoom the plot, annotate a sample, review suggested airports and runways, and compare the track with a plan or recorded FR24 flight. Phase estimates, peak and RMS deviations are for review.
+4. Export GPX, 3D KML, CSV, GeoJSON or a themed souvenir PNG. **Sort & manage** also offers year filters, batch deletion and local `.simnavlog` ZIP transfer. The archive includes full untrimmed data, notes, favorites and attached plans. Matching UUIDs are skipped on import. There is no automatic sync.
+
+See [Flight Log](docs/ecosystem.html#sec-06) for limits and interpretation. Mac Catalyst and Local Web review and exchange files; they do not record device locations.
+
+</details>
+
 <a id="architecture"></a>
 
 ## Architecture 🏗️
 
-The architecture is organized around the user-facing core workflow rather than starting from frameworks. Each numbered stage expands as **feature entry → local API → implementation principle → returned payload**, while the shared runtime and local data plane stay visible across the whole path.
+The three platforms share one interface and Swift core. The diagram separates six workflows from six data domains; dashed arrows indicate optional network services.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="Media/architecture/project-architecture-en-dark.webp" />
@@ -336,7 +348,7 @@ The architecture is organized around the user-facing core workflow rather than s
   <img src="Media/architecture/project-architecture-en-light.webp" alt="SimNav Studio architecture: workflow-first system design" />
 </picture>
 
-The numbered workflow makes the dependency direction explicit: route planning produces the payload consumed by Airport, Calc, and Query; Procedure selection constrains both profile calculation and track matching; Settings feeds the local database and map stores that every offline path depends on. The arrows also expose the implementation principles:
+SimBrief feeds Plan. FR24 feeds Query, which can send a matched route to Plan. Log can also match a recorded track without changing the original. Only the native iOS/iPadOS host acquires positions, independently of the map.
 
 | Principle | Implementation boundary | Result |
 |---|---|---|
@@ -344,7 +356,7 @@ The numbered workflow makes the dependency direction explicit: route planning pr
 | **Procedure-first matching** | actual-airport sync → terminal procedure fit → airway A* → smoothing | Recorded tracks preserve SID / STAR / APPROACH context before enroute matching. |
 | **Online as enhancement** | FR24 session, Open-Meteo, AviationWeather METAR/TAF, SimBrief OFP, and Terrarium DEM are dashed optional paths | Network/session failures fall back to saved snapshots or local estimates and do not replace the core workflow. |
 | **Typed payload boundaries** | shared `SimNavRuntimeRouter` behind `navplanner://` and localhost HTTP adapters | Each stage returns the same typed payload through WebKit or HTTP without sharing storage internals. |
-| **Separated cache domains** | SQLite navigation DB, offline map packages, online tile cache, and FR24 cache | Import, refresh, clear, and rollback operations stay scoped to the resource they own. |
+| **Separate data domains** | Navigation DB, map packages, tile cache, snapshots and plans, telemetry and FR24, plus `FlightLog/log.sqlite` | Clearing caches leaves personal tracks intact. |
 
 <a id="build-from-source"></a>
 
@@ -567,7 +579,15 @@ swift build --product simnav-local-web --force-resolved-versions
 SIMNAV_REQUIRE_FULL_DATABASE=1 swift test --force-resolved-versions
 python3 Tools/Parity/run_all_parity.py
 python3 Tools/Release/verify_archive.py releases/release-1.0.0
+node --check docs/assets/docs.js
+node --check Tools/Docs/render_architecture_webp.mjs
+node Tools/Docs/render_architecture_webp.mjs
+python3 Tools/Docs/build_docs.py
 python3 Tools/Docs/audit_docs.py
+# In a second terminal, with a disposable full-database Local Web server:
+for suite in flight_log workbench map_interaction map_rendering; do
+  SIMNAV_ORIGIN=http://127.0.0.1:8010 node "Tools/Parity/$suite.mjs"
+done
 Tools/LocalWeb/package_web_release.sh --output /tmp/SimNav-Web-check
 Tools/LocalWeb/audit_web_release.sh /tmp/SimNav-Web-check --docker-smoke
 ```
@@ -603,16 +623,16 @@ NavPlanner.xcodeproj/          Xcode project
 NavPlanner/
   App/                         SwiftUI app entry, shell, and SimNavShortcuts (App Intents)
   Core/                        Shared database, planner, map store, runtime, TelemetryService, FlightLog, WebBridge
-  FlightActivity/              Flight Log Live Activity attributes and iOS/iPadOS widget
+  FlightActivity/              Live Activity attributes, intents and the bilingual iOS/iPadOS widget
   Features/Map/                Active WebView shell and native file handling
   Resources/Web/               Single App + Local Web workspace source
     map/                       Camera, raster, vector runtime, navigation, sprites, label layout, airways
     pages/                     Plan, Airport, Query, Calc, Log, and Settings page modules
     shared/                    Bilingual translations and route-exchange helpers (.pln/.fms/.rte/GPX/GeoJSON/.simnav, wind, corridors)
-    styles/                    Page, map, and responsive stylesheets
+    styles/                    Page, map, responsive and Flight Log (log*.css) stylesheets
     diagnostics/               Debug rendering and performance probes
     vendor/                    Vendored Leaflet, MapLibre GL JS, maplibre-contour, PMTiles
-  Support/                     Asset catalog and privacy manifest
+  Support/                     Asset catalog, privacy manifest and en.lproj / zh-Hans.lproj localization
 LocalWeb/                      Shared HTTP processor, Hummingbird/SwiftNIO adapters, and SwiftPM tests
 Package.swift                  Shared-core and Local Web SwiftPM graph (tools-version 5.10; Swift 6.1+)
 Tools/                         Local Web, release, signing, icon, screenshot, parity, and HTML docs tools (`Tools/Docs/`)

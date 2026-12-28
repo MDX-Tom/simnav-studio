@@ -28,7 +28,11 @@ struct FlightLogTiming: Codable, Sendable {
             while cursor < boundaries.count && boundaries[cursor].time <= to {
                 let event = boundaries[cursor]
                 cursor += 1
-                if event.time < from { continue }
+                if event.time < from {
+                    if event.kind == "pause" { paused = true }
+                    if event.kind == "resume" { paused = false }
+                    continue
+                }
                 switch event.kind {
                 case "pause":
                     if !paused && event.time - start > 15 {
@@ -67,6 +71,33 @@ struct FlightLogTiming: Codable, Sendable {
         if let end = info.ended, info.state != "recording" {
             inspect(previous?.time ?? info.started, end, forced: false, waiting: previous == nil)
         }
+    }
+}
+
+/// Keep the same moving-speed statistic in both the live journal and debrief.
+/// Trust a measured pair for its leg only. A measured taxi does not cap the
+/// speed of later legs for which only position and time are available.
+struct FlightLogMotion: Codable, Equatable, Sendable {
+    static let maximumLegSeconds: TimeInterval = 300
+    private var meters = 0.0
+    private var seconds = 0.0
+    var average: Double? { seconds > 0 ? meters / seconds : nil }
+
+    mutating func add(_ a: FlightLogPoint, _ b: FlightLogPoint, distance: Double) {
+        let dt = b.time - a.time
+        guard a.segment > 0, a.segment == b.segment, dt > 0, dt <= Self.maximumLegSeconds else { return }
+        let inferred = distance / dt
+        guard inferred <= 450 else { return }
+        let speed: Double
+        if let first = a.speedMps, let last = b.speedMps,
+           (0...450).contains(first), (0...450).contains(last) {
+            speed = (first + last) / 2
+        } else {
+            speed = inferred
+        }
+        guard speed >= 2 else { return }
+        meters += speed * dt
+        seconds += dt
     }
 }
 
@@ -445,6 +476,7 @@ struct FlightLogAnalysis: Sendable {
         var altitudeCovered = 0.0
         var longestGap = 0.0
         private var stationaryAnchor: FlightLogPoint?
+        private var motion = FlightLogMotion()
 
         init() {}
 
@@ -457,6 +489,7 @@ struct FlightLogAnalysis: Sendable {
             covered = summary.covered
             altitudeCovered = summary.altitudeCovered
             longestGap = summary.longestGap
+            motion = summary.motion ?? FlightLogMotion()
         }
 
         func write(to summary: inout FlightLogSummary) {
@@ -468,6 +501,7 @@ struct FlightLogAnalysis: Sendable {
             summary.covered = covered
             summary.altitudeCovered = altitudeCovered
             summary.longestGap = longestGap
+            summary.motion = motion
         }
 
         mutating func add(_ point: FlightLogPoint, after previous: FlightLogPoint?) {
@@ -498,6 +532,7 @@ struct FlightLogAnalysis: Sendable {
             // fix. Slow taxi without usable speed must eventually earn distance.
             let anchor = stationaryAnchor ?? previous
             let meters = distance(anchor, point)
+            motion.add(previous, point, distance: stationaryAnchor == nil ? meters : distance(previous, point))
             let noise = (anchor.horizontalM ?? 0) + (point.horizontalM ?? 0)
             let speed = max(previous.speedMps ?? 0, point.speedMps ?? 0)
             if speed < 1.5 && meters <= noise {
@@ -553,12 +588,19 @@ struct FlightLogAnalysis: Sendable {
 
     private static func douglasPeucker(_ segment: [FlightLogPoint], targetCount: Int) -> [FlightLogPoint] {
         guard segment.count > targetCount else { return segment }
+        // Unwrap along the recorded path, not relative to each chord's
+        // first point. A flight can travel east for more than half a world.
+        var longitude = [segment[0].lon]
+        longitude.reserveCapacity(segment.count)
+        for i in 1..<segment.count {
+            longitude.append(longitude[i - 1] + unwrapDeltaLon(segment[i].lon - segment[i - 1].lon))
+        }
         var low = 0.0
         var high = 2.0
         var best = strideSample(segment, count: targetCount)
         for _ in 0..<10 {
             let mid = (low + high) / 2
-            if let candidate = dpReduce(segment, epsilonDeg: mid, limit: targetCount) {
+            if let candidate = dpReduce(segment, longitude: longitude, epsilonDeg: mid, limit: targetCount) {
                 best = candidate
                 high = mid
             } else {
@@ -568,7 +610,8 @@ struct FlightLogAnalysis: Sendable {
         return best.count <= targetCount ? best : strideSample(segment, count: targetCount)
     }
 
-    private static func dpReduce(_ points: [FlightLogPoint], epsilonDeg: Double, limit: Int) -> [FlightLogPoint]? {
+    private static func dpReduce(_ points: [FlightLogPoint], longitude: [Double],
+                                 epsilonDeg: Double, limit: Int) -> [FlightLogPoint]? {
         var retained = 2
         guard points.count > 2 else { return points }
         var keep = Array(repeating: false, count: points.count)
@@ -579,14 +622,16 @@ struct FlightLogAnalysis: Sendable {
             guard end - start > 1 else { continue }
             let a = points[start]
             let b = points[end]
-            let dx = unwrapDeltaLon(b.lon - a.lon)
+            let scale = cos((a.lat + b.lat) * .pi / 360)
+            let delta = longitude[end] - longitude[start]
+            let dx = delta * scale
             let dy = b.lat - a.lat
             let lenSq = dx * dx + dy * dy
             var maxDist = -1.0
             var maxIndex = start
             for i in (start + 1)..<end {
                 let p = points[i]
-                let px = unwrapDeltaLon(p.lon - a.lon)
+                let px = (longitude[i] - longitude[start]) * scale
                 let py = p.lat - a.lat
                 let dist: Double
                 if lenSq <= 1e-12 {
@@ -600,7 +645,12 @@ struct FlightLogAnalysis: Sendable {
                     maxIndex = i
                 }
             }
-            if maxDist > epsilonDeg {
+            // A displayed chord is drawn in the nearest world. Keep a
+            // midpoint so a long arc cannot fold back across the dateline.
+            if abs(delta) >= 180 {
+                maxIndex = (start + end) / 2
+            }
+            if abs(delta) >= 180 || maxDist > epsilonDeg {
                 retained += 1
                 if retained > limit { return nil }
                 keep[maxIndex] = true
@@ -686,8 +736,9 @@ extension FlightLogPhaseSummary {
                           let a = FlightLogAnalysis.isaCabinAltitudeMeters(hPa: validPressure[left].hPa),
                           let b = FlightLogAnalysis.isaCabinAltitudeMeters(hPa: cur.hPa) else { continue }
                     let rate = abs(b - a) / dt
-                    if rate.isFinite && rate < 30 {
-                        maxAbsRate = max(maxAbsRate, rate)
+                    if rate.isFinite && rate < 30 && rate > maxAbsRate {
+                        maxAbsRate = rate
+                        result.maxCabinRateTime = cur.time
                     }
                 }
                 if maxAbsRate > 0 { result.maxCabinRateMps = maxAbsRate }
@@ -697,41 +748,12 @@ extension FlightLogPhaseSummary {
         let timed = record.summary.untimed != true && record.summary.discontinuousTime != true
         guard timed, points.count >= 2 else { return result }
 
-        // Moving average ground speed: prefer time-weighted measured ground speed
-        // across continuous moving legs; fall back to continuous moving distance / time.
-        var weightedSpeedSum = 0.0
-        var weightedSpeedTime = 0.0
-        var movingDistance = 0.0
-        var movingTime = 0.0
-        var observedMaxSpeed = record.summary.maxSpeedMps ?? 0.0
+        var motion = FlightLogMotion()
         for i in 1..<points.count {
-            let a = points[i - 1]
-            let b = points[i]
-            guard a.segment == b.segment else { continue }
-            let dt = b.time - a.time
-            guard dt > 0, dt <= 120 else { continue }
-            let dist = FlightLogAnalysis.distance(a, b)
-            let impliedSpeed = dist / dt
-            if impliedSpeed > 450 { continue }
-            if let sa = a.speedMps, let sb = b.speedMps, sa >= 0, sb >= 0 {
-                let mid = (sa + sb) * 0.5
-                observedMaxSpeed = max(observedMaxSpeed, sa, sb)
-                if mid >= 2.0 {
-                    weightedSpeedSum += mid * dt
-                    weightedSpeedTime += dt
-                }
-            } else if impliedSpeed >= 2.0 {
-                movingDistance += dist
-                movingTime += dt
-            }
+            let a = points[i - 1], b = points[i]
+            motion.add(a, b, distance: FlightLogAnalysis.distance(a, b))
         }
-        if weightedSpeedTime > 0 {
-            let avg = weightedSpeedSum / weightedSpeedTime
-            result.avgGroundSpeedMps = observedMaxSpeed > 0 ? min(avg, observedMaxSpeed) : avg
-        } else if movingTime > 0 {
-            let avg = movingDistance / movingTime
-            result.avgGroundSpeedMps = observedMaxSpeed > 0 ? min(avg, observedMaxSpeed) : avg
-        }
+        result.avgGroundSpeedMps = motion.average
 
         // Helper for local effective ground speed (measured or short-leg implied).
         var speeds = Array(repeating: Double?.none, count: points.count)
@@ -740,7 +762,7 @@ extension FlightLogPhaseSummary {
                 speeds[i] = s
             } else if i > 0, points[i].segment == points[i - 1].segment {
                 let dt = points[i].time - points[i - 1].time
-                if dt > 0 && dt <= 300 {
+                if dt > 0 && dt <= FlightLogMotion.maximumLegSeconds {
                     let s = FlightLogAnalysis.distance(points[i - 1], points[i]) / dt
                     if s.isFinite && s <= 450 { speeds[i] = s }
                 }
@@ -791,10 +813,15 @@ extension FlightLogPhaseSummary {
         // A cruise excerpt alone gives no evidence of a takeoff or landing.
         // Sparse imports can demonstrate a transition by height rather than speed.
         guard toIdx > 0, ldIdx + 1 < points.count,
-              points[toIdx].segment == points[ldIdx].segment,
               points[toIdx - 1].segment == points[toIdx].segment,
               points[ldIdx + 1].segment == points[ldIdx].segment,
               points[ldIdx].time > points[toIdx].time else { return result }
+        // An internal reception gap need not invalidate two observed
+        // transitions. Never infer an entire flight across a long outage.
+        for index in (toIdx + 1)...ldIdx {
+            let gap = points[index].time - points[index - 1].time
+            guard gap >= 0, gap <= 15 * 60 else { return result }
+        }
         let takeoffTime = points[toIdx].time
         let landingTime = points[ldIdx].time
         guard !record.events.contains(where: {

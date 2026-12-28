@@ -1,32 +1,5 @@
 /* Flight Log — unified with SimNav Studio visual tokens (day & night). */
 
-.detail-mode-tabs {
-  gap: 5px;
-}
-
-.detail-mode-tabs .detail-mode-tab {
-  padding: 0 6px;
-  font-size: calc(10.5px - var(--device-font-size-reduction));
-}
-
-html[data-mobile-layout="true"] .mobile-bottom-tab {
-  padding-inline: 3px;
-  gap: 3px;
-  white-space: nowrap;
-}
-
-html[data-mobile-layout="true"] .mobile-bottom-tab .mobile-tab-icon {
-  width: 13px;
-  height: 13px;
-}
-
-/* The six English labels need the icon space at larger UI zoom levels. */
-@media (max-width: 470px) {
-  html[data-mobile-layout="true"] .mobile-bottom-tab .mobile-tab-icon {
-    display: none;
-  }
-}
-
 /* Top-center live recording HUD aligned with .telemetry-hud-strip */
 #logIndicator {
   position: absolute;
@@ -124,8 +97,90 @@ html[data-theme="day"] #logIndicator .log-hud-badge {
   text-overflow: ellipsis;
 }
 
-body:has(#logIndicator:not([hidden])) #globalToastHost {
+/* The HUD is a sibling of the Leaflet canvas. Keep the center lane free
+   of the control stacks, which change shape as the user drags the divider. */
+#map:where([data-map-height-band="compact"], [data-map-height-band="tight"],
+           [data-map-width-band="compact"], [data-map-width-band="narrow"]) ~ #logIndicator,
+:where(body[data-mobile-keyboard="open"]) #map ~ #logIndicator {
+  top: 6px;
+  height: 28px;
+  gap: 5px;
+  padding-inline: 8px;
+  max-width: calc(100% - 108px);
+}
+
+#map:is([data-map-height-band="compact"], [data-map-height-band="tight"],
+        [data-map-width-band="compact"], [data-map-width-band="narrow"]) ~ #logIndicator :is(.log-hud-sep, .log-hud-metrics),
+body[data-mobile-keyboard="open"] #logIndicator :is(.log-hud-sep, .log-hud-metrics) {
+  display: none;
+}
+
+#map:where([data-map-height-band="compact"]) ~ #logIndicator {
+  left: calc(50% - 15px);
+  max-width: calc(100% - 204px);
+}
+
+#map:where([data-map-height-band="tight"]) ~ #logIndicator,
+:where(body[data-mobile-keyboard="open"]) #map ~ #logIndicator {
+  left: 50%;
+  max-width: calc(100% - 194px);
+}
+
+#logIndicator .log-hud-badge {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@container map-workspace (max-width: 310px) {
+  #map ~ #logIndicator {
+    padding-inline: 5px;
+    gap: 4px;
+    font-size: 10px;
+  }
+
+  #map:where([data-map-height-band="compact"], [data-map-height-band="tight"]) ~ #logIndicator,
+  :where(body[data-mobile-keyboard="open"]) #map ~ #logIndicator {
+    left: 50%;
+    top: 43px;
+    max-width: calc(100% - 8px);
+    margin-left: min(42px, 12%);
+  }
+}
+
+#logIndicator:not([hidden]) ~ #globalToastHost {
   top: max(54px, calc(env(safe-area-inset-top) + 48px));
+}
+
+@container map-workspace (max-width: 310px) {
+  #map:where([data-map-height-band="compact"], [data-map-height-band="tight"]) ~ #logIndicator:not([hidden]) ~ #globalToastHost,
+  :where(body[data-mobile-keyboard="open"]) #map ~ #logIndicator:not([hidden]) ~ #globalToastHost {
+    top: max(78px, calc(env(safe-area-inset-top) + 72px));
+  }
+}
+
+.map-wrap {
+  --log-narrow-hud-top: clamp(43px, 100% - 66px, 126px);
+}
+
+@container map-workspace (max-width: 218px) {
+  #map ~ #logIndicator {
+    left: 100%;
+    transform: translateX(calc(-100% - 4px));
+    top: var(--log-narrow-hud-top);
+    margin-left: 0;
+    max-width: calc(100% - 48px);
+  }
+
+  #map:where([data-map-height-band="tight"]) ~ #logIndicator,
+  :where(body[data-mobile-keyboard="open"]) #map ~ #logIndicator {
+    max-width: calc(100% - 104px);
+  }
+
+  #map ~ #logIndicator:not([hidden]) ~ #globalToastHost {
+    top: 38px;
+    max-height: calc(var(--log-narrow-hud-top) - 42px);
+    overflow-y: auto;
+  }
 }
 
 /* Scoped Log workspace */
@@ -183,7 +238,6 @@ html[data-theme="day"] #logSettings {
   font-size: 12px;
 }
 
-#fl-live-actions,
 #fl-confirm,
 #fl-playback-bar {
   padding-block: 3px 10px;
@@ -214,7 +268,7 @@ html[data-theme="day"] #logSettings {
   font-size: calc(11px - var(--device-font-size-reduction));
   font-weight: 780;
   line-height: 1;
-  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
 }
 
 .log-mode-tab:hover {
@@ -260,6 +314,25 @@ html[data-theme="day"] .log-card {
 
 .log-card.is-live-card {
   border-color: var(--log-teal-border);
+  gap: 6px;
+  padding: 8px;
+}
+
+.log-card.is-live-card .log-card-head { min-height: 16px; }
+.log-card.is-live-card .log-pfd-label { flex: none; }
+.log-card.is-live-card .log-pfd-tile { padding-block: 4px; }
+.log-card.is-live-card .log-pfd-value { margin-top: 2px; }
+.log-card.is-live-card .log-pfd-sub { padding-top: 2px; gap: 4px; }
+.log-card.is-live-card .log-pfd-sub:has(#fl-source) { display: none; }
+
+@container detail-drawer (max-height: 285px) {
+  .log-card.is-live-card .log-pfd-sub { display: none; }
+  .log-card.is-live-card .log-status-copy { gap: 3px; }
+  .log-card.is-live-card .log-status-copy #fl-errors { display: none; }
+  .log-card.is-live-card .log-pfd-grid { gap: 4px; }
+  .log-card.is-live-card .log-pfd-tile { padding-inline: 4px; }
+  .log-card.is-live-card .log-btn-row { gap: 4px; }
+  .log-card.is-live-card { gap: 4px; padding: 6px; }
 }
 
 .log-card-head {
@@ -396,7 +469,8 @@ html[data-theme="day"] .log-pfd-tile {
 .log-pfd-label {
   display: flex;
   flex: 1;
-  flex-wrap: wrap;
+  white-space: nowrap;
+  min-width: 0;
   align-items: baseline;
   justify-content: space-between;
   gap: 3px;
@@ -404,6 +478,12 @@ html[data-theme="day"] .log-pfd-tile {
   font-size: calc(9.5px - var(--device-font-size-reduction));
   font-weight: 740;
   line-height: 1.15;
+}
+
+.log-pfd-label > span {
+  min-width: 0;
+  text-overflow: ellipsis;
+  overflow: hidden;
 }
 
 .log-pfd-label small {
@@ -502,7 +582,7 @@ html[data-theme="day"] .log-stat-tile {
   min-width: 0;
   margin-top: 0;
   min-height: 34px;
-  padding: 4px 9px;
+  padding: 4px 7px;
   border-radius: 10px;
   font-size: calc(11px - var(--device-font-size-reduction));
   line-height: 1.15;
@@ -522,6 +602,91 @@ html[data-theme="day"] .log-stat-tile {
   background: var(--action-active-background);
   color: var(--action-active-color);
   box-shadow: var(--action-active-shadow);
+}
+
+#logPinned {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 810;
+  display: flex;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel-raised);
+  box-shadow: var(--shadow-soft);
+  max-width: calc(100% - 90px);
+  overflow: hidden;
+}
+
+#logPinned button {
+  min-height: 30px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  padding: 0 10px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+#logPinned button:first-child {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+
+#logPinned button + button { border-left: 1px solid var(--border-soft); }
+#logPinned button:hover { background: var(--action-active-background); color: var(--action-active-color); }
+#logPinned[hidden] { display: none; }
+
+.log-text-action {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  padding: 3px 5px;
+  border-radius: 5px;
+  font: inherit;
+  cursor: pointer;
+}
+.log-text-action:hover { text-decoration: underline; }
+
+.log-airport-links { display: flex; align-items: center; gap: 4px; }
+.log-stat-tile:is(button), button.log-phase-item {
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+button.log-stat-tile:disabled, button.log-phase-item:disabled { cursor: default; }
+
+#fl-health.is-inspecting {
+  cursor: pointer;
+  color: var(--action-active-color);
+  background: var(--action-active-background);
+  border-color: var(--action-active-border);
+}
+#fl-health:disabled { opacity: 1; cursor: default; }
+
+.log-flight-options { display: grid; gap: 5px; }
+.log-color-legend {
+  min-height: 18px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 2px 5px;
+  padding: 6px 2px 0;
+  color: var(--muted);
+  font-size: 9.5px;
+  position: relative;
+}
+.log-color-legend::before {
+  position: absolute;
+  content: "";
+  inset: 0 0 auto;
+  height: 5px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, var(--bands));
 }
 
 .log-status-row {
@@ -980,11 +1145,6 @@ html[data-theme="day"] .log-details[open] {
   min-height: 64px;
 }
 
-html[data-platform="ios"] #logSection input:not([type="range"], [type="checkbox"], [type="radio"]),
-html[data-platform="ios"] #logSection textarea {
-  font-size: 16px;
-}
-
 /* Warning / info strip */
 .log-warn-box {
   padding: 7px 10px;
@@ -1094,8 +1254,12 @@ html[data-theme="day"] .log-warn-box {
   container-type: inline-size;
 }
 
+#fl-review-mark {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  padding-block: 6px;
+}
 #fl-profile,
-#fl-profile > div {
+#fl-profile > div:not(#fl-review-mark) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
@@ -1138,13 +1302,22 @@ html[data-theme="day"] .log-warn-box {
 }
 
 @container (max-width: 300px) {
-  .log-pfd-grid,
   .log-compare-metrics {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 76px), 1fr));
   }
 
+  .log-pfd-grid { gap: 4px; }
+  .log-pfd-tile { padding-inline: 4px; }
+  .log-pfd-label > span { max-width: 100%; }
+  .log-pfd-label {
+    flex-direction: column;
+    gap: 2px;
+    align-items: center;
+    justify-content: flex-start;
+  }
   .log-pfd-value {
     font-size: 15px;
+    text-align: center;
   }
 
   .log-btn-row button[data-log] {
@@ -1157,6 +1330,30 @@ html[data-theme="day"] .log-warn-box {
   .log-nav-bar {
     flex-wrap: wrap;
   }
+}
+
+/* A landscape phone has room for three measurements, not a 2+1 grid.
+   Use short instrument labels with the full readout in the detail rows. */
+@container (max-width: 245px) {
+  #fl-hero-card, #fl-career-card { padding: 6px; gap: 5px; }
+  .log-stat-tile { padding: 5px; }
+  .log-stat-tile strong { font-size: 11px; white-space: normal; }
+  #fl-career-storage { white-space: nowrap; }
+  #fl-hero-card .log-status-row { flex-wrap: nowrap; gap: 2px; }
+  #fl-hero-card #fl-errors { display: none; }
+  #fl-hero-card .log-pfd-grid,
+  #fl-hero-card .log-btn-row { gap: 3px; }
+  #fl-hero-card .log-btn-row button { padding-inline: 2px; text-wrap: balance; }
+  .log-pfd-tile { padding-inline: 1px; }
+  .log-pfd-label > span[data-compact] { font-size: 0; }
+  .log-pfd-label > span[data-compact]::after { content: attr(data-compact); font-size: 9px; }
+  .log-pfd-value { font-size: clamp(10px, 6.7cqw, 14px); }
+  .log-clock { font-size: 12px; }
+  .log-card .log-pill { padding-inline: 5px; white-space: normal; }
+  .log-fields-2, .log-fields-3 { grid-template-columns: minmax(0, 1fr); }
+  #fl-review-mark { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #fl-review-mark input { grid-column: 1 / -1; }
+  .log-mark-note-row { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (pointer: coarse) {
@@ -1174,7 +1371,7 @@ html[data-theme="day"] .log-warn-box {
 
   #logSection .log-nav-bar button,
   #logSection .log-playback-bar .ghost-button,
-  #logSection .log-lib-btn {
+  #logSection .log-lib-btn:not(.log-star-btn) {
     padding-inline: 9px;
     font-size: calc(11px - var(--device-font-size-reduction));
     min-width: 44px;

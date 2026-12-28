@@ -366,6 +366,33 @@ final class PlannerService: @unchecked Sendable {
         }
     }
 
+    /// Score a fast, near-field leg rather than the gate or a taxiway.
+    /// Input is chronological, already restricted to one segment by the log.
+    private func runwayObservation(_ track: [[String: Any]], arrival: Bool, lat: Double, lon: Double)
+        -> (lat: Double, lon: Double, course: Double)? {
+        guard (2...512).contains(track.count) else { return nil }
+        for offset in 1..<track.count {
+            let i = arrival ? track.count - offset : offset
+            let a = track[i - 1], b = track[i]
+            guard let t0 = navDouble(a["time"]), let t1 = navDouble(b["time"]),
+                  t1 > t0, t1 - t0 <= 45, navDouble(a["segment"]) == navDouble(b["segment"]),
+                  let lat0 = navDouble(a["lat"]), let lon0 = navDouble(a["lon"]),
+                  let lat1 = navDouble(b["lat"]), let lon1 = navDouble(b["lon"]),
+                  (-90...90).contains(lat0), (-90...90).contains(lat1),
+                  (-180...180).contains(lon0), (-180...180).contains(lon1) else { continue }
+            let distance = greatCircleNM(lat1: lat0, lon1: lon0, lat2: lat1, lon2: lon1) * 1852
+            let speed = distance / (t1 - t0)
+            let x = arrival ? lat1 : lat0, y = arrival ? lon1 : lon0
+            guard (30...120).contains(speed), distance >= 15,
+                  greatCircleNM(lat1: x, lon1: y, lat2: lat, lon2: lon) <= 5 else { continue }
+            let measured = navDouble((arrival ? b : a)["course"])
+            let course = measured.flatMap { (0..<360).contains($0) ? $0 : nil }
+                ?? bearingDegrees(start: ["lat": lat0, "lon": lon0], end: ["lat": lat1, "lon": lon1])
+            return (x, y, course)
+        }
+        return nil
+    }
+
     func detectTrackEndpointsPayload(
         startLat: Double?,
         startLon: Double?,
@@ -373,18 +400,22 @@ final class PlannerService: @unchecked Sendable {
         endLat: Double?,
         endLon: Double?,
         endCourse: Double?,
+        startTrack: [[String: Any]] = [],
+        endTrack: [[String: Any]] = [],
         maxDistanceNM: Double = 15.0
     ) -> [String: Any] {
         let limitNM = min(max(1.0, maxDistanceNM), 50.0)
         return dataStore.read(fallback: [:]) { database in
             var payload: [String: Any] = [:]
-            if let lat = startLat, let lon = startLon, (-90...90).contains(lat), (-180...180).contains(lon),
-               let detected = try detectNearestAirport(lat: lat, lon: lon, courseDeg: startCourse, maxDistanceNM: limitNM, database: database) {
-                payload["departure"] = detected
-            }
-            if let lat = endLat, let lon = endLon, (-90...90).contains(lat), (-180...180).contains(lon),
-               let detected = try detectNearestAirport(lat: lat, lon: lon, courseDeg: endCourse, maxDistanceNM: limitNM, database: database) {
-                payload["arrival"] = detected
+            for arrival in [false, true] {
+                guard let lat = arrival ? endLat : startLat, let lon = arrival ? endLon : startLon,
+                      (-90...90).contains(lat), (-180...180).contains(lon) else { continue }
+                let leg = runwayObservation(arrival ? endTrack : startTrack, arrival: arrival, lat: lat, lon: lon)
+                let course = leg?.course ?? (arrival ? endCourse : startCourse)
+                payload[arrival ? "arrival" : "departure"] = try detectNearestAirport(
+                    lat: leg?.lat ?? lat, lon: leg?.lon ?? lon, courseDeg: course,
+                    maxDistanceNM: limitNM, database: database
+                )
             }
             return payload
         }

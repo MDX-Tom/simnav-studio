@@ -17,6 +17,17 @@ extension ProcessInfo {
 struct NavPlannerApp: App {
     @StateObject private var environment = AppEnvironment()
 
+    init() {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        // SwiftUI's StateObject is lazy. Register before any scene is
+        // mounted so a cold Live Activity or Siri action has the same owner.
+        let recorder = FlightLogController.shared
+        FlightLogActions.register { action, id in
+            try await recorder.performShortcut(action, logID: id)
+        }
+        #endif
+    }
+
     var body: some Scene {
         #if os(macOS)
         WindowGroup {
@@ -45,6 +56,7 @@ struct NavPlannerApp: App {
             #if canImport(UIKit)
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
                 environment.plannerService.handleMemoryWarning()
+                environment.flightLog.handleMemoryWarning()
             }
             #endif
     }

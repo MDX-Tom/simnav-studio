@@ -85,6 +85,17 @@ struct SimNavShortcutsProvider: AppShortcutsProvider {
             shortTitle: "Plan Flight Route",
             systemImageName: "airplane.departure"
         )
+#if os(iOS) && !targetEnvironment(macCatalyst)
+        AppShortcut(intent: MarkFlightLogIntent(),
+                    phrases: ["Mark flight in \(.applicationName)", "在\(.applicationName)中标记飞行"],
+                    shortTitle: "Mark Flight", systemImageName: "flag")
+        AppShortcut(intent: PauseFlightLogIntent(),
+                    phrases: ["Pause recording in \(.applicationName)", "在\(.applicationName)中暂停记录"],
+                    shortTitle: "Pause Flight Recording", systemImageName: "pause")
+        AppShortcut(intent: ResumeFlightLogIntent(),
+                    phrases: ["Resume recording in \(.applicationName)", "在\(.applicationName)中继续记录"],
+                    shortTitle: "Resume Flight Recording", systemImageName: "play")
+#endif
     }
 }
 #endif

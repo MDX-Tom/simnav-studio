@@ -38,6 +38,28 @@
   stroke-width: 3.1;
 }
 
+.flight-log-visit {
+  display: grid;
+  place-items: center;
+  pointer-events: auto;
+}
+
+.flight-log-visit::before {
+  content: "";
+  width: var(--visit-size, 6px);
+  height: var(--visit-size, 6px);
+  border-radius: 50%;
+  background: var(--log-ink);
+  border: 1.5px solid var(--log-edge);
+  box-shadow: 0 0 0 1px var(--log-ink);
+}
+
+.flight-log-missing {
+  stroke: #8693a0;
+  stroke-width: 2.5;
+  stroke-dasharray: 4 5;
+}
+
 .flight-log-trimmed {
   stroke: var(--log-dim-track);
   stroke-width: 2.4;
@@ -227,8 +249,28 @@ html[data-theme="day"] .flight-log-profile {
   overflow-wrap: normal;
 }
 
-.flight-log-profile-readout {
+.flight-log-reading {
   grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.flight-log-reading button {
+  color: var(--accent);
+  border: 0;
+  background: transparent;
+  padding: 3px 0;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.flight-log-profile-readout {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--muted);
   font-size: 10.5px;
   font-weight: 720;
@@ -367,8 +409,14 @@ html[data-theme="day"] .flight-log-plot {
   }
 
   .flight-log-profile-head {
-    gap: 3px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
   }
+
+  .flight-log-series-toggles { flex-wrap: wrap; }
+  .flight-log-series-btn { flex: 1; }
+  .flight-log-reading { flex-wrap: wrap; }
+  .flight-log-profile-readout { flex-basis: 100%; }
 
   .flight-log-series-btn {
     padding-inline: 4px;
@@ -483,11 +531,38 @@ html[data-theme="day"] .flight-log-plot {
   vector-effect: non-scaling-stroke;
 }
 
-.flight-log-plot .flight-log-trim-shade {
+.flight-log-plot .flight-log-cabin-range {
   stroke: none;
-  fill: var(--muted);
-  opacity: 0.2;
+  fill: var(--log-cabin);
+  opacity: 0.075;
 }
+
+.flight-log-plot .flight-log-axes .is-cabin-label {
+  fill: var(--log-cabin);
+  font-size: 8px;
+  letter-spacing: 1px;
+}
+
+.flight-log-preview {
+  display: none;
+  stroke: var(--muted);
+  stroke-dasharray: 2 3;
+}
+
+html[data-theme="day"] .flight-log-series-btn::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--channel);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 70%);
+  margin-right: 4px;
+  vertical-align: 1px;
+}
+.flight-log-series-btn[data-series="alt"] { --channel: var(--log-msl); }
+.flight-log-series-btn[data-series="spd"] { --channel: var(--log-spd); }
+.flight-log-series-btn[data-series="cabin"] { --channel: var(--log-cabin); }
 
 .flight-log-plot .flight-log-marks {
   stroke: none;
@@ -518,11 +593,6 @@ html[data-theme="day"] .flight-log-plot {
   pointer-events: none;
 }
 
-.flight-log-profile.is-untimed .flight-log-plot {
-  cursor: default;
-  touch-action: auto;
-}
-
 .flight-log-profile input[type="range"]:not([hidden]) {
   -webkit-appearance: none;
   appearance: none;
@@ -532,7 +602,7 @@ html[data-theme="day"] .flight-log-plot {
   min-height: 26px;
   height: 26px;
   /* Inset by the plot gutters and border, less half the 15px thumb. */
-  margin: 0 calc(var(--profile-right) - 6.5px) 0 calc(var(--profile-left) - 6.5px);
+  margin: 0 calc(var(--profile-right, 38px) - 6.5px) 0 calc(var(--profile-left, 42px) - 6.5px);
   padding: 0;
   border: 0;
   background: transparent;

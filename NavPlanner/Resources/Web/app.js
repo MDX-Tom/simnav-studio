@@ -92,6 +92,7 @@ const LOCAL_SETTING_KEYS = Object.freeze([
   "navplannerMapTileZoomOffset",
   "navplannerMapOverlayDensity",
   "navplannerUIZoomLevel",
+  "simnavStackedPanelHeight",
   "navplannerWeightUnit",
   "navplannerPressureUnit",
   "navplannerSimBriefUsername",
@@ -1044,6 +1045,7 @@ const elements = {
   detailPanel: document.querySelector(".detail-panel"),
   mobileBottomTabButtons: document.querySelectorAll("button[data-mobile-tab]"),
   mobilePanelDragHandle: document.querySelector("#mobilePanelDragHandle"),
+  desktopPanelHandle: document.querySelector("#desktopPanelHandle"),
   databaseNameText: document.querySelector("#databaseNameText"),
   databaseStatusText: document.querySelector("#databaseStatusText"),
   selectDatabaseButton: document.querySelector("#selectDatabaseButton"),
@@ -1373,6 +1375,7 @@ installMapDoubleClickZoom(map);
 installPageDoubleTapZoomGuard();
 installMobileViewportLock();
 installMobilePanelDragHandle();
+installDesktopPanelHandle();
 installMobileInputTouchFocus();
 installPhoneLandscapeSafeAreaTuning();
 installDetailPanelScrollPerformance();
@@ -3481,16 +3484,16 @@ function applyMapOverlayVisibility() {
   setLayerGroupVisible(procedureOverviewLayerGroup, isMapOverlayVisible("procedures"));
   setLayerGroupVisible(fr24TrackLayerGroup, isMapOverlayVisible("fr24"));
   setLayerGroupVisible(fr24CursorLayerGroup, isMapOverlayVisible("fr24"));
-  setLayerGroupVisible(etopsLayerGroup, state.etopsMinutes > 0);
+  setLayerGroupVisible(etopsLayerGroup, state.etopsMinutes > 0 && !logOverlayOverrides);
   setLayerGroupVisible(alternateLegLayerGroup, isMapOverlayVisible(normalizeRouteLayerKind(state.currentRouteLayerKind)));
   setLayerGroupVisible(telemetryLayerGroup, Boolean(state.liveTelemetry?.active));
   if (visibleProfileTrack !== (shouldShowFR24ProfilePanel() ? state.fr24TrackPayload : null)) updateFR24ProfilePanel();
-  setLayerGroupVisible(markerLayerGroup, true);
+  setLayerGroupVisible(markerLayerGroup, !logOverlayOverrides);
   setLayerGroupVisible(
     labelLayerGroup,
     isMapOverlayVisible(normalizeRouteLayerKind(state.currentRouteLayerKind)),
   );
-  setLayerGroupVisible(selectionHighlightLayerGroup, true);
+  setLayerGroupVisible(selectionHighlightLayerGroup, !logOverlayOverrides);
   updateMapOverlayControlState();
 }
 
@@ -3612,7 +3615,7 @@ function renderEtopsCircles() {
       }).addTo(etopsLayerGroup);
     });
   });
-  setLayerGroupVisible(etopsLayerGroup, true);
+  setLayerGroupVisible(etopsLayerGroup, !logOverlayOverrides);
 }
 
 function closeEtopsPopover() {
@@ -3982,6 +3985,7 @@ function clearRouteDrawingState() {
   clearLabels();
   routeLayerGroup = autoRouteLayerGroup;
   state.currentRoutePayload = null;
+  flightLog?.planChanged();
   routeExtent = null;
   invalidateNavLayout();
   state.currentRouteAirports = null;
@@ -4045,6 +4049,7 @@ function restoreRouteDrawingSnapshot(routeSnapshot) {
   const routeLayerKind = normalizeRouteLayerKind(routeSnapshot.routeLayerKind || inferRouteLayerKind(payload));
   drawRoute(payload, { routeLayerKind, fitBounds: false });
   state.currentRoutePayload = payload;
+  flightLog?.planChanged();
   invalidateNavLayout();
   state.currentRouteAirports = cloneJSON(routeSnapshot.airports);
   state.currentRouteLayerKind = routeLayerKind;
@@ -4110,6 +4115,7 @@ function restoreDrawingSnapshot(snapshot) {
     fr24CursorLayerGroup.clearLayers();
     fr24TrackCursorMarkers = [];
     state.fr24TrackPayload = null;
+    flightLog?.comparisonChanged();
     state.fr24ProfileCursorIndex = 0;
     setFR24CurrentDrawnCard(null);
 
@@ -6206,6 +6212,7 @@ async function resetAllSettingsAndCaches() {
     // 仅在后端缓存清理全部成功后才移除本地偏好，避免请求失败时本地设置已被提前抹除。
     await flightLog?.resetSettings();
     LOCAL_SETTING_KEYS.forEach(removeLocalStorageValue);
+    elements.desktopPanelHandle?.closest(".shell").style.removeProperty("--stacked-panel-height");
     invalidateDetailRefresh();
     state.mapCacheStatus = mapCachePayload;
     state.fr24CacheStatus = fr24CachePayload;
@@ -8672,6 +8679,81 @@ function applyMobilePanelMapRatio(value, options = {}) {
   }
 }
 
+function installDesktopPanelHandle() {
+  const handle = elements.desktopPanelHandle;
+  const shell = handle?.closest(".shell");
+  const panel = elements.detailPanel;
+  if (!shell || !panel) return;
+  const key = "simnavStackedPanelHeight";
+  const minimum = 22;
+  const maximum = 72;
+  const height = () => shell.clientHeight
+    - parseFloat(getComputedStyle(shell).paddingTop) - parseFloat(getComputedStyle(shell).paddingBottom);
+  function configure(value) {
+    const ratio = Math.max(minimum, Math.min(maximum, value));
+    shell.style.setProperty("--stacked-panel-height", `${ratio.toFixed(2)}%`);
+    handle.setAttribute("aria-valuenow", String(Math.round(ratio)));
+    return ratio;
+  }
+  const saved = Number(readLocalStorageValue(key));
+  handle.setAttribute("aria-valuemin", String(minimum));
+  handle.setAttribute("aria-valuemax", String(maximum));
+  if (saved > 0) configure(saved);
+  function resizeMap() {
+    invalidateMapSizeWithoutDrift({ animate: false, pan: false });
+    updateMapHeightBand(map.getContainer());
+    scheduleVectorMapResizeSync();
+    scheduleDetailLayoutSync(state.activeDetailTab);
+  }
+  let drag = null;
+  let frame = 0;
+  let pending = 0;
+  handle.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    const layoutHeight = height();
+    if (!(layoutHeight > 0)) return;
+    const scale = shell.getBoundingClientRect().height / shell.offsetHeight;
+    drag = { id: event.pointerId, y: event.clientY, height: layoutHeight * scale,
+      original: 100 * panel.offsetHeight / layoutHeight };
+    pending = drag.original;
+    handle.setPointerCapture(event.pointerId);
+  });
+  handle.addEventListener("pointermove", event => {
+    if (event.pointerId !== drag?.id) return;
+    pending = drag.original + 100 * (drag.y - event.clientY) / drag.height;
+    if (!frame) frame = requestAnimationFrame(() => {
+      frame = 0;
+      configure(pending);
+      resizeMap();
+    });
+  });
+  function finish(event) {
+    if (event.pointerId !== drag?.id) return;
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+    const ratio = configure(pending);
+    drag = null;
+    writeLocalStorageValue(key, String(ratio));
+    resizeMap();
+  }
+  for (const event of ["pointerup", "pointercancel", "lostpointercapture"]) handle.addEventListener(event, finish);
+  handle.addEventListener("keydown", event => {
+    if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+    const h = height();
+    if (!(h > 0)) return;
+    event.preventDefault();
+    const current = 100 * panel.offsetHeight / h;
+    const value = { Home: minimum, End: maximum, ArrowUp: current + 4, ArrowDown: current - 4 }[event.key];
+    writeLocalStorageValue(key, String(configure(value)));
+    resizeMap();
+  });
+  handle.addEventListener("focus", () => {
+    const h = height();
+    if (!(h > 0)) return;
+    handle.setAttribute("aria-valuenow", String(Math.round(100 * panel.offsetHeight / h)));
+  });
+}
+
 function installMobilePanelDragHandle() {
   const handle = elements.mobilePanelDragHandle;
   if (!handle || !supportsMobileWorkbenchLayout()) {
@@ -9848,6 +9930,7 @@ function applyLanguageMode(mode, { persist = true, refresh = true } = {}) {
   document.documentElement.lang = effectiveLanguage;
   document.documentElement.dataset.languageMode = normalized;
   document.documentElement.dataset.language = effectiveLanguage;
+  postNativeEvent("languageChanged", { language: effectiveLanguage });
   elements.languageChoiceButtons.forEach((button) => {
     const active = button.dataset.languageChoice === normalized;
     button.classList.toggle("active", active);
@@ -9957,8 +10040,14 @@ function applyThemeMode(mode, { persist = true, preserveOffline = false } = {}) 
   const effectiveTheme = normalized === "system"
     ? (themeMediaQuery?.matches ? "day" : "night")
     : normalized;
-  document.documentElement.dataset.themeMode = normalized;
-  document.documentElement.dataset.theme = effectiveTheme;
+  const root = document.documentElement;
+  if (root.dataset.theme && root.dataset.theme !== effectiveTheme) {
+    // Swap foreground and surface colors together. An interpolated day
+    // foreground on an already dark gradient is unreadable for a few frames.
+    root.dataset.themeSwitching = "true";
+    requestAnimationFrame(() => requestAnimationFrame(() => { delete root.dataset.themeSwitching; }));
+  }
+  root.dataset.theme = effectiveTheme;
   const switchedForNativeDark = ensureNativeDarkMapSelection({ persist, preserveOffline });
   syncMapThemeAttributes();
   updateDarkMapControl();
@@ -15828,6 +15917,7 @@ async function applyRoutePayload(payload, departure, arrival, options = {}) {
   state.lastRouteWasGenerated = Boolean(payload.generated);
   state.lastGeneratedRouteDisplay = payload.generated ? routeStringFromPayload(payload).toUpperCase() : "";
   state.currentRoutePayload = cloneJSON(payload);
+  flightLog?.planChanged();
   state.telemetryRouteProgressNm = null;
   state.currentRouteAirports = { departure, arrival };
   state.currentRouteLayerKind = routeLayerKind;
@@ -18654,12 +18744,14 @@ function renderFR24TrackPayload(payload, { fitBounds = false, resetCursor = true
     fr24CursorLayerGroup.clearLayers();
     fr24TrackCursorMarkers = [];
     state.fr24TrackPayload = null;
+    flightLog?.comparisonChanged();
     state.fr24ProfileCursorIndex = 0;
     applyMapOverlayVisibility();
     updateTrackHistoryControlState();
     return 0;
   }
   state.fr24TrackPayload = clonedPayload;
+  flightLog?.comparisonChanged();
   trackExtent = longitudeExtent(basePoints);
   state.fr24ProfileCursorIndex = resetCursor
     ? 0
@@ -18922,6 +19014,7 @@ function clearFR24TrackDrawing(options = {}) {
   fr24CursorLayerGroup.clearLayers();
   fr24TrackCursorMarkers = [];
   state.fr24TrackPayload = null;
+  flightLog?.comparisonChanged();
   setFR24CurrentDrawnCard(null);
   state.fr24ProfileCursorIndex = 0;
   applyMapOverlayVisibility();
@@ -19136,6 +19229,7 @@ function handleFR24FlightAction(event) {
 }
 
 const calculatePage = createCalculatePage({
+  onProfileChange: () => flightLog?.planChanged(true),
   state,
   elements,
   t,
@@ -19240,10 +19334,15 @@ function syncLogPage() {
   flightLog?.setTab(logUsesDrawer() ? state.activeMobileTab : state.activeDetailTab);
 }
 
-function showLogTab() {
+function showWorkbenchTab(tab) {
   if (document.body.classList.contains("map-expanded")) elements.mapExpandButton?.click();
-  if (logUsesDrawer()) setMobileBottomTab("log");
-  else setDetailTab("log");
+  if (logUsesDrawer() || isPhoneWorkbench()) setMobileBottomTab(tab);
+  else if (tab !== "plan") setDetailTab(tab);
+  else elements.departureInput?.focus();
+}
+
+function showLogTab() {
+  showWorkbenchTab("log");
 }
 
 // Do not overwrite saved map choices or fall back to an online provider when
@@ -19271,6 +19370,11 @@ flightLog = createFlightLog({
   scrollTop: () => { const host = detailScrollHost("log"); if (host) host.scrollTop = 0; },
   offlineName: () => activeOfflineResource()?.name || "",
   openMaps: () => openOfflineMapManagerFromSettings("manage"),
+  showWorkbenchTab,
+  openAirport: async (ident, slot) => {
+    await loadAirportIntoPanel(ident, slot, { activate: true, focusMap: true });
+    showWorkbenchTab("airport");
+  },
   searchAirports: async query => {
     const payload = await fetchJson(`/api/search?q=${encodeURIComponent(query)}`);
     return payload?.results || [];
@@ -19283,6 +19387,8 @@ flightLog = createFlightLog({
         start_lat: start.lat,
         start_lon: start.lon,
         start_course: Number.isFinite(start.course) ? start.course : null,
+        start_track: start.track,
+        end_track: end.track,
         end_lat: end.lat,
         end_lon: end.lon,
         end_course: Number.isFinite(end.course) ? end.course : null,
@@ -19353,7 +19459,7 @@ flightLog = createFlightLog({
   },
   review: enabled => {
     if (Boolean(logOverlayOverrides) === enabled) return;
-    logOverlayOverrides = enabled ? { route: false, manualRoute: false, fr24: false } : null;
+    logOverlayOverrides = enabled ? { route: false, manualRoute: false, fr24: false, procedures: false } : null;
     applyMapOverlayVisibility();
     invalidateNavLayout();
     scheduleRouteLabelRender();

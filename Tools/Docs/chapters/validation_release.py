@@ -33,17 +33,17 @@ CHAPTER = {
             "num": "01",
             "kicker_zh": "01 · 九层验证漏斗全景",
             "kicker_en": "01 · Nine-Layer Validation Funnel",
-            "title_zh": "逐层锁定确定性：从静态检查到双模拟器实测与归档复核",
-            "title_en": "Layered Determinism: From Static Gates to Simulators & Archive Audits",
+            "title_zh": "从静态检查到无头构建、真机验收与归档复核",
+            "title_en": "Static Checks, Headless Builds, Device Acceptance and Archives",
             "body": "\n".join([
                 abstract(
-                    "SimNav Studio 采用<strong>九层递进验证矩阵</strong>，绝不用无头测试代替设备合成器验收，也绝不用新 AIRAC 周期覆盖旧行为预期。公开克隆即可跑通静态门禁与 SwiftPM 单测，具备私有导航库后进一步锁死 2608/1 完整拟合、2603/n3 38 项历史 Parity 与 Playwright 高密度图形回归。",
-                    "SimNav Studio enforces a <strong>nine-layer validation matrix</strong>—never substituting headless checks for physical/simulator compositors and never overwriting frozen AIRAC behavior expectations. Public clones run static and SwiftPM suites immediately; private nav databases unlock 2608/1 full track checks, 2603/n3 38-case Parity, and Playwright rendering benchmarks.",
+                    "SimNav Studio 采用<strong>九层递进验证矩阵</strong>，无头检查和模拟器运行均不替代真机验收，也不以新 AIRAC 周期覆盖旧行为预期。公开克隆即可跑通静态门禁与 SwiftPM 单测，具备私有导航库后进一步锁死 2608/1 完整拟合、2603/n3 38 项历史 Parity 与 Playwright 高密度图形回归。",
+                    "SimNav Studio enforces a <strong>nine-layer validation matrix</strong>. Neither headless checks nor simulator runs replace physical-device acceptance, and newer AIRAC data does not overwrite frozen behavior fixtures. Public clones run static and SwiftPM suites immediately; private nav databases unlock 2608/1 full track checks, 2603/n3 38-case Parity, and Playwright rendering benchmarks.",
                 ),
                 diagram(
                     "fig-08",
-                    "九层验证矩阵与三端同库公开发布流水线：左侧展示九层递进验证漏斗（静态门禁 → SwiftPM 85 项 → 2608/1 → 2603/n3 Parity 38 → Playwright 交互/渲染/工作台/矢量 → Xcode 双端与真机/模拟器/容器边界 → 归档审计）；右侧展示单一 e_dfd_PMDG_release.s3db 隔离暂存、三端并行封包、零身份泄漏审计与 RENAME_SWAP 原子发布。",
-                    "Nine-layer validation matrix and tri-platform public release pipeline: the nine-tier verification funnel on the left flows into single-database SHA-256 staging, parallel IPA/DMG/Web ZIP builds, zero-identity-leak auditing, and RENAME_SWAP atomic publishing on the right.",
+                    "左侧列出静态检查、全库 SwiftPM 测试、38 项历史 Parity、四套无头交互回归与平台验收。右侧展示使用同一份导航库构建 IPA、DMG 和 Web ZIP，并在发布前审计各工件。",
+                    "The left side covers static checks, full-database SwiftPM tests, 38 parity fixtures, four headless suites and platform acceptance. The right side shows how one staged navigation database feeds the IPA, DMG and Web ZIP and how artifacts are audited before publication.",
                     [
                         ("blue", "自动化测试与回归", "Automated Tests &amp; Parity"),
                         ("teal", "三端同库构建引擎", "Tri-Platform Build Engine"),
@@ -61,7 +61,7 @@ CHAPTER = {
                         [
                             ("<strong>L1 静态门禁</strong><br>（自动化）", "<strong>L1 Static Gates</strong><br>(Automated)"),
                             ("<code>node --check</code> (Web / Parity / Docs)<br><code>plutil -lint</code> · <code>audit_docs.py</code> · <code>git diff --check</code>", "<code>node --check</code> (Web / Parity / Docs)<br><code>plutil -lint</code> · <code>audit_docs.py</code> · <code>git diff --check</code>"),
-                            ("全量第一方 JS/MJS 语法、<code>translations.js</code> 中英键对齐、<code>map.html</code> 资源版本标记（<code>20261224-panel-layout-v140</code>）、HTML 文档站 10 页 / 8 图零断链审计（CI 同步门禁）、Xcode <code>pbxproj</code> 与 <code>PrivacyInfo.xcprivacy</code> 合法性、零 <code>DEVELOPMENT_TEAM</code> 泄漏", "All first-party JS/MJS syntax, bilingual key parity, <code>map.html</code> resource version (<code>20261224-panel-layout-v140</code>), 10-page / 8-figure HTML docs zero-broken-link audit (CI-enforced), <code>pbxproj</code>/<code>PrivacyInfo.xcprivacy</code> lint, zero leaked <code>DEVELOPMENT_TEAM</code>"),
+                            ("全量第一方 JS/MJS 语法、<code>translations.js</code> 中英键对齐、<code>map.html</code> 资源版本标记（<code>20261224-flight-log-v142</code>）、HTML 文档站 10 页 / 8 图零断链审计（CI 同步门禁）、Xcode <code>pbxproj</code> 与 <code>PrivacyInfo.xcprivacy</code> 合法性、零 <code>DEVELOPMENT_TEAM</code> 泄漏", "All first-party JS/MJS syntax, bilingual key parity, <code>map.html</code> resource version (<code>20261224-flight-log-v142</code>), 10-page / 8-figure HTML docs zero-broken-link audit (CI-enforced), <code>pbxproj</code>/<code>PrivacyInfo.xcprivacy</code> lint, zero leaked <code>DEVELOPMENT_TEAM</code>"),
                         ],
                         [
                             ("<strong>L2 公开 SwiftPM</strong><br>（自动化）", "<strong>L2 Public SwiftPM</strong><br>(Automated)"),
@@ -71,7 +71,7 @@ CHAPTER = {
                         [
                             ("<strong>L3 2608/1 全库轨迹</strong><br>（自动化）", "<strong>L3 2608/1 Full DB</strong><br>(Automated)"),
                             ("<code>SIMNAV_REQUIRE_FULL_DATABASE=1 swift test --force-resolved-versions</code>", "<code>SIMNAV_REQUIRE_FULL_DATABASE=1 swift test --force-resolved-versions</code>"),
-                            ("绑定 2608/1（SHA-256 <code>11e6d7d0...8c505bf</code>）比对 4 份真实拟合 JSON，验证冷/热缓存结果 100% 一致，缺库直接失败", "Pins 2608/1 (SHA-256 <code>11e6d7d0...8c505bf</code>) for 4 complete track JSON fixtures with cold/warm parity; fails if DB absent"),
+                            ("v142：<strong>133 Core + 45 Local Web = 178 项</strong>。绑定 2608/1，包含 4 份完整轨迹冷热拟合对照，缺库即失败。", "v142: <strong>133 Core + 45 Local Web = 178 tests</strong>. Requires 2608/1, including four full cold/warm track matches. Missing data fails the gate."),
                         ],
                         [
                             ("<strong>L4 2603/n3 Core Parity</strong><br>（自动化）", "<strong>L4 2603/n3 Parity</strong><br>(Automated)"),
@@ -89,14 +89,14 @@ CHAPTER = {
                             ("2608/1 下测密集区拖动反向接滚轮、5,000 点轨迹、440×956 DPR 3 手机 SVG 首字 <code>getStartPositionOfChar</code> 核验、EDDF z7–12 分级及 z9 五档密度切换（核对标注数量、点击命中、比例尺与数据复用）、EDDM RW08R 10 张 STAR 卡片零重叠；<code>SIMNAV_VECTOR=1</code> 另验慕尼黑 z9 离线矢量 <code>GL z = Leaflet z − 1</code> 与原生暗色矢量", "Dense drag+wheel, 5k-point track, 440×956 DPR 3 SVG char placement, EDDF z7–12 staging and all five z9 density levels (label counts, hit testing, fixed camera, payload reuse), EDDM RW08R 10 STAR cards zero-overlap; <code>SIMNAV_VECTOR=1</code> verifies Munich z9 offline GL &amp; dark vector"),
                         ],
                         [
-                            ("<strong>L7 工作台与 v132 探针</strong><br>（无头 Playwright）", "<strong>L7 Workbench &amp; v132 Probes</strong><br>(Headless Playwright)"),
-                            ("<code>node Tools/Parity/workbench.mjs</code><br>+ 隔离 <code>v132</code> 航路/手势/面板压力回归", "<code>node Tools/Parity/workbench.mjs</code><br>+ isolated <code>v132</code> airway/gesture/panel stress probes"),
-                            ("v132 五页联动基线、无库启动、手输/自动规划、CA1519 历史、计划预览缺失机场与清除竞态、Aero 默认值与重置回退、长航段标签/命中与面板尺寸收敛、天气故障恢复、跟飞重启后旧轮询隔离、无离线包时卸载在线底图、跨日界线、缓存清理 + v122–v132 全套（6 格式往返、L888 航段徽标/点击、五档缩放标签与投影命中、绕飞/坐标、ALTN/ETOPS、1 次点击自洽补齐最低起飞油、未改动/清空 CI 失焦保留手调 Mach、真实 <code>detail=1,2,3</code> 连击缩放累积、竖→横→竖页签同步、弹窗打开零漂移抽屉缩放、窄屏 HUD 与控件不重叠、统一分段按钮高度与键盘焦点）", "v132 five-tab baseline, empty-DB launch, manual/auto plan, CA1519, missing preview endpoints and late responses after clearing, Aero defaults/reset/fallback, visible airway labels/hits and mobile-panel fit, weather fallback, late telemetry after restart, empty-catalog offline switch, antimeridian, cache clear + v122–v132 probes (6-format round-trip, viewport-clipped sparse-airway labels & popup hits, five-level continuous-zoom label count and projection hits, avoid/coords, ALTN/ETOPS, 1-click Fill Min Fuel convergence, unchanged/empty CI blur preserving manual Mach, real <code>detail=1,2,3</code> zoom accumulation, portrait→landscape→portrait tab reconciliation, popup-open zero-drift sheet resize, non-overlapping right-rail &amp; narrow HUD, matching segmented button heights &amp; keyboard focus)"),
+                            ("<strong>L7 工作台与记录本</strong><br>无头 Playwright", "<strong>L7 Workbench and Flight Log</strong><br>Headless Playwright"),
+                            ("<code>workbench.mjs</code> + <code>flight_log.mjs</code>", "<code>workbench.mjs</code> + <code>flight_log.mjs</code>"),
+                            ("工作台脚本检查默认图源与回退、查询竞态、航迹导入解析、计划预览隔离、天气与地形、离线恢复、主题和重置。记录本脚本另测设备桥替身、剖面局部缩放、时钟回拨后的选点、航迹对照、归档和多端布局。二者都不连接真实模拟器或第三方航班服务。", "Workbench checks map defaults/fallback, search races, track parsing, scheduled previews, weather, terrain, offline recovery, themes and reset. Flight Log separately covers the device bridge double, windowed profile zoom, selection after clock rollback, comparisons, archives and responsive layouts. Neither exercises a real simulator feed or live flight provider."),
                         ],
                         [
                             ("<strong>L8 平台编译、真机与容器</strong><br>（无头构建 + 待真机验收）", "<strong>L8 Platforms, Hardware &amp; Docker</strong><br>(Headless Build + Pending Hardware)"),
                             ("无头 <code>xcodebuild</code> 双端 · <code>audit_web_release.sh</code><br>真机 iPhone/iPad &amp; 实网人工验收", "Headless <code>xcodebuild</code> iOS/Catalyst · <code>audit_web_release.sh</code><br>Physical-device / host and live-network acceptance"),
-                            ("无头验证覆盖 iOS Simulator 与 Mac Catalyst 编译、Web 封包审计和 Docker 双传输测试。Windows 原生工作流在移除工具链搜索路径后，以随包 DLL 启动 SwiftNIO 服务，检查回环监听、数据库导入和重启持久化。<strong>真机与真实上游服务另行验收。</strong>", "Headless checks cover iOS Simulator and Mac Catalyst builds, Web packaging and both Docker transports. The Windows workflow starts SwiftNIO with the bundled DLLs and no toolchain on PATH, then checks loopback binding, database import and restart persistence. <strong>Physical devices and live services require separate validation.</strong>"),
+                            ("无头编译 iOS Simulator Debug、iOS 设备无签名 Release 和 Mac Catalyst Debug，审计 Web 临时包。编译模拟器目标不启动模拟器，不验证锁屏交互。Windows 原生与 Linux 容器需要各自的运行测试。", "Build iOS Simulator Debug, unsigned iOS device Release and Mac Catalyst Debug headlessly. Audit a temporary Web package. A simulator build does not boot the simulator or validate lock-screen actions. Native Windows and Linux containers require separate runtime tests."),
                         ],
                         [
                             ("<strong>L9 归档与公开审计</strong><br>（自动化）", "<strong>L9 Archive &amp; Release Audit</strong><br>(Automated)"),
@@ -107,8 +107,8 @@ CHAPTER = {
                 ),
                 h3_bi("飞行记录本：如何区分测试数据与实测结果", "Flight Log: test inputs versus field evidence"),
                 p_bi(
-                    "85 项单测和五页工作台是 v132 基线。针对 v140 源码，可用 <code>swift test --force-resolved-versions --filter FlightLog</code> 检查合成数据的乱序与断段、水平与高度独立校验、暂停与恢复、写入回滚、分段 GPX / 3D KML / CSV 交换、OOOI 阶段估算、ISA 客舱高度、足迹聚合及 <code>/api/airport/detect</code>。在隔离的 Local Web 数据目录上运行 <code>node Tools/Parity/flight_log.mjs</code>，检查时间重叠、稀疏航迹、编辑草稿、权限恢复、离线启动、起降自动识别、多模式高度着色、PNG 纪念卡、全球足迹地图、反推草稿保护、跨日界线对照、开录交接、首点抵达时的结束确认、暂停恢复增量加载、标记草稿、日间选中态、切换页签和手动拖动后的面板尺寸、剖面与底栏的边界、暂停断段与读数、纵向滚动和 5,000 条记录的分批显示与全库搜索。24 小时、86,400 个样本是负载测试输入，不代表真机按 1 Hz 采样。",
-                    "The 85 tests and five-tab workbench describe the v132 baseline. For v140 source, use <code>swift test --force-resolved-versions --filter FlightLog</code> to check out-of-order synthetic data, gaps, independent position and altitude validation, pause and recovery, write rollback, segmented GPX / 3D KML / CSV exchange, OOOI phase estimation, ISA cabin altitude, footprints and <code>/api/airport/detect</code>. Run <code>node Tools/Parity/flight_log.mjs</code> against a disposable Local Web data directory to check overlapping tracks, sparse fixes, edit drafts, permission recovery, offline startup, airport auto-detect, altitude track coloring, PNG souvenir rendering, global footprints, first-fix confirmation, incremental resume, mark drafts, day-mode controls, stable panel geometry across tab changes before and after a drag, profile clearance above the tab bar, pause gaps and readings, vertical scrolling and paged rendering with full search across 5,000 logs. A 24-hour, 86,400-sample workload is a test input, not a 1 Hz device sampling guarantee.",
+                    "v132 的 85 项测试是历史基线。现行全库门禁覆盖短时失锁、时钟回拨、混合地速、CSV 引号和 BOM、KML 高度继承、归档原子写入和无航向跑道识别。<code>--filter FlightLog</code> 只运行子集。<code>flight_log.mjs</code> 在隔离 Web 目录上验证历史回看、标记、滚轮与双指缩放、布局、脚本桥替身、纪念卡、迁移与 5,000 条记录的搜索。合成负载实测归档往返 86,400 定位点和 8,640 舱压样本。另在本机 Local Web 用接近 512 MiB 的 CSV、GPX 与 KML 文件分别导入 10 万点，并确认超限请求返回 413。这些结果不代表设备保证 1 Hz 采样。",
+                    "The 85 tests from v132 are historical. The full gate covers short outages, clock rollback, mixed speeds, quoted CSV with BOM, KML altitude inheritance, atomic archive transfer and runway detection without course. <code>--filter FlightLog</code> is a subset. Against a disposable Web data root, <code>flight_log.mjs</code> covers history inspection, marks, wheel and pinch zoom, layout, a device bridge double, souvenir cards, migration and search across 5,000 entries. A synthetic archive round trip verifies 86,400 fixes and 8,640 pressure samples. Separate near-512 MiB CSV, GPX and KML uploads each import 100,000 fixes on Local Web, and oversized requests receive 413. These checks do not guarantee 1 Hz device sampling.",
                 ),
                 p_bi(
                     "另行检查六个移动页签和五个详情页签切换、跨日界线、地图与剖面不跨缺口连线、无定位时保存标记、导出裁剪不改原档。真机锁屏、实时活动到期、外设断连、舱压、耗电、实飞精度及跨设备 GPX 导出再导入均需独立验证。比对回读时核对测量时间、段界、缺失高度和点数，不能用截图替代。",
@@ -118,8 +118,8 @@ CHAPTER = {
                     "warn",
                     "验证边界声明 · 自动化/无头门禁 vs 真机硬件验收",
                     "Validation Boundary · Automated/Headless Gates vs. Physical Hardware Acceptance",
-                    "L1–L7、无头 <code>xcodebuild</code> 编译及 Web 封包审计<strong>不能替代真机硬件验收</strong>。公开发布前仍须在真实 iPhone / iPad 硬件上复核触摸缩放锁、软键盘焦点、紧凑圆角安全贴底栏与 iPad 横屏布局，在 Windows 宿主机完成原生 SwiftNIO 构建实测，并对真实上游 FR24、SimBrief 及 X-Plane / MSFS 遥测链路进行实网验证。iPhone 18 Pro Max 与 iPad Pro 13-inch 的模拟器测试不属于真机验收。历史截图与早期版本审计记录亦不可跨版本充当当前源码的真机放行证据。",
-                    "L1–L7, headless <code>xcodebuild</code> builds and Web packaging audits <strong>never substitute for physical-device acceptance</strong>. Prior to any public release, verify touch/auto-zoom locking, keyboard focus, compact bezel-safe dock geometry, and iPad landscape rotation on real iPhone/iPad hardware, run native Windows SwiftNIO host builds and the iPhone 18 Pro Max / iPad Pro 13-inch simulators (not physical-device certification), and exercise live upstream FR24, SimBrief, and X-Plane/MSFS telemetry. Historical screenshots and earlier-version audits cannot certify a newer source revision on physical hardware.",
+                    "L1–L7、无头 <code>xcodebuild</code> 编译、Web 封包审计和模拟器运行均<strong>不能替代真机硬件验收</strong>。公开发布前仍须在真实 iPhone / iPad 硬件上复核触摸缩放锁、软键盘焦点、紧凑圆角安全贴底栏与 iPad 横屏布局，在 Windows 宿主机完成原生 SwiftNIO 构建实测，并对真实上游 FR24、SimBrief 及 X-Plane / MSFS 遥测链路进行实网验证。常规验证使用无头工具，不启动模拟器或实时活动渲染。历史截图与早期版本审计记录亦不可跨版本充当当前源码的真机放行证据。",
+                    "L1–L7, headless <code>xcodebuild</code> builds, Web packaging audits and simulator runs <strong>never substitute for physical-device acceptance</strong>. Prior to any public release, verify touch/auto-zoom locking, keyboard focus, compact bezel-safe dock geometry, and iPad landscape rotation on real iPhone/iPad hardware, run native SwiftNIO builds on a Windows host, and exercise live upstream FR24, SimBrief, and X-Plane/MSFS telemetry. Routine validation stays headless and does not start a simulator or render Live Activities. Historical screenshots and earlier-version audits cannot certify a newer source revision on physical hardware.",
                 ),
             ]),
         },
@@ -180,13 +180,14 @@ swift build -c release --product simnav-local-web --force-resolved-versions
 .build/release/simnav-local-web --web-root "$PWD/NavPlanner/Resources/Web" \\
   --database "$PWD/database/e_dfd_PMDG_release.s3db" --data-dir "$(mktemp -d)" --port 8010
 
-# 2) 另开终端依次执行交互、密集叠加层渲染、工作台 E2E（可选 SIMNAV_VECTOR=1）
+# 2) 另开终端依次执行交互、渲染、工作台与飞行记录本回归（可选 SIMNAV_VECTOR=1）
 SIMNAV_ORIGIN=http://127.0.0.1:8010 node Tools/Parity/map_interaction.mjs
 SIMNAV_ORIGIN=http://127.0.0.1:8010 node Tools/Parity/map_rendering.mjs
 SIMNAV_ORIGIN=http://127.0.0.1:8010 node Tools/Parity/workbench.mjs
+SIMNAV_ORIGIN=http://127.0.0.1:8010 node Tools/Parity/flight_log.mjs
 """,
                     lang="bash",
-                    caption=("隔离 Local Web + Playwright 三大浏览器回归命令", "Isolated Local Web + Playwright three-suite browser regression"),
+                    caption=("隔离 Local Web 与四套 Playwright 回归", "Isolated Local Web and four Playwright suites"),
                 ),
                 h3_bi("README 5 场景 × 双设备 × 中英 × 日夜 = 40 张 WebP 截图规程", "README 5 Scenes × 2 Devices × 2 Languages × 2 Themes = 40 WebP Spec"),
                 p_bi(
@@ -232,8 +233,8 @@ SIMNAV_ORIGIN=http://127.0.0.1:8010 node Tools/Parity/workbench.mjs
                         (
                             "三端正式产出",
                             "Three Shipped Artifacts",
-                            "① <code>SimNav-Studio-&lt;ver&gt;-unsigned.ipa</code>（关闭签名、无 Profile）；② <code>SimNav-Studio-&lt;ver&gt;-catalyst-adhoc.dmg</code>（Universal arm64/x86_64，仅 <code>codesign --sign -</code>，未 notarize）；③ <code>web-bundle/SimNav-Studio-&lt;ver&gt;-web.zip</code>（单一顶层目录 <code>SimNav-Studio-&lt;ver&gt;-web/</code>，含三平台启停脚本、manifest schema 6 与逐文件 checksum；传入 <code>SIMNAV_WINDOWS_NATIVE_BUNDLE</code> 时自动内置已 smoke 的 Windows SwiftNIO <code>.exe</code>）。顶层 <code>SHA256SUMS.txt</code> 严格只列这 3 个下载工件。",
-                            "① <code>-unsigned.ipa</code> (no signing/profiles); ② <code>-catalyst-adhoc.dmg</code> (universal arm64/x86_64, ad-hoc signed only); ③ <code>web-bundle/SimNav-Studio-&lt;ver&gt;-web.zip</code> (single top-level root, manifest schema 6, optional smoked Windows native bundle via <code>SIMNAV_WINDOWS_NATIVE_BUNDLE</code>). Root <code>SHA256SUMS.txt</code> lists strictly these 3 deliverables.",
+                            "① 无签名 IPA：主程序与 <code>FlightLog.appex</code> 分别执行 <code>strip -S -x</code>，审计扩展 ID、版本、构建号、arm64 iOS 平台、签名和本机路径。② 通用 Catalyst DMG：仅临时签名，不嵌入该扩展。③ Web ZIP：内含 <code>web-manifest.json</code>（schema 2）和逐文件校验和。三端的发布清单是另一个文件 <code>metadata/build-manifest.json</code>（schema 6）；顶层 <code>SHA256SUMS.txt</code> 只列三件下载工件。",
+                            "① Unsigned IPA: apply <code>strip -S -x</code> to the host and <code>FlightLog.appex</code>; audit the extension ID, version, build, arm64 iOS platform, signing and local paths. ② Universal Catalyst DMG: ad hoc only, without the widget. ③ Web ZIP: contains <code>web-manifest.json</code> (schema 2) and per-file checksums. The separate release-wide <code>metadata/build-manifest.json</code> uses schema 6. Root <code>SHA256SUMS.txt</code> lists only the three downloadable artifacts.",
                         ),
                         (
                             "原子发布与历史保全",

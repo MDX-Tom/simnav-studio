@@ -3,6 +3,12 @@ import UIKit
 import UniformTypeIdentifiers
 import WebKit
 
+private func nativeText(_ zh: String, _ en: String) -> String {
+    let language = UserDefaults.standard.string(forKey: "SimNavLanguage")
+        ?? Locale.preferredLanguages.first ?? "en"
+    return language.hasPrefix("zh") ? zh : en
+}
+
 struct MapWebView: UIViewRepresentable {
     let environment: AppEnvironment
 
@@ -106,6 +112,17 @@ struct MapWebView: UIViewRepresentable {
         return webView
     }
 
+    static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
+        coordinator.detach()
+        webView.navigationDelegate = nil
+        webView.uiDelegate = nil
+        webView.scrollView.delegate = nil
+        webView.stopLoading()
+        let scripts = webView.configuration.userContentController
+        scripts.removeAllScriptMessageHandlers()
+        scripts.removeAllUserScripts()
+    }
+
     private static func loadMap(in webView: WKWebView) -> WKNavigation? {
         if let htmlURL = Bundle.main.url(forResource: "map", withExtension: "html", subdirectory: "Web") {
             return webView.loadFileURL(htmlURL, allowingReadAccessTo: htmlURL.deletingLastPathComponent())
@@ -133,17 +150,16 @@ struct MapWebView: UIViewRepresentable {
           };
           const report = (level, message, details = {}) => {
             try {
-              window.webkit?.messageHandlers?.navplanner?.postMessage({
-                type: "runtimeDiagnostic",
-                payload: {
-                  level,
-                  message: String(message || "").slice(0, 8000),
-                  source: String(details.source || "").slice(0, 2000),
-                  line: details.line || 0,
-                  column: details.column || 0,
-                  stack: String(details.stack || "").slice(0, 12000)
-                }
-              });
+              const payload = {
+                level,
+                message: String(message || "").slice(0, 8000),
+                source: String(details.source || "").slice(0, 2000),
+                line: details.line || 0,
+                column: details.column || 0,
+                stack: String(details.stack || "").slice(0, 12000)
+              };
+              if (window.SimNavRuntime) window.SimNavRuntime.postEvent("runtimeDiagnostic", payload);
+              else (window.__simnavEarlyDiagnostics ??= []).push(payload);
             } catch (_) {}
           };
 
@@ -226,7 +242,7 @@ struct MapWebView: UIViewRepresentable {
         """
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, UIDocumentPickerDelegate, UIDocumentInteractionControllerDelegate, UIScrollViewDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate, UIDocumentInteractionControllerDelegate, UIScrollViewDelegate {
         let scriptHandler: MapBridgeScriptHandler
         weak var webView: WKWebView?
         private weak var environment: AppEnvironment?
@@ -235,7 +251,12 @@ struct MapWebView: UIViewRepresentable {
         private weak var fr24VerificationController: FR24VerificationViewController?
         private var shortcutObserver: NSObjectProtocol?
         private var logObserver: NSObjectProtocol?
-        private var logPicker: CheckedContinuation<URL?, Never>?
+        private var logPicker: CheckedContinuation<URL?, Error>?
+        private var activationObserver: NSObjectProtocol?
+        private var needsRecovery = false
+        private weak var activeDialog: UIAlertController?
+        private var cancelDialog: (() -> Void)?
+        private weak var activePicker: UIDocumentPickerViewController?
         private var hasFinishedInitialLoad = false
         private var recoveryNavigation: WKNavigation?
         private var pendingShortcutRoute: (departure: String, arrival: String)?
@@ -287,14 +308,14 @@ struct MapWebView: UIViewRepresentable {
             }
             self.scriptHandler.pickLogFile = { [weak self] in
                 guard let self, self.logPicker == nil else { throw FlightLogError("busy") }
-                return await withCheckedContinuation { continuation in
+                return try await withCheckedThrowingContinuation { continuation in
                     self.logPicker = continuation
                     let types: [UTType] = [
                         UTType(filenameExtension: "gpx"),
                         UTType(filenameExtension: "kml"),
                         UTType(filenameExtension: "csv"),
-                        .xml,
-                        .commaSeparatedText
+                        UTType(filenameExtension: "simnavlog"),
+                        .xml, .commaSeparatedText, .plainText, .data
                     ].compactMap { $0 }
                     self.presentDocumentPicker(contentTypes: types, purpose: .flightLog)
                 }
@@ -302,6 +323,11 @@ struct MapWebView: UIViewRepresentable {
             self.scriptHandler.shareLogFile = { [weak self] file in
                 guard let self, self.presentActivityController(for: file, title: file.lastPathComponent, temporary: true)
                 else { throw FlightLogError("unavailable") }
+            }
+            activationObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.recoverIfActive() }
             }
             logObserver = NotificationCenter.default.addObserver(forName: .flightLogOpened, object: nil, queue: .main) { [weak self] _ in
                 self?.webView?.evaluateJavaScript("window.dispatchEvent(new Event('flight-log-open'))")
@@ -326,15 +352,56 @@ struct MapWebView: UIViewRepresentable {
         }
 
         deinit {
+            if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
             if let logObserver { NotificationCenter.default.removeObserver(logObserver) }
+            cancelDialog?()
             logPicker?.resume(returning: nil)
             if let shortcutObserver {
                 NotificationCenter.default.removeObserver(shortcutObserver)
             }
         }
 
+        func detach() {
+            cancelPresentations()
+            webView = nil
+            needsRecovery = false
+            recoveryNavigation = nil
+        }
+
+        private func cancelPresentations() {
+            let alert = activeDialog
+            cancelDialog?()
+            alert?.dismiss(animated: false)
+            activePicker?.dismiss(animated: false)
+            activePicker = nil
+            activePickerPurposes.removeAll()
+            completeLogPicker(.success(nil))
+        }
+
+        private func completeLogPicker(_ result: Result<URL?, Error>) {
+            let continuation = logPicker
+            logPicker = nil
+            continuation?.resume(with: result)
+        }
+
+        private func availablePresenter() -> UIViewController? {
+            guard let window = webView?.window, let top = topViewController(),
+                  top.viewIfLoaded?.window === window, !top.isBeingDismissed, !top.isBeingPresented,
+                  top.presentedViewController == nil, top.transitionCoordinator == nil,
+                  !(top is UIAlertController), !(top is UIDocumentPickerViewController),
+                  !(top is UIActivityViewController), !window.isHidden,
+                  window.windowScene?.activationState == .foregroundActive else { return nil }
+            return top
+        }
+
+        func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+            let presented = presentationController.presentedViewController
+            if presented === activeDialog { cancelDialog?() }
+            if let picker = presented as? UIDocumentPickerViewController { documentPickerWasCancelled(picker) }
+        }
+
         private func presentDocumentPicker(contentTypes: [UTType], purpose: DocumentPickerPurpose) {
-            guard let presenter = topViewController() else {
+            guard activePickerPurposes.isEmpty, let presenter = availablePresenter() else {
                 notifyDocumentPickerUnavailable(purpose: purpose)
                 return
             }
@@ -342,28 +409,35 @@ struct MapWebView: UIViewRepresentable {
             picker.delegate = self
             picker.allowsMultipleSelection = false
             activePickerPurposes[ObjectIdentifier(picker)] = purpose
+            activePicker = picker
             presenter.present(picker, animated: true)
+            guard picker.presentingViewController != nil else {
+                activePicker = nil
+                activePickerPurposes.removeValue(forKey: ObjectIdentifier(picker))
+                notifyDocumentPickerUnavailable(purpose: purpose)
+                return
+            }
+            picker.presentationController?.delegate = self
         }
 
         private func notifyDocumentPickerUnavailable(purpose: DocumentPickerPurpose) {
             switch purpose {
             case .flightLog:
-                logPicker?.resume(returning: nil)
-                logPicker = nil
+                completeLogPicker(.failure(FlightLogError("unavailable")))
             case .database:
                 notifyDatabaseSelection([
                     "local_status": "cancelled",
-                    "message": "当前无法打开数据库文件选择器。"
+                    "message": nativeText("当前无法打开数据库文件选择器。", "The database picker is unavailable.")
                 ])
             case .offlineMap:
                 notifyOfflineMapImported([
                     "local_status": "cancelled",
-                    "message": "当前无法打开离线地图文件选择器。"
+                    "message": nativeText("当前无法打开离线地图文件选择器。", "The offline map picker is unavailable.")
                 ])
             case .fr24GPX:
                 notifyFR24GPXImported([
                     "error": true,
-                    "message": "当前无法打开 GPX 文件选择器。"
+                    "message": nativeText("当前无法打开 GPX 文件选择器。", "The GPX picker is unavailable.")
                 ])
             case .flightPlan:
                 notifyFlightPlanFileImported(filename: nil, text: nil)
@@ -373,22 +447,21 @@ struct MapWebView: UIViewRepresentable {
         private func notifyDocumentPickerCancelled(purpose: DocumentPickerPurpose) {
             switch purpose {
             case .flightLog:
-                logPicker?.resume(returning: nil)
-                logPicker = nil
+                completeLogPicker(.success(nil))
             case .database:
                 notifyDatabaseSelection([
                     "local_status": "cancelled",
-                    "message": "已取消选择数据库文件"
+                    "message": nativeText("已取消选择数据库文件", "Database selection cancelled.")
                 ])
             case .offlineMap:
                 notifyOfflineMapImported([
                     "local_status": "cancelled",
-                    "message": "已取消选择离线地图文件。"
+                    "message": nativeText("已取消选择离线地图文件。", "Offline map selection cancelled.")
                 ])
             case .fr24GPX:
                 notifyFR24GPXImported([
                     "error": true,
-                    "message": "已取消选择 GPX 文件。"
+                    "message": nativeText("已取消选择 GPX 文件。", "GPX selection cancelled.")
                 ])
             case .flightPlan:
                 notifyFlightPlanFileImported(filename: nil, text: nil)
@@ -440,14 +513,14 @@ struct MapWebView: UIViewRepresentable {
         }
 
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            let purpose = activePickerPurposes.removeValue(forKey: ObjectIdentifier(controller)) ?? .database
+            guard let purpose = activePickerPurposes.removeValue(forKey: ObjectIdentifier(controller)) else { return }
+            activePicker = nil
             guard let url = urls.first else {
                 notifyDocumentPickerCancelled(purpose: purpose)
                 return
             }
             if purpose == .flightLog {
-                logPicker?.resume(returning: url)
-                logPicker = nil
+                completeLogPicker(.success(url))
                 return
             }
             let canAccess = url.startAccessingSecurityScopedResource()
@@ -457,7 +530,10 @@ struct MapWebView: UIViewRepresentable {
             }
             let planner = environment?.plannerService
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                defer { if canAccess { url.stopAccessingSecurityScopedResource() } }
+                defer {
+                    if canAccess { url.stopAccessingSecurityScopedResource() }
+                    FlightLogController.removeInboxCopy(url)
+                }
                 switch purpose {
                 case .database:
                     guard let planner else { return }
@@ -466,7 +542,7 @@ struct MapWebView: UIViewRepresentable {
                     catch {
                         var failed = planner.headerPayload()
                         failed["local_status"] = "import_failed"
-                        failed["message"] = "导入数据库失败：\(error.localizedDescription)"
+                        failed["message"] = nativeText("导入数据库失败：\(error.localizedDescription)", "Database import failed: \(error.localizedDescription)")
                         payload = failed
                     }
                     DispatchQueue.main.async {
@@ -486,8 +562,35 @@ struct MapWebView: UIViewRepresentable {
         }
 
         func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-            let purpose = activePickerPurposes.removeValue(forKey: ObjectIdentifier(controller)) ?? .database
+            guard let purpose = activePickerPurposes.removeValue(forKey: ObjectIdentifier(controller)) else { return }
+            activePicker = nil
             notifyDocumentPickerCancelled(purpose: purpose)
+        }
+
+        // UIKit action, interactive dismissal, teardown, and failed presentation
+        // all resolve the same WebKit continuation, exactly once.
+        private func presentDialog<Value>(
+            _ alert: UIAlertController, cancel: Value, completion: @escaping (Value) -> Void,
+            configure: (@escaping (Value) -> Void) -> Void
+        ) {
+            guard cancelDialog == nil, let presenter = availablePresenter() else {
+                completion(cancel)
+                return
+            }
+            var handler: ((Value) -> Void)? = completion
+            let finish: (Value) -> Void = { [weak self] value in
+                guard let callback = handler else { return }
+                handler = nil
+                self?.cancelDialog = nil
+                self?.activeDialog = nil
+                callback(value)
+            }
+            activeDialog = alert
+            cancelDialog = { finish(cancel) }
+            configure(finish)
+            presenter.present(alert, animated: true)
+            guard alert.presentingViewController != nil else { finish(cancel); return }
+            alert.presentationController?.delegate = self
         }
 
         func webView(
@@ -496,16 +599,9 @@ struct MapWebView: UIViewRepresentable {
             initiatedByFrame frame: WKFrameInfo,
             completionHandler: @escaping () -> Void
         ) {
-            DispatchQueue.main.async { [weak self] in
-                guard let top = self?.topViewController() else {
-                    completionHandler()
-                    return
-                }
-                let alert = UIAlertController(title: "SimNav Studio", message: message, preferredStyle: .alert)
-                alert.addAction(UIAlertAction(title: "确定", style: .default) { _ in
-                    completionHandler()
-                })
-                top.present(alert, animated: true)
+            let alert = UIAlertController(title: "SimNav Studio", message: message, preferredStyle: .alert)
+            presentDialog(alert, cancel: (), completion: { _ in completionHandler() }) { finish in
+                alert.addAction(UIAlertAction(title: nativeText("确定", "OK"), style: .default) { _ in finish(()) })
             }
         }
 
@@ -519,7 +615,15 @@ struct MapWebView: UIViewRepresentable {
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             macFormControlIsActive = false
             hasFinishedInitialLoad = false
-            guard recoveryNavigation == nil else { return }
+            cancelPresentations()
+            recoveryNavigation = nil
+            needsRecovery = true
+            recoverIfActive()
+        }
+
+        private func recoverIfActive() {
+            guard needsRecovery, let webView, UIApplication.shared.applicationState == .active else { return }
+            needsRecovery = false
             NSLog("NavPlanner WebContent terminated; restoring the active in-memory workspace")
             recoveryNavigation = webView.reload() ?? MapWebView.loadMap(in: webView)
         }
@@ -566,19 +670,10 @@ struct MapWebView: UIViewRepresentable {
             initiatedByFrame frame: WKFrameInfo,
             completionHandler: @escaping (Bool) -> Void
         ) {
-            DispatchQueue.main.async { [weak self] in
-                guard let top = self?.topViewController() else {
-                    completionHandler(false)
-                    return
-                }
-                let alert = UIAlertController(title: "SimNav Studio", message: message, preferredStyle: .alert)
-                alert.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in
-                    completionHandler(false)
-                })
-                alert.addAction(UIAlertAction(title: "确定", style: .default) { _ in
-                    completionHandler(true)
-                })
-                top.present(alert, animated: true)
+            let alert = UIAlertController(title: "SimNav Studio", message: message, preferredStyle: .alert)
+            presentDialog(alert, cancel: false, completion: completionHandler) { finish in
+                alert.addAction(UIAlertAction(title: nativeText("取消", "Cancel"), style: .cancel) { _ in finish(false) })
+                alert.addAction(UIAlertAction(title: nativeText("确定", "OK"), style: .default) { _ in finish(true) })
             }
         }
 
@@ -589,25 +684,18 @@ struct MapWebView: UIViewRepresentable {
             initiatedByFrame frame: WKFrameInfo,
             completionHandler: @escaping (String?) -> Void
         ) {
-            DispatchQueue.main.async { [weak self] in
-                guard let top = self?.topViewController() else {
-                    completionHandler(nil)
-                    return
-                }
-                let alert = UIAlertController(title: "输入轨迹点", message: prompt, preferredStyle: .alert)
-                alert.addTextField { textField in
-                    textField.text = defaultText
-                    textField.placeholder = #"JSON [{"lat":37.9,"lon":23.9}] 或 CSV"#
-                    textField.autocapitalizationType = .none
-                    textField.autocorrectionType = .no
-                }
-                alert.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in
-                    completionHandler(nil)
+            let alert = UIAlertController(title: nativeText("输入轨迹点", "Enter track points"), message: prompt, preferredStyle: .alert)
+            alert.addTextField { textField in
+                textField.text = defaultText
+                textField.placeholder = nativeText("JSON 或 CSV", "JSON or CSV")
+                textField.autocapitalizationType = .none
+                textField.autocorrectionType = .no
+            }
+            presentDialog(alert, cancel: nil, completion: completionHandler) { finish in
+                alert.addAction(UIAlertAction(title: nativeText("取消", "Cancel"), style: .cancel) { _ in finish(nil) })
+                alert.addAction(UIAlertAction(title: nativeText("确定", "OK"), style: .default) { [weak alert] _ in
+                    finish(alert?.textFields?.first?.text)
                 })
-                alert.addAction(UIAlertAction(title: "确定", style: .default) { _ in
-                    completionHandler(alert.textFields?.first?.text)
-                })
-                top.present(alert, animated: true)
             }
         }
 
@@ -622,7 +710,7 @@ struct MapWebView: UIViewRepresentable {
                 }
                 notifyOfflineMapImported([
                     "error": true,
-                    "message": "离线地图服务不可用。"
+                    "message": nativeText("离线地图服务不可用。", "Offline maps are unavailable.")
                 ])
                 return
             }
@@ -631,6 +719,7 @@ struct MapWebView: UIViewRepresentable {
                     if canAccessSecurityScopedResource {
                         url.stopAccessingSecurityScopedResource()
                     }
+                    FlightLogController.removeInboxCopy(url)
                 }
                 let payload: [String: Any]
                 do {
@@ -638,7 +727,7 @@ struct MapWebView: UIViewRepresentable {
                 } catch {
                     payload = [
                         "error": true,
-                        "message": "无法导入离线地图：\(error.localizedDescription)"
+                        "message": nativeText("无法导入离线地图：\(error.localizedDescription)", "Offline map import failed: \(error.localizedDescription)")
                     ]
                 }
                 DispatchQueue.main.async {
@@ -659,20 +748,20 @@ struct MapWebView: UIViewRepresentable {
                     return [
                         "error": true,
                         "filename": url.lastPathComponent,
-                        "message": "GPX 文件中的轨迹点不足，无法绘制。"
+                        "message": nativeText("GPX 文件中的轨迹点不足，无法绘制。", "The GPX track has too few points to draw.")
                     ]
                 }
                 return [
                     "filename": url.lastPathComponent,
                     "track_points": trackPoints,
                     "track_point_count": trackPoints.count,
-                    "message": "已导入 GPX 轨迹。"
+                    "message": nativeText("已导入 GPX 轨迹。", "GPX track imported.")
                 ]
             } catch {
                 return [
                     "error": true,
                     "filename": url.lastPathComponent,
-                    "message": "无法读取 GPX 文件：\(error.localizedDescription)"
+                    "message": nativeText("无法读取 GPX 文件：\(error.localizedDescription)", "Cannot read GPX: \(error.localizedDescription)")
                 ]
             }
         }
@@ -790,7 +879,7 @@ struct MapWebView: UIViewRepresentable {
             } else {
                 navigation.modalPresentationStyle = .fullScreen
             }
-            guard let presenter = topViewController() else { return }
+            guard let presenter = availablePresenter() else { return }
             NSLog("NavPlanner FR24 verification controller created")
             presenter.present(navigation, animated: true) {
 #if DEBUG
@@ -812,7 +901,7 @@ struct MapWebView: UIViewRepresentable {
                 notifyFR24CacheDirectoryOpened([
                     "error": true,
                     "path": directory.path,
-                    "message": "无法创建 FR24 缓存目录：\(error.localizedDescription)"
+                    "message": nativeText("无法创建 FR24 缓存目录：\(error.localizedDescription)", "Cannot create FR24 cache folder: \(error.localizedDescription)")
                 ])
                 return
             }
@@ -822,20 +911,20 @@ struct MapWebView: UIViewRepresentable {
                 if opened {
                     self.notifyFR24CacheDirectoryOpened([
                         "path": directory.path,
-                        "message": "已打开 FR24 缓存目录。"
+                        "message": nativeText("已打开 FR24 缓存目录。", "Opened the FR24 cache folder.")
                     ])
                     return
                 }
                 if self.presentFR24CacheDirectoryOptions(directory) {
                     self.notifyFR24CacheDirectoryOpened([
                         "path": directory.path,
-                        "message": "已显示 FR24 缓存目录操作面板。"
+                        "message": nativeText("已显示 FR24 缓存目录操作面板。", "Showing FR24 cache folder options.")
                     ])
                 } else {
                     self.notifyFR24CacheDirectoryOpened([
                         "error": true,
                         "path": directory.path,
-                        "message": "无法直接打开 FR24 缓存目录。"
+                        "message": nativeText("无法直接打开 FR24 缓存目录。", "Cannot open the FR24 cache folder directly.")
                     ])
                 }
             }
@@ -1018,14 +1107,15 @@ struct MapWebView: UIViewRepresentable {
 
         @discardableResult
         private func presentActivityController(for url: URL, title: String, temporary: Bool = false) -> Bool {
-            guard let top = topViewController(), let sourceView = top.view,
-                  sourceView.window != nil, !top.isBeingDismissed, top.presentedViewController == nil else {
+            guard let top = availablePresenter(), let sourceView = top.viewIfLoaded else {
                 return false
             }
             let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
             if temporary {
                 controller.completionWithItemsHandler = { _, _, _, _ in
-                    try? FileManager.default.removeItem(at: url)
+                    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 3600) {
+                        FlightLogExports.remove(url)
+                    }
                 }
             }
             if !title.isEmpty {
@@ -1035,7 +1125,7 @@ struct MapWebView: UIViewRepresentable {
                 popover.sourceView = sourceView
                 popover.sourceRect = CGRect(
                     x: sourceView.bounds.midX,
-                    y: sourceView.bounds.maxY - 44,
+                    y: sourceView.bounds.midY,
                     width: 1,
                     height: 1
                 )
@@ -1088,7 +1178,7 @@ struct MapWebView: UIViewRepresentable {
                 if cookieHeader.isEmpty && frPl.isEmpty {
                     payload = FR24SessionStore.accessStatusPayload()
                     payload["error"] = true
-                    payload["message"] = "内置浏览器还没有可同步的 FR24 会话。请先完成 FR24 / Cloudflare 验证。"
+                    payload["message"] = nativeText("内置浏览器还没有可同步的 FR24 会话。请先完成 FR24 / Cloudflare 验证。", "Complete verification in the FR24 browser first.")
                 } else {
                     _ = FR24SessionStore.updateAccessPayload(
                         webCookie: cookieHeader,
@@ -1099,7 +1189,7 @@ struct MapWebView: UIViewRepresentable {
                     payload["local_status"] = "synced_from_browser"
                     payload["cookie_count"] = fr24Cookies.count
                     payload["browser_cookie_count"] = browserCookieNames.count
-                    payload["message"] = "已保存内置浏览器 FR24 会话，返回 App 后将立即验证。"
+                    payload["message"] = nativeText("已保存内置浏览器 FR24 会话，返回 App 后将立即验证。", "Session saved. Verification will resume in the app.")
                 }
                 payload["debug"] = [
                     "url": navString(browserDiagnostics["url"]),
@@ -1343,7 +1433,7 @@ private final class FR24VerificationViewController: UIViewController, WKNavigati
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "FR24 验证"
+        title = nativeText("FR24 验证", "FR24 verification")
         view.backgroundColor = .systemBackground
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
@@ -1355,14 +1445,14 @@ private final class FR24VerificationViewController: UIViewController, WKNavigati
         }
 #endif
         navigationItem.leftBarButtonItem = UIBarButtonItem(
-            title: "关闭",
+            title: nativeText("关闭", "Close"),
             style: .plain,
             target: self,
             action: #selector(close)
         )
         navigationItem.rightBarButtonItems = [
             UIBarButtonItem(
-                title: "同步会话",
+                title: nativeText("同步会话", "Sync session"),
                 style: .done,
                 target: self,
                 action: #selector(syncSession)
@@ -1374,7 +1464,7 @@ private final class FR24VerificationViewController: UIViewController, WKNavigati
             )
         ]
 
-        statusLabel.text = "完成 FR24 / Cloudflare 验证后，点右上角“同步会话”。"
+        statusLabel.text = nativeText("完成 FR24 / Cloudflare 验证后，点右上角“同步会话”。", "Once verification finishes, tap Sync session.")
         statusLabel.font = .preferredFont(forTextStyle: .footnote)
         statusLabel.textColor = .secondaryLabel
         statusLabel.numberOfLines = 0
@@ -1388,13 +1478,13 @@ private final class FR24VerificationViewController: UIViewController, WKNavigati
         loadingOverlay.backgroundColor = UIColor.systemBackground.withAlphaComponent(0.94)
         loadingOverlay.translatesAutoresizingMaskIntoConstraints = false
         loadingSpinner.translatesAutoresizingMaskIntoConstraints = false
-        loadingLabel.text = "正在连接 flightradar24.com..."
+        loadingLabel.text = nativeText("正在连接 flightradar24.com...", "Connecting to flightradar24.com…")
         loadingLabel.font = .preferredFont(forTextStyle: .body)
         loadingLabel.textColor = .secondaryLabel
         loadingLabel.textAlignment = .center
         loadingLabel.numberOfLines = 0
         loadingLabel.translatesAutoresizingMaskIntoConstraints = false
-        retryButton.setTitle("重新加载", for: .normal)
+        retryButton.setTitle(nativeText("重新加载", "Reload"), for: .normal)
         retryButton.isHidden = true
         retryButton.addTarget(self, action: #selector(reload), for: .touchUpInside)
         retryButton.translatesAutoresizingMaskIntoConstraints = false
@@ -1496,13 +1586,13 @@ private final class FR24VerificationViewController: UIViewController, WKNavigati
 
     @objc private func syncSession() {
         navigationItem.rightBarButtonItems?.forEach { $0.isEnabled = false }
-        statusLabel.text = "正在同步 FR24 会话..."
+        statusLabel.text = nativeText("正在同步 FR24 会话...", "Syncing FR24 session…")
         extractBrowserSession { [weak self] browserCookie, browserFRPl, diagnostics in
             guard let self else { return }
             self.syncHandler(browserCookie, browserFRPl, diagnostics) { [weak self] payload in
                 guard let self else { return }
                 let message = navString(payload["message"]).isEmpty
-                    ? "FR24 会话同步完成。"
+                    ? nativeText("FR24 会话同步完成。", "FR24 session synced.")
                     : navString(payload["message"])
                 self.statusLabel.text = message
                 let hasError = (payload["error"] as? Bool) ?? false
@@ -1512,7 +1602,7 @@ private final class FR24VerificationViewController: UIViewController, WKNavigati
                 }
                 self.navigationItem.rightBarButtonItems?.forEach { $0.isEnabled = true }
                 let alert = UIAlertController(title: "FR24", message: message, preferredStyle: .alert)
-                alert.addAction(UIAlertAction(title: "继续", style: .default))
+                alert.addAction(UIAlertAction(title: nativeText("继续", "Continue"), style: .default))
                 DispatchQueue.main.async { [weak self] in
                     self?.present(alert, animated: true)
                 }
@@ -1524,14 +1614,14 @@ private final class FR24VerificationViewController: UIViewController, WKNavigati
         loadingTimeoutWorkItem?.cancel()
         loadingOverlay.alpha = 1
         loadingOverlay.isHidden = false
-        loadingLabel.text = "正在连接 flightradar24.com..."
+        loadingLabel.text = nativeText("正在连接 flightradar24.com...", "Connecting to flightradar24.com…")
         retryButton.isHidden = true
         loadingSpinner.startAnimating()
         progressView.isHidden = false
         progressView.setProgress(0.05, animated: false)
         let workItem = DispatchWorkItem { [weak self] in
             guard let self, self.webView?.isLoading == true else { return }
-            self.loadingLabel.text = "页面加载时间较长，可继续等待或重新加载。"
+            self.loadingLabel.text = nativeText("页面加载时间较长，可继续等待或重新加载。", "Still loading. Wait or reload the page.")
             self.retryButton.isHidden = false
         }
         loadingTimeoutWorkItem = workItem
@@ -1561,7 +1651,7 @@ private final class FR24VerificationViewController: UIViewController, WKNavigati
         loadingSpinner.stopAnimating()
         loadingOverlay.alpha = 1
         loadingOverlay.isHidden = false
-        loadingLabel.text = "FR24 主页面加载失败：\(error.localizedDescription)"
+        loadingLabel.text = nativeText("FR24 主页面加载失败：\(error.localizedDescription)", "FR24 could not load: \(error.localizedDescription)")
         retryButton.isHidden = false
         progressView.isHidden = true
     }

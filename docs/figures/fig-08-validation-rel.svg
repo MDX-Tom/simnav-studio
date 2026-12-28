@@ -18,48 +18,48 @@
 <rect x="28" y="16" width="172" height="22" rx="11" fill="var(--pb-teal-badge)" stroke="var(--pb-teal-stroke)" stroke-width="0.9"/>
 <text class="t-tag zh" x="114" y="30.8" text-anchor="middle">FIG 08 · 验证与发布</text><text class="t-tag en" x="114" y="30.8" text-anchor="middle">FIG 08 · VALIDATION</text>
 <text class="t-title zh" x="216" y="34">九层验证矩阵与三端同库公开发布流水线</text><text class="t-title en" x="216" y="34">9-Layer Validation Matrix &amp; Single-DB Public Release Pipeline</text>
-<text class="t-sub zh" x="28" y="62">左：从静态检查到双周期 Parity、Playwright 与双端平台的九层验证漏斗 ｜ 右：单一导航库 SHA-256 隔离封包、零身份审计与原子替换</text><text class="t-sub en" x="28" y="62">Left: 9-layer validation funnel (static, SwiftPM, Parity 38, Playwright, Xcode) | Right: Single-DB SHA-256 staging, zero-identity audit &amp; atomic publish</text>
+<text class="t-sub zh" x="28" y="62">从静态检查到应用构建与工件审计 · 全库测试和模拟数据不能替代真机与实网验收</text><text class="t-sub en" x="28" y="62">From static checks to app builds and package audits. Database and synthetic tests are not a substitute for hardware and network acceptance.</text>
 <rect x="1068" y="17" width="184" height="24" rx="12" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1"/>
-<text class="t-badge" x="1160" y="32.8" text-anchor="middle">Zero-Identity Release</text>
+<text class="t-badge" x="1160" y="32.8" text-anchor="middle">v142 · QA gates</text>
 <g class="pb-zone">
 <rect x="28" y="96" width="548" height="608" rx="14" fill="var(--pb-teal-fill)" stroke="var(--pb-teal-stroke)" stroke-width="1.35"/>
 <rect x="42" y="107" width="28" height="20" rx="6" fill="var(--pb-teal-badge)" stroke="var(--pb-teal-stroke)" stroke-width="0.9"/>
 <text class="t-num" x="56" y="121" text-anchor="middle" fill="var(--pb-teal-ink)">01</text>
 <text class="t-zone zh" x="78" y="121.5" fill="var(--pb-teal-ink)">九层递进验证矩阵（放行前全链路门禁）</text><text class="t-zone en" x="78" y="121.5" fill="var(--pb-teal-ink)">9-Layer Validation Matrix (Pre-Release Gate)</text>
 </g>
-<g class="pb-card" data-node="val-t1" data-label-zh="L1–L3 · 静态检查、公开 SwiftPM 与 2608/1 全库验证" data-label-en="L1–L3 · Static, Public SwiftPM &amp; Full 2608/1" data-source="LocalWeb/Tests/SimNavCoreTests/PackageBoundaryTests.swift" data-desc-zh="底层代码与业务核心门禁：覆盖 JS 语法、SwiftPM 公开单测、跨平台 NIO/CSRF 安全与 2608/1 完整轨迹。" data-desc-en="Core gate covering JS syntax, public SwiftPM suites, NIO/CSRF security, and 2608/1 full tracks.">
+<g class="pb-card" data-node="val-t1" data-label-zh="L1–L3 · 静态、合成与完整数据库" data-label-en="L1–L3 · Static checks, fixtures and full database" data-source="LocalWeb/Tests/SimNavCoreTests/PackageBoundaryTests.swift" data-desc-zh="L1  JS / MJS、双语键、plist · build_docs.py + audit_docs.py · L2  SwiftPM · 合成数据库、记录本、Hummingbird / NIO · L3  2608/1 全库：133 Core + 45 Local Web = 178 项" data-desc-en="L1  JS / MJS, translations, plist · build_docs.py + audit_docs.py · L2  SwiftPM · synthetic DB, Flight Log, Hummingbird and NIO · L3  Full 2608/1 database: 133 Core + 45 Local Web = 178 tests">
 <path class="pb-sh" d="M56 140.5h492a10 10 0 0 1 10 10v138a10 10 0 0 1 -10 10h-492a10 10 0 0 1 -10 -10v-138a10 10 0 0 1 10 -10z"/><rect x="46" y="138" width="512" height="158" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="46" y="148" width="4" height="138" rx="2" fill="var(--pb-teal-stroke)"/>
 <rect x="60" y="150" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
 <g class="pb-ic" transform="translate(64,154)" stroke="var(--pb-teal-ink)"><circle cx="8" cy="8" r="5.8"/><path d="M5.5 8.1l1.8 1.8 3.5-3.6"/></g>
-<text class="t-card-title zh" x="92" y="166">L1–L3 · 静态检查、公开 SwiftPM 与 2608/1 全库验证</text><text class="t-card-title en" x="92" y="166">L1–L3 · Static, Public SwiftPM &amp; Full 2608/1</text>
+<text class="t-card-title zh" x="92" y="166">L1–L3 · 静态、合成与完整数据库</text><text class="t-card-title en" x="92" y="166">L1–L3 · Static checks, fixtures and full database</text>
 <line x1="60" y1="180" x2="544" y2="180" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-<text class="t-detail zh" x="61" y="196">L1 静态语法: node --check 全量 Web JS + Tools MJS 零错误</text><text class="t-detail en" x="61" y="196">L1 Static: node --check across all Web JS &amp; Tools MJS</text>
-<text class="t-detail zh" x="61" y="213.5">L2 公开 SwiftPM: swift test (合成库 / 离线矢量 / 遥测 / NIO &amp; CSRF)</text><text class="t-detail en" x="61" y="213.5">L2 Public SwiftPM: synthetic DB, offline vector, telemetry, NIO/CSRF</text>
-<text class="t-detail zh" x="61" y="231">L3 完整轨迹 2608/1: 4 份完整拟合 JSON 冷热一致 · 缺库直接失败</text><text class="t-detail en" x="61" y="231">L3 Full 2608/1: 4 complete track fits cold=warm · hard fail if missing</text>
+<text class="t-detail zh" x="61" y="196">L1  JS / MJS、双语键、plist · build_docs.py + audit_docs.py</text><text class="t-detail en" x="61" y="196">L1  JS / MJS, translations, plist · build_docs.py + audit_docs.py</text>
+<text class="t-detail zh" x="61" y="213.5">L2  SwiftPM · 合成数据库、记录本、Hummingbird / NIO</text><text class="t-detail en" x="61" y="213.5">L2  SwiftPM · synthetic DB, Flight Log, Hummingbird and NIO</text>
+<text class="t-detail zh" x="61" y="231">L3  2608/1 全库：133 Core + 45 Local Web = 178 项</text><text class="t-detail en" x="61" y="231">L3  Full 2608/1 database: 133 Core + 45 Local Web = 178 tests</text>
 </g>
-<g class="pb-card" data-node="val-t2" data-label-zh="L4–L7 · 历史 Parity 38 用例与 Playwright 渲染/工作台" data-label-en="L4–L7 · Legacy Parity 38 &amp; Playwright UI/Render" data-source="Tools/Parity/run_all_parity.py" data-desc-zh="端到端算法与图形交互验证：守卫 38 项历史行为基线、DPR 3 密集空域避让与五页联动。" data-desc-en="End-to-end algorithm and rendering verification across 38 parity cases, DPR 3 airspace &amp; 5 pages.">
+<g class="pb-card" data-node="val-t2" data-label-zh="L4–L7 · 算法与无头交互回归" data-label-en="L4–L7 · Parity and headless interaction" data-source="Tools/Parity/run_all_parity.py" data-desc-zh="L4  2603/n3 · 22 航路 + 10 航迹 + 6 程序 = 38 项 · L5  map_interaction.mjs · 形状零错配，锚点误差 &lt; 1 px · L6  map_rendering.mjs · 多倍缩放、标签密度与命中 · L7  workbench.mjs · 工作台状态 / flight_log.mjs · 记录与迁移" data-desc-en="L4  2603/n3 · 22 routes + 10 tracks + 6 procedures = 38 cases · L5  map_interaction.mjs · zero shape changes, anchor error &lt; 1 px · L6  map_rendering.mjs · zoom, label density and hit tests · L7  workbench.mjs · state / flight_log.mjs · logbook and migration">
 <path class="pb-sh" d="M56 324.5h492a10 10 0 0 1 10 10v154a10 10 0 0 1 -10 10h-492a10 10 0 0 1 -10 -10v-154a10 10 0 0 1 10 -10z"/><rect x="46" y="322" width="512" height="174" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="46" y="332" width="4" height="154" rx="2" fill="var(--pb-teal-stroke)"/>
 <rect x="60" y="334" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
 <g class="pb-ic" transform="translate(64,338)" stroke="var(--pb-teal-ink)"><path d="M8 2.2L2.2 5.3 8 8.4l5.8-3.1L8 2.2z"/><path d="M2.2 8.2L8 11.3l5.8-3.1"/><path d="M2.2 11.1L8 14.2l5.8-3.1"/></g>
-<text class="t-card-title zh" x="92" y="350">L4–L7 · 历史 Parity 38 用例与 Playwright 渲染/工作台</text><text class="t-card-title en" x="92" y="350">L4–L7 · Legacy Parity 38 &amp; Playwright UI/Render</text>
+<text class="t-card-title zh" x="92" y="350">L4–L7 · 算法与无头交互回归</text><text class="t-card-title en" x="92" y="350">L4–L7 · Parity and headless interaction</text>
 <line x1="60" y1="364" x2="544" y2="364" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-<text class="t-detail zh" x="61" y="380">L4 2603/n3 Parity 38 用例: 航路 22 · 轨迹 10 · 程序 6 (禁自动改预期)</text><text class="t-detail en" x="61" y="380">L4 2603/n3 Parity 38: Route 22 · Track 10 · Proc 6 (strict)</text>
-<text class="t-detail zh" x="61" y="397.5">L5 map_interaction.mjs: 连续变焦、双指交接、帧间隔 P95 与回位</text><text class="t-detail en" x="61" y="397.5">L5 map_interaction.mjs: float zoom, pinch handoff, P95 frame time</text>
-<text class="t-detail zh" x="61" y="415">L6 map_rendering.mjs + SIMNAV_VECTOR=1: DPR3 北京/EDDF/暗色矢量</text><text class="t-detail en" x="61" y="415">L6 map_rendering + SIMNAV_VECTOR=1: DPR3 ZBAA/EDDF/dark vector</text>
-<text class="t-detail zh" x="61" y="432.5">L7 workbench.mjs: 五页联动 + v122 6格式/绕飞/走廊/离线演示跟飞</text><text class="t-detail en" x="61" y="432.5">L7 workbench.mjs: 5-page E2E + v122 formats/avoid/corridor/demo</text>
+<text class="t-detail zh" x="61" y="380">L4  2603/n3 · 22 航路 + 10 航迹 + 6 程序 = 38 项</text><text class="t-detail en" x="61" y="380">L4  2603/n3 · 22 routes + 10 tracks + 6 procedures = 38 cases</text>
+<text class="t-detail zh" x="61" y="397.5">L5  map_interaction.mjs · 形状零错配，锚点误差 &lt; 1 px</text><text class="t-detail en" x="61" y="397.5">L5  map_interaction.mjs · zero shape changes, anchor error &lt; 1 px</text>
+<text class="t-detail zh" x="61" y="415">L6  map_rendering.mjs · 多倍缩放、标签密度与命中</text><text class="t-detail en" x="61" y="415">L6  map_rendering.mjs · zoom, label density and hit tests</text>
+<text class="t-detail zh" x="61" y="432.5">L7  workbench.mjs · 工作台状态 / flight_log.mjs · 记录与迁移</text><text class="t-detail en" x="61" y="432.5">L7  workbench.mjs · state / flight_log.mjs · logbook and migration</text>
 </g>
-<g class="pb-card" data-node="val-t3" data-label-zh="L8–L9 · 双端原生平台、Docker 与历史归档校验" data-label-en="L8–L9 · Native Platforms, Docker &amp; Archive Audit" data-source="Tools/Release/verify_archive.py" data-desc-zh="完成跨操作系统真机/模拟器/容器验证与公开发布归档完整性校验。" data-desc-en="Completes multi-OS runtime checks, screenshot visual regression, and release archive verification.">
+<g class="pb-card" data-node="val-t3" data-label-zh="L8–L9 · 平台构建与归档检查" data-label-en="L8–L9 · Platform builds and archives" data-source="Tools/Release/verify_archive.py" data-desc-zh="L8  iOS 模拟器 / 设备与 Catalyst 构建；Web 分平台验收 · L9  verify_archive.py · 清单、ZIP 内容树与体积 · 独立实测：锁屏、GNSS、功耗、系统分享与外部服务" data-desc-en="L8  iOS Simulator, device and Catalyst builds; Web checks by OS · L9  verify_archive.py · manifest, ZIP tree and size · Separate checks: lock screen, GNSS, power, sharing and live services">
 <path class="pb-sh" d="M56 524.5h492a10 10 0 0 1 10 10v144a10 10 0 0 1 -10 10h-492a10 10 0 0 1 -10 -10v-144a10 10 0 0 1 10 -10z"/><rect x="46" y="522" width="512" height="164" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="46" y="532" width="4" height="144" rx="2" fill="var(--pb-teal-stroke)"/>
 <rect x="60" y="534" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
 <g class="pb-ic" transform="translate(64,538)" stroke="var(--pb-teal-ink)"><rect x="2" y="2.5" width="12" height="4.5" rx="1.2"/><rect x="2" y="9" width="12" height="4.5" rx="1.2"/><circle cx="4.5" cy="4.75" r="0.6" fill="currentColor"/><circle cx="4.5" cy="11.25" r="0.6" fill="currentColor"/></g>
-<text class="t-card-title zh" x="92" y="550">L8–L9 · 双端原生平台、Docker 与历史归档校验</text><text class="t-card-title en" x="92" y="550">L8–L9 · Native Platforms, Docker &amp; Archive Audit</text>
+<text class="t-card-title zh" x="92" y="550">L8–L9 · 平台构建与归档检查</text><text class="t-card-title en" x="92" y="550">L8–L9 · Platform builds and archives</text>
 <line x1="60" y1="564" x2="544" y2="564" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-<text class="t-detail zh" x="61" y="580">L8 平台复核: Xcode iOS Sim + Catalyst + macOS/Linux/Win Web + Docker</text><text class="t-detail en" x="61" y="580">L8 Platforms: Xcode iOS/Catalyst + macOS/Linux/Win Web + Docker</text>
-<text class="t-detail zh" x="61" y="597.5">L9 归档核验: verify_archive.py 离线比对工件清单、ZIP 树哈希与体积</text><text class="t-detail en" x="61" y="597.5">L9 Archive: verify_archive.py checks manifest, ZIP hash &amp; unpacked size</text>
-<text class="t-detail zh" x="61" y="615">截图回归: capture_readme_screenshots.sh 5 场景日/夜像素复查</text><text class="t-detail en" x="61" y="615">Visual regression: capture_readme_screenshots.sh 5 Light/Dark scenes</text>
+<text class="t-detail zh" x="61" y="580">L8  iOS 模拟器 / 设备与 Catalyst 构建；Web 分平台验收</text><text class="t-detail en" x="61" y="580">L8  iOS Simulator, device and Catalyst builds; Web checks by OS</text>
+<text class="t-detail zh" x="61" y="597.5">L9  verify_archive.py · 清单、ZIP 内容树与体积</text><text class="t-detail en" x="61" y="597.5">L9  verify_archive.py · manifest, ZIP tree and size</text>
+<text class="t-detail zh" x="61" y="615">独立实测：锁屏、GNSS、功耗、系统分享与外部服务</text><text class="t-detail en" x="61" y="615">Separate checks: lock screen, GNSS, power, sharing and live services</text>
 </g>
 <g class="pb-zone">
 <rect x="640" y="96" width="612" height="130" rx="14" fill="var(--pb-amber-fill)" stroke="var(--pb-amber-stroke)" stroke-width="1.35"/>
@@ -81,7 +81,7 @@
 <text class="t-num" x="668" y="277" text-anchor="middle" fill="var(--pb-blue-ink)">03</text>
 <text class="t-zone zh" x="690" y="277.5" fill="var(--pb-blue-ink)">并行三端公开发布工件封包</text><text class="t-zone en" x="690" y="277.5" fill="var(--pb-blue-ink)">Parallel Tri-Platform Public Artifacts</text>
 </g>
-<g class="pb-card" data-node="rel-ipa" data-label-zh="iOS / iPadOS" data-label-en="iOS / iPadOS" data-source="Tools/Release/build_public_release.sh" data-desc-zh="命令行最高优先级关闭签名生成无签名 IPA，供用户以自有账号重签侧载。" data-desc-en="Produces unsigned IPA with Xcode code signing explicitly disabled for clean sideloading.">
+<g class="pb-card" data-node="rel-ipa" data-label-zh="iOS / iPadOS" data-label-en="iOS / iPadOS" data-source="Tools/Release/build_public_release.sh" data-desc-zh="-unsigned.ipa · 主程序和扩展分别 strip · FlightLog.appex · arm64 · 无签名与描述文件" data-desc-en="-unsigned.ipa · Strip app and extension · FlightLog.appex · arm64 · No signatures or profiles">
 <path class="pb-sh" d="M668 300.5h162a10 10 0 0 1 10 10v118a10 10 0 0 1 -10 10h-162a10 10 0 0 1 -10 -10v-118a10 10 0 0 1 10 -10z"/><rect x="658" y="298" width="182" height="138" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="658" y="308" width="4" height="118" rx="2" fill="var(--pb-blue-stroke)"/>
 <rect x="672" y="310" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
@@ -89,23 +89,23 @@
 <text class="t-card-title zh" x="704" y="326">iOS / iPadOS</text><text class="t-card-title en" x="704" y="326">iOS / iPadOS</text>
 <line x1="672" y1="340" x2="826" y2="340" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
 <text class="t-mono zh" x="673" y="356">-unsigned.ipa</text><text class="t-mono en" x="673" y="356">-unsigned.ipa</text>
-<text class="t-detail zh" x="673" y="373.5">显式关闭 Xcode 签名</text><text class="t-detail en" x="673" y="373.5">Signing disabled</text>
-<text class="t-detail zh" x="673" y="391">零证书 / 零 TeamID</text><text class="t-detail en" x="673" y="391">Zero cert / TeamID</text>
-<text class="t-detail zh" x="673" y="408.5">AltStore/SideStore 侧载</text><text class="t-detail en" x="673" y="408.5">Sideload ready</text>
+<text class="t-detail zh" x="673" y="373.5">主程序和扩展分别 strip</text><text class="t-detail en" x="673" y="373.5">Strip app and extension</text>
+<text class="t-detail zh" x="673" y="391">FlightLog.appex · arm64</text><text class="t-detail en" x="673" y="391">FlightLog.appex · arm64</text>
+<text class="t-detail zh" x="673" y="408.5">无签名与描述文件</text><text class="t-detail en" x="673" y="408.5">No signatures or profiles</text>
 </g>
-<g class="pb-card" data-node="rel-dmg" data-label-zh="Mac Catalyst" data-label-en="Mac Catalyst" data-source="Tools/Release/build_public_release.sh" data-desc-zh="使用 ad-hoc 签名打包 Mac Catalyst DMG，不含任何维护者证书身份信息。" data-desc-en="Packages Mac Catalyst DMG with ad-hoc signature only and zero maintainer identity.">
+<g class="pb-card" data-node="rel-dmg" data-label-zh="Mac Catalyst" data-label-en="Mac Catalyst" data-source="Tools/Release/build_public_release.sh" data-desc-zh="Ad-hoc DMG · 无 FlightLog.appex · en / zh-Hans · 独立检查签名身份" data-desc-en="Ad-hoc DMG · No FlightLog.appex · en / zh-Hans · Check signing identity">
 <path class="pb-sh" d="M865 300.5h162a10 10 0 0 1 10 10v118a10 10 0 0 1 -10 10h-162a10 10 0 0 1 -10 -10v-118a10 10 0 0 1 10 -10z"/><rect x="855" y="298" width="182" height="138" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="855" y="308" width="4" height="118" rx="2" fill="var(--pb-blue-stroke)"/>
 <rect x="869" y="310" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
 <g class="pb-ic" transform="translate(873,314)" stroke="var(--pb-blue-ink)"><path d="M8 2L2.5 5v6L8 14l5.5-3V5L8 2z"/><path d="M2.5 5L8 8l5.5-3M8 8v6"/></g>
 <text class="t-card-title zh" x="901" y="326">Mac Catalyst</text><text class="t-card-title en" x="901" y="326">Mac Catalyst</text>
 <line x1="869" y1="340" x2="1023" y2="340" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-<text class="t-mono zh" x="870" y="356">Ad-hoc DMG 镜像</text><text class="t-mono en" x="870" y="356">Ad-hoc DMG image</text>
-<text class="t-detail zh" x="870" y="373.5">仅 codesign --sign -</text><text class="t-detail en" x="870" y="373.5">codesign --sign -</text>
-<text class="t-detail zh" x="870" y="391">无个人证书/Authority</text><text class="t-detail en" x="870" y="391">No cert Authority</text>
-<text class="t-detail zh" x="870" y="408.5">同源 Bundle ID 交付</text><text class="t-detail en" x="870" y="408.5">Shared Bundle ID</text>
+<text class="t-mono zh" x="870" y="356">Ad-hoc DMG</text><text class="t-mono en" x="870" y="356">Ad-hoc DMG</text>
+<text class="t-detail zh" x="870" y="373.5">无 FlightLog.appex</text><text class="t-detail en" x="870" y="373.5">No FlightLog.appex</text>
+<text class="t-detail zh" x="870" y="391">en / zh-Hans</text><text class="t-detail en" x="870" y="391">en / zh-Hans</text>
+<text class="t-detail zh" x="870" y="408.5">独立检查签名身份</text><text class="t-detail en" x="870" y="408.5">Check signing identity</text>
 </g>
-<g class="pb-card" data-node="rel-web" data-label-zh="Local Web ZIP" data-label-en="Local Web ZIP" data-source="Tools/LocalWeb/package_web_release.sh" data-desc-zh="产出三大桌面平台原生 Local Web ZIP，并通过 audit_web_release.sh 校验必备文件清单。" data-desc-en="Builds macOS/Linux/Windows Local Web ZIP archives verified by audit_web_release.sh.">
+<g class="pb-card" data-node="rel-web" data-label-zh="Local Web ZIP" data-label-en="Local Web ZIP" data-source="Tools/LocalWeb/package_web_release.sh" data-desc-zh="macOS / Linux / Win · web-manifest.json · schema 2 · audit_web_release.sh" data-desc-en="macOS / Linux / Win · web-manifest.json · schema 2 · audit_web_release.sh">
 <path class="pb-sh" d="M1062 300.5h162a10 10 0 0 1 10 10v118a10 10 0 0 1 -10 10h-162a10 10 0 0 1 -10 -10v-118a10 10 0 0 1 10 -10z"/><rect x="1052" y="298" width="182" height="138" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="1052" y="308" width="4" height="118" rx="2" fill="var(--pb-blue-stroke)"/>
 <rect x="1066" y="310" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
@@ -113,9 +113,9 @@
 <text class="t-card-title zh" x="1098" y="326">Local Web ZIP</text><text class="t-card-title en" x="1098" y="326">Local Web ZIP</text>
 <line x1="1066" y1="340" x2="1220" y2="340" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
 <text class="t-mono zh" x="1067" y="356">macOS / Linux / Win</text><text class="t-mono en" x="1067" y="356">macOS / Linux / Win</text>
-<text class="t-detail zh" x="1067" y="373.5">含完整 Web + README</text><text class="t-detail en" x="1067" y="373.5">Full Web + README</text>
-<text class="t-detail zh" x="1067" y="391">audit_web_release.sh</text><text class="t-detail en" x="1067" y="391">audit_web_release.sh</text>
-<text class="t-detail zh" x="1067" y="408.5">单目录解压开箱运行</text><text class="t-detail en" x="1067" y="408.5">Single-dir runnable</text>
+<text class="t-detail zh" x="1067" y="373.5">web-manifest.json</text><text class="t-detail en" x="1067" y="373.5">web-manifest.json</text>
+<text class="t-detail zh" x="1067" y="391">schema 2</text><text class="t-detail en" x="1067" y="391">schema 2</text>
+<text class="t-detail zh" x="1067" y="408.5">audit_web_release.sh</text><text class="t-detail en" x="1067" y="408.5">audit_web_release.sh</text>
 </g>
 <g class="pb-zone">
 <rect x="640" y="480" width="612" height="224" rx="14" fill="var(--pb-rose-fill)" stroke="var(--pb-rose-stroke)" stroke-width="1.35"/>
@@ -123,17 +123,17 @@
 <text class="t-num" x="668" y="505" text-anchor="middle" fill="var(--pb-rose-ink)">04</text>
 <text class="t-zone zh" x="690" y="505.5" fill="var(--pb-rose-ink)">零身份泄漏安全审计与原子发布落盘</text><text class="t-zone en" x="690" y="505.5" fill="var(--pb-rose-ink)">Zero-Identity Security Audit &amp; Atomic Publish</text>
 </g>
-<g class="pb-card" data-node="rel-audit" data-label-zh="零身份泄漏安全审计" data-label-en="Zero-Identity Leak Audit" data-source="Tools/Release/audit_public_release.sh" data-desc-zh="发布前强制扫描所有产物与日志，确保零开发者个人身份、证书或私钥信息进入公开归档。" data-desc-en="Audits every artifact and log prior to publication to guarantee zero developer identity leaks.">
+<g class="pb-card" data-node="rel-audit" data-label-zh="公开包审计" data-label-en="Public package audit" data-source="Tools/Release/audit_public_release.sh" data-desc-zh="发布清单 · schema 6 · 主程序与扩展版本、架构、ID · 扫描用户路径与签名信息 · 核对三端导航库哈希" data-desc-en="Release manifest · schema 6 · App and widget version, CPU and ID · Check paths and signing data · Compare navigation DB hashes">
 <path class="pb-sh" d="M668 524.5h258a10 10 0 0 1 10 10v144a10 10 0 0 1 -10 10h-258a10 10 0 0 1 -10 -10v-144a10 10 0 0 1 10 -10z"/><rect x="658" y="522" width="278" height="164" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="658" y="532" width="4" height="144" rx="2" fill="var(--pb-rose-stroke)"/>
 <rect x="672" y="534" width="24" height="24" rx="6" fill="var(--pb-rose-badge)"/>
 <g class="pb-ic" transform="translate(676,538)" stroke="var(--pb-rose-ink)"><path d="M8 2L3 4.2v3.6c0 3.2 2.2 5.4 5 6.2 2.8-.8 5-3 5-6.2V4.2L8 2z"/><path d="M5.8 8.1l1.5 1.5 3-3.1"/></g>
-<text class="t-card-title zh" x="704" y="550">零身份泄漏安全审计</text><text class="t-card-title en" x="704" y="550">Zero-Identity Leak Audit</text>
+<text class="t-card-title zh" x="704" y="550">公开包审计</text><text class="t-card-title en" x="704" y="550">Public package audit</text>
 <line x1="672" y1="564" x2="922" y2="564" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-<text class="t-detail zh" x="673" y="580">扫描二进制 / plist / 日志 / 元数据</text><text class="t-detail en" x="673" y="580">Scans binaries, plists, logs &amp; metadata</text>
-<text class="t-detail zh" x="673" y="597.5">严禁 TeamID / 个人邮箱 / 证书名</text><text class="t-detail en" x="673" y="597.5">Zero TeamID, email or cert Authority</text>
-<text class="t-detail zh" x="673" y="615">私有签名隔离于 ignored xcconfig</text><text class="t-detail en" x="673" y="615">Private signing stays in ignored xcconfig</text>
-<text class="t-detail zh" x="673" y="632.5">公开脚本显式覆写绝不继承本机凭据</text><text class="t-detail en" x="673" y="632.5">Public scripts override local signing</text>
+<text class="t-detail zh" x="673" y="580">发布清单 · schema 6</text><text class="t-detail en" x="673" y="580">Release manifest · schema 6</text>
+<text class="t-detail zh" x="673" y="597.5">主程序与扩展版本、架构、ID</text><text class="t-detail en" x="673" y="597.5">App and widget version, CPU and ID</text>
+<text class="t-detail zh" x="673" y="615">扫描用户路径与签名信息</text><text class="t-detail en" x="673" y="615">Check paths and signing data</text>
+<text class="t-detail zh" x="673" y="632.5">核对三端导航库哈希</text><text class="t-detail en" x="673" y="632.5">Compare navigation DB hashes</text>
 </g>
 <g class="pb-card" data-node="rel-atomic" data-label-zh="原子发布与历史版本保全" data-label-en="Atomic Swap &amp; History Safety" data-source="Tools/Release/build_public_release.sh" data-desc-zh="通过操作系统原子重命名原语落盘发布目录，确保不破坏既有历史版本或产生半成品目录。" data-desc-en="Publishes atomically via RENAME_EXCL or RENAME_SWAP while preserving all historical releases.">
 <path class="pb-sh" d="M966 524.5h258a10 10 0 0 1 10 10v144a10 10 0 0 1 -10 10h-258a10 10 0 0 1 -10 -10v-144a10 10 0 0 1 10 -10z"/><rect x="956" y="522" width="278" height="164" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>

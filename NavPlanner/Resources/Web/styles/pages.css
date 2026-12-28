@@ -245,6 +245,11 @@ html[data-theme="day"] details > summary:focus-visible {
   white-space: normal;
 }
 
+.button-row #planButton {
+  padding-inline: 4px;
+  text-wrap: balance;
+}
+
 .plan-runway-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -688,6 +693,11 @@ html[data-theme="day"] .selected-remove:hover {
     0 18px 38px rgba(0, 0, 0, 0.42),
     inset 0 1px 0 rgba(255, 255, 255, 0.06);
   backdrop-filter: blur(12px);
+}
+
+html:is([data-platform="ios"], [data-mobile-layout="true"]) .search-results {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 .search-empty {
@@ -1196,10 +1206,15 @@ body.left-panel-expanded .selection-table {
   table-layout: fixed;
 }
 
+.detail-mode-tabs .detail-mode-tab {
+  padding-inline: 6px;
+  font-size: calc(10.5px - var(--device-font-size-reduction));
+}
+
 .detail-mode-tabs {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 7px;
+  gap: 5px;
   margin-bottom: 12px;
   flex: 0 0 auto;
   min-width: 0;
@@ -1227,10 +1242,10 @@ body.left-panel-expanded .selection-table {
   font-weight: 780;
   line-height: 1;
   text-align: center;
+  /* Gradients switch in one frame. Match their text color without a
+     transitional dark-on-dark or light-on-light flash between tabs. */
   transition:
-    background-color 0.16s ease,
     border-color 0.16s ease,
-    color 0.16s ease,
     transform 0.16s ease,
     box-shadow 0.16s ease;
 }
@@ -3072,7 +3087,7 @@ html[data-theme="day"] .route-leg.airway.hovered {
   color: #92400e;
 }
 
-html[data-theme="day"] :is(.planner-panel, .detail-panel) .level-options input:checked + span,
+html[data-theme="day"] :is(.planner-panel, .detail-panel, #overlayDensityPopover) .level-options input:checked + span,
 html[data-theme="day"] .detail-panel .settings-switch input:checked + .settings-switch-track,
 html[data-theme="day"] .choice-button.active,
 html[data-theme="day"] .procedure-chip.active,

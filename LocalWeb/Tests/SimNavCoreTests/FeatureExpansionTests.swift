@@ -16,6 +16,30 @@ import CSQLite
 #endif
 
 final class FeatureExpansionTests: XCTestCase {
+    func testAirportDetectUsesObservedRunwayLegWithoutCourse() throws {
+        let db = root.appendingPathComponent("runways.sqlite")
+        try createSQLite(db, sql: """
+            CREATE TABLE tbl_airports(airport_identifier TEXT, airport_ref_latitude REAL, airport_ref_longitude REAL);
+            INSERT INTO tbl_airports VALUES ('TEST', 30, 105);
+            CREATE TABLE tbl_runways(airport_identifier TEXT, runway_identifier TEXT, runway_true_bearing REAL,
+                                     runway_latitude REAL, runway_longitude REAL);
+            INSERT INTO tbl_runways VALUES ('TEST','RW09L',90,30.02,105), ('TEST','RW09R',90,30,105),
+                                           ('TEST','RW27L',270,30,105.025), ('TEST','RW27R',270,30.02,105.025);
+            """)
+        let router = SimNavRuntimeRouter(plannerService: PlannerService(dataStore: LocalDataStore(databaseURL: db)))
+        let body: [String: Any] = [
+            "start_lat": 30.02, "start_lon": 105, "end_lat": 30.02, "end_lon": 105.025,
+            "start_track": [["lat": 30, "lon": 105, "time": 100], ["lat": 30, "lon": 105.005, "time": 110]],
+            "end_track": [["lat": 30, "lon": 105.03, "time": 200], ["lat": 30, "lon": 105.025, "time": 210]]
+        ]
+        let request = RuntimeRequest(method: "POST", path: "/api/airport/detect",
+                                     body: try JSONSerialization.data(withJSONObject: body))
+        let response = router.handle(request)
+        let data = try XCTUnwrap(JSONSerialization.jsonObject(with: response.body) as? [String: [String: Any]])
+        XCTAssertEqual(data["departure"]?["runway"] as? String, "RW09R")
+        XCTAssertEqual(data["arrival"]?["runway"] as? String, "RW27L")
+    }
+
     private let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("SimNavFeatureExpansion-\(UUID().uuidString)", isDirectory: true)
 

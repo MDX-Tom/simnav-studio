@@ -127,8 +127,8 @@ html[data-mobile-layout="true"] #map {
 
 #map .nav-focus-target:focus-visible {
   opacity: 1;
-  outline: 2px solid #1263d8;
-  box-shadow: 0 0 0 4px white;
+  outline: 2px solid var(--accent-strong);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--bg) 65%, transparent);
 }
 
 #map.has-nav-hit:not(.is-map-moving) {
@@ -196,7 +196,8 @@ html[data-mobile-layout="true"] #map {
   display: grid;
   place-items: center;
   padding: 24px;
-  color: rgba(16, 37, 50, 0.72);
+  color: var(--text);
+  background: var(--panel-raised);
   font-size: calc(12px - var(--device-font-size-reduction));
   font-weight: 760;
   text-align: center;
@@ -812,7 +813,12 @@ html[data-theme="day"] .map-type-menu {
   cursor: crosshair;
 }
 
-.offline-bounds-map .leaflet-container {
+html[data-theme="night"] .offline-bounds-map,
+html[data-theme="night"] .offline-bounds-map .leaflet-container {
+  background: var(--panel-raised);
+}
+
+html[data-theme="day"] .offline-bounds-map .leaflet-container {
   background: #d8e2de;
 }
 
@@ -2195,10 +2201,10 @@ html[data-theme="day"] .telemetry-status-dot {
 
 #telemetryRecenterBtn.is-locked,
 .telemetry-hud-btn.is-locked {
-  border-color: rgba(56, 189, 248, 0.72);
-  background: #0284c7;
-  color: #ffffff;
-  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.26);
+  border-color: color-mix(in srgb, var(--accent) 72%, transparent);
+  background: var(--action-active-background);
+  color: var(--action-active-color);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent);
 }
 
 #telemetryRecenterBtn.is-unlocked,
@@ -2225,7 +2231,7 @@ html[data-theme="day"] .telemetry-status-dot {
   border: 1px solid rgba(84, 189, 255, 0.30);
   border-radius: 14px;
   background:
-    radial-gradient(circle at 16% 0%, rgba(56, 189, 248, 0.14), transparent 46%),
+    radial-gradient(circle at 16% 0%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 46%),
     linear-gradient(180deg, rgba(16, 28, 46, 0.94), rgba(9, 17, 30, 0.95));
   color: #edf4ff;
   backdrop-filter: blur(14px) saturate(1.18);
@@ -2291,9 +2297,9 @@ html[data-theme="day"] .telemetry-status-dot {
 }
 
 .telemetry-status-badge[data-telemetry-state="demo"] {
-  border-color: rgba(56, 189, 248, 0.52);
-  background: rgba(56, 189, 248, 0.16);
-  color: #7dd3fc;
+  border-color: color-mix(in srgb, var(--accent) 52%, transparent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
 }
 
 .telemetry-status-badge[data-telemetry-state="paused"] {
@@ -2357,8 +2363,8 @@ html[data-theme="day"] .telemetry-status-dot {
 
 .telemetry-mode-group button.is-active,
 .telemetry-mode-group button.active {
-  border-color: rgba(56, 189, 248, 0.54);
-  background: rgba(56, 189, 248, 0.22);
+  border-color: color-mix(in srgb, var(--accent) 54%, transparent);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
   color: #ffffff;
   box-shadow: 0 2px 8px rgba(2, 132, 199, 0.24);
 }
@@ -2447,8 +2453,8 @@ html[data-theme="day"] .telemetry-status-dot {
 }
 
 .telemetry-chip-btn.is-active {
-  border-color: rgba(56, 189, 248, 0.56);
-  background: rgba(56, 189, 248, 0.20);
+  border-color: color-mix(in srgb, var(--accent) 56%, transparent);
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
   color: #e0f5ff;
 }
 
@@ -2502,8 +2508,8 @@ html[data-theme="day"] .telemetry-status-dot {
 }
 
 .telemetry-demo-actions > button:hover:not(:disabled) {
-  border-color: rgba(56, 189, 248, 0.56);
-  background: rgba(56, 189, 248, 0.18);
+  border-color: color-mix(in srgb, var(--accent) 56%, transparent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
 .telemetry-speed-group {
@@ -2538,7 +2544,7 @@ html[data-theme="day"] .telemetry-status-dot {
 
 .telemetry-speed-group button.is-active,
 .telemetry-speed-group button.active {
-  background: rgba(56, 189, 248, 0.28);
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
   color: #ffffff;
 }
 
@@ -2632,9 +2638,9 @@ html[data-mobile-layout="true"] #telemetryLiveListenBtn {
 #telemetryLiveListenBtn {
   min-height: 28px;
   padding: 0 10px;
-  border: 1px solid rgba(56, 189, 248, 0.44);
+  border: 1px solid color-mix(in srgb, var(--accent) 44%, transparent);
   border-radius: 8px;
-  background: rgba(56, 189, 248, 0.18);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
   color: #e0f5ff;
   cursor: pointer;
   font-size: calc(10.5px - var(--device-font-size-reduction));
@@ -2644,8 +2650,8 @@ html[data-mobile-layout="true"] #telemetryLiveListenBtn {
 }
 
 #telemetryLiveListenBtn:hover:not(:disabled) {
-  border-color: rgba(56, 189, 248, 0.72);
-  background: rgba(56, 189, 248, 0.28);
+  border-color: color-mix(in srgb, var(--accent) 72%, transparent);
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
   color: #ffffff;
 }
 

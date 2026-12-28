@@ -33,7 +33,7 @@
 		AF1000000000000000000209 /* FlightLogWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1000000000000000000109 /* FlightLogWidget.swift */; };
 		AF1000000000000000000210 /* FlightLogAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1000000000000000000108 /* FlightLogAttributes.swift */; };
 		AF1000000000000000000211 /* FlightLog.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = AF1000000000000000000010 /* FlightLog.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		AF1000000000000000000212 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = AF1000000000000000000012 /* InfoPlist.strings */; platformFilter = ios; };
+		AF1000000000000000000212 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = AF1000000000000000000012 /* InfoPlist.strings */; };
 		B00000000000000000000001 /* NavPlannerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000001 /* NavPlannerApp.swift */; };
 		B00000000000000000000002 /* AppEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000002 /* AppEnvironment.swift */; };
 		B00000000000000000000003 /* AppRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000003 /* AppRootView.swift */; };
@@ -65,6 +65,12 @@
 		B00000000000000000000103 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000103 /* PrivacyInfo.xcprivacy */; };
 		B00000000000000000000104 /* Web in Resources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000104 /* Web */; };
 		B00000000000000000000105 /* Database in Resources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000105 /* Database */; };
+		AF1000000000000000000213 /* FlightLogArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1000000000000000000110 /* FlightLogArchive.swift */; };
+		AF1000000000000000000214 /* FlightLogIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1000000000000000000111 /* FlightLogIntents.swift */; };
+		AF1000000000000000000215 /* FlightLogIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1000000000000000000111 /* FlightLogIntents.swift */; };
+		AF1000000000000000000216 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = AF1000000000000000000017 /* InfoPlist.strings */; };
+		AF1000000000000000000217 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = AF1000000000000000000018 /* Localizable.strings */; };
+		AF1000000000000000000218 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = AF1000000000000000000018 /* Localizable.strings */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -140,6 +146,12 @@
 		F00000000000000000000103 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		F00000000000000000000104 /* Web */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Web; sourceTree = "<group>"; };
 		F00000000000000000000105 /* Database */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Database; path = "$(NAVPLANNER_DATABASE_DIR)"; sourceTree = "<absolute>"; };
+		AF1000000000000000000110 /* FlightLogArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlightLogArchive.swift; sourceTree = "<group>"; };
+		AF1000000000000000000111 /* FlightLogIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlightLogIntents.swift; sourceTree = "<group>"; };
+		AF1000000000000000000112 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "en"; path = "en.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
+		AF1000000000000000000113 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
+		AF1000000000000000000114 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "en"; path = "en.lproj/Localizable.strings"; sourceTree = "<group>"; };
+		AF1000000000000000000115 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -179,6 +191,7 @@
 				AF1000000000000000000102 /* FlightLogStore.swift */,
 				AF1000000000000000000103 /* FlightLogService.swift */,
 				AF1000000000000000000104 /* FlightLogExchange.swift */,
+				AF1000000000000000000110 /* FlightLogArchive.swift */,
 			);
 			path = FlightLog;
 			sourceTree = "<group>";
@@ -188,6 +201,8 @@
 			children = (
 				AF1000000000000000000108 /* FlightLogAttributes.swift */,
 				AF1000000000000000000109 /* FlightLogWidget.swift */,
+				AF1000000000000000000111 /* FlightLogIntents.swift */,
+				AF1000000000000000000017 /* InfoPlist.strings */,
 				AF1000000000000000000014 /* Info.plist */,
 			);
 			path = FlightActivity;
@@ -299,6 +314,7 @@
 			isa = PBXGroup;
 			children = (
 				AF1000000000000000000012 /* InfoPlist.strings */,
+				AF1000000000000000000018 /* Localizable.strings */,
 				AF1000000000000000000013 /* FlightLog-Info.plist */,
 				F00000000000000000000102 /* Assets.xcassets */,
 				F00000000000000000000103 /* PrivacyInfo.xcprivacy */,
@@ -377,6 +393,7 @@
 			buildConfigurationList = AF1000000000000000000035 /* Build configuration list for PBXNativeTarget "FlightLog" */;
 			buildPhases = (
 				AF1000000000000000000034 /* Sources */,
+				AF1000000000000000000095 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -429,10 +446,20 @@
 			buildActionMask = 2147483647;
 			files = (
 				AF1000000000000000000212 /* InfoPlist.strings in Resources */,
+				AF1000000000000000000217 /* Localizable.strings in Resources */,
 				B00000000000000000000102 /* Assets.xcassets in Resources */,
 				B00000000000000000000103 /* PrivacyInfo.xcprivacy in Resources */,
 				B00000000000000000000104 /* Web in Resources */,
 				B00000000000000000000105 /* Database in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AF1000000000000000000095 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AF1000000000000000000216 /* InfoPlist.strings in Resources */,
+				AF1000000000000000000218 /* Localizable.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -494,6 +521,8 @@
 				AF1000000000000000000202 /* FlightLogStore.swift in Sources */,
 				AF1000000000000000000203 /* FlightLogService.swift in Sources */,
 				AF1000000000000000000204 /* FlightLogExchange.swift in Sources */,
+				AF1000000000000000000213 /* FlightLogArchive.swift in Sources */,
+				AF1000000000000000000214 /* FlightLogIntents.swift in Sources */,
 				AF1000000000000000000205 /* FlightLogActivity.swift in Sources */,
 				AF1000000000000000000206 /* FlightLogLocationSource.swift in Sources */,
 				AF1000000000000000000207 /* FlightLogController.swift in Sources */,
@@ -534,6 +563,7 @@
 			files = (
 				AF1000000000000000000210 /* FlightLogAttributes.swift in Sources */,
 				AF1000000000000000000209 /* FlightLogWidget.swift in Sources */,
+				AF1000000000000000000215 /* FlightLogIntents.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -556,6 +586,24 @@
 				AF1000000000000000000016 /* zh-Hans */,
 			);
 			name = InfoPlist.strings;
+			sourceTree = "<group>";
+		};
+		AF1000000000000000000017 /* InfoPlist.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				AF1000000000000000000112 /* en */,
+				AF1000000000000000000113 /* zh-Hans */,
+			);
+			name = InfoPlist.strings;
+			sourceTree = "<group>";
+		};
+		AF1000000000000000000018 /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				AF1000000000000000000114 /* en */,
+				AF1000000000000000000115 /* zh-Hans */,
+			);
+			name = Localizable.strings;
 			sourceTree = "<group>";
 		};
 /* End PBXVariantGroup section */

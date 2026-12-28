@@ -1,10 +1,39 @@
+#desktopPanelHandle {
+  display: none;
+}
+
 @media (max-width: 1360px) {
+  html[data-device="desktop"] body:not(.map-expanded) #desktopPanelHandle,
+  html[data-platform="mac"][data-device="pad"] body:not(.map-expanded) #desktopPanelHandle {
+    display: grid;
+    grid-area: 2 / 3;
+    align-self: start;
+    place-items: center;
+    margin-top: -12px;
+    height: 12px;
+    cursor: row-resize;
+    touch-action: none;
+    z-index: 2;
+  }
+
+  #desktopPanelHandle::before {
+    content: "";
+    width: 52px;
+    height: 3px;
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--muted) 48%, transparent);
+  }
+
+  #desktopPanelHandle:is(:hover, :active, :focus-visible)::before {
+    background: var(--accent);
+  }
+
   .shell {
     --planner-panel-width: 292px;
     --planner-expanded-width: minmax(500px, 46vw);
     grid-template-columns: var(--planner-panel-width) var(--rail-width) minmax(0, 1fr) var(--rail-width);
     /* The stacked workbench shares one map/detail split across all tabs. */
-    grid-template-rows: minmax(0, 1fr) min(480px, 53%);
+    grid-template-rows: minmax(0, 1fr) var(--stacked-panel-height, min(380px, 42%));
     grid-template-areas:
       "planner left-rail map right-rail"
       "planner left-rail detail right-rail";
@@ -17,8 +46,14 @@
       "planner left-rail map right-rail";
   }
 
-  body.left-panel-expanded .shell {
+  body.left-panel-expanded .shell,
+  body.left-panel-expanded.map-expanded .shell {
     grid-template-columns: var(--planner-expanded-width) var(--rail-width) minmax(0, 1fr) var(--rail-width);
+  }
+
+  html[data-device="desktop"] .detail-panel,
+  html[data-platform="mac"] .detail-panel {
+    container: detail-drawer / size;
   }
 
   .fr24-profile-chart {
@@ -32,24 +67,29 @@
 }
 
 @media (max-width: 1400px) {
-  html[data-device="pad"]:where(:not([data-mobile-layout="true"])) .shell {
+  html[data-device="pad"]:where(:not([data-mobile-layout="true"], [data-platform="mac"])) .shell {
     --planner-panel-width: 292px;
     --planner-expanded-width: minmax(500px, 46vw);
     grid-template-columns: var(--planner-panel-width) var(--rail-width) minmax(0, 1fr) var(--rail-width);
-    grid-template-rows: minmax(0, 1fr) min(500px, 62%);
+    grid-template-rows: minmax(0, 1fr) var(--stacked-panel-height, min(500px, 62%));
     grid-template-areas:
       "planner left-rail map right-rail"
       "planner left-rail detail right-rail";
   }
 
-  html[data-device="pad"]:where(:not([data-mobile-layout="true"])) body.map-expanded .shell {
+  html[data-device="pad"]:where(:not([data-mobile-layout="true"], [data-platform="mac"])) .detail-panel {
+    container: detail-drawer / size;
+  }
+
+  html[data-device="pad"]:where(:not([data-mobile-layout="true"], [data-platform="mac"])) body.map-expanded .shell {
     grid-template-columns: var(--planner-panel-width) var(--rail-width) minmax(0, 1fr) var(--rail-width);
     grid-template-areas:
       "planner left-rail map right-rail"
       "planner left-rail map right-rail";
   }
 
-  html[data-device="pad"]:where(:not([data-mobile-layout="true"])) body.left-panel-expanded .shell {
+  html[data-device="pad"]:where(:not([data-mobile-layout="true"], [data-platform="mac"])) body.left-panel-expanded .shell,
+  html[data-device="pad"]:where(:not([data-mobile-layout="true"], [data-platform="mac"])) body.left-panel-expanded.map-expanded .shell {
     grid-template-columns: var(--planner-expanded-width) var(--rail-width) minmax(0, 1fr) var(--rail-width);
   }
 }
@@ -225,6 +265,7 @@
     z-index: 120;
   }
 
+  html[data-mobile-layout="true"] body[data-mobile-panel-dragging="true"] #logSection :is(.log-card, .log-lib-card, .log-flight-card, .log-details, .flight-log-profile),
   html[data-mobile-layout="true"] body[data-mobile-panel-dragging="true"] .query-card,
   html[data-mobile-layout="true"] body[data-mobile-panel-dragging="true"] .query-flight-card,
   html[data-mobile-layout="true"] body[data-mobile-panel-dragging="true"] .calculate-card,
@@ -406,8 +447,13 @@
     box-shadow: none;
   }
 
+  html[data-mobile-layout="true"] .mobile-bottom-tabs {
+    container: bottom-tabs / inline-size;
+  }
+
   html[data-mobile-layout="true"] .mobile-bottom-tab {
     position: relative;
+    white-space: nowrap;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -459,6 +505,16 @@
   html[data-mobile-layout="true"] .mobile-tab-icon {
     width: 11px;
     height: 11px;
+  }
+
+  @container bottom-tabs (max-width: 465px) {
+    html[lang="en"] .mobile-bottom-tab .mobile-tab-icon { display: none; }
+    html[lang="en"][data-mobile-layout="true"] .mobile-bottom-tab { padding-inline: 1px; }
+  }
+
+  @container bottom-tabs (max-width: 310px) {
+    .mobile-bottom-tab .mobile-tab-icon { display: none; }
+    html[lang="en"][data-mobile-layout="true"] .mobile-bottom-tab { font-size: 9px; }
   }
 
   html[data-mobile-layout="true"] .mobile-tab-text {
@@ -1941,6 +1997,7 @@
   html[data-device="phone"] body[data-mobile-tab="settings"] .detail-panel,
   html[data-device="phone"] body[data-mobile-keyboard="open"] .detail-panel {
     grid-area: detail;
+    container: detail-drawer / size;
     display: flex !important;
     min-height: 0;
     margin-top: 0;
@@ -1959,6 +2016,7 @@
     margin-right: var(--phone-landscape-title-offset);
   }
 
+  html[data-device="phone"][data-landscape-notch-side="left"] .detail-panel #logSection,
   html[data-device="phone"][data-landscape-notch-side="left"] .detail-panel .settings-card,
   html[data-device="phone"][data-landscape-notch-side="left"] .detail-panel .query-card,
   html[data-device="phone"][data-landscape-notch-side="left"] .detail-panel .query-flight-card,
@@ -2114,47 +2172,50 @@ html[data-device="pad"][data-platform="mac"] {
 }
 
 /* Mac keeps its established pre-scale side-panel variables. */
-html[data-device="pad"][data-platform="mac"] .shell {
-  --planner-panel-width: 381.6px;
-  --detail-panel-width: 462px;
+@media (min-width: 1361px) {
+  html[data-device="pad"][data-platform="mac"] .shell {
+    --planner-panel-width: 381.6px;
+    --planner-expanded-width: minmax(min(560px, 42%), 38vw);
+    --detail-panel-width: min(462px, 34%);
+  }
 }
 
 /* A landscape iPad has enough effective width for all three work areas. Keep
    the detail panel beside the map instead of moving it below the map. */
 @media (min-width: 1025px) and (orientation: landscape) {
-  html[data-device="pad"] .shell,
-  html[data-device="pad"] body.map-expanded .shell,
-  html[data-device="pad"] body.left-panel-expanded .shell,
-  html[data-device="pad"] body.left-panel-expanded.map-expanded .shell {
-    --planner-panel-width: 381.6px;
-    --planner-expanded-width: minmax(560px, 38vw);
-    --detail-panel-width: 462px;
+
+  html[data-device="pad"]:where(:not([data-platform="mac"])) .shell,
+  html[data-device="pad"]:where(:not([data-platform="mac"])) body.map-expanded .shell,
+  html[data-device="pad"]:where(:not([data-platform="mac"])) body.left-panel-expanded .shell,
+  html[data-device="pad"]:where(:not([data-platform="mac"])) body.left-panel-expanded.map-expanded .shell {
+    --planner-panel-width: var(--wide-planner, 381.6px);
+    --planner-expanded-width: minmax(min(560px, 42%), 38vw);
+    --detail-panel-width: var(--wide-detail, 462px);
     width: 100%;
     grid-template-columns: var(--planner-panel-width) var(--rail-width) minmax(0, 1fr) var(--rail-width) var(--detail-panel-width);
     grid-template-rows: minmax(0, 1fr);
     grid-template-areas: "planner left-rail map right-rail detail";
   }
 
-  html[data-device="pad"] body.map-expanded .shell {
+  html[data-device="pad"]:where(:not([data-platform="mac"])) body.map-expanded .shell {
     grid-template-columns: var(--planner-panel-width) var(--rail-width) minmax(0, 1fr) var(--rail-width) 0;
   }
 
   /* At high UI zoom, leave room for the map and keep the last tab inside
      the window. Otherwise focusing it can scroll the entire shell sideways. */
-  html[data-device="pad"] body.left-panel-expanded .shell {
-    --planner-expanded-width: minmax(min(560px, 42%), 38vw);
-    grid-template-columns: var(--planner-expanded-width) var(--rail-width) minmax(0, 1fr) var(--rail-width) min(var(--detail-panel-width), 32%);
+  html[data-device="pad"]:where(:not([data-platform="mac"])) body.left-panel-expanded .shell {
+    grid-template-columns: var(--planner-expanded-width) var(--rail-width) minmax(0, 1fr) var(--rail-width) var(--detail-panel-width);
   }
 
-  html[data-device="pad"] body.left-panel-expanded.map-expanded .shell {
+  html[data-device="pad"]:where(:not([data-platform="mac"])) body.left-panel-expanded.map-expanded .shell {
     grid-template-columns: var(--planner-expanded-width) var(--rail-width) minmax(0, 1fr) var(--rail-width) 0;
   }
 
   /* Relative to v83, iPad landscape narrows the rendered planner by 8% and
      detail panel by 16%. Mac intentionally keeps 381.6px / 462px above. */
   html[data-device="pad"][data-platform="ios"] .shell {
-    --planner-panel-width: 351.072px;
-    --detail-panel-width: 388.08px;
+    --wide-planner: 351.072px;
+    --wide-detail: min(388.08px, 34%);
   }
 }
 

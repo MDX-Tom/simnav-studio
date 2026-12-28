@@ -85,7 +85,7 @@ Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完�
 | 🗺️ | **多图层工作区与实时跟飞** | 独立控制底图、航路、Procedure、FR24 轨迹、导航图层（支持五档密度和单向航路箭头）与 ETOPS 圈并支持撤销/重做；支持本机回环 `127.0.0.1` UDP（X-Plane `DATA` / JSON）、HTTP 推流或内置离线演示飞行，配顶部精简 HUD、品红尾迹、`gs/20` 3 分钟预测向量与共享沿航路 TOD 同步。 |
 | 📐 | **飞行计算工作台** | 配置机型、重量、燃油、巡航、Cost Index（未改动失焦不覆写手调 Mach）、阶梯爬升建议、保留爬升/下降包线的阶梯高度覆盖、真实高空 OAT/ISA 温度、ALTN 备降油量、自洽一键补齐最低起飞油，以及可导入/导出的自定义 JSON 机型性能包。 |
 | 📡 | **FR24 轨迹对照** | 先通过共享后端直接查询。只有 FR24 实际要求验证时，Apple/macOS Local Web 才打开 App 自有 WebKit 会话，Windows/Linux Local Web 才打开隔离的 Chromium 验证会话，完成后自动同步并关闭。无需填写官方 API，即可下载、绘制并拟合轨迹，Apple 文件选择器支持 GPX，Local Web 另支持 FR24 CSV/KML。 |
-| 📓 | **[记录 · 飞行记录本](docs/ecosystem.html#sec-06)**（源码 `20261224-panel-layout-v140`，v1.0.0 不含此功能） | 重设计三态体验（**记录本 / 实录 / 复盘**），带生涯统计与交互式**全球足迹地图**。iPhone 或具备定位来源的 iPad 支持一键授权开录、`CLBackgroundActivitySession` 锁屏保活、三档精度（`auto/max/best`）、可选始终允许与快捷标记（Core Location 不证明纯 GNSS）。三端均支持 `.gpx/.kml/.csv` 导入、起降自动识别与反推模拟航路、轨迹估算 OOOI 阶段、独立 ISA 客舱高度、量化 XTE/ΔAlt/ΔDist 对照、四模式航迹着色，以及 GPX / 3D KML / CSV / GeoJSON / 本地高清 PNG 纪念卡导出。 |
+| 📓 | **[记录 · 飞行记录本](docs/ecosystem.html#sec-06)**（源码 `20261224-flight-log-v142`，v1.0.0 不含此功能） | 在兼容的 iPhone / iPad 上实录，三端均可复盘。支持不中断记录的历史回看、补标、对照偏差、到访机场足迹和 `.simnavlog` 本地迁移。 |
 | 💾 | **离线地图、暗色矢量与航路走廊** | 导入或下载 PMTiles（支持 Protomaps v4 与 OpenMapTiles 及原生暗色航空矢量样式）、MBTiles、SQLite 瓦片库、旧版 `tiles/`，以及沿航路 ±50 NM 离线走廊包（瓦片 + Terrarium DEM + 离线气象快照）。 |
 | 🗄️ | **本地导航数据库** | 导入 `.s3db`、`.sqlite`、`.sqlite3` 或 `.db`，切换数据库、删除未使用副本，并恢复内置数据库。 |
 
@@ -317,11 +317,23 @@ Procedure 或 ILS 表）时，仅对应功能不可用。自定义数据库的�
 
 </details>
 
+<details>
+<summary><strong>6 · 实录、复盘和迁移航迹（v142 源码）</strong></summary>
+
+1. 在兼容的 iPhone / iPad 上打开 **记录 → 开始记录**。可选精度、舱压或附加计划快照。Core Location 不能证明仅使用卫星定位；舱压与定位高度 MSL、椭球高 HAE 分开存储。
+2. 预设标记一触即存；自定义标记确认后才保存。点剖面回看历史点不会中断采集；点 **返回实时** 恢复跟踪。锁屏和快捷指令可快速标记、暂停或回前台继续。
+3. 三端均可导入 GPX、KML、CSV 航迹或打开已有记录。局部缩放剖面、补打标记、核对机场和跑道，或对照计划与 FR24 实际航迹。阶段估算、最大偏差与均方根偏差仅供复盘。
+4. 可导出 GPX、3D KML、CSV、GeoJSON 或深浅主题纪念卡 PNG。**排序与管理** 提供年份筛选、批量删除和本地 `.simnavlog` ZIP 迁移。归档含完整未裁剪数据、备注、收藏和所附计划；导入按 UUID 跳过已有记录，不自动同步。
+
+详见[飞行记录本](docs/ecosystem.html#sec-06)。Mac Catalyst 与 Local Web 支持复盘和文件交换，不采集设备位置。
+
+</details>
+
 <a id="architecture"></a>
 
 ## 系统架构 🏗️
 
-架构图以用户可见的核心工作流为主线，而不是从框架分层开始。每个编号步骤按 **功能入口 → 本地 API → 实现原理 → 返回 payload** 展开，同时保留贯穿全流程的运行时与本地数据平面。
+三端共用一套界面与 Swift 核心。图中区分了六个工作流与六个数据域；虚线表示可选的在线服务。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="Media/architecture/project-architecture-zh-dark.webp" />
@@ -329,7 +341,7 @@ Procedure 或 ILS 表）时，仅对应功能不可用。自定义数据库的�
   <img src="Media/architecture/project-architecture-zh-light.webp" alt="SimNav Studio 系统架构图：以核心工作流为主线" />
 </picture>
 
-编号工作流把依赖方向明确展示出来：航路规划产出的 payload 会被机场、计算和查询复用；Procedure 选择同时约束剖面计算和轨迹拟合；设置页提供所有离线路径依赖的本地数据库与地图存储。箭头同时表达以下实现原理：
+SimBrief 向计划页提供飞行计划，FR24 向查询页提供航班与航迹，拟合后可发送到计划。记录页也可反推模拟航路，不改动原始记录。设备定位仅由 iOS / iPadOS 原生宿主采集，不依赖地图。
 
 | 原理 | 实现边界 | 结果 |
 |---|---|---|
@@ -337,7 +349,7 @@ Procedure 或 ILS 表）时，仅对应功能不可用。自定义数据库的�
 | **Procedure-first 拟合** | 实际机场同步 → 终端 Procedure 拟合 → airway A* → 平滑 | 真实轨迹先保留 SID / STAR / APPROACH 语义，再匹配中间航路。 |
 | **在线仅作增强** | FR24 会话、Open-Meteo、AviationWeather METAR/TAF、SimBrief OFP 与 Terrarium DEM 使用虚线可选路径 | 网络或会话失败时降级为离线快照或本地估算，不替代核心工作流。 |
 | **类型化 payload 边界** | `navplanner://` 与 localhost HTTP adapter 后的共享 `SimNavRuntimeRouter` | 每一步通过 WebKit 或 HTTP 返回同一类 payload，不泄漏存储内部实现。 |
-| **缓存域分离** | SQLite 导航库、离线地图包、在线瓦片缓存、FR24 缓存 | 导入、刷新、清理和回滚只作用于各自负责的资源。 |
+| **数据域分离** | 导航库、离线图包、瓦片缓存、快照与计划、遥测与 FR24、`FlightLog/log.sqlite` | 清理缓存不会删除个人航迹。 |
 
 <a id="build-from-source"></a>
 
@@ -543,7 +555,15 @@ swift build --product simnav-local-web --force-resolved-versions
 SIMNAV_REQUIRE_FULL_DATABASE=1 swift test --force-resolved-versions
 python3 Tools/Parity/run_all_parity.py
 python3 Tools/Release/verify_archive.py releases/release-1.0.0
+node --check docs/assets/docs.js
+node --check Tools/Docs/render_architecture_webp.mjs
+node Tools/Docs/render_architecture_webp.mjs
+python3 Tools/Docs/build_docs.py
 python3 Tools/Docs/audit_docs.py
+# 用另一终端指向已启动的隔离全库 Local Web 服务：
+for suite in flight_log workbench map_interaction map_rendering; do
+  SIMNAV_ORIGIN=http://127.0.0.1:8010 node "Tools/Parity/$suite.mjs"
+done
 Tools/LocalWeb/package_web_release.sh --output /tmp/SimNav-Web-check
 Tools/LocalWeb/audit_web_release.sh /tmp/SimNav-Web-check --docker-smoke
 ```
@@ -579,16 +599,16 @@ NavPlanner.xcodeproj/          Xcode 工程
 NavPlanner/
   App/                         SwiftUI App 入口、外壳与 SimNavShortcuts（App Intents）
   Core/                        共享数据库、规划服务、地图存储、runtime、TelemetryService、FlightLog 和 WebBridge
-  FlightActivity/              飞行记录本实时活动的数据定义与 iOS/iPadOS 小组件
+  FlightActivity/              飞行记录本实时活动数据、操作指令与 iOS/iPadOS 双语小组件
   Features/Map/                当前 WebView 外壳和原生文件入口
   Resources/Web/               App + Local Web 唯一工作区源
     map/                       相机、栅格、矢量运行时、导航绘制、符号、标签布局与压缩航路
     pages/                     计划、机场、查询、计算、记录与设置六个页面模块
     shared/                    双语文案与 route-exchange 航路交换/风分量/走廊辅助
-    styles/                    页面、地图与响应式样式表
+    styles/                    页面、地图、响应式及飞行记录本样式（log*.css）
     diagnostics/               Debug 渲染与性能探针
     vendor/                    本地内置 Leaflet、MapLibre GL JS、maplibre-contour、PMTiles
-  Support/                     Asset Catalog 与隐私清单
+  Support/                     Asset Catalog、隐私清单及 en.lproj / zh-Hans.lproj 本地化
 LocalWeb/                      共享 HTTP 处理器、Hummingbird/SwiftNIO adapter 与 SwiftPM 测试
 Package.swift                  共享核心与 Local Web 的 SwiftPM 依赖图（tools-version 5.10；需 Swift 6.1+）
 Tools/                         Local Web、发布、签名、图标、截图、parity 与 HTML 文档生成/审计工具（`Tools/Docs/`）

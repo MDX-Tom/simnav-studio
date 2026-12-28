@@ -21,9 +21,9 @@
 <rect x="28" y="16" width="191" height="22" rx="11" fill="var(--pb-teal-badge)" stroke="var(--pb-teal-stroke)" stroke-width="0.9"/>
 <text class="t-tag zh" x="123.5" y="30.8" text-anchor="middle">FIG 05 · 航路与拟合</text><text class="t-tag en" x="123.5" y="30.8" text-anchor="middle">FIG 05 · PLANNER &amp; FIT</text>
 <text class="t-title zh" x="235" y="34">本地航路规划 A* 与 Procedure-First 轨迹拟合原理</text><text class="t-title en" x="235" y="34">Local A* Route Planning &amp; Procedure-First Track Fitting</text>
-<text class="t-sub zh" x="28" y="62">左：Route Resolve 别名/自定义坐标/绕飞 + 定向 A* 与跨 ±180° 解缠绕 ｜ 右：FR24 轨迹 → 平行跑道推断 → RF/AF 程序优先拟合</text><text class="t-sub en" x="28" y="62">Left: Route Resolve, avoid_fixes &amp; directed A* w/ antimeridian unwrap | Right: FR24 track → parallel runway inference → RF/AF procedure-first fit</text>
+<text class="t-sub zh" x="28" y="62">左：本地 A* 航路与跨日界线处理 · 右：FR24、导入文件和飞行记录本共用航迹拟合；机场识别可人工修正</text><text class="t-sub en" x="28" y="62">Local A* and antimeridian handling · FR24, imported files and Flight Log share track matching. Detected airports can be corrected.</text>
 <rect x="1068" y="17" width="184" height="24" rx="12" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1"/>
-<text class="t-badge" x="1160" y="32.8" text-anchor="middle">PlannerService Core</text>
+<text class="t-badge" x="1160" y="32.8" text-anchor="middle">v142 · Track match</text>
 <g class="pb-zone">
 <rect x="28" y="96" width="592" height="458" rx="14" fill="var(--pb-teal-fill)" stroke="var(--pb-teal-stroke)" stroke-width="1.35"/>
 <rect x="42" y="107" width="28" height="20" rx="6" fill="var(--pb-teal-badge)" stroke="var(--pb-teal-stroke)" stroke-width="0.9"/>
@@ -41,16 +41,16 @@
 <text class="t-detail zh" x="63" y="212">avoid / avoid_fixes 避让排除列表（无解时显式降级提示）</text><text class="t-detail en" x="63" y="212">avoid / avoid_fixes exclusion list (explicit fallback notice)</text>
 <text class="t-mono zh" x="63" y="228">自定义经纬度点: 5030N/02000W · N5030W02000 · 50.5,-20.0</text><text class="t-mono en" x="63" y="228">Custom coords: 5030N/02000W · N5030W02000 · 50.5,-20.0</text>
 </g>
-<g class="pb-card" data-node="rt-astar" data-label-zh="定向 A* 航路图搜索与剪枝引擎" data-label-en="Directed A* Airway Graph Search" data-source="NavPlanner/Core/PlannerCore/PlannerService.swift" data-desc-zh="在只读导航图上运行定向 A* 搜索，严守单向航路限制并支持避让过滤与早停加速。" data-desc-en="Runs directed A* over the read-only airway graph obeying direction restrictions and early stopping.">
+<g class="pb-card" data-node="rt-astar" data-label-zh="定向 A* 航路图搜索" data-label-en="Directed airway search" data-source="NavPlanner/Core/PlannerCore/PlannerService.swift" data-desc-zh="按航路方向与约束筛选可用航段 · 使用大圆距离估价与目标域剪枝 · 计划页可另选备降机场与 ETOPS 覆盖圈" data-desc-en="Filter legs by route direction and constraints · Use great-circle estimates and destination pruning · Plan also supports alternates and ETOPS rings">
 <path class="pb-sh" d="M58 278.5h532a10 10 0 0 1 10 10v100a10 10 0 0 1 -10 10h-532a10 10 0 0 1 -10 -10v-100a10 10 0 0 1 10 -10z"/><rect x="48" y="276" width="552" height="120" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="48" y="286" width="4" height="100" rx="2" fill="var(--pb-teal-stroke)"/>
 <rect x="62" y="288" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
 <g class="pb-ic" transform="translate(66,292)" stroke="var(--pb-teal-ink)"><circle cx="3.5" cy="12.5" r="1.8"/><circle cx="12.5" cy="3.5" r="1.8"/><path d="M5 11.2C7.2 9.5 6.5 6 10.8 4.4"/></g>
-<text class="t-card-title zh" x="94" y="304">定向 A* 航路图搜索与剪枝引擎</text><text class="t-card-title en" x="94" y="304">Directed A* Airway Graph Search</text>
+<text class="t-card-title zh" x="94" y="304">定向 A* 航路图搜索</text><text class="t-card-title en" x="94" y="304">Directed airway search</text>
 <line x1="62" y1="318" x2="586" y2="318" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-<text class="t-detail zh" x="63" y="334">严格遵守单向航路 direction_restriction 与高度层上下限</text><text class="t-detail en" x="63" y="334">Enforces one-way direction_restriction &amp; altitude floors/ceilings</text>
-<text class="t-detail zh" x="63" y="351.5">目标域早停剪枝 + 启发式大圆距离估价，毫秒级收敛</text><text class="t-detail en" x="63" y="351.5">Target-zone early-stop pruning + great-circle heuristic</text>
-<text class="t-detail zh" x="63" y="369">实时关联 ALTN 备降机场大圆航线与 ETOPS 60/120/180 覆盖圈</text><text class="t-detail en" x="63" y="369">Links ALTN great-circle legs &amp; ETOPS 60/120/180 coverage rings</text>
+<text class="t-detail zh" x="63" y="334">按航路方向与约束筛选可用航段</text><text class="t-detail en" x="63" y="334">Filter legs by route direction and constraints</text>
+<text class="t-detail zh" x="63" y="351.5">使用大圆距离估价与目标域剪枝</text><text class="t-detail en" x="63" y="351.5">Use great-circle estimates and destination pruning</text>
+<text class="t-detail zh" x="63" y="369">计划页可另选备降机场与 ETOPS 覆盖圈</text><text class="t-detail en" x="63" y="369">Plan also supports alternates and ETOPS rings</text>
 </g>
 <g class="pb-card" data-node="rt-unwrap" data-label-zh="跨 ±180° 日期变更线解缠绕与结构化输出" data-label-en="Antimeridian (±180°) Unwrap &amp; Output" data-source="NavPlanner/Core/PlannerCore/PlannerService.swift" data-desc-zh="对跨日期变更线航路执行连续经度展开，向地图与计算页交付统一航段模型。" data-desc-en="Unwraps trans-Pacific longitudes seamlessly and emits unified leg geometry for Map &amp; Calc.">
 <path class="pb-sh" d="M58 428.5h532a10 10 0 0 1 10 10v90a10 10 0 0 1 -10 10h-532a10 10 0 0 1 -10 -10v-90a10 10 0 0 1 10 -10z"/><rect x="48" y="426" width="552" height="110" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
@@ -68,37 +68,37 @@
 <text class="t-num" x="688" y="121" text-anchor="middle" fill="var(--pb-blue-ink)">02</text>
 <text class="t-zone zh" x="710" y="121.5" fill="var(--pb-blue-ink)">Procedure-First 历史轨迹拟合管线</text><text class="t-zone en" x="710" y="121.5" fill="var(--pb-blue-ink)">Procedure-First Track Fitting Pipeline</text>
 </g>
-<g class="pb-card" data-node="tr-ingest" data-label-zh="轨迹摄入与实际起降机场回填" data-label-en="Track Ingest &amp; Actual Airport Backfill" data-source="NavPlanner/Core/FR24/FR24Service.swift" data-desc-zh="清洗多源实飞轨迹、自动回填缺失起降机场，并隔离计划未飞航线。" data-desc-en="Cleans multi-source flight tracks, backfills actual DEP/ARR airports, and isolates scheduled stubs.">
+<g class="pb-card" data-node="tr-ingest" data-label-zh="Query / Log · 航迹输入" data-label-en="Query / Log · Track input" data-source="NavPlanner/Core/FR24/FR24Service.swift" data-desc-zh="FR24 实际航迹、GPX / KML / CSV 或已保存记录 · 未起飞航班的计划虚线不参与拟合 · POST /api/airport/detect · 机场识别与人工校正" data-desc-en="Recorded FR24 tracks, GPX / KML / CSV or a saved log · Scheduled flight previews are not recorded tracks · POST /api/airport/detect · review detected endpoints">
 <path class="pb-sh" d="M690 140.5h532a10 10 0 0 1 10 10v88a10 10 0 0 1 -10 10h-532a10 10 0 0 1 -10 -10v-88a10 10 0 0 1 10 -10z"/><rect x="680" y="138" width="552" height="108" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="680" y="148" width="4" height="88" rx="2" fill="var(--pb-blue-stroke)"/>
 <rect x="694" y="150" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
 <g class="pb-ic" transform="translate(698,154)" stroke="var(--pb-blue-ink)"><path d="M14 2.5L2.2 7.2l4.4 1.6 1.6 4.4L14 2.5z"/><path d="M6.6 8.8l3.2-3.2"/></g>
-<text class="t-card-title zh" x="726" y="166">轨迹摄入与实际起降机场回填</text><text class="t-card-title en" x="726" y="166">Track Ingest &amp; Actual Airport Backfill</text>
+<text class="t-card-title zh" x="726" y="166">Query / Log · 航迹输入</text><text class="t-card-title en" x="726" y="166">Query / Log · Track input</text>
 <line x1="694" y1="180" x2="1218" y2="180" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-<text class="t-detail zh" x="695" y="196">接入 FR24 实时/历史轨迹或本地 CSV / GPX / KML 轨迹文件</text><text class="t-detail en" x="695" y="196">Ingests FR24 live/history tracks or local CSV / GPX / KML files</text>
-<text class="t-detail zh" x="695" y="212">起降场缺省或改航时，依首尾近地航迹点自动回填真实机场</text><text class="t-detail en" x="695" y="212">Backfills actual DEP/ARR from terminal track endpoints on diverts</text>
-<text class="t-detail zh" x="695" y="228">Scheduled / 未起飞班次严格虚线隔离，绝不混入实飞拟合</text><text class="t-detail en" x="695" y="228">Scheduled / unflown legs stay dashed and isolated from real fits</text>
+<text class="t-detail zh" x="695" y="196">FR24 实际航迹、GPX / KML / CSV 或已保存记录</text><text class="t-detail en" x="695" y="196">Recorded FR24 tracks, GPX / KML / CSV or a saved log</text>
+<text class="t-detail zh" x="695" y="212">未起飞航班的计划虚线不参与拟合</text><text class="t-detail en" x="695" y="212">Scheduled flight previews are not recorded tracks</text>
+<text class="t-detail zh" x="695" y="228">POST /api/airport/detect · 机场识别与人工校正</text><text class="t-detail en" x="695" y="228">POST /api/airport/detect · review detected endpoints</text>
 </g>
-<g class="pb-card" data-node="tr-runway" data-label-zh="平行跑道中心线与起降端推断" data-label-en="Parallel Runway Centerline Inference" data-source="NavPlanner/Core/PlannerCore/PlannerService.swift" data-desc-zh="利用进离场几何与滑跑段中心线距离精准推断实际使用的平行跑道方向。" data-desc-en="Infers exact departure and arrival runways across closely spaced parallel runway layouts.">
+<g class="pb-card" data-node="tr-runway" data-label-zh="起降端与平行跑道评分" data-label-en="Runway endpoint scoring" data-source="NavPlanner/Core/PlannerCore/PlannerService.swift" data-desc-zh="机场识别只提供候选；缺少连续定位证据时不强行确定跑道。" data-desc-en="Results are estimates. Sparse observations may identify an airport but not a runway.">
 <path class="pb-sh" d="M690 278.5h532a10 10 0 0 1 10 10v86a10 10 0 0 1 -10 10h-532a10 10 0 0 1 -10 -10v-86a10 10 0 0 1 10 -10z"/><rect x="680" y="276" width="552" height="106" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="680" y="286" width="4" height="86" rx="2" fill="var(--pb-blue-stroke)"/>
 <rect x="694" y="288" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
 <g class="pb-ic" transform="translate(698,292)" stroke="var(--pb-blue-ink)"><path d="M4 14L6.2 2h3.6L12 14"/><line x1="8" y1="4" x2="8" y2="6.2"/><line x1="8" y1="8.2" x2="8" y2="10.4"/><line x1="8" y1="12.2" x2="8" y2="13.6"/></g>
-<text class="t-card-title zh" x="726" y="304">平行跑道中心线与起降端推断</text><text class="t-card-title en" x="726" y="304">Parallel Runway Centerline Inference</text>
+<text class="t-card-title zh" x="726" y="304">起降端与平行跑道评分</text><text class="t-card-title en" x="726" y="304">Runway endpoint scoring</text>
 <line x1="694" y1="318" x2="1218" y2="318" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-<text class="t-detail zh" x="695" y="334">联合低空进离场航向、接地/滑跑段投影与跑道中心线横偏打分</text><text class="t-detail en" x="695" y="334">Scores low-alt heading, rollout projection &amp; centerline cross-track</text>
-<text class="t-detail zh" x="695" y="350">精准分辨紧密平行跑道 (如 ZBAA / EDDF / ZSPD)，锁定跑道端</text><text class="t-detail en" x="695" y="350">Disambiguates closely spaced parallel runways (ZBAA / EDDF / ZSPD)</text>
+<text class="t-detail zh" x="695" y="334">无航向时从加速 / 减速段推算地面航迹向</text><text class="t-detail en" x="695" y="334">Infer missing course from acceleration or rollout fixes</text>
+<text class="t-detail zh" x="695" y="350">用起降点而非机位比较中心线横偏与方向</text><text class="t-detail en" x="695" y="350">Use takeoff / landing fixes, not gates, for centerline scoring</text>
 </g>
-<g class="pb-card" data-node="tr-proc" data-label-zh="ARINC route_type + RF/AF 自适应弧线优先拟合" data-label-en="ARINC route_type &amp; RF/AF Arc Procedure-First Fit" data-source="NavPlanner/Core/PlannerCore/PlannerService.swift" data-desc-zh="先以完整 ARINC 424 程序几何拟合离场与进场（含 RF/AF 弧线），再由 A* 桥接中间巡航段。" data-desc-en="Fits full ARINC 424 terminal procedures (including RF/AF arcs) first, then bridges enroute with A*.">
+<g class="pb-card" data-node="tr-proc" data-label-zh="POST /api/route/track-match" data-label-en="POST /api/route/track-match" data-source="NavPlanner/Core/PlannerCore/PlannerService.swift" data-desc-zh="先匹配起飞、进场与进近程序 · 根据 ARINC 路段类型处理 RF / AF 弧线 · 拟合后可对照原始航迹或进入计划 / 计算" data-desc-en="Match departure, arrival and approach procedures first · Use ARINC leg types for RF / AF arcs · Compare with the track or continue in Plan / Calc">
 <path class="pb-sh" d="M690 414.5h532a10 10 0 0 1 10 10v104a10 10 0 0 1 -10 10h-532a10 10 0 0 1 -10 -10v-104a10 10 0 0 1 10 -10z"/><rect x="680" y="412" width="552" height="124" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="680" y="422" width="4" height="104" rx="2" fill="var(--pb-blue-stroke)"/>
 <rect x="694" y="424" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
 <g class="pb-ic" transform="translate(698,428)" stroke="var(--pb-blue-ink)"><path d="M8 2.2L2.2 5.3 8 8.4l5.8-3.1L8 2.2z"/><path d="M2.2 8.2L8 11.3l5.8-3.1"/><path d="M2.2 11.1L8 14.2l5.8-3.1"/></g>
-<text class="t-card-title zh" x="726" y="440">ARINC route_type + RF/AF 自适应弧线优先拟合</text><text class="t-card-title en" x="726" y="440">ARINC route_type &amp; RF/AF Arc Procedure-First Fit</text>
+<text class="t-card-title zh" x="726" y="440">POST /api/route/track-match</text><text class="t-card-title en" x="726" y="440">POST /api/route/track-match</text>
 <line x1="694" y1="454" x2="1218" y2="454" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-<text class="t-detail zh" x="695" y="470">优先整段匹配完整 SID / STAR / APPROACH 程序，取代逐点吸附</text><text class="t-detail en" x="695" y="470">Matches complete SID/STAR/APPROACH procedures before enroute fixes</text>
-<text class="t-detail zh" x="695" y="487.5">精确解析 ARINC path terminator: RF 恒定半径弧 · AF DME 弧 · 等待</text><text class="t-detail en" x="695" y="487.5">Models ARINC terminators: RF constant-radius · AF DME arc · holds</text>
-<text class="t-detail zh" x="695" y="505">起离/进场程序之间的巡航空隙自动交回 Enroute A* 桥接闭环</text><text class="t-detail en" x="695" y="505">Bridges terminal procedure gaps cleanly via Enroute A* handoff</text>
+<text class="t-detail zh" x="695" y="470">先匹配起飞、进场与进近程序</text><text class="t-detail en" x="695" y="470">Match departure, arrival and approach procedures first</text>
+<text class="t-detail zh" x="695" y="487.5">根据 ARINC 路段类型处理 RF / AF 弧线</text><text class="t-detail en" x="695" y="487.5">Use ARINC leg types for RF / AF arcs</text>
+<text class="t-detail zh" x="695" y="505">拟合后可对照原始航迹或进入计划 / 计算</text><text class="t-detail en" x="695" y="505">Compare with the track or continue in Plan / Calc</text>
 </g>
 <g class="pb-zone">
 <rect x="28" y="582" width="1224" height="122" rx="14" fill="var(--pb-amber-fill)" stroke="var(--pb-amber-stroke)" stroke-width="1.35"/>

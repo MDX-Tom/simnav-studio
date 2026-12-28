@@ -3,6 +3,75 @@ import XCTest
 @testable import SimNavCore
 
 final class FlightLogExchangeTests: XCTestCase {
+    func testGPXTimestampRoundsUnrepresentableFractionsToEpoch() throws {
+        for time in [-1e-20, 1e-30, -0.00000125, 0.00000125] {
+            let record = FlightLogRecord(summary: .init(started: time), points: [
+                .init(time: time, lat: 30, lon: 120, segment: 1)
+            ])
+            let text = try export(record)
+            let fix = try XCTUnwrap(read(text).points.first)
+            XCTAssertEqual(fix.time, time, accuracy: 1e-15, "GPX stamp: \(text)")
+        }
+    }
+
+    func testExportByteBudgetRejectsBeforeAppending() throws {
+        let file = root.appendingPathComponent("bounded.csv")
+        try Data().write(to: file)
+        let output = try FlightLogOutput(file, maximumBytes: 65_539)
+        let first = String(repeating: "x", count: 65_536)
+        try output.append(first)
+        XCTAssertThrowsError(try output.append("✈︎")) { error in
+            XCTAssertEqual((error as? FlightLogError)?.code, "range")
+        }
+        try output.append("中") // exactly three UTF-8 bytes, despite one Character
+        XCTAssertThrowsError(try output.append("x"))
+        try output.finish()
+        XCTAssertEqual(try Data(contentsOf: file), Data((first + "中").utf8))
+    }
+
+    func testCSVByteOrderMarkQuotedColumnsAndFieldBoundaries() throws {
+        let bytes = Data("\u{FEFF}\"lat\", \"lon\", \"time\"\r\n\"1\", \"2\", \"100\"\r\n".utf8)
+        let url = root.appendingPathComponent("Quoted.csv")
+        try bytes.write(to: url)
+        XCTAssertEqual(try FlightLogExchange.readCSV(at: url).points.first?.lon, 2)
+        XCTAssertEqual(try FlightLogExchange.readCSV(bytes).points.first?.time, 100)
+        XCTAssertEqual(try FlightLogExchange.readCSV(Data("lat,lon\n1,2".utf8)).points.first?.lon, 2)
+        XCTAssertThrowsError(try FlightLogExchange.readCSV(Data("lat,lon,callsign\n1,2,\"foo\" \"bar\"".utf8)))
+    }
+
+    func testCSVSourceQualityAccuracyAndUnixValidation() throws {
+        let bytes = Data("""
+        lat,lon,time_utc,timestamp,source,quality,horizontal_m,vertical_m,altitude_m,speed_mps,speed_accuracy_mps,course,course_accuracy_deg
+        1,1,,100,system,good,5,8,100,20,1,90,1
+        1,2,,101,simulated,good,5,8,110
+        1,3,,102,system,bad,5,8,120
+        1,4,,103,system,good,x,8,130
+        1,5,,oops,system,good,5,8,140
+        1,7,,104,system,untimed,5,8,145
+        1,6,,105,system,good,5,x,150,20,?,90,?
+        """.utf8)
+        let points = try FlightLogExchange.readCSV(bytes).points
+        XCTAssertEqual(points.map(\.lon), [1, 6])
+        XCTAssertEqual(points.last?.quality, "weak")
+        XCTAssertNil(points.last?.altitudeM)
+        XCTAssertNil(points.last?.speedMps)
+        XCTAssertNil(points.last?.course)
+    }
+
+    func testMultiTrackInheritsAbsoluteUnlessOverriddenAndBoundsAttributes() throws {
+        let input = """
+        <kml xmlns:gx="http://www.google.com/kml/ext/2.2"><Placemark><gx:MultiTrack>
+        <altitudeMode>absolute</altitudeMode>
+        <gx:Track><when>2026-01-01T00:00:01Z</when><gx:coord>121 30 100</gx:coord></gx:Track>
+        <gx:Track><altitudeMode>relativeToGround</altitudeMode><when>2026-01-01T00:00:02Z</when><gx:coord>121 30 20</gx:coord></gx:Track>
+        <gx:Track><when>2026-01-01T00:00:03Z</when><gx:coord>121 30 200</gx:coord></gx:Track>
+        </gx:MultiTrack></Placemark></kml>
+        """
+        XCTAssertEqual(try FlightLogExchange.readKML(Data(input.utf8)).points.map(\.altitudeM), [100, nil, 200])
+        let long = input.replacingOccurrences(of: "<Placemark>", with: "<Placemark id=\"\(String(repeating: "x", count: 16_385))\">")
+        XCTAssertThrowsError(try FlightLogExchange.readKML(Data(long.utf8)))
+    }
+
     private let root = FileManager.default.temporaryDirectory.appendingPathComponent("FlightLogExchange-\(UUID())")
 
     override func setUpWithError() throws {
@@ -253,6 +322,16 @@ final class FlightLogExchangeTests: XCTestCase {
     func testRejectsNonTracksMalformedAndExcessiveXML() throws {
         let track = #"<trk><trkseg><trkpt lat="0" lon="0"/></trkseg></trk>"#
         let nested = String(repeating: "<a>", count: 40) + String(repeating: "</a>", count: 40)
+        for (ext, read) in [("gpx", FlightLogExchange.readGPX(at:)), ("kml", FlightLogExchange.readKML(at:))] {
+            let file = root.appendingPathComponent("chunked." + ext)
+            // '<!DOC' ends the first validation buffer; the rest must be
+            // rejected before the XML parser is invoked.
+            let pad = "<!--" + String(repeating: " ", count: 256 * 1024 - 11) + "-->"
+            try Data((pad + "<!DOCTYPE \(ext)><\(ext)>\(track)</\(ext)>").utf8).write(to: file)
+            XCTAssertThrowsError(try read(file)) { error in
+                XCTAssertEqual((error as? FlightLogError)?.code, "invalid")
+            }
+        }
         for bad in [
             "", "<gpx><rte><rtept lat=\"0\" lon=\"0\"/></rte></gpx>",
             "<gpx><wpt lat=\"1\" lon=\"2\"/></gpx>", "<root>\(track)</root>",

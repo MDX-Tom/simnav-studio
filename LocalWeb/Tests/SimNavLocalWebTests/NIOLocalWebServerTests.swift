@@ -7,6 +7,33 @@ import XCTest
 @testable import SimNavLocalWeb
 
 final class NIOLocalWebServerTests: XCTestCase {
+    func testNIOFlightLogUploadArchiveAndDeviceIsolation() async throws {
+        let fixture = try await startServer()
+        defer {
+            Task { try? await fixture.server.shutdown() }
+            try? FileManager.default.removeItem(at: fixture.dataRoot)
+        }
+        func post(_ body: String, file: String? = nil) async throws -> CapturedHTTPResponse {
+            let route = file == nil ? "/api/log" : "/api/log/import"
+            let fileHeader = file.map { "X-SimNav-Filename: \($0)\r\n" } ?? ""
+            return try await sendSingleRequest(port: fixture.port, raw:
+                "POST \(route) HTTP/1.1\r\nHost: 127.0.0.1:\(fixture.port)\r\n" +
+                "X-SimNav-Token: \(token)\r\n\(fileHeader)Content-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)")
+        }
+        let bad = try await post("lat,lon\n1,2", file: "CON.csv")
+        XCTAssertEqual(bad.status, 400)
+        let imported = try await post("lat,lon,time\n1,2,100\n1,3,110", file: "trip.csv")
+        let item = try XCTUnwrap(JSONSerialization.jsonObject(with: imported.body) as? [String: Any])
+        let id = try XCTUnwrap(item["id"] as? String)
+        let revision = item["revision"] as? String ?? id
+        let reply = try await post(#"{"action":"archive","selection":[{"id":"\#(id)","revision":"\#(revision)"}]}"#)
+        XCTAssertEqual(reply.status, 200)
+        XCTAssertTrue(reply.header("content-disposition")?.contains(".simnavlog") == true)
+        XCTAssertEqual(reply.body.prefix(4), Data([80, 75, 3, 4]))
+        let device = try await post(#"{"action":"start"}"#)
+        XCTAssertEqual(device.status, 400)
+    }
+
     private let token = "niofixturetoken0123456789abcdef0"
 
     func testKeepAlivePipeliningPreservesOrderWithoutFrameInterleaving() async throws {

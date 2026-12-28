@@ -78,7 +78,10 @@ public final class RuntimeFileBody: @unchecked Sendable {
         guard !closed else { return }
         closed = true
         try? handle.close()
-        if let temporaryFile { try? FileManager.default.removeItem(at: temporaryFile) }
+        if let temporaryFile {
+            try? FileManager.default.removeItem(at: temporaryFile)
+            FlightLogExports.remove(temporaryFile)
+        }
     }
 
     deinit {

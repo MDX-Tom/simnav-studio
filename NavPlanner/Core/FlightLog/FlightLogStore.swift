@@ -146,30 +146,61 @@ final class FlightLogStore {
     // write lock. The temporary table is private to this connection and is
     // dropped on failure, including a failure during the final atomic copy.
     func saveImport(_ record: FlightLogRecord) throws {
-        guard record.points.count > 4096 || record.pressure.count > 4096 else { return try save(record) }
-        let id = record.summary.id
-        let summary = try encoder.encode(record.summary.compact)
-        let base = try encoder.encode(FlightLogRecord(summary: record.summary, events: record.events))
-        try execute("CREATE TEMP TABLE importedPackets(packet BLOB NOT NULL)")
+        guard max(record.points.count, record.pressure.count, record.raw.count) > 4096 else { return try save(record) }
+        _ = try stageImports(skipExisting: false) { add in try add(record) }
+    }
+
+    func importArchive(_ url: URL) throws -> FlightLogImportReport {
+        try stageImports(skipExisting: true) { add in try FlightLogArchive.read(url, accept: add) }
+    }
+
+    private struct Fingerprint: Hashable {
+        let start: Double
+        let count: Int
+        let meters: Double
+
+        init(_ summary: FlightLogSummary) {
+            start = summary.started.rounded()
+            count = summary.count
+            meters = summary.distanceM.rounded()
+        }
+    }
+
+    // All payloads are validated and staged privately before the short WAL
+    // transaction. A truncated entry must never leave earlier flights imported.
+    private func stageImports(skipExisting: Bool, readRecords: ((FlightLogRecord) throws -> Void) throws -> Void) throws -> FlightLogImportReport {
+        let existing = skipExisting ? try list() : []
+        var ids = Set(existing.map { $0.id.uppercased() })
+        var fingerprints = Set(existing.map(Fingerprint.init))
+        var result = FlightLogImportReport()
+        try execute("CREATE TEMP TABLE importedFlights(id TEXT PRIMARY KEY, summary BLOB, base BLOB)")
+        defer { try? execute("DROP TABLE temp.importedFlights") }
+        try execute("CREATE TEMP TABLE importedPackets(flight TEXT, packet BLOB)")
         defer { try? execute("DROP TABLE temp.importedPackets") }
-        for start in stride(from: 0, to: record.points.count, by: 4096) {
-            let end = min(record.points.count, start + 4096)
-            let batch = FlightLogBatch(points: Array(record.points[start..<end]), imported: true)
-            try statement("INSERT INTO temp.importedPackets(packet) VALUES(?2)", values: [encoder.encode(batch)])
+        try readRecords { record in
+            let id = record.summary.id
+            guard ids.insert(id.uppercased()).inserted else { result.skipped += 1; return }
+            if !fingerprints.insert(Fingerprint(record.summary)).inserted { result.similar += 1 }
+            let summary = try encoder.encode(record.summary.compact)
+            let base = try encoder.encode(FlightLogRecord(summary: record.summary, events: record.events))
+            try statement("INSERT INTO temp.importedFlights VALUES(?1,?2,?3)", id: id, values: [summary, base])
+            let count = max(record.points.count, record.pressure.count, record.raw.count)
+            for start in stride(from: 0, to: count, by: 4096) {
+                func part<T>(_ items: [T]) -> [T] { Array(items.dropFirst(start).prefix(4096)) }
+                let batch = FlightLogBatch(points: part(record.points), pressure: part(record.pressure),
+                                           imported: true, importedRaw: start < record.raw.count ? part(record.raw) : nil)
+                try statement("INSERT INTO temp.importedPackets VALUES(?1,?2)", id: id, values: [encoder.encode(batch)])
+            }
+            result.imported += 1
         }
-        for start in stride(from: 0, to: record.pressure.count, by: 4096) {
-            let end = min(record.pressure.count, start + 4096)
-            let batch = FlightLogBatch(pressure: Array(record.pressure[start..<end]), imported: true)
-            try statement("INSERT INTO temp.importedPackets(packet) VALUES(?2)", values: [encoder.encode(batch)])
+        if result.imported > 0 {
+            try transaction {
+                try execute("INSERT INTO flights(id,summary,base) SELECT id,summary,base FROM temp.importedFlights")
+                try execute("INSERT INTO samples(flight,packet) SELECT flight,packet FROM temp.importedPackets ORDER BY rowid")
+            }
+            if !sidecarsProtected { protectSidecarFiles() }
         }
-        try transaction {
-            try statement("INSERT INTO flights(id,summary,base) VALUES(?1,?2,?3)", id: id, values: [summary, base])
-            try statement("""
-                INSERT INTO samples(flight,packet)
-                SELECT ?1,packet FROM temp.importedPackets ORDER BY rowid
-                """, id: id)
-        }
-        if !sidecarsProtected { protectSidecarFiles() }
+        return result
     }
 
     func summary(id: String) throws -> FlightLogSummary {
@@ -237,6 +268,7 @@ final class FlightLogStore {
             let packet: FlightLogBatch = try self.read(row)
             if packet.imported == true {
                 record.points.append(contentsOf: packet.points)
+                if let raw = packet.importedRaw { record.raw.append(contentsOf: raw) }
             } else if !packet.points.isEmpty || packet.rejectedTimes != nil {
                 analysis.append(packet, to: &record)
             }
@@ -250,6 +282,15 @@ final class FlightLogStore {
         }
         record.summary = current
         return record
+    }
+
+    func delete(_ selection: [FlightLogSelection]) throws {
+        try transaction {
+            for item in selection {
+                try checkRevision(id: item.id, expected: item.revision)
+                try statement("DELETE FROM flights WHERE id=?1", id: item.id)
+            }
+        }
     }
 
     func delete(id: String, expected: String? = nil) throws {

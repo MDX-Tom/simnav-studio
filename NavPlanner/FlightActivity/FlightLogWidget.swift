@@ -1,5 +1,6 @@
 #if os(iOS) && !targetEnvironment(macCatalyst)
 import ActivityKit
+import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -15,6 +16,7 @@ struct FlightLogWidget: Widget {
                     log.timestamp
                 }
                 log.summary
+                log.controls
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -28,6 +30,7 @@ struct FlightLogWidget: Widget {
                 DynamicIslandExpandedRegion(.bottom) {
                     log.summary
                     log.expandedReadings
+                    log.controls
                 }
             } compactLeading: {
                 log.symbol
@@ -46,10 +49,13 @@ private struct FlightLogDisplay {
     private let state: FlightLogAttributes.ContentState
     private let deadline: Date
     private let phase: FlightLogAttributes.Phase
-    private let chinese = Locale.current.language.languageCode?.identifier == "zh"
+    private let chinese: Bool
+    private let id: String
 
     init(_ context: ActivityViewContext<FlightLogAttributes>) {
         state = context.state
+        id = context.attributes.logID
+        chinese = (context.state.language ?? Locale.preferredLanguages.first ?? "en").hasPrefix("zh")
         deadline = context.attributes.staleDate(for: context.state)
         phase = context.isStale ? .stale : context.attributes.phase(for: context.state, at: Date())
     }
@@ -118,7 +124,30 @@ private struct FlightLogDisplay {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(status.tint)
         } else {
-            timer.font(.caption.weight(.semibold)).frame(width: 56)
+            timer.font(.caption.weight(.semibold))
+                .frame(width: state.updatedAt.timeIntervalSince(state.timerStart) >= 36_000 ? 68 : 58)
+        }
+    }
+
+    @ViewBuilder var controls: some View {
+        if phase != .stale {
+            HStack(spacing: 10) {
+                if state.paused {
+                    Button(intent: ResumeFlightLogIntent(id: id)) {
+                        Label(chinese ? "继续" : "Resume", systemImage: "play.fill")
+                    }
+                } else {
+                    Button(intent: MarkFlightLogIntent(id: id)) {
+                        Label(chinese ? "快速标记" : "Quick mark", systemImage: "flag.fill")
+                    }
+                    Button(intent: PauseFlightLogIntent(id: id)) {
+                        Label(chinese ? "暂停" : "Pause", systemImage: "pause.fill")
+                    }
+                }
+            }
+            .font(.caption.weight(.semibold))
+            .buttonStyle(.bordered)
+            .controlSize(.small)
         }
     }
 
@@ -141,8 +170,10 @@ private struct FlightLogDisplay {
             }
             if phase == .recording, let readings = state.readings {
                 let isMetric = state.metric == true
-                let altVal = readings.altitudeFeet.map { isMetric ? Int((Double($0) * 0.3048).rounded()) : $0 }
-                let spdVal = readings.groundSpeedKnots.map { isMetric ? Int((Double($0) * 1.852).rounded()) : $0 }
+                let altVal = isMetric ? (readings.altitudeM ?? readings.altitudeFeet.map { Double($0) * 0.3048 })
+                    .flatMap { Int(exactly: $0.rounded()) } : readings.altitudeFeet
+                let spdVal = isMetric ? (readings.speedMps ?? readings.groundSpeedKnots.map { Double($0) * 1852 / 3600 })
+                    .flatMap { Int(exactly: ($0 * 3.6).rounded()) } : readings.groundSpeedKnots
                 HStack(spacing: 12) {
                     metric(chinese ? "高度" : "Altitude", altVal, isMetric ? "m" : "ft",
                            isMetric ? (chinese ? "米" : "meters") : (chinese ? "英尺" : "feet"))
@@ -158,7 +189,8 @@ private struct FlightLogDisplay {
     @ViewBuilder var expandedReadings: some View {
         if phase == .recording, let readings = state.readings {
             let isMetric = state.metric == true
-            let distVal = readings.distanceNM.map { isMetric ? Int((Double($0) * 1.852).rounded()) : $0 }
+            let distVal = isMetric ? (readings.distanceM ?? readings.distanceNM.map { Double($0) * 1852 })
+                .flatMap { Int(exactly: ($0 / 1000).rounded()) } : readings.distanceNM
             HStack(spacing: 12) {
                 metric(chinese ? "真航迹" : "Track", readings.trueTrack, "°T", chinese ? "度" : "degrees true")
                 Divider().frame(height: 16)

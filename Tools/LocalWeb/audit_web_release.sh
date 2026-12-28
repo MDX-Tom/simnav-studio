@@ -96,7 +96,9 @@ search_tree_text_qi() {
 
 required_files=(
   Dockerfile
+  .dockerignore
   docker-compose.yml
+  build-windows-native.ps1
   README.md
   fr24-browser-bridge.ps1
   SHA256SUMS.txt
@@ -104,9 +106,11 @@ required_files=(
   run-macos.command
   run-windows.ps1
   run-linux.sh
+  run-container.sh
   stop-macos.command
   stop-windows.ps1
   stop-linux.sh
+  stop-container.sh
   app/Package.swift
   app/Package.resolved
   app/NavPlanner/Resources/Database/navdata.sqlite
@@ -134,11 +138,6 @@ required_files=(
   app/NavPlanner/Resources/Web/styles/log.css
   app/NavPlanner/Resources/Web/styles/log-library.css
   app/NavPlanner/Resources/Web/styles/log-profile.css
-  app/NavPlanner/Core/FlightLog/FlightLogModels.swift
-  app/NavPlanner/Core/FlightLog/FlightLogAnalysis.swift
-  app/NavPlanner/Core/FlightLog/FlightLogStore.swift
-  app/NavPlanner/Core/FlightLog/FlightLogService.swift
-  app/NavPlanner/Core/FlightLog/FlightLogExchange.swift
   app/NavPlanner/Resources/Web/shared/route-exchange.js
   app/NavPlanner/Resources/Web/shared/translations.js
   app/NavPlanner/Resources/Web/diagnostics/probes.js
@@ -146,24 +145,63 @@ required_files=(
   app/NavPlanner/Resources/Web/styles/map.css
   app/NavPlanner/Resources/Web/styles/pages.css
   app/NavPlanner/Resources/Web/styles/responsive.css
-  app/NavPlanner/Core/PlannerCore/OverlayIndex.swift
-  app/LocalWeb/Tests/SimNavCoreTests/Fixtures/Synthetic.sql
-  app/NavPlanner/Core/Runtime/SimNavRuntimeRouter.swift
-  app/NavPlanner/Core/Runtime/TelemetryService.swift
   app/NavPlanner/Core/FR24/FR24BrowserScripts.swift
+  app/NavPlanner/Core/FR24/FR24Service.swift
+  app/NavPlanner/Core/FlightLog/FlightLogAnalysis.swift
+  app/NavPlanner/Core/FlightLog/FlightLogArchive.swift
+  app/NavPlanner/Core/FlightLog/FlightLogExchange.swift
+  app/NavPlanner/Core/FlightLog/FlightLogModels.swift
+  app/NavPlanner/Core/FlightLog/FlightLogService.swift
+  app/NavPlanner/Core/FlightLog/FlightLogStore.swift
+  app/NavPlanner/Core/LocalDataStore/LocalDataStore.swift
+  app/NavPlanner/Core/LocalDataStore/SQLiteDatabase.swift
+  app/NavPlanner/Core/MapStore/MapStore.swift
+  app/NavPlanner/Core/MapStore/OnlineTileCache.swift
+  app/NavPlanner/Core/Models/NavModels.swift
+  app/NavPlanner/Core/PlannerCore/OverlayIndex.swift
+  app/NavPlanner/Core/PlannerCore/PlannerService.swift
+  app/NavPlanner/Core/Runtime/RuntimeConfiguration.swift
+  app/NavPlanner/Core/Runtime/RuntimeHTTPRequestAdapter.swift
+  app/NavPlanner/Core/Runtime/RuntimeRequest.swift
+  app/NavPlanner/Core/Runtime/RuntimeResponse.swift
+  app/NavPlanner/Core/Runtime/RuntimeURLRequestAdapter.swift
+  app/NavPlanner/Core/Runtime/RuntimeWebKitResponseAdapter.swift
+  app/NavPlanner/Core/Runtime/SimNavRuntimeRouter.swift
+  app/NavPlanner/Core/Runtime/SimNavWebResourceStore.swift
+  app/NavPlanner/Core/Runtime/TelemetryService.swift
+  app/NavPlanner/Core/Runtime/WeatherProxy.swift
+  app/NavPlanner/Core/WebBridge/MapBridgeScriptHandler.swift
+  app/NavPlanner/Core/WebBridge/NavPlannerSchemeHandler.swift
+  app/NavPlanner/Resources/Web/vendor/leaflet/images/marker-icon-2x.png
+  app/NavPlanner/Resources/Web/vendor/leaflet/images/marker-icon.png
+  app/NavPlanner/Resources/Web/vendor/leaflet/images/marker-shadow.png
+  app/NavPlanner/Resources/Web/vendor/leaflet/leaflet.css
+  app/NavPlanner/Resources/Web/vendor/leaflet/leaflet.js
+  app/NavPlanner/Resources/Web/vendor/maplibre-contour/index.min.js
+  app/NavPlanner/Resources/Web/vendor/maplibre-gl/maplibre-gl.css
+  app/NavPlanner/Resources/Web/vendor/maplibre-gl/maplibre-gl.js
+  app/NavPlanner/Resources/Web/vendor/pmtiles/pmtiles.js
+  app/LocalWeb/Support/CSQLite/module.modulemap
+  app/LocalWeb/Support/CSQLite/shim.h
+  app/LocalWeb/Tests/SimNavCoreTests/Fixtures/Synthetic.sql
   app/LocalWeb/Sources/SimNavLocalWeb/LocalWebFR24BrowserFetch.swift
   app/LocalWeb/Sources/SimNavLocalWeb/LocalWebFR24WebKitVerification.swift
   app/LocalWeb/Sources/SimNavLocalWeb/LocalWebHTTPServer.swift
   app/LocalWeb/Sources/SimNavLocalWeb/LocalWebRequestProcessor.swift
+  app/LocalWeb/Sources/SimNavLocalWeb/LocalWebSettings.swift
   app/LocalWeb/Sources/SimNavLocalWeb/NIOHTTPServer.swift
   app/LocalWeb/Sources/SimNavLocalWeb/SimNavLocalWebMain.swift
   app/LocalWeb/Sources/SimNavLocalWebCLI/SimNavLocalWebCLI.swift
   app/LocalWeb/Tests/SimNavCoreTests/AuditRemediationRegressionTests.swift
   app/LocalWeb/Tests/SimNavCoreTests/FeatureExpansionTests.swift
+  app/LocalWeb/Tests/SimNavCoreTests/FlightLogAnalysisTests.swift
+  app/LocalWeb/Tests/SimNavCoreTests/FlightLogExchangeTests.swift
+  app/LocalWeb/Tests/SimNavCoreTests/FlightLogServiceTests.swift
   app/LocalWeb/Tests/SimNavCoreTests/PackageBoundaryTests.swift
   app/LocalWeb/Tests/SimNavCoreTests/PerformanceRemediationTests.swift
   app/LocalWeb/Tests/SimNavCoreTests/ResourceLifecycleTests.swift
   app/LocalWeb/Tests/SimNavLocalWebTests/FR24PerformanceTests.swift
+  app/LocalWeb/Tests/SimNavLocalWebTests/FlightLogLibraryTests.swift
   app/LocalWeb/Tests/SimNavLocalWebTests/LocalWebHTTPServerTests.swift
   app/LocalWeb/Tests/SimNavLocalWebTests/LocalWebRequestProcessorTests.swift
   app/LocalWeb/Tests/SimNavLocalWebTests/NIOLocalWebServerTests.swift

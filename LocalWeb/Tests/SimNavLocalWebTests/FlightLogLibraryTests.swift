@@ -9,6 +9,25 @@ import HTTPTypes
 #endif
 
 final class FlightLogLibraryTests: XCTestCase {
+    func testPortableUploadNamesAndTrackMatchMethods() throws {
+        let processor = LocalWebRequestProcessor(settings: settings)
+        var post = request("/api/log/import")
+        for name in ["a%00.gpx", "a%01.gpx", "CON.gpx", "Lpt1.KML", "C:trip.gpx", "AUX.csv",
+                     "PrN.gpx", "NUL.foo.gpx", "coM9.gpx", "foo%7C.gpx", "test%2A.csv"] {
+            post.headers["X-SimNav-Filename"] = name
+            guard case .reject(let res) = processor.uploadDecision(for: post) else {
+                XCTFail("Unexpected upload name \(name)")
+                continue
+            }
+            XCTAssertEqual(res.status, 400)
+        }
+        post.headers["X-SimNav-Filename"] = "Trip%20One.GPX"
+        guard case .upload(let plan) = processor.uploadDecision(for: post) else { return XCTFail() }
+        XCTAssertEqual(plan.fileURL.lastPathComponent, "upload.gpx")
+        let get = request("/api/route/track-match", method: "GET")
+        XCTAssertEqual(processor.headRejection(for: get)?.status, 405)
+    }
+
     private typealias Object = [String: Any]
     private enum FixtureError: Error {
         case expectedGPXUpload(LocalWebUploadDecision)
@@ -64,7 +83,7 @@ final class FlightLogLibraryTests: XCTestCase {
         guard case .upload(let plan) = decision else {
             throw FixtureError.expectedGPXUpload(decision)
         }
-        XCTAssertEqual(plan.fileURL.lastPathComponent, "Test Flight.GPX")
+        XCTAssertEqual(plan.fileURL.lastPathComponent, "upload.gpx")
         XCTAssertEqual(plan.maximumBytes, 512 * 1024 * 1024)
         try FileManager.default.createDirectory(at: plan.rootURL, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: plan.rootURL) }

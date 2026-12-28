@@ -17,6 +17,43 @@
     <array><string>location</string></array>
     <key>NSSupportsLiveActivities</key>
     <true/>
+    <key>NSSupportsLiveActivitiesFrequentUpdates</key>
+    <true/>
+    <key>UTImportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.topografix.gpx</string>
+            <key>UTTypeDescription</key><string>GPS Exchange Format</string>
+            <key>UTTypeConformsTo</key><array><string>public.xml</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key><array><string>gpx</string></array>
+                <key>public.mime-type</key><string>application/gpx+xml</string>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.google.earth.kml</string>
+            <key>UTTypeDescription</key><string>Keyhole Markup Language</string>
+            <key>UTTypeConformsTo</key><array><string>public.xml</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key><array><string>kml</string></array>
+                <key>public.mime-type</key><string>application/vnd.google-earth.kml+xml</string>
+            </dict>
+        </dict>
+    </array>
+    <key>UTExportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.mdxtom.simnavstudio.simnavlog</string>
+            <key>UTTypeDescription</key><string>SimNav Flight Log Archive</string>
+            <key>UTTypeConformsTo</key><array><string>public.zip-archive</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key><array><string>simnavlog</string></array>
+            </dict>
+        </dict>
+    </array>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>

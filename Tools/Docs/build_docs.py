@@ -324,7 +324,7 @@ def render_portal(svgs: dict[str, str]) -> str:
   <section class="portal-hero">
     <p class="kicker">
       <span>{bi("SIMNAV STUDIO · 工程与架构技术文档", "SIMNAV STUDIO · TECHNICAL DOCUMENTATION")}</span>
-      <span>{bi("源码 v140 · 发行版 v1.0.0（v132）· 离线手册", "Source v140 · Release v1.0.0 (v132) · Offline manual")}</span>
+      <span>{bi("源码 v142 · 发行版 v1.0.0（v132）· 离线手册", "Source v142 · Release v1.0.0 (v132) · Offline manual")}</span>
     </p>
     <h1>{bi("SimNav Studio 技术手册", "SimNav Studio Technical Manual")}</h1>
     <p class="subtitle">{bi(
@@ -335,7 +335,7 @@ def render_portal(svgs: dict[str, str]) -> str:
       <a href="overview.html">
         <small>{bi(f"OVERVIEW · {len(CHAPTERS[0]['sections'])} 节", f"OVERVIEW · {len(CHAPTERS[0]['sections'])} SECTIONS")}</small>
         <b>{bi("快速了解 · 产品总览", "Quick Start · Product Overview")}</b>
-        <span>{bi("从本地优先设计理念、三端交付矩阵、五步核心工作流实景与系统全景架构图入手。", "Start with local-first design principles, tri-platform delivery, five visual workflows, and the system panorama.")}</span>
+        <span>{bi("了解三端架构、六个工作流，以及当前源码与已发布版本的区别。", "Explore the three platforms, six workflows and differences between the source and the published release.")}</span>
       </a>
       <a href="reader.html">
         <small>{bi(f"READER · {total_sections} 节全册", f"READER · ALL {total_sections} SECTIONS")}</small>

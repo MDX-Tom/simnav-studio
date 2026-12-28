@@ -19,6 +19,24 @@ const PALETTES = {
   },
 };
 
+const limits = {
+  altitude: [5000, 15000, 25000, 33000, 39000],
+  speed: [40, 140, 260, 380, 470],
+};
+
+export function trackLegend(mode, metric, dark, t) {
+  const colors = PALETTES[dark ? "night" : "day"][mode];
+  if (!colors) return null;
+  if (mode === "quality") {
+    return { colors: colors.slice(0, 3), labels: ["legendGood", "legendWeak", "legendMissing"].map(key => t("log." + key)) };
+  }
+  const altitude = mode === "altitude";
+  const factor = metric ? (altitude ? 0.3048 : 1.852) : 1;
+  const unit = altitude ? (metric ? "m" : "ft") : (metric ? "km/h" : "kt");
+  const values = limits[mode].map(value => Math.round(value * factor).toLocaleString("en-US"));
+  return { colors, labels: ["< " + values[0], unit, "≥ " + values.at(-1)], thresholds: values };
+}
+
 function near(lon, reference) {
   return lon + 360 * Math.round((reference - lon) / 360);
 }
@@ -44,27 +62,12 @@ function pinReadout(point) {
 
 function bucketForSample(sample, mode) {
   if (!sample) return 0;
-  if (mode === "altitude") {
-    const m = sample.altitudeM;
-    if (!Number.isFinite(m)) return 0;
-    const ft = m / 0.3048;
-    if (ft < 5000) return 0;
-    if (ft < 15000) return 1;
-    if (ft < 25000) return 2;
-    if (ft < 33000) return 3;
-    if (ft < 39000) return 4;
-    return 5;
-  }
-  if (mode === "speed") {
-    const mps = sample.speedMps;
-    if (!Number.isFinite(mps) || mps < 0) return 0;
-    const kt = mps * 3600 / 1852;
-    if (kt < 40) return 0;
-    if (kt < 140) return 1;
-    if (kt < 260) return 2;
-    if (kt < 380) return 3;
-    if (kt < 470) return 4;
-    return 5;
+  if (mode === "altitude" || mode === "speed") {
+    const value = mode === "altitude" ? sample.altitudeM : sample.speedMps;
+    if (!Number.isFinite(value) || (mode === "speed" && value < 0)) return -3;
+    const scaled = mode === "altitude" ? value / 0.3048 : value * 3600 / 1852;
+    const bucket = limits[mode].findIndex(limit => scaled < limit);
+    return bucket < 0 ? limits[mode].length : bucket;
   }
   if (mode === "quality") {
     if (sample.quality === "weak" || (Number.isFinite(sample.horizontalM) && sample.horizontalM > 35)) return 1;
@@ -114,6 +117,7 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
   const planPath = createPath("flight-log-plan");
   const fr24Path = createPath("flight-log-fr24");
   const trimmedPath = createPath("flight-log-trimmed");
+  const missingPath = createPath("flight-log-missing");
   const baseHalo = createPath("flight-log-halo");
   const tailHalo = createPath("flight-log-halo");
   const basePath = createPath("flight-log-track");
@@ -152,12 +156,14 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
       if (split || part.points.length >= chunkSize) {
         const overlap = split ? [] : [part.points.at(-1)];
         const sampleOverlap = split ? [] : [part.samples.at(-1)];
-        part = { points: overlap, samples: sampleOverlap, bounds: L.bounds(overlap) };
+        part = { points: overlap, samples: sampleOverlap, bounds: L.bounds(overlap),
+          firstTime: sampleOverlap[0]?.time ?? point.time };
         line.parts.push(part);
         if (measured && split && previous) line.gaps.push([previous, point]);
       }
       part.points.push(projected);
       part.samples.push(point);
+      part.lastTime = point.time;
       part.bounds.extend(projected);
       part.level = null;
       part.styledKey = null;
@@ -215,7 +221,12 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
   }
 
   function styledRuns(part, mode, trim, tolerance) {
-    const key = `${mode}:${trim ? `${trim.start}:${trim.end}` : ""}:${frame.level}`;
+    // A chunk never spans a segment boundary. Moving a trim handle
+    // invalidates only the two boundary chunks, not the whole flight.
+    const outside = trim && (part.lastTime < trim.start || part.firstTime > trim.end);
+    if (trim && part.firstTime >= trim.start && part.lastTime <= trim.end) trim = null;
+    const rangeKey = outside ? "outside" : trim ? `${trim.start}:${trim.end}` : "";
+    const key = `${mode}:${rangeKey}:${frame.level}`;
     if (part.styledKey === key) return part.styledRuns;
     const runs = [];
     const pts = part.points;
@@ -231,7 +242,9 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
       return mode === "teal" ? -2 : bucketForSample(sample, mode);
     };
     for (let i = 1; i < pts.length; i++) {
-      const k = trim && kindOf(samples[i - 1]) === -1 ? -1 : kindOf(samples[i]);
+      const previous = kindOf(samples[i - 1]);
+      const current = kindOf(samples[i]);
+      const k = previous === -1 || current === -1 ? -1 : previous === -3 ? -3 : current;
       if (k !== currentKind) {
         if (currentPts.length >= 2) {
           runs.push({ kind: currentKind, simple: L.LineUtil.simplify(currentPts, tolerance) });
@@ -258,6 +271,7 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
     let retainedHalo = "";
     let retainedTeal = "";
     let trimmed = "";
+    let missing = "";
 
     for (let i = 0; i < track.parts.length; i++) {
       const part = track.parts[i];
@@ -282,7 +296,9 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
             pen = edge[1];
           }
           if (!seg) continue;
-          if (run.kind === -1) {
+          if (run.kind === -3) {
+            missing += seg;
+          } else if (run.kind === -1) {
             trimmed += seg;
           } else if (run.kind === -2) {
             retainedHalo += seg;
@@ -295,6 +311,7 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
       }
     }
     trimmedPath.setAttribute("d", trimmed);
+    missingPath.setAttribute("d", missing);
     baseHalo.setAttribute("d", retainedHalo);
     tailHalo.setAttribute("d", "");
     basePath.setAttribute("d", retainedTeal);
@@ -326,6 +343,7 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
   }
 
   function paintLines() {
+    missingPath.setAttribute("d", "");
     if (footprints) {
       planPath.setAttribute("d", "");
       fr24Path.setAttribute("d", "");
@@ -418,15 +436,66 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
       }
     } else {
       details.push(pinReadout(point));
-      if (point.text) details.push(eventText(point));
+      if (kind === "toc" || kind === "tod") {
+        const alt = point.altitudeM;
+        details.push(t("log.phase.estimatedTag"));
+        if (Number.isFinite(alt)) {
+          const value = Math.round(metric ? alt : alt / 0.3048);
+          details.push(value.toLocaleString("en-US") + (metric ? " m MSL" : " ft MSL"));
+        }
+      } else if (point.text) details.push(eventText(point));
     }
     if (point.quality === "weak") details.push(t("log.weak"));
     content.append(document.createTextNode(details.join("\n")));
     return content;
   }
 
+  function airportPopup(visit) {
+    const content = document.createElement("div");
+    content.className = "flight-log-popup";
+    const title = document.createElement("strong");
+    title.textContent = visit.code + " · " + t("log.visits", { count: visit.count });
+    content.append(title);
+    const flights = [...visit.flights.values()];
+    function appendPage(start) {
+      for (const meta of flights.slice(start, start + 20)) {
+        const link = document.createElement("button");
+        link.type = "button";
+        link.className = "flight-log-popup-btn";
+        link.textContent = [meta.flight || meta.name, meta.departure, meta.arrival, footprints.formatMeta?.(meta)]
+          .filter(Boolean).join(" · ");
+        link.onclick = () => { map.closePopup(); footprints?.onOpen?.(meta.id); };
+        content.append(link);
+      }
+      if (flights.length > start + 20) {
+        const more = document.createElement("button");
+        more.className = "flight-log-popup-btn";
+        more.textContent = t("log.more");
+        more.onclick = () => { more.remove(); appendPage(start + 20); };
+        content.append(more);
+      }
+    }
+    appendPage(0);
+    return content;
+  }
+
   function paintPins() {
     const unused = new Set(pins.keys());
+    if (footprints) {
+      for (const visit of footprints.airports.values()) {
+        eachCopy(visit.point, (copy, location) => {
+          const id = "airport:" + visit.code + ":" + copy;
+          unused.delete(id);
+          if (pins.has(id)) return;
+          const marker = L.marker(location, {
+            pane: "flightLogPinPane", title: visit.code, bubblingMouseEvents: false,
+            icon: L.divIcon({ className: "flight-log-visit", iconSize: [24, 24] }),
+          }).bindPopup(() => airportPopup(visit), { minWidth: 160, maxWidth: 250 }).addTo(map);
+          marker.getElement().style.setProperty("--visit-size", Math.min(16, 6 + 2 * Math.log2(visit.count)) + "px");
+          pins.set(id, { marker });
+        });
+      }
+    }
     if (!footprints && record && track) {
       const occupied = new Set();
       const dense = track.gaps.length * 2 + (record.events?.length || 0) > 300;
@@ -484,25 +553,13 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
         const cand = record.points[lo] || record.points[lo - 1];
         return cand && Math.abs(cand.time - targetTime) <= 60 ? cand : null;
       };
-      const phaseLabel = p => {
-        const value = metric ? p.altitudeM : p.altitudeM / 0.3048;
-        const altitude = Number.isFinite(value)
-          ? " · " + Math.round(value).toLocaleString("en-US") + (metric ? " m MSL" : " ft MSL") : "";
-        return t("log.phase.estimatedTag") + altitude;
-      };
       const tocPt = phases?.toc || pointAtTime(phases?.tocTime);
       const todPt = phases?.tod || pointAtTime(phases?.todTime);
       if (tocPt && hasRecordedPosition(tocPt)) {
-        pin("phase-toc", "phase", {
-          ...tocPt,
-          text: phaseLabel(tocPt),
-        }, "toc");
+        pin("phase-toc", "phase", tocPt, "toc");
       }
       if (todPt && hasRecordedPosition(todPt)) {
-        pin("phase-tod", "phase", {
-          ...todPt,
-          text: phaseLabel(todPt),
-        }, "tod");
+        pin("phase-tod", "phase", todPt, "tod");
       }
     }
     for (const id of unused) {
@@ -599,23 +656,22 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
         if (pts.length < 2) continue;
         const b = part.bounds;
         if (clickZ0.y < b.min.y - thresholdZ0 || clickZ0.y > b.max.y + thresholdZ0) continue;
-        const copy = Math.round((clickZ0.x - (b.min.x + b.max.x) / 2) / world);
-        const shift = copy * world;
-        if (clickZ0.x < b.min.x + shift - thresholdZ0 || clickZ0.x > b.max.x + shift + thresholdZ0) continue;
-        for (let i = 1; i < pts.length; i++) {
-          const dSq = distToSegmentSq(
-            clickZ0.x, clickZ0.y,
-            pts[i - 1].x + shift, pts[i - 1].y,
-            pts[i].x + shift, pts[i].y,
-          );
-          if (dSq < bestDistSq) {
-            bestDistSq = dSq;
-            bestItem = item;
+        const first = Math.ceil((clickZ0.x - thresholdZ0 - b.max.x) / world);
+        const last = Math.floor((clickZ0.x + thresholdZ0 - b.min.x) / world);
+        for (let copy = first; copy <= last; copy++) {
+          const x = clickZ0.x - copy * world;
+          for (let i = 1; i < pts.length; i++) {
+            const dSq = distToSegmentSq(x, clickZ0.y, pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y);
+            if (dSq < bestDistSq) {
+              bestDistSq = dSq;
+              bestItem = item;
+            }
           }
         }
       }
     }
-    if (!bestItem) return;
+    if (footprintPopup) map.closePopup(footprintPopup);
+    if (!bestItem) { clearSelection(); return; }
     footprints.selectedId = bestItem.meta.id;
     paintFootprintLines();
     const content = document.createElement("div");
@@ -639,6 +695,17 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
       .setLatLng(event.latlng)
       .setContent(content)
       .openOn(map);
+  }
+
+  function clearSelection() {
+    footprintPopup = null;
+    if (!footprints?.selectedId) return;
+    footprints.selectedId = null;
+    paintFootprintLines();
+  }
+
+  function onPopupClose(event) {
+    if (event.popup === footprintPopup) clearSelection();
   }
 
   function fitVisible() {
@@ -691,7 +758,13 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
     visible = flag;
     linePane.style.display = visible ? "" : "none";
     pinPane.style.display = visible ? "" : "none";
-    if (!visible && footprintPopup) map.closePopup(footprintPopup);
+    if (!visible) {
+      if (footprintPopup) map.closePopup(footprintPopup);
+      // Leaflet owns the popup pane separately from the marker pane.
+      for (const { marker } of pins.values()) {
+        if (marker.isPopupOpen()) marker.closePopup();
+      }
+    }
     if (visible && (record || footprints)) paint(true);
   }
 
@@ -748,8 +821,19 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
       }
       if (parts.length) items.push({ meta: item, parts, bounds });
     }
+    const airports = new Map();
+    for (const { meta } of items) {
+      for (const [ident, point] of [[meta.departure, meta.segments[0]?.[0]], [meta.arrival, meta.segments.at(-1)?.at(-1)]]) {
+        const code = ident?.trim().toUpperCase();
+        if (!code || !hasRecordedPosition(point)) continue;
+        const visit = airports.get(code) || { code, point, count: 0, flights: new Map() };
+        visit.count++;
+        visit.flights.set(meta.id, meta);
+        airports.set(code, visit);
+      }
+    }
     footprints = {
-      items,
+      items, airports,
       selectedId: options.selectedId || null,
       onOpen: options.onOpen || null,
       formatMeta: options.formatMeta || null,
@@ -800,7 +884,7 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
       const stopped = state === "paused" || state === "interrupted";
       const stale = stopped || options.waiting || wallTimeEnd(record) - track.last?.time > 15;
       nextEndStyle = stale ? "gap" : null;
-      selected = stale ? null : track.last;
+      if (!options.inspecting) selected = stale ? null : track.last;
     }
     const changed = update || themeChanged || styleChanged || events !== eventCount || newPlan !== plan
       || newComparison !== comparison || nextEndStyle !== endStyle || previousSelection !== selected;
@@ -818,6 +902,7 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
     map.off(moves, onMove);
     map.off("zoomanim", onZoomAnimation);
     map.off("click", onMapClick);
+    map.off("popupclose", onPopupClose);
     map.off("unload", destroy);
     clear();
     svg.remove();
@@ -825,6 +910,7 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
   map.on(moves, onMove);
   map.on("zoomanim", onZoomAnimation);
   map.on("click", onMapClick);
+  map.on("popupclose", onPopupClose);
   map.on("unload", destroy);
   function refreshTheme() {
     const nextDark = Boolean(isDark());

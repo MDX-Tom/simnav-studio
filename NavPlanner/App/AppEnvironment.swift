@@ -28,7 +28,7 @@ final class AppEnvironment: ObservableObject {
     let dataStore: LocalDataStore
     let plannerService: PlannerService
     let mapStore: MapStore
-    let flightLog = FlightLogController()
+    let flightLog = FlightLogController.shared
 
     @Published var webThemeMode = "system"
     @Published var webEffectiveTheme = "night"
@@ -49,8 +49,14 @@ final class AppEnvironment: ObservableObject {
 
     func handleMapEvent(_ event: [String: Any]) {
         let type = navString(event["type"])
-        guard type == "themeChanged" else { return }
         let payload = event["payload"] as? [String: Any] ?? [:]
+        if type == "languageChanged", let language = payload["language"] as? String,
+           ["en", "zh-Hans"].contains(language) {
+            UserDefaults.standard.set(language, forKey: "SimNavLanguage")
+            flightLog.languageChanged()
+            return
+        }
+        guard type == "themeChanged" else { return }
         updateWebTheme(
             mode: navString(payload["mode"]),
             effectiveTheme: navString(payload["effectiveTheme"])

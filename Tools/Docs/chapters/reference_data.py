@@ -10,7 +10,7 @@ API_ROUTES = [
     ("GET", "/api/header", "PlannerService", "core", "GET/HEAD（脱敏路径）", "GET/HEAD (sanitized paths)", "返回当前活动数据库状态、AIRAC 周期、revision 与名称", "Active database status, AIRAC cycle, revision & filename"),
     ("GET", "/api/search", "PlannerService", "core", "GET/HEAD", "GET/HEAD", "按 ?q= 模糊检索机场、航点与导航台", "Search airports, waypoints, and navaids via ?q="),
     ("GET", "/api/airport/{ident}", "PlannerService", "core", "GET/HEAD", "GET/HEAD", "机场详情：坐标、跑道、通信频率与按 group_identifier 分组的 SID/STAR/APPROACH 摘要", "Airport detail: coords, runways, comms, and grouped SID/STAR/APPROACH summaries"),
-    ("POST", "/api/airport/detect", "PlannerService", "core", "POST + X-SimNav-Token", "POST + X-SimNav-Token", "按航迹起终点坐标与航向匹配最近本地 PMDG 机场及跑道（供飞行记录本自动识别起降）", "Matches track start/end coordinates & course against local PMDG airports/runways for Flight Log"),
+    ("POST", "/api/airport/detect", "PlannerService", "core", "POST + X-SimNav-Token", "POST + X-SimNav-Token", "按起终点、可选航向和 start_track / end_track 滑跑段估算机场及跑道；不更改记录", "Estimate local airports and runways using endpoints, optional course and start_track / end_track roll samples without changing a log"),
     ("GET", "/api/procedure/{type}/{airport}/{procedure}/{transition}", "PlannerService", "core", "GET/HEAD", "GET/HEAD", "单条程序完整几何（items、path、primary_path、missed_path、RF/AF 弧线与等待航线）", "Single procedure geometry (items, path, primary_path, missed_path, RF/AF arcs & holds)"),
     ("POST", "/api/procedure-preview/{type}/{airport}", "PlannerService", "core", "POST + X-SimNav-Token", "POST + X-SimNav-Token", "单次 SQLite 查询（400 分块）批量合成指定跑道筛选下的多条程序总览几何", "Batch-synthesizes multi-procedure runway overview geometry in 400-ID chunks"),
     ("GET", "/api/airway/{airway}", "PlannerService", "core", "GET/HEAD", "GET/HEAD", "查询单条航路的完整航段与端点坐标", "Returns full segment geometry and endpoints for a single airway"),
@@ -52,8 +52,8 @@ API_ROUTES = [
     ("POST", "/api/telemetry/config", "TelemetryService", "v122", "强制 POST + X-SimNav-Token", "POST-only + X-SimNav-Token", "启停仅绑定 127.0.0.1 的本机 UDP 监听（默认 49003）或清空尾迹", "Toggles loopback 127.0.0.1 UDP listener (default 49003) or clears trail"),
     ("POST", "/api/telemetry/update", "TelemetryService", "v122", "强制 POST + X-SimNav-Token（4 MiB 上限）", "POST-only + X-SimNav-Token (4 MiB cap)", "接收伴侣脚本推送的有限坐标 JSON 更新地图与 Calc 剖面（越界坐标拒返 400）", "Ingests finite telemetry JSON from local bridges (rejects out-of-range coords with 400)"),
     # Flight Log: Local Web library only, not the native device bridge.
-    ("POST", "/api/log", "FlightLogService", "web", "POST + X-SimNav-Token（含读取）", "POST + X-SimNav-Token, including reads", "飞行记录本本地库：JSON action 仅限 list、open、edit、delete、export、footprints；不控制采集", "Local Flight Log library only: JSON action list, open, edit, delete, export or footprints; no recorder controls"),
-    ("POST", "/api/log/import", "FlightLogService", "web", "POST + X-SimNav-Token + X-SimNav-Filename（.gpx/.kml/.csv，≤512 MiB）", "POST + X-SimNav-Token + X-SimNav-Filename (.gpx/.kml/.csv, ≤512 MiB)", "流式发送 GPX / KML / CSV 航迹原始文件（非 multipart），存为本地新记录，不改计划", "Stream raw GPX / KML / CSV track bytes (not multipart) into a new local Flight Log entry without changing the plan"),
+    ("POST", "/api/log", "FlightLogService", "web", "POST + X-SimNav-Token（含读取）", "POST + X-SimNav-Token, including reads", "本地库：list、open、footprints、edit、addMark、delete、deleteMany、export、archive；无设备控制", "Library only: list, open, footprints, edit, addMark, delete, deleteMany, export and archive. No device control."),
+    ("POST", "/api/log/import", "FlightLogService", "web", "POST + X-SimNav-Token + X-SimNav-Filename（≤512 MiB）", "POST + X-SimNav-Token + X-SimNav-Filename (≤512 MiB)", "流式 .gpx/.kml/.csv 航迹或 .simnavlog 本地归档（非 multipart）。归档按 UUID 去重，返回导入、跳过及相似数", "Raw .gpx/.kml/.csv tracks or .simnavlog archive, not multipart. Archives deduplicate UUIDs and return imported, skipped and similar counts"),
     # FR24 Cache, Access, Verification & Query
     ("GET", "/api/fr24/cache/status", "FR24Service", "online", "GET/HEAD", "GET/HEAD", "返回 FR24 本地下载缓存条目数、收藏数与磁盘体积", "FR24 local cache count, favorites, and disk size"),
     ("GET", "/api/fr24/cache/list", "FR24Service", "online", "GET/HEAD", "GET/HEAD", "检索本地已缓存 FR24 轨迹元数据列表", "Lists and filters locally cached FR24 track metadata"),
@@ -88,6 +88,10 @@ SOURCE_MODULES = [
     ("NavPlanner/App/SimNavShortcuts.swift", "v122", "Apple Shortcuts（AppIntents）：PlanFlightRouteIntent 与冷启动路由投递", "Apple Shortcuts (AppIntents): PlanFlightRouteIntent & cold-launch route handoff"),
     ("NavPlanner/Features/Map/MapContainerView.swift", "apple", "SwiftUI 地图容器与系统主题同步", "SwiftUI map host container and system appearance sync"),
     ("NavPlanner/Features/Map/MapWebView.swift", "apple", "唯一活跃 WKWebView 封装、fileURL 加载、快捷键回调与模拟器调试注入", "Active WKWebView wrapper, fileURL loader, shortcut callback & simulator debug hook"),
+    ("NavPlanner/Support/en.lproj/Localizable.strings", "apple", "主应用 App Intents 标题与参数英文资源", "English host App Intents titles and parameters"),
+    ("NavPlanner/Support/zh-Hans.lproj/Localizable.strings", "apple", "主应用 App Intents 标题与参数简体中文资源", "Simplified Chinese host App Intents titles and parameters"),
+    ("NavPlanner/FlightActivity/en.lproj/InfoPlist.strings", "apple", "扩展英文显示名称", "English widget display name"),
+    ("NavPlanner/FlightActivity/zh-Hans.lproj/InfoPlist.strings", "apple", "扩展简体中文显示名称", "Simplified Chinese widget display name"),
     # Swift Core
     ("NavPlanner/Core/Runtime/SimNavRuntimeRouter.swift", "core", "传输无关统一路由表（58 条 coreRoutes）与响应组装", "Transport-neutral router (58 coreRoutes) & response dispatcher"),
     ("NavPlanner/Core/FlightLog/FlightLogModels.swift", "core", "飞行记录本数据模型（含 OOOI 阶段摘要、全球足迹索引）、FlightLogSource 协议与预留的 verifiedGNSS 来源", "Flight Log data models (incl. OOOI phase summary & footprints index), FlightLogSource protocol & reserved verifiedGNSS provenance"),
@@ -110,7 +114,7 @@ SOURCE_MODULES = [
     ("NavPlanner/Core/WebBridge/MapBridgeScriptHandler.swift", "apple", "文件、分享、图标和 FR24 原生桥；受信主页面通过 WKScriptMessageHandlerWithReply 调用 flightLog", "Native pickers, sharing, icons and FR24; flightLog via WKScriptMessageHandlerWithReply for the trusted main frame"),
     # Local Web
     ("LocalWeb/Sources/SimNavLocalWebCLI/SimNavLocalWebCLI.swift", "web", "simnav-local-web 可执行入口；Windows 测试单独链接服务模块，避免与 XCTest 的 main 冲突", "simnav-local-web entry point; Windows tests link the server module without a second main"),
-    ("LocalWeb/Sources/SimNavLocalWeb/LocalWebRequestProcessor.swift", "security", "回环 Host/Origin、CSRF Token、方法 405；JSON 4 MiB、GPX 512 MiB、导航库 8 GiB、离线图 64 GiB", "Loopback Host/Origin, CSRF token, 405 checks; caps: JSON 4 MiB, GPX 512 MiB, DB 8 GiB, maps 64 GiB"),
+    ("LocalWeb/Sources/SimNavLocalWeb/LocalWebRequestProcessor.swift", "security", "回环 Host/Origin、CSRF Token、方法 405；JSON 4 MiB、航迹或归档 512 MiB、导航库 8 GiB、离线图 64 GiB", "Loopback Host/Origin, CSRF token, 405 checks; caps: JSON 4 MiB, tracks/archives 512 MiB, DB 8 GiB, maps 64 GiB"),
     ("LocalWeb/Sources/SimNavLocalWeb/LocalWebHTTPServer.swift", "web", "macOS/Linux Hummingbird 2.22.0 适配器、/healthz 直出与独立有界阻塞池", "macOS/Linux Hummingbird 2.22.0 adapter, /healthz fast path & bounded worker pools"),
     ("LocalWeb/Sources/SimNavLocalWeb/NIOHTTPServer.swift", "web", "Windows 原生（及跨平台可选）SwiftNIO 2.101.3 适配器、双池与 Keep-Alive 串行化", "Windows native (& optional cross-platform) SwiftNIO 2.101.3 adapter with Keep-Alive serialization"),
     ("LocalWeb/Sources/SimNavLocalWeb/LocalWebSettings.swift", "web", "环境变量与 CLI 参数加载（SIMNAV_WRITE_TOKEN 优先于 --write-token）", "Env var & CLI loader (SIMNAV_WRITE_TOKEN prioritized over --write-token)"),
@@ -133,13 +137,39 @@ SOURCE_MODULES = [
     ("NavPlanner/Resources/Web/pages/log.js", "core", "记录页（记录本/实录驾驶舱/复盘三态）：生涯统计、一键开录、快捷标记、自动回放、机场自动识别与模拟航路反推、OOOI 阶段及量化对照（XTE/ΔAlt/ΔDist）", "Log tab (Logbook/Live/Debrief): career stats, one-tap start, quick marks, auto-playback, airport auto-detect & Real-to-Sim route match, OOOI phases & quantified XTE/ΔAlt/ΔDist comparison"),
     ("NavPlanner/Resources/Web/pages/log-map.js", "core", "实录分段绘制、多模式航迹着色（青绿/高度/地速/质量）、TOC/TOD 标记、裁剪预览、跨页保留与交互式全球足迹地图", "Flight Log map: segmented tracks, multi-mode coloring (teal/altitude/speed/quality), TOC/TOD pins, trim preview, cross-tab pin & interactive global footprints map"),
     ("NavPlanner/Resources/Web/pages/log-profile.js", "core", "实录高度、地速、计划/FR24 对照与独立 ISA 客舱高度剖面，时间游标联动", "Flight Log profile: altitude, ground speed, Plan/FR24 overlay & independent ISA cabin altitude sub-strip with synced time cursor"),
-    ("NavPlanner/Resources/Web/pages/log-library.js", "core", "嵌入式记录簿检索、本地库机场自动补全、编辑、3D KML/GPX/GeoJSON/CSV 导出预览与本地高清双语飞行纪念卡 PNG 生成", "Embedded logbook search, local-DB airport autocomplete, editing, 3D KML/GPX/GeoJSON/CSV export preview & local HiDPI bilingual Souvenir Card PNG generator"),
+    ("NavPlanner/Resources/Web/pages/log-library.js", "core", "本地记录检索、机场自动补全与到访统计、排序与年份筛选、批量删除及 .simnavlog 迁移、导出预览和可脱敏纪念卡", "Local search, airport autocomplete and visits, sorting and year filters, bulk deletion and .simnavlog transfer, export preview, and optional souvenir-card redaction"),
     ("NavPlanner/Resources/Web/styles/log.css", "core", "飞行记录本布局、仪表与操作按钮样式", "Flight Log layout, readings and controls"),
     ("NavPlanner/Resources/Web/styles/log-profile.css", "core", "实录剖面曲线、图例与游标样式", "Flight Log profile curves, legend and cursor styles"),
     ("NavPlanner/Resources/Web/styles/log-library.css", "core", "本地记录库与导出控件样式", "Flight Log library and export controls"),
     ("NavPlanner/Resources/Web/pages/settings.js", "core", "Settings 页：默认航空矢量图、UI 缩放、栅格清晰度、叠加层密度、±50 NM 走廊离线下载、导库、回环 UDP 遥测与 .simnav 备份", "Settings tab: default Aero, UI zoom, raster clarity, overlay density, ±50 NM corridors, nav DBs, UDP telemetry & .simnav backup"),
     ("NavPlanner/Resources/Web/shared/route-exchange.js", "v122", "零依赖 ES 模块：6 格式双向导入导出与无损 .simnav 规范化、标准航路串、computeRunwayWind 与跨日界线/极区保护 ±50 NM 走廊框选", "Zero-dep ES module: 6-format exchange & normalized .simnav, standard route copy, computeRunwayWind & antimeridian/polar-guarded ±50 NM corridors"),
     ("NavPlanner/Resources/Web/shared/translations.js", "core", "中英文全站 UI 双语字典（CI 强制键对齐）", "Synchronized Chinese/English UI translation dictionary"),
+    ("NavPlanner/Core/Models/NavModels.swift", "core", "导航数据、机场与查询的共享模型", "Shared navigation, airport and query models"),
+    ("NavPlanner/Core/FR24/FR24BrowserScripts.swift", "online", "FR24 专用浏览器适配脚本", "Browser adapter scripts for FR24"),
+    ("NavPlanner/Core/FlightLog/FlightLogArchive.swift", "core", "分块 .simnavlog ZIP、校验、迁移结果和临时文件管理", "Chunked .simnavlog ZIP, validation, import results and export staging"),
+    ("NavPlanner/FlightActivity/FlightLogIntents.swift", "apple", "实时活动和快捷指令：进程启动时注册依赖、快速标记、暂停及前台恢复", "Live Activity and Shortcuts: process-start dependency registration, quick mark, pause and foreground recovery"),
+    ("NavPlanner/Core/Runtime/RuntimeConfiguration.swift", "core", "统一运行时与数据根配置", "Runtime settings and data root"),
+    ("NavPlanner/Core/Runtime/RuntimeRequest.swift", "core", "统一请求模型、查询参数与文件正文", "Transport-independent request, query values and file bodies"),
+    ("NavPlanner/Core/Runtime/RuntimeHTTPRequestAdapter.swift", "web", "将本地 HTTP 请求转换为共享请求", "Map local HTTP input to a runtime request"),
+    ("NavPlanner/Core/Runtime/RuntimeURLRequestAdapter.swift", "apple", "Apple URLRequest 与自定义协议的请求适配", "Apple URLRequest and custom-scheme adaptation"),
+    ("NavPlanner/Core/Runtime/RuntimeWebKitResponseAdapter.swift", "apple", "将共享响应转换为 WebKit URL 响应", "Convert runtime responses for WebKit"),
+    ("LocalWeb/Sources/SimNavLocalWeb/SimNavLocalWebMain.swift", "web", "启动本机服务并选择传输实现", "Start the service and select its HTTP transport"),
+    ("NavPlanner/Resources/Web/map.html", "core", "工作台结构、共享地图与资源版本", "Workbench markup, shared map and asset version"),
+    ("NavPlanner/Resources/Web/styles.css", "core", "日夜主题、外壳和滚动条", "Theme tokens, layout shell and scrollbars"),
+    ("NavPlanner/Resources/Web/ui-zoom.js", "core", "设备基础倍率与用户缩放偏好", "Device base scale and UI zoom preferences"),
+    ("NavPlanner/Resources/Web/styles/map.css", "core", "地图浮层、工具栏与弹窗", "Map overlays, controls and popups"),
+    ("NavPlanner/Resources/Web/styles/pages.css", "core", "共享表单与各工作流控件", "Shared form fields and workflow controls"),
+    ("NavPlanner/Resources/Web/styles/responsive.css", "core", "移动抽屉、横屏布局与桌面分隔条", "Mobile drawers, landscape layout and desktop divider"),
+    ("NavPlanner/Resources/Web/diagnostics/rendering.js", "core", "渲染性能采样", "Render timing instrumentation"),
+    ("NavPlanner/Resources/Web/diagnostics/probes.js", "core", "交互与布局诊断", "Interaction and layout probes"),
+    ("Tools/Parity/flight_log.mjs", "core", "记录本、桥接替身、实录/复盘、归档与布局回归", "Logbook, bridge doubles, live/debrief, archive and layout regressions"),
+    ("Tools/Parity/workbench.mjs", "core", "工作台状态、航迹预览、底图与重置回归", "Workbench state, track previews, basemap and reset checks"),
+    ("Tools/Parity/map_interaction.mjs", "core", "按住与松手的形状及锚点一致性", "Held/idle shape and anchor checks"),
+    ("Tools/Parity/map_rendering.mjs", "core", "叠加层密度、标签命中和渲染采样", "Density, label hits and render samples"),
+    ("Tools/Parity/run_all_parity.py", "core", "航路、航迹、程序的固定夹具比较", "Frozen route, track and procedure comparisons"),
+    ("Tools/Docs/build_docs.py", "core", "由章节、参考表和 SVG 生成离线手册", "Build the offline manual from chapters, reference tables and SVGs"),
+    ("Tools/Docs/audit_docs.py", "core", "检查页面、资源引用、链接和 SVG", "Audit pages, assets, links and SVGs"),
+    ("Tools/Docs/render_architecture_webp.mjs", "core", "导出中英日夜架构图并按需检测图文布局", "Render four architecture WebPs and optionally check diagram layouts"),
 ]
 
 ENV_VARS = [
@@ -160,8 +190,28 @@ ENV_VARS = [
     ("PLAYWRIGHT_PATH / BROWSER_PATH", "Playwright", "playwright / 默认浏览器", "指定本机 Playwright 包与无头 Chromium/Edge 路径", "Local Playwright package and Chromium/Edge binary paths"),
     ("SIMNAV_WINDOWS_NATIVE_BUNDLE", "Release", "未设置", "将已 smoke 的 Windows SwiftNIO 产物注入正式 Web 发布包", "Injects smoked Windows SwiftNIO bundle into public Web ZIP"),
     ("NAVPLANNER_CAPTURE_FILTER", "Screenshots", "全部 40 张", "过滤 capture_readme_screenshots.sh 定向重拍指定子集", "Filters capture_readme_screenshots.sh to a subset"),
-    ("NAVPLANNER_IPHONE_UDID / IPAD_UDID", "Screenshots", "自动探测", "显式指定截图回归目标 iPhone / iPad 模拟器 UDID", "Explicit iPhone / iPad simulator UDIDs for screenshot regression"),
+    ("NAVPLANNER_IPHONE_UDID / NAVPLANNER_IPAD_UDID", "Screenshots", "自动探测", "显式指定截图回归目标 iPhone / iPad 模拟器 UDID", "Explicit iPhone / iPad simulator UDIDs for screenshot regression"),
     ("NAVPLANNER_SCREENSHOT_OUT_DIR", "Screenshots", "${TMPDIR:-/tmp}/simnav-readme-screenshots", "覆盖 README 截图脚本的原始 PNG、联系表与日志归档目录（默认在仓库外临时目录）", "Overrides archive directory for README screenshot raw PNGs, contact sheets & logs (defaults outside repo)"),
+    ("SIMNAV_BIND_HOST", "Local Web", "127.0.0.1", "原生服务固定回环；容器内可配置为 0.0.0.0", "Native server uses loopback; containers may bind internally to 0.0.0.0"),
+    ("SIMNAV_CONTAINER", "Docker", "0", "仅容器内部使用 1，主机端口仍只映射回环", "Set to 1 in the container; host publication remains loopback"),
+    ("SIMNAV_WEB_VERSION", "Docker", "local", "Compose 和中继镜像标签", "Compose and relay image tag"),
+    ("SIMNAV_FR24_BROWSER", "FR24", "auto", "显式指定隔离验证所用浏览器", "Executable used for isolated verification"),
+    ("SIMNAV_FR24_BROWSER_PROFILE", "FR24", "FR24Browser", "覆盖独立的临时配置目录", "Override the isolated browser profile root"),
+    ("SIMNAV_FR24_BROWSER_HEADLESS", "FR24", "0", "无头浏览器模式；不能替代人工验证", "Headless browser mode, not interactive verification"),
+    ("SIMNAV_FR24_BROWSER_REVEAL", "FR24", "1", "控制是否显示验证窗", "Controls whether to reveal the verification window"),
+    ("SIMNAV_FR24_RELAY_PORT", "Linux", "19223", "Linux 宿主验证中继端口", "Linux host verification relay port"),
+    ("SIMNAV_FR24_BRIDGE_BIND_ADDRESS", "Windows", "auto", "Windows 容器验证中继的绑定地址", "Bind addresses of the Windows container verification relay"),
+    ("SIMNAV_TIMINGS_ONLY", "Playwright", "—", "非空时只做渲染计时，不作为全量门禁", "Nonempty runs rendering timings only, not a full gate"),
+    ("SIMNAV_QA_SCREENSHOTS", "Playwright", "—", "可选：flight_log.mjs 关键断点截屏输出目录", "Optional existing directory for flight_log.mjs screenshots"),
+    ("SIMNAV_TEST_REVISION", "Docker audit", "auto", "审计脚本区分合成或完整数据库", "Audit script marker for synthetic or full data"),
+    ("NAVPLANNER_DATABASE_DIR", "Xcode", "database/", "构建时覆盖导航库暂存目录", "Build setting to point Xcode at a staged database"),
+    ("NAVPLANNER_XCODE_DEVELOPER_PATH", "Screenshots", "DEVELOPER_DIR", "选择截图使用的 Xcode 工具链", "Select the screenshot toolchain"),
+    ("NAVPLANNER_SCREENSHOT_DERIVED_DATA", "Screenshots", "DerivedData", "截图构建的独立输出目录", "Isolated screenshot build directory"),
+    ("NAVPLANNER_SCREENSHOT_BUNDLE_ID", "Screenshots", "com.mdxtom.simnavstudio", "覆盖截图目标包名", "Override the screenshot bundle ID"),
+    ("NAVPLANNER_SCREENSHOT_MANIFEST", "Screenshots", "screenshot-manifest.tsv", "截图任务列表", "Screenshot task manifest"),
+    ("NAVPLANNER_SCREENSHOT_SETTLE_SECONDS", "Screenshots", "6", "截图前的稳定等待秒数", "Delay in seconds before capture"),
+    ("NAVPLANNER_SKIP_SCREENSHOT_BUILD", "Screenshots", "0", "设 1 时复用已有构建", "Set 1 to reuse an existing build"),
+    ("NAVPLANNER_REBUILD_HERO", "Screenshots", "0", "局部重拍后重新生成首页合成图", "Rebuild hero images after a partial capture"),
 ]
 
 SQLITE_SCHEMA = [
@@ -183,7 +233,7 @@ CLI_CHEATSHEET = [
         "静态语法与安全卫生门禁",
         "Static Syntax & Hygiene Gate",
         "static lint node check plutil git diff",
-        """node --check NavPlanner/Resources/Web/app.js NavPlanner/Resources/Web/runtime.js NavPlanner/Resources/Web/ui-zoom.js
+        """for f in NavPlanner/Resources/Web/{app,runtime,ui-zoom}.js docs/assets/docs.js Tools/Docs/render_architecture_webp.mjs; do node --check "$f"; done
 for f in NavPlanner/Resources/Web/{map,pages,shared,diagnostics}/*.js Tools/Parity/*.mjs; do node --check "$f"; done
 plutil -lint NavPlanner.xcodeproj/project.pbxproj NavPlanner/Support/PrivacyInfo.xcprivacy
 git diff --check""",
@@ -206,13 +256,14 @@ NAVPLANNER_PARITY_DATABASE=/abs/path/navdata.sqlite python3 Tools/RouteParity/ro
     (
         "Local Web 启动与隔离 Playwright 回归",
         "Local Web Launch & Isolated Playwright Suites",
-        "local web playwright map interaction rendering workbench vector",
+        "local web playwright map interaction rendering workbench flight_log vector",
         """swift build -c release --product simnav-local-web --force-resolved-versions
 .build/release/simnav-local-web --web-root "$PWD/NavPlanner/Resources/Web" \\
   --database "$PWD/database/e_dfd_PMDG_release.s3db" --data-dir "$(mktemp -d)" --port 8010
 SIMNAV_ORIGIN=http://127.0.0.1:8010 node Tools/Parity/map_interaction.mjs
 SIMNAV_ORIGIN=http://127.0.0.1:8010 node Tools/Parity/map_rendering.mjs
-SIMNAV_ORIGIN=http://127.0.0.1:8010 node Tools/Parity/workbench.mjs""",
+SIMNAV_ORIGIN=http://127.0.0.1:8010 node Tools/Parity/workbench.mjs
+SIMNAV_ORIGIN=http://127.0.0.1:8010 node Tools/Parity/flight_log.mjs""",
     ),
     (
         "公开发布封包、Web Docker 审计与历史归档复核",

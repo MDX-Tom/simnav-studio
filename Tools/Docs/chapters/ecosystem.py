@@ -26,8 +26,8 @@ CHAPTER = {
     "short_en": "Ecosystem",
     "title_zh": "第 5 册 · 实时跟飞、FR24 与模拟器生态",
     "title_en": "Vol. 5 · Live Moving Map, FR24 & Simulator Ecosystem",
-    "summary_zh": "模拟器 UDP / HTTP 跟飞与离线演示、FR24、六格式航路交换、SimBrief 与快捷指令；飞行记录本的设备实录、分段 GPX 导入、复盘对照与导出。",
-    "summary_en": "Simulator telemetry, offline demo, FR24, six route formats, SimBrief and Shortcuts. Flight Log covers device recording, segmented GPX import, playback, comparison and export.",
+    "summary_zh": "模拟器跟飞与演示、FR24、六种航路格式、SimBrief 与快捷指令；个人飞行实录、GPX / KML / CSV 导入、复盘对照与本地归档迁移。",
+    "summary_en": "Simulator and demo flights, FR24, six plan formats, SimBrief and Shortcuts. Flight Log covers recording, GPX / KML / CSV import, debrief and local archive transfer.",
     "sections": [
         {
             "id": "sec-01",
@@ -43,8 +43,8 @@ CHAPTER = {
                 ),
                 diagram(
                     "fig-07",
-                    "实时跟飞、FR24 与模拟器生态边界：中枢为三路遥测入口汇聚 TelemetryService（1,200 点去重尾迹）驱动 Map + Calc 联动；两侧并列 route-exchange.js 六格式交换、SimBrief 只读代理、FR24 后端优先与隔离验证窗口，以及 Apple Shortcuts AppIntents。",
-                    "Moving Map, FR24, and simulator ecosystem boundaries: three telemetry sources converge on TelemetryService (1,200-point deduplicated trail) driving Map + Calc sync, flanked by 6-format route-exchange.js, read-only SimBrief proxy, backend-first FR24 with isolated verification, and Apple Shortcuts AppIntents.",
+                    "模拟器 UDP / HTTP 通过 TelemetryService 提供最多 1,200 点的去重尾迹。离线演示在前端沿计划飞行。两者都能驱动地图和计算剖面，但不会写入个人记录本。",
+                    "TelemetryService accepts simulator UDP / HTTP data and maintains up to 1,200 trail points. The offline demo follows the plan in the UI. Both drive the map and Calc profile without writing to the personal logbook.",
                     [
                         ("blue", "遥测与模拟器入口", "Telemetry &amp; Sim Inputs"),
                         ("teal", "TelemetryService 核心", "TelemetryService Core"),
@@ -216,8 +216,8 @@ curl -X POST http://127.0.0.1:8010/api/telemetry/update \\
         {
             "id": "sec-06",
             "num": "06",
-            "kicker_zh": "06 · 记录 · v140 源码",
-            "kicker_en": "06 · Log · Source v140",
+            "kicker_zh": "06 · 记录 · v142 源码",
+            "kicker_en": "06 · Log · Source v142",
             "title_zh": "飞行记录本：实录、复盘分析与多格式导出",
             "title_en": "Flight Log: Recording, Debrief Analytics & Multi-Format Export",
             "body": "\n".join([
@@ -236,8 +236,8 @@ curl -X POST http://127.0.0.1:8010/api/telemetry/update \\
                         "Under <strong>Flight details (optional)</strong>, enter airports (with local-DB autocomplete), flight number and notes or select <strong>Attach current plan snapshot</strong>. Use <strong>Offline basemap for this flight only</strong> to preserve your usual basemap preference. If simulator tracking is active, confirm stopping it; the plan stays intact. The clock starts immediately, and the first valid fix begins segment 1. Tap the on-map recording HUD to return after switching tabs.",
                     ),
                     (
-                        "点<strong>标记</strong>并选择节点（如起飞、巡航或落地）即保存事件，再点<strong>完成</strong>，或填写备注后点<strong>保存说明</strong>。从其他页点 REC 返回同一记录会保留待保存的备注。缺少新鲜定位时只记时间。拖动地图解除跟随，点<strong>跟随位置</strong>恢复，点<strong>显示全程</strong>查看范围。<strong>暂停</strong>停止采样和记录计时，回前台点<strong>继续</strong>另起一段。",
-                        "Tap <strong>Mark</strong> and pick a phase to save the event immediately. Tap <strong>Done</strong> or enter a note and tap <strong>Save note</strong>. Returning to the same recording via REC preserves an unfinished note. A mark without a recent fix records time only. Drag the map to stop following, tap <strong>Follow</strong> to recenter or <strong>Fit track</strong> for the whole flight. <strong>Pause</strong> stops sampling and the recording clock; <strong>Resume</strong> in the foreground starts a new segment.",
+                        "点<strong>标记</strong>后选预设，事件立即保存；可在下方补一句说明。<strong>自定义</strong>只有在点保存时才写入，取消不留记录。缺少新鲜定位时只记时间。拖动地图解除跟随；<strong>暂停</strong>停止采样和计时，在前台<strong>继续</strong>另起一段。",
+                        "Choose a preset under <strong>Mark</strong> to save immediately, then add an optional note. A <strong>Custom</strong> mark is saved only on confirmation. Without a fresh fix, only the time is recorded. Panning stops following. <strong>Pause</strong> stops sampling and the clock; foreground <strong>Resume</strong> starts a new segment.",
                     ),
                     (
                         "点<strong>结束</strong>，再点<strong>结束并保存</strong>确认。若确认期间收到首个定位点，放弃空记录的选项会自动消失。没有有效点时可以只保留时间和事件，或<strong>放弃空记录</strong>。若进程中断，重开后核对已提交的数据，再决定继续新段或结束，不会自动补写中断期间的位置。若提示写入失败，请检查存储空间，在退出前重试。",
@@ -246,8 +246,8 @@ curl -X POST http://127.0.0.1:8010/api/telemetry/update \\
                 ]),
                 h3_bi("怎样读懂时间、定位与高度", "Read the clocks, position and altitude"),
                 p_bi(
-                    "宽面板将仪表与<strong>飞行剖面</strong>并排显示，窄面板把剖面放在仪表下方。在图上纵向滑动可滚动页面，点击或横向拖动可查看对应时刻。实录中按住图表或拖住滑块，读数会停留在选定时刻，记录仍继续；松手后随下一次刷新恢复实时显示。",
-                    "Wide panels place the <strong>flight profile</strong> beside the instruments. On a narrow panel, scroll down to it. Swipe vertically over the plot to scroll, or tap or drag horizontally to inspect a time. During recording, hold the plot or drag and hold the slider to keep the readout at a selected time without stopping acquisition. Release to resume live readings on the next refresh.",
+                    "宽面板将仪表与剖面并排，窄面板可向下滚动。点击、横拖剖面或选择事件会锁定历史读数，后台记录不受影响。松手后仍停留在该点，点状态胶囊<strong>返回实时</strong>恢复跟踪。桌面悬停只预览，点击才选定。滚轮或双指可局部缩放，缩放后才出现<strong>重置</strong>。",
+                    "Wide panels place the plot beside the instruments. On narrow panels scroll down to it. Tap, scrub horizontally or select an event to inspect history without stopping capture. Releasing keeps the selection; tap <strong>Go live</strong> to resume tracking. On desktop, hover to preview and click to select. Wheel or pinch to zoom; <strong>Reset</strong> appears only when zoomed.",
                 ),
                 p_bi(
                     "剖面用两条轻量虚线标出航迹断段；足够宽时会标出暂停或航迹间断，不再用大面积灰色填充遮住曲线。暂停期间不沿用上一段定位或舱压。客舱高度有独立刻度，只选客舱时占用整个绘图区。导入的航迹若采样较稀疏但间隔规律，拖动和回放都会显示同一连续段内最近的实测点及其 UTC 时间，不插值生成定位。",
@@ -289,22 +289,44 @@ curl -X POST http://127.0.0.1:8010/api/telemetry/update \\
                     "原生记录器在 iOS 17+ 录制期间持有前台发起的 <code>CLBackgroundActivitySession</code> 并结合 <code>allowsBackgroundLocationUpdates</code>、独立串行气压队列及 SQLite WAL/SHM <code>completeUntilFirstUserAuthentication</code> 文件保护，不依赖网页计时器或实时活动。锁屏实时活动同步公制/英制单位，默认仅显示状态、计时与最近更新时间；开启详情后锁屏可显示高度与地速，展开灵动岛显示真航迹与实录距离，数据过期自动隐藏读数。卡片关闭或到期不代表录制结束，需要时可在前台点<strong>重新显示实时活动</strong>。",
                     "On iOS 17+, the native recorder holds a foreground-initiated <code>CLBackgroundActivitySession</code> alongside <code>allowsBackgroundLocationUpdates</code>, a dedicated serial barometer queue and SQLite WAL/SHM <code>completeUntilFirstUserAuthentication</code> protection, independent of web timers or Live Activities. The Lock Screen Live Activity follows your metric/aviation unit choice, defaults to status/clock/freshness only, shows altitude and ground speed when details are enabled (plus true track and distance in the expanded Dynamic Island), and hides stale readings. Dismissing or expiring the card never stops recording; tap <strong>Restart Live Activity</strong> in the foreground if needed.",
                 ),
+                p_bi(
+                    "iOS 17+ 锁屏实时活动和展开的灵动岛提供<strong>快速标记</strong>与<strong>暂停 / 继续</strong>。继续时打开应用并进入对应记录，待前台激活后恢复定位；因进程中断而恢复的记录也可使用该动作。也可使用对应的快捷指令。设备权限、锁屏策略与系统调度决定实际可用性。iOS 18+ 的定位会话诊断可在实录<strong>定位精度</strong>中查看；iOS 17 只显示请求状态。气压计仅在启用该选项并正式录制时启动，预检不会请求气压数据。",
+                    "On iOS 17+, use <strong>Quick mark</strong> and <strong>Pause / Resume</strong> on the Lock Screen, expanded Dynamic Island or via Shortcuts. Resume opens the corresponding log and restarts positioning once the app is active. It can also continue a log recovered after process interruption. Availability depends on permissions, lock policy and system scheduling. In live <strong>Fix details</strong>, iOS 18+ shows session diagnostics; iOS 17 can only show that the session was requested. Optional cabin pressure starts only when recording, not during preflight.",
+                ),
                 h3_bi("本地导入、复盘分析、对照与多格式导出", "Local import, debrief analytics, comparison & export"),
                 p_bi(
-                    '从<strong>记录 → 导入航迹</strong>选择非空的 <code>.gpx</code>、<code>.kml</code>（含 <code>&lt;gx:Track&gt;</code> 与 <code>&lt;LineString&gt;</code>）或 <code>.csv</code>（兼容 SimNav 与 FR24 CSV，上限 512 MiB、100 万点、1 万事件）。段间时间重叠或记录时钟回拨时，剖面按采样顺序显示并保留各段几何与原始时间。每次导入均新增本地记录，不覆盖计划；仅含 <code>&lt;rte&gt;</code> 的计划文件请在<a href="#sec-03">计划</a>页导入。',
-                    'Choose <strong>Log → Import</strong> with a nonempty <code>.gpx</code>, <code>.kml</code> (<code>&lt;gx:Track&gt;</code> and <code>&lt;LineString&gt;</code>) or <code>.csv</code> (SimNav &amp; FR24 CSV; up to 512 MiB, 1,000,000 points and 10,000 events). Overlapping segments or clock rollbacks switch the profile to sample order while preserving geometry and original timestamps. Each import creates a new local log without overwriting the active plan; import route-only <code>&lt;rte&gt;</code> files in <a href="#sec-03">Plan</a>.',
+                    '从<strong>记录 → 导入航迹</strong>选择非空的 <code>.gpx</code>、<code>.kml</code>（含 <code>&lt;gx:MultiTrack&gt;</code>、<code>&lt;gx:Track&gt;</code> 与 <code>&lt;LineString&gt;</code>）或 <code>.csv</code>（兼容 SimNav 与 FR24 CSV，上限 512 MiB、100 万点、1 万事件）。段间时间重叠或记录时钟回拨时，剖面按采样顺序显示并保留各段几何与原始时间。每次导入均新增本地记录，不覆盖计划；仅含 <code>&lt;rte&gt;</code> 的计划文件请在<a href="#sec-03">计划</a>页导入。',
+                    'Choose <strong>Log → Import</strong> with a nonempty <code>.gpx</code>, <code>.kml</code> (<code>&lt;gx:MultiTrack&gt;</code>, <code>&lt;gx:Track&gt;</code> and <code>&lt;LineString&gt;</code>) or <code>.csv</code> (SimNav &amp; FR24 CSV; up to 512 MiB, 1,000,000 points and 10,000 events). Overlapping segments or clock rollbacks switch the profile to sample order while preserving geometry and original timestamps. Each import creates a new local log without overwriting the active plan; import route-only <code>&lt;rte&gt;</code> files in <a href="#sec-03">Plan</a>.',
                 ),
                 p_bi(
                     "导入时，经过时间按首末有效点计算，记录时间只扣除文件中明确记录的暂停时段。若需保留暂停与继续事件，导出 GPX 或 CSV 时勾选<strong>标记和事件（含文本）</strong>。单凭段间缺口不能推断主动暂停，首个有效点之前的等待时间也不在文件的测量范围内。",
                     "On import, elapsed time spans the first and last valid fixes. Only explicit pause intervals are deducted from recorded time. Select <strong>Marks and events with text</strong> when exporting GPX or CSV to retain pause and resume events. A gap alone does not imply a pause, and time spent waiting for the first fix falls outside the measured span.",
                 ),
                 p_bi(
-                    "记录本每批显示 50 条；无需先点<strong>加载更多</strong>，搜索和收藏筛选即覆盖全部记录。在嵌入式<strong>记录簿</strong>可查看个人生涯统计、检索/筛选收藏、开启交互式<strong>我的飞行足迹</strong>全球轨迹网络并点击单条航迹直达复盘。只有至少一段含两个位置点的记录才有可绘制的足迹。进入复盘后支持默认全程总览、逐点拖动或 <code>1× / 5× / 20× / 60×</code> 轨迹自动回放、<strong>跨页保留</strong>地图叠加，以及<strong>青绿 / 高度 / 地速 / 质量</strong>四模式航迹着色。借助本地 PMDG 数据库可自动识别起降机场与跑道（<code>POST /api/airport/detect</code>）。已填写的机场优先于识别建议。仅有巡航片段或起降跨越断段时不估算完整空中时长。可一键<strong>反推模拟航路并发送到计划</strong>（调用 <code>POST /api/route/track-match</code> 拟合 SID/航路/STAR）。同时提供明确标注为「轨迹估算」的 <strong>OOOI 与飞行阶段</strong>（Off/On、TOC/TOD、巡航高度、空中时长、大圆绕航率与平均爬升/下降率），以及与 GNSS MSL 严格隔离的<strong>客舱增压分析</strong>（ISA 等效客舱高度与变化率副带）。",
-                    "The <strong>Logbook</strong> displays 50 entries at a time. Search and favorites include all entries, even before you select <strong>Load more</strong>. It provides career totals and an interactive <strong>My Flight Footprints</strong> world overlay where clicking any track opens its Debrief. Only segments with at least two points are drawable. Debrief defaults to a full-flight summary with cursor scrubbing, <code>1× / 5× / 20× / 60×</code> playback, <strong>Keep on map</strong> cross-tab pinning, and 4-mode track coloring (<strong>Teal / Altitude / Speed / Quality</strong>). Local PMDG matching auto-detects departure/arrival airports and runways (<code>POST /api/airport/detect</code>) with manually entered endpoints taking priority. Cruise-only excerpts and interrupted legs do not establish airborne duration. Use <strong>Match to Sim Route &amp; Send to Plan</strong> (<code>POST /api/route/track-match</code>). Debrief also computes clearly labeled track-estimated <strong>OOOI &amp; flight phases</strong> (Off/On, TOC/TOD, cruise altitude, airborne time, great-circle detour %, avg climb/descent rates) and an independent <strong>Cabin Pressurization</strong> ISA cabin-altitude/rate sub-strip strictly isolated from GNSS MSL.",
+                    "记录本每批显示 50 条，搜索和收藏覆盖全部记录。点<strong>到访机场</strong>按机场筛选，点生涯极值打开对应航班。<strong>全球足迹</strong>按到访次数显示机场圆点，点圆点查看关联航班，点航线进入复盘。足迹与<strong>跨页保留</strong>相互独立；固定单条航迹后，其他页的地图胶囊可返回或取消固定。旧记录中超出支持范围的距离或时长不计入足迹统计，记录本身不会被改写。",
+                    "The logbook shows 50 entries per batch; search and favorites cover the full library. Filter by a visited airport or open a career record. On <strong>Global Footprints</strong>, airport dots scale with visits. Select a dot for related flights or a track for its debrief. Footprints are independent of <strong>Pin on map</strong>: a pinned track has a return/unpin control on other tabs. Out-of-range distance or duration in older records is excluded from footprint totals without rewriting the records.",
+                ),
+                h3_bi("排序、批量管理与跨端迁移", "Sort, manage and transfer logs"),
+                p_bi(
+                    "打开搜索框旁的<strong>排序与管理</strong>，按时间、距离、时长或最高高度排序，或按年份筛选。选中已结束的记录后可批量删除或导出 <code>.simnavlog</code>。在另一设备导入该文件即可迁移。归档为本地 ZIP，包含完整轨迹、原始样本、舱压、事件、备注、收藏及所附计划快照，<strong>不应用分享裁剪或图片脱敏</strong>。单包上限 512 MiB，过大时请分批选择。",
+                    "Open <strong>Sort &amp; manage</strong> beside search. Sort by time, distance, duration or peak altitude, or filter by year. Select finished flights to delete in bulk or export a <code>.simnavlog</code> file, then import it on another device. This local ZIP contains full tracks, raw samples, pressure, marks, notes, favorites and attached plan snapshots. <strong>Sharing trims and image redaction do not apply.</strong> Select fewer flights if the archive exceeds 512 MiB.",
                 ),
                 p_bi(
-                    "<strong>对照图层</strong>可叠加关联的计划快照（无快照时用当前计划）或「查询」中已载入的 FR24 实际航迹（绝不使用计划态虚线预览）。数值对照与地图使用相同断段，不把 FR24 缺口计入航程。计划快照只存几何，不引用其他计划的高度。实时计算<strong>偏航距 XTE（左/右 NM）</strong>、<strong>高度差 ΔAlt</strong> 与<strong>总程差 ΔDist</strong>。剖面上的「FR24 · 相对时间」按各自起点对齐而非同一 UTC 时刻，两条高度曲线基准可能不同，不能用 FR24 校准定位高度。",
-                    "<strong>Compare</strong> overlays the attached plan snapshot (or current plan) and/or a loaded actual FR24 track (never a dashed scheduled preview). Reference distances omit gaps. Saved plans are geometry-only and do not borrow elevations from the current plan. Read <strong>Cross-Track Error (XTE L/R NM)</strong>, <strong>Altitude Delta (ΔAlt)</strong>, and <strong>Distance Delta (ΔDist)</strong>. On the profile, <strong>FR24 · elapsed</strong> aligns start times rather than absolute UTC, and FR24 is never a calibration reference for location altitude.",
+                    "归档与 <code>.simnav</code> 计划包不同。导入时先校验目录、分块和 CRC，再整体写入本地记录库。相同 UUID 会跳过，不覆盖已编辑的记录；不同 UUID 但起始时间、点数和航程相似的记录会保留并提示。各端不自动同步。",
+                    "Unlike a <code>.simnav</code> plan bundle, a log archive is checked for directory consistency, chunk validity and CRC before one local transaction. Existing UUIDs are skipped, never overwritten. Different IDs with similar start times, point counts and distances are retained and flagged. There is no automatic sync.",
+                ),
+                h3_bi("复盘与偏差", "Review and deviations"),
+                p_bi(
+                    "复盘可用 1× / 5× / 20× / 60× 回放。剖面按可见时段绘制，局部缩放不改变全程纵轴。选定时刻后点读数旁的<strong>＋ 标记</strong>即可补标，包括导入的航迹。青绿为默认着色；切换高度、地速或质量才出现色标，缺高时用中性虚线。客舱副带中的浅色区为 6,000–8,000 ft 的 ISA 参考范围，不用于校准定位高度；点最大变化率可回看对应时刻。",
+                    "Debrief supports 1× / 5× / 20× / 60× playback. Zoom redraws the visible time window without rescaling the vertical axes. Select a time and choose <strong>+ Mark</strong> to annotate even an imported flight. Teal is the default; altitude, speed and quality show contextual legends. Missing altitude uses a neutral dashed line. The cabin strip shows the 6,000–8,000 ft ISA reference band where visible, not a location-height correction. Select peak pressure-altitude rate to inspect its time.",
+                ),
+                p_bi(
+                    "本地导航库通过 <code>POST /api/airport/detect</code> 建议起降机场和跑道。没有航迹向时使用加速或减速段估计；点 ICAO 直达机场页。已填写的机场优先。<code>POST /api/route/track-match</code> 反推模拟航路后可对照、查看计划或计算。Off/On、TOC/TOD、巡航高度和空中时长均为轨迹估算。起降过渡须各自连续；中途短时失锁可以保留分析，但超过 15 分钟的内部缺口、跨暂停或纯巡航片段不据此估算完整空中时长。",
+                    "The local database suggests airports and runways through <code>POST /api/airport/detect</code>. Acceleration and rollout samples can supply missing course estimates. Open an ICAO code for airport details. Manual choices take precedence. After <code>POST /api/route/track-match</code>, compare, inspect the plan or go to Calc. Off/On, TOC/TOD, cruise altitude and airborne time are track estimates. Each takeoff and landing transition must be continuous. A short internal outage can be tolerated, but a gap over 15 minutes, an intervening pause or cruise alone cannot establish a complete flight.",
+                ),
+                p_bi(
+                    "<strong>对照图层</strong>可叠加关联的计划快照（无快照时用当前计划）或「查询」中已载入的 FR24 实际航迹（绝不使用计划态虚线预览）。数值对照与地图使用相同断段，不把 FR24 缺口计入航程。计划快照只存几何，不引用其他计划的高度。实时计算<strong>左 / 右偏航距 XTE</strong>、<strong>高度差 ΔAlt</strong> 与<strong>总程差 ΔDist</strong>。双对照时指标以 FR24 为准。全程摘要列出最大左偏、最大右偏和均方根偏差；点极值可定位。剖面上的「FR24 · 相对时间」按各自起点对齐而非同一 UTC 时刻，两条高度曲线基准可能不同，不能用 FR24 校准定位高度。",
+                    "<strong>Compare</strong> overlays the attached plan snapshot (or current plan) and/or a loaded actual FR24 track (never a dashed scheduled preview). Reference distances omit gaps. Saved plans are geometry-only and do not borrow elevations from the current plan. Read <strong>Cross-Track Error (XTE L/R)</strong>, <strong>Altitude Delta (ΔAlt)</strong>, and <strong>Distance Delta (ΔDist)</strong>. With both references enabled, the metrics use FR24. The summary shows left and right peaks and RMS XTE. Select a peak to locate the fix. On the profile, <strong>FR24 · elapsed</strong> aligns start times rather than absolute UTC, and FR24 is never a calibration reference for location altitude.",
                 ),
                 method_pair([
                     (
@@ -316,18 +338,18 @@ curl -X POST http://127.0.0.1:8010/api/telemetry/update \\
                     (
                         "CSV &amp; GeoJSON",
                         "CSV &amp; GeoJSON",
-                        "CSV 支持引号内多行标记，单条逻辑记录最多 1 MiB、1,024 列。按列导出时间、段号、MSL、HAE、地速、真航迹、来源、质量及可选原始样本/事件/客舱气压；GeoJSON 默认二维并拆分跨日界线线段，开启 3D 且有有效 HAE 时写第三维。",
-                        "CSV supports quoted multiline marks (up to 1 MiB and 1,024 fields per logical row). It writes timestamped rows for fixes, optional raw samples, events and cabin pressure; GeoJSON splits antimeridian lines in 2D by default and adds valid HAE as the 3rd coordinate when 3D is enabled.",
+                        "CSV 支持 UTF-8 BOM 与引号内多行标记，单条逻辑记录最多 1 MiB、1,024 列。按列导出时间、段号、MSL、HAE、地速、真航迹、来源、质量及可选原始样本/事件/客舱气压；GeoJSON 默认二维并拆分跨日界线线段，开启 3D 且有有效 HAE 时写第三维。",
+                        "CSV supports UTF-8 BOMs and quoted multiline marks (up to 1 MiB and 1,024 fields per logical row). It writes timestamped rows for fixes, optional raw samples, events and cabin pressure; GeoJSON splits antimeridian lines in 2D by default and adds valid HAE as the 3rd coordinate when 3D is enabled.",
                     ),
                     (
                         "飞行纪念卡 PNG",
                         "Flight Souvenir PNG",
-                        "仅未裁剪全程可分享，含标题、机场和时间，不包含客舱气压。纯本机离屏 Canvas 实时渲染 1200×720 双语高清卡片（航迹轮廓、起降代码、距离/时长/巡航高度与高度剖面），Web 端直接下载、Apple 端调起系统分享表，零网络上传。",
-                        "Available only for an untrimmed flight. Includes title, airports and time but no cabin data. Rendered locally via offscreen Canvas at 1200×720 with track silhouette, route header, summary stats and altitude profile—downloaded on Web or handed to the native Share Sheet on Apple with zero uploads.",
+                        "仅未裁剪的全程可导出 1200×720 PNG。预览支持深浅主题和<strong>隐藏日期与备注</strong>。卡片保留轨迹与机场，分别列出记录时间和可估算的空中时长，不含客舱气压。选择脱敏也不能保证匿名。Apple 使用系统分享，Web 直接下载。",
+                        "Export a 1200×720 PNG for a full, untrimmed flight. Choose a light or dark preview and optionally <strong>Hide date and notes</strong>. The card keeps the track and airports, separates recorded and estimated airborne times and omits pressure. Redaction does not guarantee anonymity. Apple uses system sharing; Web downloads directly.",
                     ),
                 ]),
                 p_bi(
-                    '导出读取<a href="architecture.html#sec-05">本地原档</a>，而非屏幕抽稀点。对有时间的记录可选全程或片段，也可<strong>隐藏首尾各 2 分钟</strong>。时间重叠或回拨时禁用自动首尾裁剪，UTC 自选范围会覆盖所有时间重叠的段。核对预览的时间、点数和段数；没有有效点不可导出。裁剪只影响副本，不保证匿名。分享前检查是否选中了标记文本、备注、原始样本或舱压。',
+                    '导出读取<a href="architecture.html#sec-05">本地原档</a>，而非屏幕抽稀点。对有时间的记录可选全程或片段，也可<strong>隐藏首尾各 2 分钟</strong>。时间重叠或回拨时禁用自动首尾裁剪，UTC 自选范围会覆盖所有时间重叠的段。核对预览的时间、点数和段数；没有有效点不可导出。若标记关联的位置点在范围外或时间未知，导出时会移除该标记的坐标。超出 GPX 导出上限时请缩短所选时段。裁剪只影响副本，不保证匿名。分享前检查是否选中了标记文本、备注、原始样本或舱压。',
                     'Export uses the <a href="architecture.html#sec-05">stored record</a>, not the simplified display. For timed tracks, choose the full flight or a range and optionally <strong>Trim 2 min from each end</strong>. End trimming is disabled for overlapping or reversed clocks; a custom UTC range includes all matching segments. Check the preview’s times, points and segments. An empty selection cannot be exported. A mark based on a fix outside the range or with unknown fix time loses its coordinates. Split oversized GPX exports into shorter ranges. Trimming changes only the copy and does not ensure anonymity. Check the options for event text, notes, raw fixes and cabin pressure before sharing.',
                 ),
             ]),

@@ -6,13 +6,15 @@ import UIKit
 /// ahead of start, or overtake the last commit at stop.
 @MainActor
 final class FlightLogController {
+    static let shared = FlightLogController()
+
     private let service: FlightLogService
     private let writer = DispatchQueue(label: "com.simnav.flight-log", qos: .userInitiated)
     private let source: FlightLogSource?
     private let defaultsKey = "NavPlannerFlightLogSettings"
-    private let imageCleanup: Task<Void, Never>
-    private let imageDirectory = FileManager.default.temporaryDirectory
-        .appendingPathComponent("SimNavFlightCards", isDirectory: true)
+    private let exportCleanup: Task<Void, Never>
+    private var lastCacheSweep = Date.distantPast
+    private var resumeAccessoryID: String?
     private var settings = FlightLogSettings()
     private var recordingID: String?
     private var previewSince: Double?
@@ -58,12 +60,11 @@ final class FlightLogController {
            let stored = try? JSONDecoder().decode(FlightLogSettings.self, from: data) {
             settings = stored
         }
-        // There is one application-level controller. Await this launch-time
-        // sweep before any new share can be staged, even after a crash.
-        let directory = imageDirectory
-        imageCleanup = Task.detached(priority: .utility) {
-            _ = try? FileManager.default.removeItem(at: directory)
+        exportCleanup = Task.detached(priority: .utility) {
+            let oldCards = FileManager.default.temporaryDirectory.appendingPathComponent("SimNavFlightCards")
+            FlightLogExports.sweep(in: oldCards)
         }
+        sweepCachedExports()
         source?.onEvent = { [weak self] event in self?.receive(event) }
         for name in [UIApplication.didEnterBackgroundNotification, UIApplication.didBecomeActiveNotification] {
             sceneObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -74,12 +75,105 @@ final class FlightLogController {
 
     deinit {
         for observer in sceneObservers { NotificationCenter.default.removeObserver(observer) }
+        previewTimeout?.cancel()
+        startTask?.cancel()
+        Task { @MainActor [source, priorIdle] in
+            source?.onEvent = nil
+            source?.stop()
+            if let priorIdle { UIApplication.shared.isIdleTimerDisabled = priorIdle }
+        }
+    }
+
+    func handleMemoryWarning() {
+        Task.detached(priority: .utility) { [service] in service.releaseCaches() }
+    }
+
+    private func sweepCachedExports() {
+        guard Date().timeIntervalSince(lastCacheSweep) >= 3600 else { return }
+        lastCacheSweep = Date()
+        Task.detached(priority: .utility) {
+            guard let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
+            FlightLogExports.sweep(in: cache.appendingPathComponent("NavPlanner/Exports", isDirectory: true))
+            FlightLogExports.sweep()
+        }
+    }
+
+    func languageChanged() {
+#if !targetEnvironment(macCatalyst)
+        // A paused built-in receiver also has an existing lock-screen card.
+        guard activity?.hasSession == true else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            let token = self.generation
+            if let state = try? await self.write({ try $0.status() }), token == self.generation {
+                self.publish(state)
+            }
+        }
+#endif
+    }
+
+#if !targetEnvironment(macCatalyst)
+    func performShortcut(_ action: String, logID: String?) async throws {
+        do {
+            guard ["mark", "pause", "resume"].contains(action) else { throw FlightLogError("invalid") }
+            let wantsResume = action == "resume"
+            if wantsResume {
+                try await waitForForeground()
+                source?.refresh()
+            }
+            let state = try await write { try $0.status() }
+            try Task.checkCancellation()
+            guard let info = state.active, logID == nil || logID == info.id,
+                  wantsResume ? ["paused", "interrupted"].contains(info.state) : info.state == "recording"
+            else { throw FlightLogError("stale") }
+            let command = FlightLogCommand(action: action, id: info.id,
+                                           name: action == "mark" ? FlightLogActions.markName : nil)
+            defer {
+                // Open the requested record even if its permissions or
+                // receiver need attention. Never bypass the normal resume gate.
+                if wantsResume { showFlightLog(info.id) }
+            }
+            let reply = try await perform(command)
+            if wantsResume {
+                let result = try JSONDecoder().decode(FlightLogState.self, from: reply.data)
+                guard result.active?.state == "recording" else {
+                    throw FlightLogError(result.startError ?? "unavailable")
+                }
+            }
+        } catch let error as CancellationError {
+            throw error
+        } catch {
+            throw FlightLogActions.ActionError.recorder((error as? FlightLogError)?.code ?? "storage")
+        }
+    }
+
+    private func waitForForeground() async throws {
+        // openAppWhenRun may invoke the action before UIKit becomes active.
+        // Yield the main actor so the scene can activate; don't spin or leave
+        // a queued resume behind if Siri cancels or foregrounding times out.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(4))
+        while UIApplication.shared.applicationState != .active {
+            guard ContinuousClock.now < deadline else { throw FlightLogError("foreground") }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try Task.checkCancellation()
+    }
+#endif
+
+    private func refreshForeground() {
+        sweepCachedExports()
+        source?.refresh()
+        advanceStart()
     }
 
     func open(_ url: URL) {
         guard url.scheme?.lowercased() == "simnav", url.host == "flight-log",
               let id = UUID(uuidString: url.lastPathComponent) else { return }
-        pendingLink = id.uuidString
+        showFlightLog(id.uuidString)
+    }
+
+    private func showFlightLog(_ id: String) {
+        pendingLink = id
         NotificationCenter.default.post(name: .flightLogOpened, object: nil)
     }
 
@@ -87,8 +181,7 @@ final class FlightLogController {
         if UIApplication.shared.applicationState == .background {
             stopPreview()
         } else {
-            source?.refresh()
-            advanceStart()
+            refreshForeground()
         }
         applyIdlePolicy()
     }
@@ -181,7 +274,7 @@ final class FlightLogController {
                 let strict = source?.provenance == .verifiedGNSS
                 let now = Date().timeIntervalSince1970
                 analysis.append(points.filter {
-                    $0.time >= since && $0.time <= now + 1 && (!strict || $0.isVerifiedGNSSFix)
+                    $0.time >= since && $0.time <= now + FlightLogPoint.futureTolerance && (!strict || $0.isVerifiedGNSSFix)
                 }, to: &record)
                 if let point = record.points.last, point.time >= (previewFix?.time ?? since) { previewFix = point }
             }
@@ -189,16 +282,25 @@ final class FlightLogController {
             return
         }
         let current = generation
+        let stopped: Bool
+        if case .interruption(let reason) = event {
+            stopped = source?.status.receiving == false &&
+                ["denied", "restricted", "disabled", "precision", "background", "location"].contains(reason)
+        } else { stopped = false }
         writer.async { [service, weak self] in
-            let state = service.ingest(event, id: id)
+            var state = service.ingest(event, id: id)
+            if stopped, state.active?.id == id, state.active?.state == "recording" {
+                state = (try? service.control(.init(action: "pause", id: id))) ?? state
+            }
+            let committed = state
             DispatchQueue.main.async {
                 guard let self, self.generation == current, self.recordingID == id else { return }
-                if state.active?.state == "interrupted" {
+                if committed.active?.state == "interrupted" || committed.active?.state == "paused" {
                     self.recordingID = nil
                     self.source?.stop()
                     self.applyIdlePolicy()
                 }
-                self.publish(state)
+                self.publish(committed)
             }
         }
     }
@@ -213,14 +315,25 @@ final class FlightLogController {
 
     func importFile(_ url: URL) async throws -> FlightLogReply {
         let access = url.startAccessingSecurityScopedResource()
-        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        defer {
+            if access { url.stopAccessingSecurityScopedResource() }
+            Self.removeInboxCopy(url)
+        }
         return try await Task.detached(priority: .userInitiated) { [service] in
             try service.importTrack(from: url)
         }.value
     }
 
-    private nonisolated static func stagePNGImage(base64: String?, filename: String?,
-                                                  directory: URL) throws -> FlightLogReply {
+    nonisolated static func removeInboxCopy(_ url: URL) {
+        let tmp = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().standardizedFileURL
+        let resolved = url.resolvingSymlinksInPath().standardizedFileURL
+        let parent = resolved.deletingLastPathComponent()
+        guard parent.path.hasPrefix(tmp.path + "/"),
+              parent.lastPathComponent == "Inbox" || parent.lastPathComponent.hasSuffix("-Inbox") else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    private nonisolated static func stagePNGImage(base64: String?, filename: String?) throws -> FlightLogReply {
         guard let base64, !base64.isEmpty, base64.utf8.count <= 6 * 1024 * 1024,
               let data = Data(base64Encoded: base64),
               data.count <= 4 * 1024 * 1024,
@@ -232,10 +345,7 @@ final class FlightLogController {
             .trimmingCharacters(in: CharacterSet(charactersIn: ".-"))
         let safeName = (stem.isEmpty ? "SimNav-Flight-Card" : String(stem.prefix(80)))
         let finalName = safeName.lowercased().hasSuffix(".png") ? safeName : "\(safeName).png"
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let url = directory.appendingPathComponent("\(UUID().uuidString)-\(finalName)")
-        try data.write(to: url, options: .atomic)
-        return FlightLogReply(file: url)
+        return try FlightLogExports.stage(name: finalName) { try data.write(to: $0, options: .atomic) }
     }
 
     func perform(_ command: FlightLogCommand) async throws -> FlightLogReply {
@@ -251,13 +361,12 @@ final class FlightLogController {
             return try .json(FlightLogState(openLog: pendingLink))
         }
         if action == "shareImage" {
-            await imageCleanup.value
-            let directory = imageDirectory
+            await exportCleanup.value
             return try await Task.detached(priority: .userInitiated) {
-                try Self.stagePNGImage(base64: command.imageBase64, filename: command.filename, directory: directory)
+                try Self.stagePNGImage(base64: command.imageBase64, filename: command.filename)
             }.value
         }
-        if ["list", "open", "edit", "delete", "export", "footprints"].contains(action) {
+        if ["list", "open", "edit", "delete", "deleteMany", "addMark", "archive", "export", "footprints"].contains(action) {
             return try await Task.detached(priority: .userInitiated) { [service] in
                 try service.library(command)
             }.value
@@ -321,11 +430,13 @@ final class FlightLogController {
             default: break
             }
         case "start", "resume", "pause", "finish", "discard", "mark", "annotate":
-            guard let source else { throw FlightLogError("unavailable") }
             let starting = action == "start" || action == "resume"
             if starting {
-                guard UIApplication.shared.applicationState == .active else { throw FlightLogError("precision") }
-                guard source.status.receiver != "wifiOnly" else { throw FlightLogError("receiver") }
+                guard let source else { throw FlightLogError("unavailable") }
+                guard UIApplication.shared.applicationState == .active else { throw FlightLogError("backgroundStart") }
+                guard source.status.receiver != "wifiOnly" ||
+                        (action == "resume" && resumeAccessoryID != nil && resumeAccessoryID == command.id)
+                else { throw FlightLogError("receiver") }
                 startError = nil
                 if source.status.authorization == "notDetermined", action == "start", authorizationID == nil {
                     // Seamless one-tap start: request When-In-Use and auto-start
@@ -365,16 +476,16 @@ final class FlightLogController {
                 }
                 guard source.status.authorization == "precise" else { throw FlightLogError("precision") }
             }
-            let strict = source.provenance == .verifiedGNSS
+            let strict = source?.provenance == .verifiedGNSS
             state = try await write { try $0.control(command, strict: strict) }
             if starting, let id = state.active?.id,
-               UIApplication.shared.applicationState != .active || source.status.authorization != "precise"
+               UIApplication.shared.applicationState != .active || source?.status.authorization != "precise"
                 || pendingStart?.id != authorizationID {
-                // The app may lock while SQLite commits the start. Do not
-                // advertise an active recorder without a foreground session.
+                let cancelled = authorizationID != nil && pendingStart?.id != authorizationID
+                let discard = action == "start" && state.active?.count == 0
                 stopPreview()
-                state = try await write { try $0.control(.init(action: "pause", id: id)) }
-                startError = "backgroundStart"
+                state = try await write { try $0.control(.init(action: discard ? "discard" : "pause", id: id)) }
+                if !cancelled { startError = "backgroundStart" }
             } else if action != "mark" && action != "annotate" {
                 pendingStart = nil
                 requestedPrecisionForStart = false
@@ -383,11 +494,25 @@ final class FlightLogController {
                 previewTimeout = nil
                 previewSince = nil
                 previewFix = nil
+                if action == "pause", source?.status.receiver == "accessory" { resumeAccessoryID = command.id }
+                if action == "start" || action == "finish" || action == "discard" { resumeAccessoryID = nil }
                 recordingID = starting ? state.active?.id : nil
-                if starting {
-                    source.start(settings, preview: false)
+                if starting, let id = recordingID {
+                    source?.start(settings, preview: false)
+                    if source?.status.receiving != true {
+                        startError = source?.status.error ?? "backgroundStart"
+                        recordingID = nil
+                        generation += 1
+                        source?.stop()
+                        state = try await write { service in
+                            let current = try service.status()
+                            guard current.active?.id == id, current.active?.state == "recording" else { return current }
+                            let rollback = action == "start" && current.active?.count == 0 ? "discard" : "pause"
+                            return try service.control(.init(action: rollback, id: id))
+                        }
+                    }
                 } else {
-                    source.stop()
+                    source?.stop()
                 }
                 applyIdlePolicy()
             }
@@ -398,6 +523,7 @@ final class FlightLogController {
             throw FlightLogError("invalid")
         }
         state.device = source?.status ?? FlightLogDevice()
+        state.device?.canResumeAccessory = resumeAccessoryID != nil && resumeAccessoryID == state.active?.id
 #if !targetEnvironment(macCatalyst)
         state.device?.supportsLiveActivities = activity != nil
 #endif

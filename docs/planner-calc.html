@@ -80,9 +80,9 @@
 <rect x="28" y="16" width="191" height="22" rx="11" fill="var(--pb-teal-badge)" stroke="var(--pb-teal-stroke)" stroke-width="0.9"/>
 <text class="t-tag zh" x="123.5" y="30.8" text-anchor="middle">FIG 05 · 航路与拟合</text><text class="t-tag en" x="123.5" y="30.8" text-anchor="middle">FIG 05 · PLANNER &amp; FIT</text>
 <text class="t-title zh" x="235" y="34">本地航路规划 A* 与 Procedure-First 轨迹拟合原理</text><text class="t-title en" x="235" y="34">Local A* Route Planning &amp; Procedure-First Track Fitting</text>
-<text class="t-sub zh" x="28" y="62">左：Route Resolve 别名/自定义坐标/绕飞 + 定向 A* 与跨 ±180° 解缠绕 ｜ 右：FR24 轨迹 → 平行跑道推断 → RF/AF 程序优先拟合</text><text class="t-sub en" x="28" y="62">Left: Route Resolve, avoid_fixes &amp; directed A* w/ antimeridian unwrap | Right: FR24 track → parallel runway inference → RF/AF procedure-first fit</text>
+<text class="t-sub zh" x="28" y="62">左：本地 A* 航路与跨日界线处理 · 右：FR24、导入文件和飞行记录本共用航迹拟合；机场识别可人工修正</text><text class="t-sub en" x="28" y="62">Local A* and antimeridian handling · FR24, imported files and Flight Log share track matching. Detected airports can be corrected.</text>
 <rect x="1068" y="17" width="184" height="24" rx="12" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1"/>
-<text class="t-badge" x="1160" y="32.8" text-anchor="middle">PlannerService Core</text>
+<text class="t-badge" x="1160" y="32.8" text-anchor="middle">v142 · Track match</text>
 <g class="pb-zone">
 <rect x="28" y="96" width="592" height="458" rx="14" fill="var(--pb-teal-fill)" stroke="var(--pb-teal-stroke)" stroke-width="1.35"/>
 <rect x="42" y="107" width="28" height="20" rx="6" fill="var(--pb-teal-badge)" stroke="var(--pb-teal-stroke)" stroke-width="0.9"/>
@@ -100,16 +100,16 @@
 <text class="t-detail zh" x="63" y="212">avoid / avoid_fixes 避让排除列表（无解时显式降级提示）</text><text class="t-detail en" x="63" y="212">avoid / avoid_fixes exclusion list (explicit fallback notice)</text>
 <text class="t-mono zh" x="63" y="228">自定义经纬度点: 5030N/02000W · N5030W02000 · 50.5,-20.0</text><text class="t-mono en" x="63" y="228">Custom coords: 5030N/02000W · N5030W02000 · 50.5,-20.0</text>
 </g>
-<g class="pb-card" data-node="rt-astar" data-label-zh="定向 A* 航路图搜索与剪枝引擎" data-label-en="Directed A* Airway Graph Search" data-source="NavPlanner/Core/PlannerCore/PlannerService.swift" data-desc-zh="在只读导航图上运行定向 A* 搜索，严守单向航路限制并支持避让过滤与早停加速。" data-desc-en="Runs directed A* over the read-only airway graph obeying direction restrictions and early stopping." tabindex="0" role="button">
+<g class="pb-card" data-node="rt-astar" data-label-zh="定向 A* 航路图搜索" data-label-en="Directed airway search" data-source="NavPlanner/Core/PlannerCore/PlannerService.swift" data-desc-zh="按航路方向与约束筛选可用航段 · 使用大圆距离估价与目标域剪枝 · 计划页可另选备降机场与 ETOPS 覆盖圈" data-desc-en="Filter legs by route direction and constraints · Use great-circle estimates and destination pruning · Plan also supports alternates and ETOPS rings" tabindex="0" role="button">
 <path class="pb-sh" d="M58 278.5h532a10 10 0 0 1 10 10v100a10 10 0 0 1 -10 10h-532a10 10 0 0 1 -10 -10v-100a10 10 0 0 1 10 -10z"/><rect x="48" y="276" width="552" height="120" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="48" y="286" width="4" height="100" rx="2" fill="var(--pb-teal-stroke)"/>
 <rect x="62" y="288" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
 <g class="pb-ic" transform="translate(66,292)" stroke="var(--pb-teal-ink)"><circle cx="3.5" cy="12.5" r="1.8"/><circle cx="12.5" cy="3.5" r="1.8"/><path d="M5 11.2C7.2 9.5 6.5 6 10.8 4.4"/></g>
-<text class="t-card-title zh" x="94" y="304">定向 A* 航路图搜索与剪枝引擎</text><text class="t-card-title en" x="94" y="304">Directed A* Airway Graph Search</text>
+<text class="t-card-title zh" x="94" y="304">定向 A* 航路图搜索</text><text class="t-card-title en" x="94" y="304">Directed airway search</text>
 <line x1="62" y1="318" x2="586" y2="318" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-<text class="t-detail zh" x="63" y="334">严格遵守单向航路 direction_restriction 与高度层上下限</text><text class="t-detail en" x="63" y="334">Enforces one-way direction_restriction &amp; altitude floors/ceilings</text>
-<text class="t-detail zh" x="63" y="351.5">目标域早停剪枝 + 启发式大圆距离估价，毫秒级收敛</text><text class="t-detail en" x="63" y="351.5">Target-zone early-stop pruning + great-circle heuristic</text>
-<text class="t-detail zh" x="63" y="369">实时关联 ALTN 备降机场大圆航线与 ETOPS 60/120/180 覆盖圈</text><text class="t-detail en" x="63" y="369">Links ALTN great-circle legs &amp; ETOPS 60/120/180 coverage rings</text>
+<text class="t-detail zh" x="63" y="334">按航路方向与约束筛选可用航段</text><text class="t-detail en" x="63" y="334">Filter legs by route direction and constraints</text>
+<text class="t-detail zh" x="63" y="351.5">使用大圆距离估价与目标域剪枝</text><text class="t-detail en" x="63" y="351.5">Use great-circle estimates and destination pruning</text>
+<text class="t-detail zh" x="63" y="369">计划页可另选备降机场与 ETOPS 覆盖圈</text><text class="t-detail en" x="63" y="369">Plan also supports alternates and ETOPS rings</text>
 </g>
 <g class="pb-card" data-node="rt-unwrap" data-label-zh="跨 ±180° 日期变更线解缠绕与结构化输出" data-label-en="Antimeridian (±180°) Unwrap &amp; Output" data-source="NavPlanner/Core/PlannerCore/PlannerService.swift" data-desc-zh="对跨日期变更线航路执行连续经度展开，向地图与计算页交付统一航段模型。" data-desc-en="Unwraps trans-Pacific longitudes seamlessly and emits unified leg geometry for Map &amp; Calc." tabindex="0" role="button">
 <path class="pb-sh" d="M58 428.5h532a10 10 0 0 1 10 10v90a10 10 0 0 1 -10 10h-532a10 10 0 0 1 -10 -10v-90a10 10 0 0 1 10 -10z"/><rect x="48" y="426" width="552" height="110" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
@@ -127,37 +127,37 @@
 <text class="t-num" x="688" y="121" text-anchor="middle" fill="var(--pb-blue-ink)">02</text>
 <text class="t-zone zh" x="710" y="121.5" fill="var(--pb-blue-ink)">Procedure-First 历史轨迹拟合管线</text><text class="t-zone en" x="710" y="121.5" fill="var(--pb-blue-ink)">Procedure-First Track Fitting Pipeline</text>
 </g>
-<g class="pb-card" data-node="tr-ingest" data-label-zh="轨迹摄入与实际起降机场回填" data-label-en="Track Ingest &amp; Actual Airport Backfill" data-source="NavPlanner/Core/FR24/FR24Service.swift" data-desc-zh="清洗多源实飞轨迹、自动回填缺失起降机场，并隔离计划未飞航线。" data-desc-en="Cleans multi-source flight tracks, backfills actual DEP/ARR airports, and isolates scheduled stubs." tabindex="0" role="button">
+<g class="pb-card" data-node="tr-ingest" data-label-zh="Query / Log · 航迹输入" data-label-en="Query / Log · Track input" data-source="NavPlanner/Core/FR24/FR24Service.swift" data-desc-zh="FR24 实际航迹、GPX / KML / CSV 或已保存记录 · 未起飞航班的计划虚线不参与拟合 · POST /api/airport/detect · 机场识别与人工校正" data-desc-en="Recorded FR24 tracks, GPX / KML / CSV or a saved log · Scheduled flight previews are not recorded tracks · POST /api/airport/detect · review detected endpoints" tabindex="0" role="button">
 <path class="pb-sh" d="M690 140.5h532a10 10 0 0 1 10 10v88a10 10 0 0 1 -10 10h-532a10 10 0 0 1 -10 -10v-88a10 10 0 0 1 10 -10z"/><rect x="680" y="138" width="552" height="108" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="680" y="148" width="4" height="88" rx="2" fill="var(--pb-blue-stroke)"/>
 <rect x="694" y="150" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
 <g class="pb-ic" transform="translate(698,154)" stroke="var(--pb-blue-ink)"><path d="M14 2.5L2.2 7.2l4.4 1.6 1.6 4.4L14 2.5z"/><path d="M6.6 8.8l3.2-3.2"/></g>
-<text class="t-card-title zh" x="726" y="166">轨迹摄入与实际起降机场回填</text><text class="t-card-title en" x="726" y="166">Track Ingest &amp; Actual Airport Backfill</text>
+<text class="t-card-title zh" x="726" y="166">Query / Log · 航迹输入</text><text class="t-card-title en" x="726" y="166">Query / Log · Track input</text>
 <line x1="694" y1="180" x2="1218" y2="180" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-<text class="t-detail zh" x="695" y="196">接入 FR24 实时/历史轨迹或本地 CSV / GPX / KML 轨迹文件</text><text class="t-detail en" x="695" y="196">Ingests FR24 live/history tracks or local CSV / GPX / KML files</text>
-<text class="t-detail zh" x="695" y="212">起降场缺省或改航时，依首尾近地航迹点自动回填真实机场</text><text class="t-detail en" x="695" y="212">Backfills actual DEP/ARR from terminal track endpoints on diverts</text>
-<text class="t-detail zh" x="695" y="228">Scheduled / 未起飞班次严格虚线隔离，绝不混入实飞拟合</text><text class="t-detail en" x="695" y="228">Scheduled / unflown legs stay dashed and isolated from real fits</text>
+<text class="t-detail zh" x="695" y="196">FR24 实际航迹、GPX / KML / CSV 或已保存记录</text><text class="t-detail en" x="695" y="196">Recorded FR24 tracks, GPX / KML / CSV or a saved log</text>
+<text class="t-detail zh" x="695" y="212">未起飞航班的计划虚线不参与拟合</text><text class="t-detail en" x="695" y="212">Scheduled flight previews are not recorded tracks</text>
+<text class="t-detail zh" x="695" y="228">POST /api/airport/detect · 机场识别与人工校正</text><text class="t-detail en" x="695" y="228">POST /api/airport/detect · review detected endpoints</text>
 </g>
-<g class="pb-card" data-node="tr-runway" data-label-zh="平行跑道中心线与起降端推断" data-label-en="Parallel Runway Centerline Inference" data-source="NavPlanner/Core/PlannerCore/PlannerService.swift" data-desc-zh="利用进离场几何与滑跑段中心线距离精准推断实际使用的平行跑道方向。" data-desc-en="Infers exact departure and arrival runways across closely spaced parallel runway layouts." tabindex="0" role="button">
+<g class="pb-card" data-node="tr-runway" data-label-zh="起降端与平行跑道评分" data-label-en="Runway endpoint scoring" data-source="NavPlanner/Core/PlannerCore/PlannerService.swift" data-desc-zh="机场识别只提供候选；缺少连续定位证据时不强行确定跑道。" data-desc-en="Results are estimates. Sparse observations may identify an airport but not a runway." tabindex="0" role="button">
 <path class="pb-sh" d="M690 278.5h532a10 10 0 0 1 10 10v86a10 10 0 0 1 -10 10h-532a10 10 0 0 1 -10 -10v-86a10 10 0 0 1 10 -10z"/><rect x="680" y="276" width="552" height="106" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="680" y="286" width="4" height="86" rx="2" fill="var(--pb-blue-stroke)"/>
 <rect x="694" y="288" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
 <g class="pb-ic" transform="translate(698,292)" stroke="var(--pb-blue-ink)"><path d="M4 14L6.2 2h3.6L12 14"/><line x1="8" y1="4" x2="8" y2="6.2"/><line x1="8" y1="8.2" x2="8" y2="10.4"/><line x1="8" y1="12.2" x2="8" y2="13.6"/></g>
-<text class="t-card-title zh" x="726" y="304">平行跑道中心线与起降端推断</text><text class="t-card-title en" x="726" y="304">Parallel Runway Centerline Inference</text>
+<text class="t-card-title zh" x="726" y="304">起降端与平行跑道评分</text><text class="t-card-title en" x="726" y="304">Runway endpoint scoring</text>
 <line x1="694" y1="318" x2="1218" y2="318" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-<text class="t-detail zh" x="695" y="334">联合低空进离场航向、接地/滑跑段投影与跑道中心线横偏打分</text><text class="t-detail en" x="695" y="334">Scores low-alt heading, rollout projection &amp; centerline cross-track</text>
-<text class="t-detail zh" x="695" y="350">精准分辨紧密平行跑道 (如 ZBAA / EDDF / ZSPD)，锁定跑道端</text><text class="t-detail en" x="695" y="350">Disambiguates closely spaced parallel runways (ZBAA / EDDF / ZSPD)</text>
+<text class="t-detail zh" x="695" y="334">无航向时从加速 / 减速段推算地面航迹向</text><text class="t-detail en" x="695" y="334">Infer missing course from acceleration or rollout fixes</text>
+<text class="t-detail zh" x="695" y="350">用起降点而非机位比较中心线横偏与方向</text><text class="t-detail en" x="695" y="350">Use takeoff / landing fixes, not gates, for centerline scoring</text>
 </g>
-<g class="pb-card" data-node="tr-proc" data-label-zh="ARINC route_type + RF/AF 自适应弧线优先拟合" data-label-en="ARINC route_type &amp; RF/AF Arc Procedure-First Fit" data-source="NavPlanner/Core/PlannerCore/PlannerService.swift" data-desc-zh="先以完整 ARINC 424 程序几何拟合离场与进场（含 RF/AF 弧线），再由 A* 桥接中间巡航段。" data-desc-en="Fits full ARINC 424 terminal procedures (including RF/AF arcs) first, then bridges enroute with A*." tabindex="0" role="button">
+<g class="pb-card" data-node="tr-proc" data-label-zh="POST /api/route/track-match" data-label-en="POST /api/route/track-match" data-source="NavPlanner/Core/PlannerCore/PlannerService.swift" data-desc-zh="先匹配起飞、进场与进近程序 · 根据 ARINC 路段类型处理 RF / AF 弧线 · 拟合后可对照原始航迹或进入计划 / 计算" data-desc-en="Match departure, arrival and approach procedures first · Use ARINC leg types for RF / AF arcs · Compare with the track or continue in Plan / Calc" tabindex="0" role="button">
 <path class="pb-sh" d="M690 414.5h532a10 10 0 0 1 10 10v104a10 10 0 0 1 -10 10h-532a10 10 0 0 1 -10 -10v-104a10 10 0 0 1 10 -10z"/><rect x="680" y="412" width="552" height="124" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="680" y="422" width="4" height="104" rx="2" fill="var(--pb-blue-stroke)"/>
 <rect x="694" y="424" width="24" height="24" rx="6" fill="var(--pb-blue-badge)"/>
 <g class="pb-ic" transform="translate(698,428)" stroke="var(--pb-blue-ink)"><path d="M8 2.2L2.2 5.3 8 8.4l5.8-3.1L8 2.2z"/><path d="M2.2 8.2L8 11.3l5.8-3.1"/><path d="M2.2 11.1L8 14.2l5.8-3.1"/></g>
-<text class="t-card-title zh" x="726" y="440">ARINC route_type + RF/AF 自适应弧线优先拟合</text><text class="t-card-title en" x="726" y="440">ARINC route_type &amp; RF/AF Arc Procedure-First Fit</text>
+<text class="t-card-title zh" x="726" y="440">POST /api/route/track-match</text><text class="t-card-title en" x="726" y="440">POST /api/route/track-match</text>
 <line x1="694" y1="454" x2="1218" y2="454" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-<text class="t-detail zh" x="695" y="470">优先整段匹配完整 SID / STAR / APPROACH 程序，取代逐点吸附</text><text class="t-detail en" x="695" y="470">Matches complete SID/STAR/APPROACH procedures before enroute fixes</text>
-<text class="t-detail zh" x="695" y="487.5">精确解析 ARINC path terminator: RF 恒定半径弧 · AF DME 弧 · 等待</text><text class="t-detail en" x="695" y="487.5">Models ARINC terminators: RF constant-radius · AF DME arc · holds</text>
-<text class="t-detail zh" x="695" y="505">起离/进场程序之间的巡航空隙自动交回 Enroute A* 桥接闭环</text><text class="t-detail en" x="695" y="505">Bridges terminal procedure gaps cleanly via Enroute A* handoff</text>
+<text class="t-detail zh" x="695" y="470">先匹配起飞、进场与进近程序</text><text class="t-detail en" x="695" y="470">Match departure, arrival and approach procedures first</text>
+<text class="t-detail zh" x="695" y="487.5">根据 ARINC 路段类型处理 RF / AF 弧线</text><text class="t-detail en" x="695" y="487.5">Use ARINC leg types for RF / AF arcs</text>
+<text class="t-detail zh" x="695" y="505">拟合后可对照原始航迹或进入计划 / 计算</text><text class="t-detail en" x="695" y="505">Compare with the track or continue in Plan / Calc</text>
 </g>
 <g class="pb-zone">
 <rect x="28" y="582" width="1224" height="122" rx="14" fill="var(--pb-amber-fill)" stroke="var(--pb-amber-stroke)" stroke-width="1.35"/>
@@ -284,9 +284,9 @@
 <rect x="28" y="16" width="176" height="22" rx="11" fill="var(--pb-teal-badge)" stroke="var(--pb-teal-stroke)" stroke-width="0.9"/>
 <text class="t-tag zh" x="116" y="30.8" text-anchor="middle">FIG 06 · 飞行计算</text><text class="t-tag en" x="116" y="30.8" text-anchor="middle">FIG 06 · FLIGHT CALC</text>
 <text class="t-title zh" x="220" y="34">飞行计算页垂直剖面、燃油、DEM 与气象融合模型</text><text class="t-title en" x="220" y="34">Flight Calculator — Profile, Fuel, DEM &amp; Weather Fusion Model</text>
-<text class="t-sub zh" x="28" y="62">本地估算内核确保离线全功能可用 · 虚线可选融合 Open-Meteo 高空风温、AviationWeather METAR 与 Terrarium DEM z10</text><text class="t-sub en" x="28" y="62">Local estimation kernel works 100% offline · Optional dashed fusion with Open-Meteo upper winds, METAR &amp; Terrarium DEM z10</text>
+<text class="t-sub zh" x="28" y="62">本地计算航路剖面与计划油量 · 可选风温与地形数据 · 跟飞时显示高度偏差和距 TOD 的距离</text><text class="t-sub en" x="28" y="62">Estimate a route profile and planned fuel locally. Weather and terrain are optional. Live overlays show altitude deviation and distance to TOD.</text>
 <rect x="1068" y="17" width="184" height="24" rx="12" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1"/>
-<text class="t-badge" x="1160" y="32.8" text-anchor="middle">Offline-First Calc</text>
+<text class="t-badge" x="1160" y="32.8" text-anchor="middle">v142 · Calc</text>
 <g class="pb-zone">
 <rect x="28" y="96" width="360" height="608" rx="14" fill="var(--pb-blue-fill)" stroke="var(--pb-blue-stroke)" stroke-width="1.35"/>
 <rect x="42" y="107" width="28" height="20" rx="6" fill="var(--pb-blue-badge)" stroke="var(--pb-blue-stroke)" stroke-width="0.9"/>
@@ -326,38 +326,38 @@
 <text class="t-detail zh" x="61" y="491.5">ALTN 备降机场自动核算大圆备降油量</text><text class="t-detail en" x="61" y="491.5">ALTN airport great-circle alternate fuel</text>
 <text class="t-detail zh" x="61" y="509">阶梯爬升自动规划 + 点击剖面手动覆写</text><text class="t-detail en" x="61" y="509">Auto step climbs + interactive level override</text>
 </g>
-<g class="pb-card" data-node="in-snap" data-label-zh="离线气象快照（无网精准兜底）" data-label-en="Offline Weather Snapshot" data-source="NavPlanner/Resources/Web/pages/calculate.js" data-desc-zh="离线打包阶段保存的高空气象快照，在断网环境下继续提供真实风温修正。" data-desc-en="Persisted enroute weather snapshot enabling accurate wind/temp fuel burn fully offline." tabindex="0" role="button">
+<g class="pb-card" data-node="in-snap" data-label-zh="风温快照与离线回退" data-label-en="Forecast snapshots" data-source="NavPlanner/Resources/Web/pages/calculate.js" data-desc-zh="可保存沿线风温数据 · 匹配时复用本机快照 · 无数据时使用模型默认值" data-desc-en="Save winds and temperatures along the route · Reuse matching local snapshots · Use model defaults when data is missing" tabindex="0" role="button">
 <path class="pb-sh" d="M56 566.5h304a10 10 0 0 1 10 10v100a10 10 0 0 1 -10 10h-304a10 10 0 0 1 -10 -10v-100a10 10 0 0 1 10 -10z"/><rect x="46" y="564" width="324" height="120" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="46" y="574" width="4" height="100" rx="2" fill="var(--pb-amber-stroke)"/>
 <rect x="60" y="576" width="24" height="24" rx="6" fill="var(--pb-amber-badge)"/>
 <g class="pb-ic" transform="translate(64,580)" stroke="var(--pb-amber-ink)"><ellipse cx="8" cy="3.8" rx="5.2" ry="2"/><path d="M2.8 3.8v8.4c0 1.1 2.3 2 5.2 2s5.2-.9 5.2-2V3.8"/><path d="M2.8 8c0 1.1 2.3 2 5.2 2s5.2-.9 5.2-2"/></g>
-<text class="t-card-title zh" x="92" y="592">离线气象快照（无网精准兜底）</text><text class="t-card-title en" x="92" y="592">Offline Weather Snapshot</text>
+<text class="t-card-title zh" x="92" y="592">风温快照与离线回退</text><text class="t-card-title en" x="92" y="592">Forecast snapshots</text>
 <line x1="60" y1="606" x2="356" y2="606" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-<text class="t-detail zh" x="61" y="622">走廊打包时保存的沿线高空风温 JSON</text><text class="t-detail en" x="61" y="622">Saved enroute upper-air wind/temp JSON</text>
-<text class="t-detail zh" x="61" y="639.5">断网飞行自动载入快照维持燃油精度</text><text class="t-detail en" x="61" y="639.5">Auto-loaded offline to preserve fuel accuracy</text>
-<text class="t-detail zh" x="61" y="657">无快照时无缝退回标准大气 ISA 0 风</text><text class="t-detail en" x="61" y="657">Falls back cleanly to ISA zero-wind if absent</text>
+<text class="t-detail zh" x="61" y="622">可保存沿线风温数据</text><text class="t-detail en" x="61" y="622">Save winds and temperatures along the route</text>
+<text class="t-detail zh" x="61" y="639.5">匹配时复用本机快照</text><text class="t-detail en" x="61" y="639.5">Reuse matching local snapshots</text>
+<text class="t-detail zh" x="61" y="657">无数据时使用模型默认值</text><text class="t-detail en" x="61" y="657">Use model defaults when data is missing</text>
 </g>
 <g class="pb-zone">
 <rect x="428" y="96" width="424" height="264" rx="14" fill="var(--pb-violet-fill)" stroke="var(--pb-violet-stroke)" stroke-width="1.35" stroke-dasharray="6 4"/>
 <rect x="442" y="107" width="28" height="20" rx="6" fill="var(--pb-violet-badge)" stroke="var(--pb-violet-stroke)" stroke-width="0.9"/>
 <text class="t-num" x="456" y="121" text-anchor="middle" fill="var(--pb-violet-ink)">02</text>
-<text class="t-zone zh" x="478" y="121.5" fill="var(--pb-violet-ink)">可选在线融合（虚线 · 静默降级）</text><text class="t-zone en" x="478" y="121.5" fill="var(--pb-violet-ink)">Optional Online Fusion (Dashed)</text>
+<text class="t-zone zh" x="478" y="121.5" fill="var(--pb-violet-ink)">可选在线数据</text><text class="t-zone en" x="478" y="121.5" fill="var(--pb-violet-ink)">Optional online data</text>
 </g>
-<g class="pb-card" data-node="wx-om" data-label-zh="Open-Meteo 高空风温 (OAT / ISA)" data-label-en="Open-Meteo Upper Air (OAT / ISA)" data-source="NavPlanner/Core/Runtime/WeatherProxy.swift" data-desc-zh="按航路采样各气压层高空风与实测温度，计算顺逆风分量与 ISA 偏差。" data-desc-en="Samples multi-level winds and OAT along the route for headwind/tailwind &amp; ISA math." tabindex="0" role="button">
+<g class="pb-card" data-node="wx-om" data-label-zh="Open-Meteo · 高空风温" data-label-en="Open-Meteo · Winds aloft" data-source="NavPlanner/Core/Runtime/WeatherProxy.swift" data-desc-zh="分层预报风向、风速、气温与 ISA 偏差" data-desc-en="Forecast wind, temperature and ISA deviation" tabindex="0" role="button">
 <path class="pb-sh" d="M456 138.5h368a10 10 0 0 1 10 10v45a10 10 0 0 1 -10 10h-368a10 10 0 0 1 -10 -10v-45a10 10 0 0 1 10 -10z"/><rect x="446" y="136" width="388" height="65" rx="10" fill="var(--pb-card)" stroke="var(--pb-violet-stroke)" stroke-width="1.15" stroke-dasharray="5 3"/>
 <rect x="446" y="146" width="4" height="45" rx="2" fill="var(--pb-violet-stroke)"/>
 <rect x="460" y="148" width="24" height="24" rx="6" fill="var(--pb-violet-badge)"/>
 <g class="pb-ic" transform="translate(464,152)" stroke="var(--pb-violet-ink)"><path d="M4.8 12.2h6.8a2.7 2.7 0 0 0 .3-5.4A3.8 3.8 0 0 0 4.6 5.6a2.8 2.8 0 0 0 .2 6.6z"/></g>
-<text class="t-card-title zh" x="492" y="164">Open-Meteo 高空风温 (OAT / ISA)</text><text class="t-card-title en" x="492" y="164">Open-Meteo Upper Air (OAT / ISA)</text>
-<text class="t-detail zh" x="461" y="184">各气压层风速/风向/实测气温 OAT 与 ISA 偏差</text><text class="t-detail en" x="461" y="184">Multi-level winds, actual OAT &amp; ISA deviation</text>
+<text class="t-card-title zh" x="492" y="164">Open-Meteo · 高空风温</text><text class="t-card-title en" x="492" y="164">Open-Meteo · Winds aloft</text>
+<text class="t-detail zh" x="461" y="184">分层预报风向、风速、气温与 ISA 偏差</text><text class="t-detail en" x="461" y="184">Forecast wind, temperature and ISA deviation</text>
 </g>
-<g class="pb-card" data-node="wx-metar" data-label-zh="AviationWeather METAR / TAF" data-label-en="AviationWeather METAR / TAF" data-source="NavPlanner/Core/Runtime/WeatherProxy.swift" data-desc-zh="只读代理起降场实况 METAR，断网静默返回 available:false 绝不阻断计算。" data-desc-en="Read-only METAR proxy computing runway winds; fails silently when offline." tabindex="0" role="button">
+<g class="pb-card" data-node="wx-metar" data-label-zh="AviationWeather · METAR / TAF" data-label-en="AviationWeather · METAR / TAF" data-source="NavPlanner/Core/Runtime/WeatherProxy.swift" data-desc-zh="机场页实况、预报与跑道风分量" data-desc-en="Airport reports, forecasts and runway wind" tabindex="0" role="button">
 <path class="pb-sh" d="M456 213.5h368a10 10 0 0 1 10 10v45a10 10 0 0 1 -10 10h-368a10 10 0 0 1 -10 -10v-45a10 10 0 0 1 10 -10z"/><rect x="446" y="211" width="388" height="65" rx="10" fill="var(--pb-card)" stroke="var(--pb-violet-stroke)" stroke-width="1.15" stroke-dasharray="5 3"/>
 <rect x="446" y="221" width="4" height="45" rx="2" fill="var(--pb-violet-stroke)"/>
 <rect x="460" y="223" width="24" height="24" rx="6" fill="var(--pb-violet-badge)"/>
 <g class="pb-ic" transform="translate(464,227)" stroke="var(--pb-violet-ink)"><circle cx="8" cy="8" r="6"/><polygon points="10.5,5.5 6.8,7 5.5,10.5 9.2,9" fill="none"/></g>
-<text class="t-card-title zh" x="492" y="239">AviationWeather METAR / TAF</text><text class="t-card-title en" x="492" y="239">AviationWeather METAR / TAF</text>
-<text class="t-detail zh" x="461" y="259">5 分钟缓存 · 8s 超时 · 跑道顶/侧风与修正海压</text><text class="t-detail en" x="461" y="259">5m cache · 8s timeout · runway wind &amp; QNH</text>
+<text class="t-card-title zh" x="492" y="239">AviationWeather · METAR / TAF</text><text class="t-card-title en" x="492" y="239">AviationWeather · METAR / TAF</text>
+<text class="t-detail zh" x="461" y="259">机场页实况、预报与跑道风分量</text><text class="t-detail en" x="461" y="259">Airport reports, forecasts and runway wind</text>
 </g>
 <g class="pb-card" data-node="wx-dem" data-label-zh="Terrarium DEM z10 地形采样" data-label-en="Terrarium DEM z10 Sampling" data-source="NavPlanner/Core/MapStore/OnlineTileCache.swift" data-desc-zh="从共享 Terrarium DEM z10 瓦片采样航路下垫面真实地形高程，避开占位图误读。" data-desc-en="Samples route terrain elevation from shared Terrarium DEM z10 tiles safely." tabindex="0" role="button">
 <path class="pb-sh" d="M456 288.5h368a10 10 0 0 1 10 10v42a10 10 0 0 1 -10 10h-368a10 10 0 0 1 -10 -10v-42a10 10 0 0 1 10 -10z"/><rect x="446" y="286" width="388" height="62" rx="10" fill="var(--pb-card)" stroke="var(--pb-violet-stroke)" stroke-width="1.15" stroke-dasharray="5 3"/>
@@ -373,26 +373,26 @@
 <text class="t-num" x="456" y="417" text-anchor="middle" fill="var(--pb-teal-ink)">03</text>
 <text class="t-zone zh" x="478" y="417.5" fill="var(--pb-teal-ink)">本地垂直剖面与燃油估算内核</text><text class="t-zone en" x="478" y="417.5" fill="var(--pb-teal-ink)">Local Vertical Profile &amp; Fuel Kernel</text>
 </g>
-<g class="pb-card" data-node="calc-core" data-label-zh="剖面运动学与 TOC / TOD 求解器" data-label-en="Profile Kinematics &amp; TOC / TOD Solver" data-source="NavPlanner/Resources/Web/pages/calculate.js" data-desc-zh="纯前端本地计算内核，融合风温与程序约束迭代求解完整垂直轨迹与速度。" data-desc-en="Pure local kinematics solver calculating TOC/TOD, TAS/GS/VS, and altitude constraints." tabindex="0" role="button">
+<g class="pb-card" data-node="calc-core" data-label-zh="垂直剖面与 TOC / TOD" data-label-en="Vertical path and TOC / TOD" data-source="NavPlanner/Resources/Web/pages/calculate.js" data-desc-zh="估算爬升顶、阶梯高度与下降顶 · 用风温数据修正速度与时间估算 · 计划参数与飞行记录本的实测数据分开" data-desc-en="Estimate top of climb, cruise steps and top of descent · Apply wind and temperature to the speed and time model · Plan parameters stay separate from Flight Log readings" tabindex="0" role="button">
 <path class="pb-sh" d="M456 436.5h368a10 10 0 0 1 10 10v106a10 10 0 0 1 -10 10h-368a10 10 0 0 1 -10 -10v-106a10 10 0 0 1 10 -10z"/><rect x="446" y="434" width="388" height="126" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="446" y="444" width="4" height="106" rx="2" fill="var(--pb-teal-stroke)"/>
 <rect x="460" y="446" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
 <g class="pb-ic" transform="translate(464,450)" stroke="var(--pb-teal-ink)"><rect x="4.2" y="4.2" width="7.6" height="7.6" rx="1.4"/><path d="M6.5 2v2.2M9.5 2v2.2M6.5 11.8V14M9.5 11.8V14M2 6.5h2.2M2 9.5h2.2M11.8 6.5H14M11.8 9.5H14"/></g>
-<text class="t-card-title zh" x="492" y="462">剖面运动学与 TOC / TOD 求解器</text><text class="t-card-title en" x="492" y="462">Profile Kinematics &amp; TOC / TOD Solver</text>
+<text class="t-card-title zh" x="492" y="462">垂直剖面与 TOC / TOD</text><text class="t-card-title en" x="492" y="462">Vertical path and TOC / TOD</text>
 <line x1="460" y1="476" x2="820" y2="476" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-<text class="t-detail zh" x="461" y="492">分段迭代求解爬升顶 (TOC)、阶梯爬升与下降顶 (TOD)</text><text class="t-detail en" x="461" y="492">Solves TOC, step-climb points &amp; TOD iteratively</text>
-<text class="t-detail zh" x="461" y="509.5">结合高空风分量与 OAT/ISA 实时换算 TAS / GS / VS</text><text class="t-detail en" x="461" y="509.5">Fuses wind &amp; OAT/ISA into TAS, GS &amp; vertical speed</text>
-<text class="t-detail zh" x="461" y="527">在线增强失效时静默退避至快照或标准大气，零异常</text><text class="t-detail en" x="461" y="527">Silent fallback to snapshot or ISA on outage</text>
+<text class="t-detail zh" x="461" y="492">估算爬升顶、阶梯高度与下降顶</text><text class="t-detail en" x="461" y="492">Estimate top of climb, cruise steps and top of descent</text>
+<text class="t-detail zh" x="461" y="509.5">用风温数据修正速度与时间估算</text><text class="t-detail en" x="461" y="509.5">Apply wind and temperature to the speed and time model</text>
+<text class="t-detail zh" x="461" y="527">计划参数与飞行记录本的实测数据分开</text><text class="t-detail en" x="461" y="527">Plan parameters stay separate from Flight Log readings</text>
 </g>
-<g class="pb-card" data-node="calc-fuel" data-label-zh="分段耗油与备降油量核算" data-label-en="Segment Burn &amp; ALTN Fuel Accounting" data-source="NavPlanner/Resources/Web/pages/calculate.js" data-desc-zh="依据机型耗油率与风修正航段耗时输出精确分项油量与逐点剩余燃油。" data-desc-en="Computes itemized trip/alternate/reserve fuel and per-waypoint EFOB from wind-corrected times." tabindex="0" role="button">
+<g class="pb-card" data-node="calc-fuel" data-label-zh="计划油量与时间估算" data-label-en="Fuel and time estimates" data-source="NavPlanner/Resources/Web/pages/calculate.js" data-desc-zh="结合航路、机型耗油率、备降场和储备计算 · 汇总起飞所需油量、滑行油量和轮挡油量" data-desc-en="Use route, burn rates, alternate and reserve assumptions · Compute takeoff, taxi and block fuel" tabindex="0" role="button">
 <path class="pb-sh" d="M456 578.5h368a10 10 0 0 1 10 10v92a10 10 0 0 1 -10 10h-368a10 10 0 0 1 -10 -10v-92a10 10 0 0 1 10 -10z"/><rect x="446" y="576" width="388" height="112" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="446" y="586" width="4" height="92" rx="2" fill="var(--pb-teal-stroke)"/>
 <rect x="460" y="588" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
 <g class="pb-ic" transform="translate(464,592)" stroke="var(--pb-teal-ink)"><path d="M9 2L3.8 8.8h4L7 14l5.2-6.8h-4L9 2z"/></g>
-<text class="t-card-title zh" x="492" y="604">分段耗油与备降油量核算</text><text class="t-card-title en" x="492" y="604">Segment Burn &amp; ALTN Fuel Accounting</text>
+<text class="t-card-title zh" x="492" y="604">计划油量与时间估算</text><text class="t-card-title en" x="492" y="604">Fuel and time estimates</text>
 <line x1="460" y1="618" x2="820" y2="618" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-<text class="t-detail zh" x="461" y="634">分项核算滑行 / 爬升 / 巡航 / 下降 / ALTN 大圆备降油</text><text class="t-detail en" x="461" y="634">Computes Taxi, Climb, Cruise, Descent &amp; ALTN burn</text>
-<text class="t-detail zh" x="461" y="650">逐航点累算 ETE / ETA / 预计剩油 (EFOB) 与超重告警</text><text class="t-detail en" x="461" y="650">Accumulates ETE, ETA, EFOB &amp; weight checks per fix</text>
+<text class="t-detail zh" x="461" y="634">结合航路、机型耗油率、备降场和储备计算</text><text class="t-detail en" x="461" y="634">Use route, burn rates, alternate and reserve assumptions</text>
+<text class="t-detail zh" x="461" y="650">汇总起飞所需油量、滑行油量和轮挡油量</text><text class="t-detail en" x="461" y="650">Compute takeoff, taxi and block fuel</text>
 </g>
 <g class="pb-zone">
 <rect x="892" y="96" width="360" height="608" rx="14" fill="var(--pb-amber-fill)" stroke="var(--pb-amber-stroke)" stroke-width="1.35"/>
@@ -400,41 +400,41 @@
 <text class="t-num" x="920" y="121" text-anchor="middle" fill="var(--pb-amber-ink)">04</text>
 <text class="t-zone zh" x="942" y="121.5" fill="var(--pb-amber-ink)">可视化输出与 Moving Map 联动</text><text class="t-zone en" x="942" y="121.5" fill="var(--pb-amber-ink)">Visual Outputs &amp; Moving Map Sync</text>
 </g>
-<g class="pb-card" data-node="out-prof" data-label-zh="SimBrief 风格交互式垂直剖面" data-label-en="SimBrief-Style Vertical Profile" data-source="NavPlanner/Resources/Web/pages/calculate.js" data-desc-zh="直观呈现垂直飞行剖面、下垫面地形剪影、高度限制与交互式阶梯高度覆写。" data-desc-en="Interactive vertical profile canvas with DEM silhouette, constraints, and editable steps." tabindex="0" role="button">
+<g class="pb-card" data-node="out-prof" data-label-zh="航路与速度剖面" data-label-en="Route and speed profiles" data-source="NavPlanner/Resources/Web/pages/calculate.js" data-desc-zh="显示巡航高度、阶梯和地形 · 标注程序限制与 TOC / TOD · 开启编辑后点击或拖动巡航段修改高度 · 按采样位置读取风温与速度" data-desc-en="Show cruise levels, steps and terrain · Show constraints and TOC / TOD · Edit a cruise leg by clicking or dragging · Inspect sampled winds and speeds" tabindex="0" role="button">
 <path class="pb-sh" d="M920 140.5h304a10 10 0 0 1 10 10v146a10 10 0 0 1 -10 10h-304a10 10 0 0 1 -10 -10v-146a10 10 0 0 1 10 -10z"/><rect x="910" y="138" width="324" height="166" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="910" y="148" width="4" height="146" rx="2" fill="var(--pb-amber-stroke)"/>
 <rect x="924" y="150" width="24" height="24" rx="6" fill="var(--pb-amber-badge)"/>
 <g class="pb-ic" transform="translate(928,154)" stroke="var(--pb-amber-ink)"><path d="M2.5 13.5h11"/><path d="M3 11l3-4 3 2 4-5.5"/></g>
-<text class="t-card-title zh" x="956" y="166">SimBrief 风格交互式垂直剖面</text><text class="t-card-title en" x="956" y="166">SimBrief-Style Vertical Profile</text>
+<text class="t-card-title zh" x="956" y="166">航路与速度剖面</text><text class="t-card-title en" x="956" y="166">Route and speed profiles</text>
 <line x1="924" y1="180" x2="1220" y2="180" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-<text class="t-detail zh" x="925" y="196">清晰绘制巡航/阶梯折线与 DEM 地形剪影</text><text class="t-detail en" x="925" y="196">Renders cruise/step curve over DEM terrain</text>
-<text class="t-detail zh" x="925" y="213.5">标注 SID/STAR 高度限制窗与 TOC / TOD</text><text class="t-detail en" x="925" y="213.5">Annotates procedure windows, TOC &amp; TOD</text>
-<text class="t-detail zh" x="925" y="231">点击任意航段直接覆写阶梯巡航高度</text><text class="t-detail en" x="925" y="231">Click any leg to override step-climb FL</text>
-<text class="t-detail zh" x="925" y="248.5">悬浮读数显示风速、OAT 与 ISA 偏差</text><text class="t-detail en" x="925" y="248.5">Hover readout for wind, OAT &amp; ISA delta</text>
+<text class="t-detail zh" x="925" y="196">显示巡航高度、阶梯和地形</text><text class="t-detail en" x="925" y="196">Show cruise levels, steps and terrain</text>
+<text class="t-detail zh" x="925" y="213.5">标注程序限制与 TOC / TOD</text><text class="t-detail en" x="925" y="213.5">Show constraints and TOC / TOD</text>
+<text class="t-detail zh" x="925" y="231">开启编辑后点击或拖动巡航段修改高度</text><text class="t-detail en" x="925" y="231">Edit a cruise leg by clicking or dragging</text>
+<text class="t-detail zh" x="925" y="248.5">按采样位置读取风温与速度</text><text class="t-detail en" x="925" y="248.5">Inspect sampled winds and speeds</text>
 </g>
-<g class="pb-card" data-node="out-log" data-label-zh="逐点 NavLog 与油量明细表" data-label-en="Waypoint NavLog &amp; Fuel Summary" data-source="NavPlanner/Resources/Web/pages/calculate.js" data-desc-zh="输出结构化逐点航行日志与备降油量明细，支持同屏对照 SimBrief OFP。" data-desc-en="Structured waypoint navlog and fuel breakdown with optional SimBrief OFP comparison." tabindex="0" role="button">
+<g class="pb-card" data-node="out-fuel" data-label-zh="计划燃油简报" data-label-en="Planned fuel summary" data-source="NavPlanner/Resources/Web/pages/calculate.js" data-desc-zh="Calc 汇总计划航程、应急、备降、最终储备和滑行用油。SimBrief 可提供输入参数。" data-desc-en="Calc summarizes trip, contingency, alternate, final reserve and taxi fuel. SimBrief can supply inputs." tabindex="0" role="button">
 <path class="pb-sh" d="M920 328.5h304a10 10 0 0 1 10 10v146a10 10 0 0 1 -10 10h-304a10 10 0 0 1 -10 -10v-146a10 10 0 0 1 10 -10z"/><rect x="910" y="326" width="324" height="166" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="910" y="336" width="4" height="146" rx="2" fill="var(--pb-amber-stroke)"/>
 <rect x="924" y="338" width="24" height="24" rx="6" fill="var(--pb-amber-badge)"/>
 <g class="pb-ic" transform="translate(928,342)" stroke="var(--pb-amber-ink)"><path d="M4 2h5.5L13 5.5V14H4V2z"/><path d="M9.5 2v3.5H13"/></g>
-<text class="t-card-title zh" x="956" y="354">逐点 NavLog 与油量明细表</text><text class="t-card-title en" x="956" y="354">Waypoint NavLog &amp; Fuel Summary</text>
+<text class="t-card-title zh" x="956" y="354">计划燃油简报</text><text class="t-card-title en" x="956" y="354">Planned fuel summary</text>
 <line x1="924" y1="368" x2="1220" y2="368" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-<text class="t-detail zh" x="925" y="384">列出每航点高度层、GS、VS、航段耗时与剩油</text><text class="t-detail en" x="925" y="384">Per-fix FL, GS, VS, leg time &amp; EFOB</text>
-<text class="t-detail zh" x="925" y="401.5">清晰分列 Trip / ALTN / Reserve / Extra</text><text class="t-detail en" x="925" y="401.5">Itemizes Trip, ALTN, Reserve &amp; Extra fuel</text>
-<text class="t-detail zh" x="925" y="419">与导入的 SimBrief OFP 油量/航时同屏对照</text><text class="t-detail en" x="925" y="419">Side-by-side comparison w/ SimBrief OFP</text>
-<text class="t-detail zh" x="925" y="436.5">一键导出完整文本简报或 .simnav 方案包</text><text class="t-detail en" x="925" y="436.5">Export briefing or .simnav workspace pack</text>
+<text class="t-detail zh" x="925" y="384">TRIP / CONT / ALTN / FINRES</text><text class="t-detail en" x="925" y="384">TRIP / CONT / ALTN / FINRES</text>
+<text class="t-detail zh" x="925" y="401.5">TAXI / EXTRA / BLOCK</text><text class="t-detail en" x="925" y="401.5">TAXI / EXTRA / BLOCK</text>
+<text class="t-detail zh" x="925" y="419">按当前单位显示油量和估算时间</text><text class="t-detail en" x="925" y="419">Fuel in selected units and estimated time</text>
+<text class="t-detail zh" x="925" y="436.5">可按最低需求补齐计划油量</text><text class="t-detail en" x="925" y="436.5">Fill the minimum required fuel</text>
 </g>
-<g class="pb-card" data-node="out-tod" data-label-zh="Moving Map 实时飞机与 TOD 同步" data-label-en="Moving Map &amp; Live TOD Sync" data-source="NavPlanner/Core/Runtime/TelemetryService.swift" data-desc-zh="将实时跟飞或离线演示遥测流同步至垂直剖面，直观追踪距 TOD 距离与高度偏差。" data-desc-en="Overlays live or demo telemetry onto the vertical profile to track TOD and descent rate." tabindex="0" role="button">
+<g class="pb-card" data-node="out-tod" data-label-zh="跟飞与剖面联动" data-label-en="Live progress on the profile" data-source="NavPlanner/Resources/Web/pages/calculate.js" data-desc-zh="读取模拟器或本地演示位置 · 沿已规划航路投影当前进度 · 显示当前高度和高度偏差 · 位于下降顶前时显示距 TOD 海里数" data-desc-en="Use simulator or local demo position · Project progress onto the planned route · Show altitude and vertical deviation · Show NM remaining before TOD" tabindex="0" role="button">
 <path class="pb-sh" d="M920 516.5h304a10 10 0 0 1 10 10v150a10 10 0 0 1 -10 10h-304a10 10 0 0 1 -10 -10v-150a10 10 0 0 1 10 -10z"/><rect x="910" y="514" width="324" height="170" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="910" y="524" width="4" height="150" rx="2" fill="var(--pb-teal-stroke)"/>
 <rect x="924" y="526" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
 <g class="pb-ic" transform="translate(928,530)" stroke="var(--pb-teal-ink)"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="3"/><path d="M8 8l4-3.5"/></g>
-<text class="t-card-title zh" x="956" y="542">Moving Map 实时飞机与 TOD 同步</text><text class="t-card-title en" x="956" y="542">Moving Map &amp; Live TOD Sync</text>
+<text class="t-card-title zh" x="956" y="542">跟飞与剖面联动</text><text class="t-card-title en" x="956" y="542">Live progress on the profile</text>
 <line x1="924" y1="556" x2="1220" y2="556" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
-<text class="t-detail zh" x="925" y="572">订阅 TelemetryService 实时坐标与气压高度</text><text class="t-detail en" x="925" y="572">Subscribes to live TelemetryService state</text>
-<text class="t-detail zh" x="925" y="589.5">在垂直剖面上实时绘制当前飞机图标位置</text><text class="t-detail en" x="925" y="589.5">Plots live aircraft marker on vertical profile</text>
-<text class="t-detail zh" x="925" y="607">动态提示距 TOD 剩余海里与建议下降率 VS</text><text class="t-detail en" x="925" y="607">Live NM-to-TOD &amp; required descent rate VS</text>
-<text class="t-detail zh" x="925" y="624.5">支持离线演示飞行全链路验证下降节点</text><text class="t-detail en" x="925" y="624.5">Testable offline via built-in demo flight</text>
+<text class="t-detail zh" x="925" y="572">读取模拟器或本地演示位置</text><text class="t-detail en" x="925" y="572">Use simulator or local demo position</text>
+<text class="t-detail zh" x="925" y="589.5">沿已规划航路投影当前进度</text><text class="t-detail en" x="925" y="589.5">Project progress onto the planned route</text>
+<text class="t-detail zh" x="925" y="607">显示当前高度和高度偏差</text><text class="t-detail en" x="925" y="607">Show altitude and vertical deviation</text>
+<text class="t-detail zh" x="925" y="624.5">位于下降顶前时显示距 TOD 海里数</text><text class="t-detail en" x="925" y="624.5">Show NM remaining before TOD</text>
 </g>
 <g class="pb-edge" data-from="in-route" data-to="calc-core">
 <path d="M370 198L402 198Q410 198 410 206L410 462Q410 470 418 470L446 470" stroke="var(--pb-edge-accent)" marker-end="url(#f6-arr-teal)"/>
@@ -459,11 +459,11 @@
 <g class="pb-edge" data-from="calc-core" data-to="out-prof">
 <path d="M834 470L866 470Q874 470 874 462L874 228Q874 220 882 220L910 220" stroke="var(--pb-edge-accent)" marker-end="url(#f6-arr-teal)"/>
 </g>
-<g class="pb-edge" data-from="calc-core" data-to="out-log">
-<path d="M834 504L874 504Q882 504 882 496L882 418Q882 410 890 410L910 410" stroke="var(--pb-edge-accent)" marker-end="url(#f6-arr-teal)"/>
+<g class="pb-edge" data-from="calc-fuel" data-to="out-fuel">
+<path d="M834 628H861V410H910" stroke="var(--pb-edge-accent)" marker-end="url(#f6-arr-teal)"/>
 </g>
-<g class="pb-edge" data-from="calc-fuel" data-to="out-tod">
-<path d="M834 624L910 624" stroke="var(--pb-edge-accent)" marker-end="url(#f6-arr-teal)"/>
+<g class="pb-edge" data-from="calc-core" data-to="out-tod">
+<path d="M834 516H887V608H910" stroke="var(--pb-edge-accent)" marker-end="url(#f6-arr-teal)"/>
 </g>
 <g class="pb-legend">
 <rect x="28" y="726" width="1224" height="34" rx="10" fill="var(--pb-canvas-subtle)" stroke="var(--pb-card-border)" stroke-width="0.9"/>
@@ -474,7 +474,7 @@
 <rect x="525.2" y="737" width="16" height="12" rx="3.5" fill="var(--pb-teal-fill)" stroke="var(--pb-teal-stroke)" stroke-width="1.2"/>
 <text class="t-legend zh" x="547.2" y="746.8">本地剖面与燃油内核</text><text class="t-legend en" x="547.2" y="746.8">Local Calc Kernel</text>
 <rect x="762.8" y="737" width="16" height="12" rx="3.5" fill="var(--pb-amber-fill)" stroke="var(--pb-amber-stroke)" stroke-width="1.2"/>
-<text class="t-legend zh" x="784.8" y="746.8">快照、剖面与日志输出</text><text class="t-legend en" x="784.8" y="746.8">Snapshot &amp; Outputs</text>
+<text class="t-legend zh" x="784.8" y="746.8">剖面、计划油量与跟飞</text><text class="t-legend en" x="784.8" y="746.8">Profiles, fuel &amp; progress</text>
 <line x1="1000.4" y1="743" x2="1022.4" y2="743" stroke="var(--pb-violet-stroke)" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#f6-arr-violet)"/>
 <text class="t-legend zh" x="1028.4" y="746.8">断网自动退回 ISA/快照</text><text class="t-legend en" x="1028.4" y="746.8">Silent ISA/Snap Fallback</text>
 </g>

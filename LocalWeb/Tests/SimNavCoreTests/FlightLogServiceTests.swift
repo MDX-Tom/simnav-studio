@@ -8,6 +8,201 @@ import CSQLite
 #endif
 
 final class FlightLogServiceTests: XCTestCase {
+    func testLocalArchiveRoundTripDedupAndAtomicFailure() throws {
+        let service = FlightLogService(root: root)
+        let id = try XCTUnwrap(service.control(.init(action: "start", flight: "QA12", departure: " abcdefgß ",
+                                                       arrival: " rjtt\n", notes: "local", favorite: true,
+                                                       plan: [.init(lat: 31, lon: -179)]), now: 100).active?.id)
+        _ = service.ingest(.points([point(101), point(102)]), id: id, now: 102)
+        _ = service.ingest(.pressure(.init(time: 102, hPa: 800)), id: id, now: 102)
+        _ = try service.control(.init(action: "mark", id: id, name: "Boarding"), now: 103)
+        _ = try service.control(.init(action: "finish", id: id), now: 104)
+        var large = FlightLogRecord(summary: .init(started: 30))
+        large.points = (0..<4101).map { FlightLogPoint(time: Double($0 + 30), lat: 20, lon: 130, segment: 1) }
+        large.raw = large.points + [.init(time: 100, lat: 20, lon: 130, source: "simulated")]
+        FlightLogAnalysis.summarize(&large)
+        try FlightLogStore(directory: directory).save(large)
+        let first = try stored(id)
+        XCTAssertEqual(first.summary.departure, "ABCDEFGS")
+        XCTAssertEqual(first.summary.arrival, "RJTT")
+        let entries = [first, large].map { ["id": $0.summary.id, "revision": $0.summary.revision ?? $0.summary.id] }
+        func batch(_ name: String) throws -> FlightLogReply {
+            let data = try JSONSerialization.data(withJSONObject: ["action": name, "selection": entries])
+            return try service.library(JSONDecoder().decode(FlightLogCommand.self, from: data))
+        }
+        var inconsistent = large
+        inconsistent.points[0].horizontalM = -1
+        let malformed = root.appendingPathComponent("bad.simnavlog")
+        let selection = FlightLogSelection(id: large.summary.id, revision: large.summary.id)
+        XCTAssertThrowsError(try FlightLogArchive.write([selection], to: malformed) { _ in inconsistent })
+        let file = try XCTUnwrap(batch("archive").file)
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let data = try Data(contentsOf: file)
+        XCTAssertEqual(file.pathExtension, "simnavlog")
+        XCTAssertEqual(data.prefix(4), Data([0x50, 0x4b, 3, 4]))
+        let destination = root.appendingPathComponent("destination")
+        let restored = FlightLogService(root: destination)
+        let corrupt = root.appendingPathComponent("damaged.simnavlog")
+        try data.dropLast(1).write(to: corrupt)
+        XCTAssertThrowsError(try restored.importTrack(from: corrupt))
+        var damaged = data
+        damaged[damaged.count / 2] ^= 1
+        try damaged.write(to: corrupt)
+        XCTAssertThrowsError(try restored.importTrack(from: corrupt))
+        let database = try FlightLogStore(directory: destination.appendingPathComponent("FlightLog"))
+        XCTAssertEqual(try database.list().count, 0)
+        _ = try restored.importTrack(from: file)
+        XCTAssertEqual(try database.load(id: id), first)
+        XCTAssertEqual(try database.load(id: large.summary.id), large)
+        let duplicate = try restored.importTrack(from: file)
+        let report = try XCTUnwrap(JSONSerialization.jsonObject(with: duplicate.data) as? [String: Int])
+        XCTAssertEqual(report["skipped"], 2)
+        XCTAssertEqual(try database.list().count, 2)
+        _ = try service.library(.init(action: "edit", id: large.summary.id, name: "New name"))
+        XCTAssertThrowsError(try batch("deleteMany"))
+        XCTAssertEqual(try stored(id), first, "A stale member rolls the entire batch back")
+    }
+
+    func testArchiveRejectsOutOfRangeSummaryMeasurements() throws {
+        let record = FlightLogRecord(summary: .init(started: 0))
+        let selection = FlightLogSelection(id: record.summary.id, revision: record.summary.id)
+        let keys: [WritableKeyPath<FlightLogSummary, Double>] = [
+            \.distanceM, \.covered, \.altitudeCovered, \.longestGap
+        ]
+        for key in keys {
+            var invalid = record
+            invalid.summary[keyPath: key] = 1e308
+            let file = root.appendingPathComponent(UUID().uuidString + ".simnavlog")
+            assertLogError("invalid", try FlightLogArchive.write([selection], to: file) { _ in invalid })
+        }
+        for key: WritableKeyPath<FlightLogSummary, Double?> in [\.maxAltitudeM, \.maxSpeedMps] {
+            var invalid = record
+            invalid.summary[keyPath: key] = 1e308
+            let file = root.appendingPathComponent(UUID().uuidString + ".simnavlog")
+            assertLogError("invalid", try FlightLogArchive.write([selection], to: file) { _ in invalid })
+        }
+
+        let file = root.appendingPathComponent("distance.simnavlog")
+        var valid = record
+        valid.summary.distanceM = 123_456
+        try FlightLogArchive.write([selection], to: file) { _ in valid }
+        let service = FlightLogService(root: root)
+        XCTAssertNoThrow(try FlightLogArchive.read(file) { _ in })
+        // Change only the summary's distance. Fix both ZIP CRCs so the test
+        // reaches summary validation, rather than failing on a corrupt archive.
+        var zip = try Data(contentsOf: file)
+        let originalField = Data("\"distanceM\":123456".utf8)
+        let oversizedField = Data("\"distanceM\":1e+308".utf8)
+        XCTAssertEqual(originalField.count, oversizedField.count)
+        let field = try XCTUnwrap(zip.range(of: originalField))
+        let headerName = Data((record.summary.id + "/record.json").utf8)
+        let localName = try XCTUnwrap(zip.range(of: headerName))
+        let centralName = try XCTUnwrap(zip.range(of: headerName, options: .backwards))
+        let local = localName.lowerBound - 30
+        let central = centralName.lowerBound - 46
+        let size = zip[(local + 18)..<(local + 22)].reversed().reduce(0) { $0 * 256 + Int($1) }
+        zip.replaceSubrange(field, with: oversizedField)
+        var crc = UInt32.max
+        for byte in zip[localName.upperBound..<(localName.upperBound + size)] {
+            crc ^= UInt32(byte)
+            for _ in 0..<8 { crc = (crc >> 1) ^ (crc & 1 == 0 ? 0 : 0xedb88320) }
+        }
+        let checksum = withUnsafeBytes(of: (~crc).littleEndian) { Data($0) }
+        zip.replaceSubrange((local + 14)..<(local + 18), with: checksum)
+        zip.replaceSubrange((central + 16)..<(central + 20), with: checksum)
+        try zip.write(to: file)
+        assertLogError("invalid", try service.importTrack(from: file))
+        let loaded = try FlightLogStore(directory: directory).list()
+        XCTAssertTrue(loaded.isEmpty)
+    }
+
+    func testFootprintsCanReadLibrariesWithLegacyOutOfRangeSummaries() throws {
+        let store = try FlightLogStore(directory: directory)
+        for (distance, duration) in [(1e308, 1e308), (1e308, 1e308), (1200.0, 60.0)] {
+            var summary = FlightLogSummary(started: 100)
+            summary.distanceM = distance
+            summary.duration = duration
+            try store.save(.init(summary: summary))
+        }
+        let service = FlightLogService(root: root)
+        let data = try service.library(.init(action: "footprints")).data
+        let index = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(index["totalFlights"] as? Int, 3)
+        XCTAssertEqual(index["totalDistanceM"] as? Double, 1200)
+        XCTAssertEqual(index["totalDuration"] as? Double, 60)
+    }
+
+    func testDebriefMarkUsesRealSampleAndRevision() throws {
+        let service = FlightLogService(root: root)
+        let csv = root.appendingPathComponent("track.csv")
+        try "lat,lon,time\n0,179.99,100\n0,-179.99,110".write(to: csv, atomically: true, encoding: .utf8)
+        let imported = try JSONDecoder().decode(FlightLogSummary.self, from: service.importTrack(from: csv).data)
+        let data = try JSONSerialization.data(withJSONObject: [
+            "action": "addMark", "id": imported.id, "revision": imported.revision ?? imported.id,
+            "sampleIndex": 1, "markTime": 110, "name": "Landing", "lon": 100
+        ])
+        let command = try JSONDecoder().decode(FlightLogCommand.self, from: data)
+        var invalid = command
+        invalid.markTime = 100
+        assertLogError("stale", try service.library(invalid))
+        invalid.sampleIndex = nil
+        invalid.markTime = 111
+        assertLogError("invalid", try service.library(invalid))
+        _ = try service.library(command)
+        assertLogError("stale", try service.library(command))
+        let mark = try XCTUnwrap(stored(imported.id).events.last)
+        XCTAssertEqual(mark.text, "Landing")
+        XCTAssertEqual(mark.time, 110)
+        XCTAssertEqual(mark.lon, -179.99)
+    }
+
+    func testClockWindowReplayKeepsPriorEventsAndSourceOrder() throws {
+        let service = FlightLogService(root: root)
+        let id = try start(service, now: 3600)
+        _ = service.ingest(.points([point(3601), point(3602, source: "accessory")]), id: id, now: 3602)
+        _ = try service.control(.init(action: "mark", id: id, name: "earlier"), now: 3603)
+        _ = service.ingest(.points([point(101), point(103)]), id: id, now: 103)
+        _ = service.ingest(.points([point(102, source: "accessory")]), id: id, now: 104)
+        let events = try stored(id).events
+        XCTAssertEqual(events.prefix(3).map(\.kind), ["source", "mark", "clock"])
+        XCTAssertEqual(events.prefix(2).map(\.time), [3602, 3603])
+        XCTAssertEqual(events, try page(service, id).record.events)
+
+        // A process interruption seals the existing journal. A late fix in
+        // the next acquisition must not erase pre-recovery source changes.
+        let restarted = FlightLogService(root: root)
+        _ = try restarted.control(.init(action: "resume", id: id), now: 110)
+        _ = restarted.ingest(.points([point(111), point(113)]), id: id, now: 113)
+        _ = restarted.ingest(.points([point(112, source: "accessory")]), id: id, now: 114)
+        let replayed = try stored(id)
+        XCTAssertEqual(Array(replayed.events.prefix(events.count)), events)
+        XCTAssertEqual(replayed.events.suffix(3).map(\.kind), ["resume", "source", "source"])
+        XCTAssertEqual(replayed.events, try page(restarted, id).record.events)
+    }
+
+    func testOpenUsesCurrentClockAndFirstLibraryReadRecoversWriter() throws {
+        let service = FlightLogService(root: root)
+        let id = try start(service)
+        let saved = service.ingest(.points([point(101)]), id: id, now: 101)
+        let active = try page(service, id).record.summary
+        XCTAssertNil(active.ended)
+        XCTAssertGreaterThan(active.duration, saved.active?.duration ?? 0)
+        let cold = FlightLogService(root: root)
+        let index = try cold.library(.init(action: "list"))
+        let list = try XCTUnwrap(JSONSerialization.jsonObject(with: index.data) as? [String: Any])
+        XCTAssertEqual(list["activeId"] as? String, id)
+        XCTAssertEqual(try page(FlightLogService(root: root), id).record.summary.state, "interrupted")
+    }
+
+    func testMinorFutureSkewDoesNotHideFixOrTriggerFalseRollback() throws {
+        let service = FlightLogService(root: root)
+        let id = try start(service)
+        let next = service.ingest(.points([point(105)]), id: id, now: 101)
+        XCTAssertEqual(next.latest?.time, 105)
+        _ = try service.control(.init(action: "pause", id: id), now: 102)
+        XCTAssertNotEqual(try stored(id).summary.discontinuousTime, true)
+    }
+
     private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     private var directory: URL { root.appendingPathComponent("FlightLog") }
 
@@ -390,7 +585,10 @@ final class FlightLogServiceTests: XCTestCase {
         let baseline = try stored(baselineID)
 
         let id = try start(service)
-        let first = FlightLogPressure(time: 100.25, hPa: 990, relativeM: 0)
+        // Core Motion may timestamp its initial packet slightly before the
+        // start callback. A stale sample, or one from a pause, is not valid.
+        _ = service.ingest(.pressure(.init(time: 98.9, hPa: 950)), id: id, now: 100)
+        let first = FlightLogPressure(time: 99.5, hPa: 990, relativeM: 0)
         let second = FlightLogPressure(time: 102.5, hPa: 800, relativeM: 2_000)
         XCTAssertNil(service.ingest(.pressure(first), id: id, now: 101).latest)
         _ = service.ingest(.points(positions), id: id, now: 103)

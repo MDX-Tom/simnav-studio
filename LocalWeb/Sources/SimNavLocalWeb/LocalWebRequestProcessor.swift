@@ -102,6 +102,7 @@ struct LocalWebRequestProcessor: Sendable {
     /// per-process CSRF write token and loopback Host/Origin checks) so GET
     /// requests cannot trigger side effects.
     private static let postOnlyAPIPathMessages: [String: String] = [
+        "/api/route/track-match": "Track matching requires POST.",
         "/api/route/fr24-match": "FR24 route matching requires POST.",
         "/api/telemetry/config": "Telemetry configuration requires POST.",
         "/api/log": "Flight Log requires POST.",
@@ -212,7 +213,7 @@ struct LocalWebRequestProcessor: Sendable {
         )
         switch request.normalizedPath {
         case "/api/log/import":
-            specification = (512 * 1_024 * 1_024, "512 MiB", ["gpx", "kml", "csv"], "Flight log")
+            specification = (512 * 1_024 * 1_024, "512 MiB", ["gpx", "kml", "csv", "simnavlog"], "Flight log")
         case "/api/databases/import":
             specification = (
                 Self.maxDatabaseUploadBytes,
@@ -242,13 +243,13 @@ struct LocalWebRequestProcessor: Sendable {
         }
 
         let encodedName = request.headerValue("X-SimNav-Filename") ?? ""
-        let decodedName = encodedName.removingPercentEncoding ?? encodedName
-        let fileName = URL(fileURLWithPath: decodedName).lastPathComponent
-        guard !fileName.isEmpty,
-              !decodedName.contains("/"),
-              !decodedName.contains("\\"),
-              fileName == decodedName,
-              specification.extensions.contains(URL(fileURLWithPath: fileName).pathExtension.lowercased()) else {
+        let invalidCharacters = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/\\:*?\"<>|"))
+        guard let decodedName = encodedName.removingPercentEncoding,
+              !decodedName.isEmpty, decodedName.utf8.count <= 255,
+              decodedName.rangeOfCharacter(from: invalidCharacters) == nil,
+              decodedName.range(of: #"^(CON|NUL|PRN|AUX|COM[1-9]|LPT[1-9]) *\."#,
+                                options: [.regularExpression, .caseInsensitive]) == nil,
+              specification.extensions.contains((decodedName as NSString).pathExtension.lowercased()) else {
             return .reject(errorResponse(
                 "A valid \(specification.uploadKind.lowercased()) filename is required.",
                 status: 400,
@@ -259,6 +260,8 @@ struct LocalWebRequestProcessor: Sendable {
         let uploadRoot = settings.dataRoot
             .appendingPathComponent("Uploads", isDirectory: true)
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let fileName = request.normalizedPath == "/api/log/import"
+            ? "upload." + (decodedName as NSString).pathExtension.lowercased() : decodedName
         let uploadURL = uploadRoot.appendingPathComponent(fileName).standardizedFileURL
         guard uploadURL.deletingLastPathComponent() == uploadRoot.standardizedFileURL else {
             return .reject(errorResponse("Invalid upload path.", status: 400, request: request))

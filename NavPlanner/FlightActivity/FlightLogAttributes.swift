@@ -18,6 +18,9 @@ struct FlightLogAttributes: ActivityAttributes, Sendable {
         let groundSpeedKnots: Int?
         var trueTrack: Int?
         var distanceNM: Int?
+        var distanceM: Double?
+        var altitudeM: Double?
+        var speedMps: Double?
     }
 
     struct ContentState: Codable, Hashable, Sendable {
@@ -27,6 +30,7 @@ struct FlightLogAttributes: ActivityAttributes, Sendable {
         let fix: Date?
         var readings: Readings?
         var metric: Bool?
+        var language: String?
     }
 
     enum Phase: Sendable {

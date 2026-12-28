@@ -671,6 +671,7 @@ export function createCalculatePage(context) {
     state.calculateFuelKg = candidateFuelKg;
     const finalProfile = buildCalculateProfile();
     state.calculateProfileData = finalProfile;
+    context.onProfileChange?.();
     const finalBreakdown = finalProfile ? computePlannedFuelBreakdown(finalProfile) : null;
     const finalRequiredKg = finalBreakdown ? finalBreakdown.requiredBlockFuel : 0;
     const finalShortfallKg = Math.max(0, finalRequiredKg - candidateFuelKg);
@@ -1879,6 +1880,7 @@ export function createCalculatePage(context) {
     state.calculateOnlineWeatherError = "";
     state.calculateRouteSignature = "";
     state.calculateProfileData = null;
+    context.onProfileChange?.();
     lastAppliedOverrideSnapshot = "";
     lastTelemetryAlongNm = null;
     lastTelemetryRouteSignature = "";
@@ -4142,6 +4144,7 @@ export function createCalculatePage(context) {
     }
     const profile = buildCalculateProfile();
     state.calculateProfileData = profile;
+    context.onProfileChange?.();
     if (!profile) {
       if (elements.calcStatusText) {
         elements.calcStatusText.textContent = t("calculate.statusNoRoute");

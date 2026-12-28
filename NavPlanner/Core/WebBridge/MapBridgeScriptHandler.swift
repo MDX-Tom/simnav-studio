@@ -8,17 +8,22 @@ final class MapBridgeScriptHandler: NSObject, WKScriptMessageHandler, WKScriptMe
     var pickLogFile: (() async throws -> URL?)?
     var shareLogFile: ((URL) throws -> Void)?
 
+    private func isTrusted(_ frame: WKFrameInfo) -> Bool {
+        guard frame.isMainFrame, let url = frame.request.url else { return false }
+        if url.absoluteString == "navplanner://app/map.html" { return true }
+        guard url.isFileURL, let bundled = Bundle.main.url(forResource: "map", withExtension: "html", subdirectory: "Web") else {
+            return false
+        }
+        return url.resolvingSymlinksInPath().standardizedFileURL == bundled.resolvingSymlinksInPath().standardizedFileURL
+    }
+
     func userContentController(
         _ userContentController: WKUserContentController,
         didReceive message: WKScriptMessage,
         replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void
     ) {
         if message.name == "flightLog" {
-            let url = message.frameInfo.request.url
-            let bundled = Bundle.main.url(forResource: "map", withExtension: "html", subdirectory: "Web")
-            let trusted = url?.absoluteString == "navplanner://app/map.html"
-                || (url?.isFileURL == true && url?.standardizedFileURL == bundled?.standardizedFileURL)
-            guard message.frameInfo.isMainFrame, trusted, let environment,
+            guard isTrusted(message.frameInfo), let environment,
                   let body = message.body as? String, body.utf8.count <= 6_500_000,
                   let command = try? JSONDecoder().decode(FlightLogCommand.self, from: Data(body.utf8)),
                   command.action == "shareImage" || body.utf8.count <= 2_000_000 else {
@@ -42,7 +47,7 @@ final class MapBridgeScriptHandler: NSObject, WKScriptMessageHandler, WKScriptMe
                             guard let share = self.shareLogFile else { throw FlightLogError("unavailable") }
                             try share(file)
                         } catch {
-                            try? FileManager.default.removeItem(at: file)
+                            FlightLogExports.remove(file)
                             throw error
                         }
                     }
@@ -53,8 +58,7 @@ final class MapBridgeScriptHandler: NSObject, WKScriptMessageHandler, WKScriptMe
             }
             return
         }
-        guard message.frameInfo.isMainFrame, message.name == "workspace",
-              let url = message.frameInfo.request.url, url.isFileURL || url.scheme == "navplanner" else {
+        guard message.name == "workspace", isTrusted(message.frameInfo) else {
             replyHandler(nil, nil)
             return
         }
@@ -85,7 +89,7 @@ final class MapBridgeScriptHandler: NSObject, WKScriptMessageHandler, WKScriptMe
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let event = message.body as? [String: Any] else { return }
+        guard isTrusted(message.frameInfo), let event = message.body as? [String: Any] else { return }
         let type = navString(event["type"])
         if type == "runtimeDiagnostic" {
 #if DEBUG

@@ -1,6 +1,9 @@
-import { createLogMap } from "./log-map.js";
+import { createLogMap, trackLegend } from "./log-map.js";
 import { prepareTrackReference } from "../shared/route-exchange.js";
-import { createLogProfile, comparisonTimeline, importedGapLimit, isaCabinAltitudeMeters, planAltitudeAt, startsSegment, wallTimeEnd } from "./log-profile.js";
+import {
+  createLogProfile, comparisonTimeline, importedGapLimit, isaCabinAltitudeMeters,
+  planAltitudeAt, startsSegment, timeBound, wallTimeEnd,
+} from "./log-profile.js";
 import { attachAirportAutocomplete, createLogLibrary } from "./log-library.js";
 
 const defaults = {
@@ -54,20 +57,9 @@ function downsampleForTrackMatch(points, maxCount = 550) {
   return picked.map(toPayload);
 }
 
-function firstAfter(points, time) {
-  let left = 0;
-  let right = points.length;
-  while (left < right) {
-    const mid = (left + right) >>> 1;
-    if (points[mid].time <= time) left = mid + 1;
-    else right = mid;
-  }
-  return left;
-}
-
 // Seek to a measurement, never an interpolated position across a pause.
 function sampleIndex(points, time, gapLimit = 15, boundaries) {
-  const left = firstAfter(points, time);
+  const left = timeBound(points, time);
   if (!left) return -1;
   const previous = points[left - 1];
   const next = points[left];
@@ -77,15 +69,15 @@ function sampleIndex(points, time, gapLimit = 15, boundaries) {
   // A pause is already a hard boundary before the next fix arrives. Pressure
   // and position have independent samples, but share these recording windows.
   if (boundaries?.length) {
-    const windowIndex = firstAfter(boundaries, time);
-    if (boundaries[windowIndex - 1]?.kind === "pause" || firstAfter(boundaries, points[index].time) !== windowIndex) return -1;
+    const windowIndex = timeBound(boundaries, time);
+    if (boundaries[windowIndex - 1]?.kind === "pause" || timeBound(boundaries, points[index].time) !== windowIndex) return -1;
   }
   return index;
 }
 
 function verticalRate(points, index) {
   const last = points[index];
-  if (!finite(last?.altitudeM)) return null;
+  if (!finite(last?.altitudeM) || last.quality === "untimed") return null;
   const slopes = [];
   for (let i = index - 1; i >= 0; i--) {
     const point = points[i];
@@ -105,6 +97,7 @@ export function createFlightLog(context) {
   const libraryHost = document.getElementById("logLibrary");
   const settingsHost = document.getElementById("logSettings");
   const indicator = document.getElementById("logIndicator");
+  const pinned = document.getElementById("logPinned");
   const bridge = runtime.flightLog;
   const get = id => document.getElementById("fl-" + id);
   const show = (id, visible) => { const el = get(id); if (el) el.hidden = !visible; };
@@ -143,6 +136,14 @@ export function createFlightLog(context) {
   let viewModeChosen = false;
   let allRecords = [];
   let storageBytes = 0;
+  let lastStorageRead = -Infinity;
+  let inspecting = false;
+  let selectedIndex = -1;
+  let selectedMark = null;
+  let matching = false;
+  let matchedRoute = false;
+  let legendKey = "";
+  let alwaysRequested = false;
   let footprintsActive = false;
   let footprintsData = null;
   let detectedAirports = null;
@@ -199,14 +200,14 @@ export function createFlightLog(context) {
     return whole(ft) + " ft MSL";
   };
   const untimed = () => record?.points[0]?.quality === "untimed";
-  const orderedBySample = () => Boolean(record?.summary.discontinuousTime);
+  const orderedBySample = () => untimed() || Boolean(record?.summary.discontinuousTime);
   const isLive = () => Boolean(record && status.active?.id === record.summary.id);
   const capable = () => Boolean(status.device?.capable);
   const supportsActivities = () => capable() && status.device?.supportsLiveActivities !== false;
   const active = () => tab === "log" && !document.hidden;
   const shouldKeepMapVisible = () => Boolean(
     (active() && (record || footprintsActive))
-    || (keepOnMap && (record || footprintsActive)),
+    || (keepOnMap && record),
   );
   const canPlot = () => Boolean(record && (active() || keepOnMap));
 
@@ -214,10 +215,23 @@ export function createFlightLog(context) {
   const profile = createLogProfile({
     host: profileHost,
     t,
-    onTime: time => {
+    onTime: inspectTime,
+    onPreview: time => {
+      if (!record || playing || isLive()) return "";
+      const index = orderedBySample() ? Math.round(time) : sampleIndex(record.points, time, intervals.gapLimit, intervals.boundaries);
+      const point = record.points[index];
+      if (!point) return tr("noSample");
+      return [tr("peek"), untimed() ? "#" + (index + 1) : utc(point.time),
+        finite(point.altitudeM) && altitude(point.altitudeM) + " " + altitudeUnit(),
+        finite(point.speedMps) && speed(point.speedMps) + " " + speedUnit()].filter(Boolean).join(" · ");
+    },
+    onMark: () => {
+      if (isLive() || !record || !finite(cursorTime)) return;
       stopPlayback();
-      debriefMode = "cursor";
-      seek(time, false, true);
+      selectedMark = { index: selectedIndex, time: cursorTime };
+      get("reviewNote").value = "";
+      show("review-mark", true);
+      get("reviewNote").focus();
     },
   });
 
@@ -225,7 +239,12 @@ export function createFlightLog(context) {
     host: libraryHost,
     t,
     request,
-    open,
+    open: id => run(() => open(id)),
+    importArchive: () => run(importFile),
+    manage: (action, selection) => run(async () => {
+      await request(action, { selection });
+      if (action === "deleteMany") await loadLibraryList();
+    }),
     back,
     refresh,
     notify,
@@ -254,6 +273,7 @@ export function createFlightLog(context) {
   });
 
   function explain(error) {
+    if (error instanceof TypeError) return tr("error.network");
     const key = "log.error." + String(error?.message || error).split(": ").at(-1);
     return t(key) !== key ? t(key) : tr("error.file");
   }
@@ -264,14 +284,30 @@ export function createFlightLog(context) {
     const headers = file ? { "X-SimNav-Filename": encodeURIComponent(file.name) } : { "Content-Type": "application/json" };
     const response = await fetch(file ? "/api/log/import" : "/api/log",
       runtime.authorizeFetchOptions({ method: "POST", headers, body: file || body }));
-    if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || "network");
-    if (action !== "export") return response.json();
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(await response.blob());
-    link.download = "Flight-Log-" + params.id.slice(0, 8) + "." + params.options.format;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    if (!response.ok) {
+      const code = (await response.json().catch(() => ({}))).error;
+      if (response.status === 413) throw new Error("size");
+      if (response.status === 400) throw new Error(code && /^\w+$/.test(code) ? code : "invalid");
+      if (response.status >= 500 && ["storage", "unavailable"].includes(code)) throw new Error(code);
+      throw new Error(response.status >= 500 || response.status === 403 ? "network" : code || "file");
+    }
+    if (action !== "export" && action !== "archive") return response.json();
+    const name = action === "archive" ? "Flight-Log.simnavlog"
+      : `Flight-Log-${record?.summary.flight || params.id.slice(0, 8)}.${params.options.format}`;
+    const url = URL.createObjectURL(await response.blob());
+    try { download(url, name); }
+    finally { setTimeout(() => URL.revokeObjectURL(url), 30000); }
     return {};
+  }
+
+  function download(href, filename) {
+    const link = document.createElement("a");
+    link.href = href;
+    link.download = filename.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^\.+/, "");
+    document.body.appendChild(link);
+    try { link.click(); }
+    finally { link.remove(); }
+    notify(tr("downloaded"), "success");
   }
 
   function clearFootprints() {
@@ -286,12 +322,22 @@ export function createFlightLog(context) {
   async function request(action, params, file) {
     try {
       const result = await transport(action, params, file);
-      if (["delete", "edit", "import", "finish"].includes(action)) {
+      if (["delete", "deleteMany", "edit", "addMark", "import", "finish"].includes(action)) {
         librarySequence++;
         clearFootprints();
       }
-      if (action === "delete") {
-        if (params.id === record?.summary.id) resetRecord();
+      if (action === "delete" || action === "deleteMany") {
+        lastStorageRead = -Infinity;
+        for (const { id } of params.selection ?? [params]) {
+          library.clearDraft(id);
+          if (id === record?.summary.id) resetRecord();
+        }
+        if (action === "delete") {
+          // A refresh failure after a committed deletion is not a failed
+          // deletion. Keep the row removed and retry on the next list read.
+          const info = await transport("list").catch(() => null);
+          if (info) updateStorage(info.bytes);
+        }
       }
       if (action === "edit") {
         if (params.id === record?.summary.id) {
@@ -310,7 +356,12 @@ export function createFlightLog(context) {
       const file = bridge ? null : await runtime.pickLogFile();
       if (!bridge && !file) return;
       const summary = await request("import", {}, file);
-      if (summary.id) await open(summary.id);
+      if (finite(summary.imported)) {
+        await loadLibraryList();
+        const similar = summary.similar ? " " + tr("library.similar", { count: summary.similar }) : "";
+        notify(tr("library.importReport", summary) + similar, "success");
+      } else if (summary.id && active()) await open(summary.id);
+      else if (summary.id) await loadLibraryList();
     } catch (error) { notify(error.message); }
   }
 
@@ -325,13 +376,7 @@ export function createFlightLog(context) {
       await request("shareImage", { imageBase64: base64, filename });
       return;
     }
-    const link = document.createElement("a");
-    link.href = dataUrl;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    notify(tr("library.souvenirSaved"), "success");
+    download(dataUrl, filename);
   }
 
   function button(actionName, labelKey, kind = "ghost", extra = "") {
@@ -357,9 +402,19 @@ export function createFlightLog(context) {
 
   function pfdTile(id, labelKey) {
     return `<div class="log-pfd-tile">
-      <div class="log-pfd-label"><span id="fl-${id}Label" data-i18n="log.${labelKey}">${tr(labelKey)}</span><small id="fl-${id}Unit"></small></div>
+      <div class="log-pfd-label">
+        <span id="fl-${id}Label" data-i18n="log.${labelKey}">${tr(labelKey)}</span>
+        <small id="fl-${id}Unit"></small>
+      </div>
       <strong class="log-pfd-value" id="fl-${id}">—</strong>
     </div>`;
+  }
+
+  function pfdLabel(id, full, short) {
+    put(id + "Label", tr(full));
+    const node = get(id + "Label");
+    const compact = tr(short);
+    if (node.dataset.compact !== compact) node.dataset.compact = compact;
   }
 
   function fieldHTML(key, length, placeholderKey = "") {
@@ -426,35 +481,40 @@ export function createFlightLog(context) {
           </div>
           <div id="fl-accuracy" class="helper-text" hidden></div>
           <div class="log-btn-row is-primary-bar">${button("start", "start", "primary")}</div>
-          <div class="log-btn-row">
-            ${button("preview", "preflight")}
-            ${button("maps", "layer")}
-          </div>
+          <div id="fl-receiver-warning" class="helper-text" hidden></div>
           <div id="fl-permissions" class="log-btn-row" hidden>
             ${button("precision", "precision")}
             ${button("permissions", "permissions")}
           </div>
-          <div class="log-kv-list">
-            ${kvRow("sensor")}
-            ${kvRow("power", "currentPower")}
-            ${kvRow("bgSession")}
-            ${kvRow("battery")}
-            ${kvRow("layer")}
-          </div>
-          <label class="log-switch-row" id="fl-sessionMap">
-            <div><strong data-i18n="log.offlineOnce">${tr("offlineOnce")}</strong></div>
-            <span class="settings-switch">
-              <input id="fl-offlineOnly" type="checkbox"/>
-              <span class="settings-switch-track" aria-hidden="true"><i></i></span>
-            </span>
-          </label>
-          <div class="helper-text" data-i18n="log.privacy">${tr("privacy")}</div>
         </div>
-
+        <details class="log-details" id="fl-preflight">
+          <summary data-i18n="log.prepareOptions">${tr("prepareOptions")}</summary>
+          <div class="log-details-body">
+            <div class="log-btn-row">
+              ${button("preview", "preflight")}
+              ${button("maps", "layer")}
+            </div>
+            <div id="fl-signal-details" class="log-kv-list">
+              ${kvRow("sensor")}
+              ${kvRow("power", "currentPower")}
+              ${kvRow("bgSession")}
+              ${kvRow("battery")}
+              ${kvRow("layer")}
+            </div>
+            <label class="log-switch-row" id="fl-sessionMap">
+              <div><strong data-i18n="log.offlineOnce">${tr("offlineOnce")}</strong></div>
+              <span class="settings-switch">
+                <input id="fl-offlineOnly" type="checkbox"/>
+                <span class="settings-switch-track" aria-hidden="true"><i></i></span>
+              </span>
+            </label>
+            <div class="helper-text" data-i18n="log.privacy">${tr("privacy")}</div>
+          </div>
+        </details>
         <details class="log-details" id="fl-always-banner" hidden>
           <summary data-i18n="log.alwaysTitle">${tr("alwaysTitle")}</summary>
           <div class="log-details-body">
-            <span class="helper-text" data-i18n="log.alwaysHint">${tr("alwaysHint")}</span>
+            <span id="fl-always-hint" class="helper-text" data-i18n="log.alwaysHint">${tr("alwaysHint")}</span>
             ${button("always", "alwaysUpgrade")}
           </div>
         </details>
@@ -490,7 +550,7 @@ export function createFlightLog(context) {
             <div class="log-stat-tile"><span data-i18n="log.careerDistance">${tr("careerDistance")}</span><strong id="fl-stat-dist">—</strong></div>
             <div class="log-stat-tile"><span data-i18n="log.careerTime">${tr("careerTime")}</span><strong id="fl-stat-time">—</strong></div>
             <div class="log-stat-tile"><span data-i18n="log.careerFlights">${tr("careerFlights")}</span><strong id="fl-stat-count">0</strong></div>
-            <div class="log-stat-tile"><span data-i18n="log.careerAirports">${tr("careerAirports")}</span><strong id="fl-stat-airports">0</strong></div>
+            <button type="button" data-log="airports" class="log-stat-tile"><span data-i18n="log.careerAirports">${tr("careerAirports")}</span><strong id="fl-stat-airports">0</strong></button>
           </div>
           <div id="fl-career-records" class="log-records-foot"></div>
           <div class="log-btn-row">
@@ -521,10 +581,10 @@ export function createFlightLog(context) {
           </div>
           <div class="log-card-head log-status-row">
             <div class="log-status-copy">
-              <span id="fl-health" class="log-pill" aria-live="polite"></span>
+              <button type="button" id="fl-health" class="log-pill" aria-live="polite" data-log="returnLive" disabled></button>
               <span id="fl-errors" class="log-lib-meta"></span>
             </div>
-            <div id="fl-extra" hidden>${button("activity", "restart")}</div>
+            <button type="button" class="log-text-action" id="fl-more" data-log="moreLive" aria-controls="fl-flight-options" aria-expanded="false" hidden>•••</button>
           </div>
           <div class="log-pfd-grid">
             ${pfdTile("alt", "alt")}
@@ -578,7 +638,7 @@ export function createFlightLog(context) {
           <!-- Playback & map controls -->
           <div id="fl-playback-bar" class="log-playback-bar" hidden>
             ${button("play", "play")}
-            <div class="log-speed-group" role="group" aria-label="${tr("playSpeed")}" data-i18n-aria-label="log.playSpeed">
+            <div class="log-speed-group" id="fl-play-speed" role="group" aria-label="${tr("playSpeed")}" data-i18n-aria-label="log.playSpeed">
               ${playSpeeds.map(s => `<button type="button" class="log-speed-btn${s === playSpeed ? " active" : ""}" aria-pressed="${s === playSpeed}" data-log-speed="${s}">${s}×</button>`).join("")}
             </div>
             ${button("summaryReset", "toSummary")}
@@ -590,18 +650,28 @@ export function createFlightLog(context) {
             ${button("keepMap", "keepMap")}
           </div>
 
-          <div class="log-color-bar" id="fl-color-bar">
-            <span data-i18n="log.trackColor">${tr("trackColor")}</span>
-            <div class="level-options" role="radiogroup" aria-label="${tr("trackColor")}" data-i18n-aria-label="log.trackColor">
-              <label><input type="radio" name="logColorMode" value="teal" data-log-color="teal"/><span data-i18n="log.color.teal">${tr("color.teal")}</span></label>
-              <label><input type="radio" name="logColorMode" value="altitude" data-log-color="altitude"/><span data-i18n="log.color.altitude">${tr("color.altitude")}</span></label>
-              <label><input type="radio" name="logColorMode" value="speed" data-log-color="speed"/><span data-i18n="log.color.speed">${tr("color.speed")}</span></label>
-              <label><input type="radio" name="logColorMode" value="quality" data-log-color="quality"/><span data-i18n="log.color.quality">${tr("color.quality")}</span></label>
+          <div class="log-flight-options" id="fl-flight-options">
+            <div class="log-color-bar" id="fl-color-bar">
+              <span data-i18n="log.trackColor">${tr("trackColor")}</span>
+              <div class="level-options" role="radiogroup" aria-label="${tr("trackColor")}" data-i18n-aria-label="log.trackColor">
+                <label><input type="radio" name="logColorMode" value="teal" data-log-color="teal"/><span data-i18n="log.color.teal">${tr("color.teal")}</span></label>
+                <label><input type="radio" name="logColorMode" value="altitude" data-log-color="altitude"/><span data-i18n="log.color.altitude">${tr("color.altitude")}</span></label>
+                <label><input type="radio" name="logColorMode" value="speed" data-log-color="speed"/><span data-i18n="log.color.speed">${tr("color.speed")}</span></label>
+                <label><input type="radio" name="logColorMode" value="quality" data-log-color="quality"/><span data-i18n="log.color.quality">${tr("color.quality")}</span></label>
+              </div>
             </div>
+            <div id="fl-legend" class="log-color-legend" hidden></div>
+            <div id="fl-extra" hidden>${button("activity", "restart")}</div>
           </div>
         </div>
 
-        <div id="fl-profile"></div>
+        <div id="fl-profile">
+          <div id="fl-review-mark" class="log-mark-note-row" hidden>
+            <input id="fl-reviewNote" maxlength="256" autocomplete="off" data-i18n-placeholder="log.markNote" placeholder="${tr("markNote")}"/>
+            ${button("saveMark", "library.save")}
+            ${button("cancelMark", "cancel")}
+          </div>
+        </div>
 
         <!-- Auto-detected Airports + Real-to-Sim Route Match (Debrief) -->
         <div id="fl-detect-card" class="log-card" hidden>
@@ -611,13 +681,18 @@ export function createFlightLog(context) {
           </div>
           <div id="fl-detect-body" class="log-detect-banner">
             <div>
-              <strong id="fl-detect-airports"></strong>
+              <strong id="fl-detect-airports" class="log-airport-links"></strong>
               <span id="fl-detect-runways"></span>
             </div>
             ${button("applyDetected", "detect.apply")}
           </div>
           <div class="log-btn-row" id="fl-match-row">
-            ${button("matchPlan", "matchPlan", "primary")}
+            ${button("matchPlan", "matchPlan")}
+          </div>
+          <div class="log-btn-row" id="fl-match-next" hidden>
+            ${button("enablePlan", "enablePlan")}
+            ${button("toPlan", "toPlan")}
+            ${button("toCalc", "toCalc")}
           </div>
         </div>
 
@@ -639,7 +714,7 @@ export function createFlightLog(context) {
           </div>
           <div id="fl-cabin-box" class="log-phase-grid" hidden>
             <div class="log-phase-item"><span data-i18n="log.cabinPeak">${tr("cabinPeak")}</span><strong id="fl-ph-cabinPeak">—</strong></div>
-            <div class="log-phase-item"><span data-i18n="log.cabinRate">${tr("cabinRate")}</span><strong id="fl-ph-cabinRate">—</strong></div>
+            <button type="button" class="log-phase-item" data-log="peakRate"><span data-i18n="log.cabinRate">${tr("cabinRate")}</span><strong id="fl-ph-cabinRate">—</strong></button>
           </div>
         </div>
 
@@ -647,6 +722,7 @@ export function createFlightLog(context) {
         <div class="log-card" id="fl-compare">
           <div class="log-card-head">
             <div class="subheading" data-i18n="log.compare">${tr("compare")}</div>
+            <span class="log-lib-meta" id="fl-compare-source" hidden></span>
           </div>
           <div class="log-btn-row">
             ${button("plan", "comparePlan")}
@@ -656,6 +732,11 @@ export function createFlightLog(context) {
             <div class="log-phase-item"><span data-i18n="log.compareXte">${tr("compareXte")}</span><strong id="fl-cmp-xte">—</strong></div>
             <div class="log-phase-item"><span data-i18n="log.compareAlt">${tr("compareAlt")}</span><strong id="fl-cmp-alt">—</strong></div>
             <div class="log-phase-item"><span data-i18n="log.compareDist">${tr("compareDist")}</span><strong id="fl-cmp-dist">—</strong></div>
+          </div>
+          <div id="fl-xte-summary" class="log-compare-metrics" hidden>
+            <button type="button" class="log-phase-item" data-log="leftPeak"><span data-i18n="log.maxLeft">${tr("maxLeft")}</span><strong id="fl-leftPeak">—</strong></button>
+            <button type="button" class="log-phase-item" data-log="rightPeak"><span data-i18n="log.maxRight">${tr("maxRight")}</span><strong id="fl-rightPeak">—</strong></button>
+            <div class="log-phase-item"><span data-i18n="log.rms">${tr("rms")}</span><strong id="fl-rms">—</strong></div>
           </div>
           <div class="helper-text" id="fl-noReference" data-i18n="log.noReference">${tr("noReference")}</div>
         </div>
@@ -687,7 +768,7 @@ export function createFlightLog(context) {
       </div>
     `;
 
-    get("profile").append(profileHost);
+    get("profile").prepend(profileHost);
     if (context.searchAirports) {
       attachAirportAutocomplete(get("departure"), context.searchAirports);
       attachAirportAutocomplete(get("arrival"), context.searchAirports);
@@ -736,7 +817,7 @@ export function createFlightLog(context) {
 
   function age(point) {
     const delta = point && Date.now() / 1000 - point.time;
-    return finite(delta) && delta >= -1 ? Math.max(0, delta) : Infinity;
+    return finite(delta) && delta >= -5 ? Math.max(0, delta) : Infinity;
   }
 
   function hint(key, fallback = "waiting") {
@@ -779,7 +860,10 @@ export function createFlightLog(context) {
     put("sensor", tr("receiver." + device.receiver));
     const powerKey = device.power === "max" ? "maxPower" : device.power === "navigation" ? "navigation" : (device.power || "auto");
     put("currentPower", hint(powerKey, "auto"));
-    put("bgSession", device.backgroundSessionActive ? tr("bgActive") : tr("bgStandby"));
+    const session = device.backgroundSessionActive;
+    const recording = status.active?.state === "recording";
+    const sessionKey = session == null ? "bgRequested" : session ? "bgActive" : "bgInactive";
+    put("bgSession", tr(recording ? sessionKey : "bgStandby"));
     const battery = finite(device.battery) ? whole(device.battery * 100) + "%" : "";
     put("battery", [battery, device.charging && tr("charge"), device.lowPower && tr("saver"),
       ["serious", "critical"].includes(device.thermal) && tr("hot")].filter(Boolean).join(" · ") || "—");
@@ -792,10 +876,17 @@ export function createFlightLog(context) {
     }
     const previewBtn = action("preview");
     if (previewBtn) previewBtn.textContent = preview || status.authorizing ? tr("stopCheck") : tr("preflight");
+    const external = device.receiver === "wifiOnly";
+    show("receiver-warning", external);
+    put("receiver-warning", tr("checkHint"));
+    if (external || status.authorizing || preview) get("preflight").open = true;
     show("permissions", !good && device.authorization !== "notDetermined");
     const precBtn = action("precision");
     if (precBtn) precBtn.hidden = device.authorization !== "approximate";
-    show("always-banner", good && device.authorizationScope === "whenInUse");
+    show("always-banner", good && device.authorizationScope === "whenInUse" && !status.authorizing);
+    if (alwaysRequested && device.authorizationScope === "always") alwaysRequested = false;
+    put("always-hint", tr(alwaysRequested ? "alwaysCheck" : "alwaysHint"));
+    action("always").hidden = alwaysRequested;
   }
 
   function title(summary) {
@@ -814,7 +905,7 @@ export function createFlightLog(context) {
     return size.toFixed(unit ? 1 : 0) + " " + units[unit];
   }
 
-  function renderCareerAndLogbook() {
+  function renderCareerAndLogbook(updateList = true) {
     if (get("logbook").hidden || libraryVisible) return;
     const finished = allRecords.filter(r => r.state === "finished");
     let totalDistM = 0;
@@ -836,12 +927,21 @@ export function createFlightLog(context) {
     put("stat-airports", String(airports.size));
     put("career-storage", formatBytes(storageBytes));
 
-    const recordParts = [];
-    if (finite(maxAltM)) recordParts.push(`${tr("maxAlt")} ${formatAltLabel(maxAltM)}`);
-    if (finite(maxSpdMps)) recordParts.push(`${tr("maxSpeed")} ${speed(maxSpdMps)} ${speedUnit()}`);
-    put("career-records", recordParts.join(" · "));
+    const records = get("career-records");
+    records.replaceChildren();
+    for (const [key, peak, label] of [["maxAltitudeM", maxAltM, "maxAlt"], ["maxSpeedMps", maxSpdMps, "maxSpeed"]]) {
+      if (!finite(peak)) continue;
+      const flight = finished.find(item => item[key] === peak);
+      const link = document.createElement("button");
+      link.type = "button";
+      link.className = "log-text-action";
+      link.textContent = tr(label) + " " + (key === "maxAltitudeM" ? formatAltLabel(peak) : speed(peak) + " " + speedUnit());
+      link.addEventListener("click", () => run(() => open(flight.id)));
+      records.append(link);
+    }
+    action("airports").disabled = !airports.size;
 
-    show("career-records", recordParts.length > 0);
+    show("career-records", records.childElementCount > 0);
     const fpBtn = action("footprints");
     if (fpBtn) {
       fpBtn.disabled = finished.length === 0;
@@ -849,13 +949,14 @@ export function createFlightLog(context) {
       fpBtn.textContent = footprintsActive ? tr("footprintsOff") : tr("footprints");
     }
 
+    if (!updateList) return;
     library.renderLogbook(get("logbook-list"), {
       records: allRecords,
       activeId: status.active?.id || null,
       currentId: record?.summary.id || null,
       onChanged: () => {
         footprintsData = null;
-        renderCareerAndLogbook();
+        renderCareerAndLogbook(false);
       },
     });
   }
@@ -871,6 +972,7 @@ export function createFlightLog(context) {
     }
     allRecords = data.records || [];
     storageBytes = data.bytes || 0;
+    lastStorageRead = Date.now();
     put("storage", formatBytes(storageBytes));
     renderCareerAndLogbook();
   }
@@ -879,6 +981,54 @@ export function createFlightLog(context) {
     // A saved plan contains geometry only. The current calculator may be
     // showing an entirely different route, even if its endpoints match.
     return savedPlan ? null : context.planProfile?.();
+  }
+
+  // Scan every fix, yielding between batches so a large imported track
+  // cannot block input. Invalidate queued work on record/reference changes.
+  function updateDeviationSummary() {
+    const reference = referenceCache;
+    const points = record.points;
+    if (!summaryXteCache) {
+      summaryXteCache = { next: 0, count: 0, sum: 0, squares: 0, pending: false };
+    }
+    const stats = summaryXteCache;
+    if (stats.next < points.length) show("xte-summary", false);
+    function display() {
+      const ready = stats.count > 0 && stats.next >= points.length;
+      show("xte-summary", ready);
+      if (!ready) return;
+      for (const side of ["leftPeak", "rightPeak"]) {
+        const peak = stats[side];
+        action(side).disabled = !peak;
+        put(side, peak ? formatDistance(peak.distance) : "—");
+      }
+      put("rms", formatDistance(Math.sqrt(stats.squares / stats.count)));
+      if (!isLive() && debriefMode === "summary") put("cmp-xte", formatDistance(stats.sum / stats.count));
+    }
+    function step() {
+      stats.pending = false;
+      if (!active() || stats !== summaryXteCache || reference !== referenceCache || record?.points !== points) return;
+      const until = performance.now() + 5;
+      while (stats.next < points.length) {
+        const index = stats.next++;
+        const point = points[index];
+        const error = point.segment > 0 ? reference.nearest(point) : null;
+        if (error && finite(error.absM)) {
+          const side = error.signedM < 0 ? "leftPeak" : "rightPeak";
+          if (error.absM > (stats[side]?.distance ?? 0)) stats[side] = { index, distance: error.absM };
+          stats.sum += error.absM;
+          stats.squares += error.absM * error.absM;
+          stats.count++;
+        }
+        if (stats.next % 128 === 0 && performance.now() >= until) break;
+      }
+      if (stats.next < points.length) {
+        stats.pending = true;
+        requestAnimationFrame(step);
+      } else display();
+    }
+    if (stats.next >= points.length) display();
+    else if (!stats.pending) step();
   }
 
   function updateComparisonMetrics(point) {
@@ -890,7 +1040,13 @@ export function createFlightLog(context) {
         ? { kind: "plan", pts: record.summary.plan, profile: planProfile() }
         : null;
     show("compare-metrics", Boolean(activeRef));
-    if (!activeRef) return;
+    show("compare-source", Boolean(activeRef));
+    if (!activeRef) {
+      show("xte-summary", false);
+      summaryXteCache = null;
+      return;
+    }
+    put("compare-source", tr("compareSource", { name: activeRef.kind === "fr24" ? "FR24" : action("plan").textContent }));
 
     if (referenceCache?.source !== activeRef.pts) {
       const timeline = activeRef.kind === "fr24" ? comparisonTimeline(activeRef.pts) : null;
@@ -910,30 +1066,9 @@ export function createFlightLog(context) {
     }
 
     const isSummaryMode = !isLive() && debriefMode === "summary";
+    if (isSummaryMode && !summaryXteCache?.count) put("cmp-xte", "—");
+    updateDeviationSummary();
     if (isSummaryMode) {
-      const cacheKey = `${record.summary.id}:${version}:${activeRef.kind}:${activeRef.pts.length}`;
-      if (summaryXteCache?.key !== cacheKey) {
-        const pts = record.points || [];
-        const step = Math.max(1, Math.floor(pts.length / 180));
-        let sumAbs = 0, maxAbs = 0, count = 0;
-        for (let i = 0; i < pts.length; i += step) {
-          const p = pts[i];
-          if (!(p.segment > 0) || !finite(p.lat)) continue;
-          const xte = referenceCache.nearest(p);
-          if (!xte) continue;
-          sumAbs += xte.absM;
-          maxAbs = Math.max(maxAbs, xte.absM);
-          count++;
-        }
-        summaryXteCache = { key: cacheKey, avgM: count ? sumAbs / count : null, maxM: count ? maxAbs : null };
-      }
-      if (finite(summaryXteCache.avgM)) {
-        const avgStr = formatDistance(summaryXteCache.avgM);
-        const maxStr = formatDistance(summaryXteCache.maxM);
-        put("cmp-xte", `${avgStr} / ${maxStr}`);
-      } else {
-        put("cmp-xte", "—");
-      }
       put("cmp-alt", "—");
       return;
     }
@@ -1014,6 +1149,7 @@ export function createFlightLog(context) {
       const peakAlt = finite(phases.maxCabinAltitudeM) ? `${altitude(phases.maxCabinAltitudeM)} ${altitudeUnit()}` : "—";
       const minHpa = finite(phases.minCabinPressureHPa) ? ` (${phases.minCabinPressureHPa.toFixed(0)} hPa)` : "";
       put("ph-cabinPeak", peakAlt + minHpa);
+      action("peakRate").disabled = !finite(phases.maxCabinRateTime);
       put("ph-cabinRate", finite(phases.maxCabinRateMps) ? fmtRate(phases.maxCabinRateMps) : "—");
     }
   }
@@ -1042,7 +1178,18 @@ export function createFlightLog(context) {
     if (hasDetection) {
       const d = detectedAirports.departure;
       const a = detectedAirports.arrival;
-      put("detect-airports", `${d?.ident || "----"}  →  ${a?.ident || "----"}`);
+      const airportLinks = get("detect-airports");
+      airportLinks.replaceChildren();
+      for (const [entry, slot] of [[d, "departure"], [a, "arrival"]]) {
+        if (slot === "arrival") airportLinks.append(" → ");
+        if (!entry?.ident) { airportLinks.append("----"); continue; }
+        const link = document.createElement("button");
+        link.className = "log-text-action";
+        link.type = "button";
+        link.textContent = entry.ident;
+        link.addEventListener("click", () => run(() => context.openAirport(entry.ident, slot)));
+        airportLinks.append(link);
+      }
       const cleanRwy = r => String(r || "").replace(/^RWY?/i, "");
       const rwys = [
         d?.runway ? `${d.ident} RWY ${cleanRwy(d.runway)}` : d?.name,
@@ -1055,8 +1202,10 @@ export function createFlightLog(context) {
       if (applyBtn) applyBtn.hidden = !needsApply;
     }
     put("detect-badge", hasDetection ? tr("detect.localDb") : "");
-    show("match-row", hasRoutePair);
-    if (hasRoutePair) action("matchPlan").textContent = tr("matchPlan") + " · " + depIdent + " → " + arrIdent;
+    show("match-row", hasRoutePair && !matchedRoute);
+    show("match-next", matchedRoute);
+    if (hasRoutePair) action("matchPlan").textContent = matching ? tr("matchBusy")
+      : tr("matchPlan") + " · " + depIdent + " → " + arrIdent;
   }
 
   async function detectTrackAirports(currentRecord, token) {
@@ -1064,18 +1213,29 @@ export function createFlightLog(context) {
     const detection = ++detectionVersion;
     const valid = currentRecord.points.filter(p => p.segment > 0 && finite(p.lat) && finite(p.lon));
     if (valid.length < 2) return;
-    // Use moving takeoff/landing course if available so runway heading scoring works accurately.
-    const startRef = (finite(currentRecord.phases?.takeoffTime)
-      ? valid.find(p => p.time >= currentRecord.phases.takeoffTime && finite(p.course))
-      : null) || valid.find(p => finite(p.course)) || valid[0];
-    const endRef = (finite(currentRecord.phases?.landingTime)
-      ? valid.findLast(p => p.time <= currentRecord.phases.landingTime && finite(p.course))
-      : null) || valid.findLast(p => finite(p.course)) || valid[valid.length - 1];
+    // Bound the detection request to the takeoff/landing windows. A sparse
+    // cruise-only leg is not evidence for a runway; retain the airport fallback.
+    function endpoint(arrival) {
+      const edge = arrival ? valid.length - 1 : 0;
+      const fallback = valid[edge];
+      const time = arrival ? currentRecord.phases?.landingTime : currentRecord.phases?.takeoffTime;
+      let index = finite(time) ? timeBound(valid, time) - 1 : edge;
+      const candidate = valid[index];
+      if (!candidate || Math.abs(candidate.lat - fallback.lat) > 0.09 ||
+          Math.abs(((candidate.lon - fallback.lon + 540) % 360) - 180) * Math.cos(fallback.lat * Math.PI / 180) > 0.09) {
+        index = edge;
+      }
+      const fix = valid[index];
+      const from = Math.max(0, index - (arrival ? 200 : 100));
+      const to = Math.min(valid.length, index + (arrival ? 101 : 201));
+      const track = valid.slice(from, to).filter(p => p.segment === fix.segment)
+        .map(({ lat, lon, course, time, segment }) => ({ lat, lon, course, time, segment }));
+      const course = fix.course >= 0 && fix.course < 360 && (!finite(fix.speedMps) || fix.speedMps >= 20)
+        ? fix.course : null;
+      return { lat: fix.lat, lon: fix.lon, course, track };
+    }
     try {
-      const res = await context.detectAirports({
-        start: { lat: valid[0].lat, lon: valid[0].lon, course: startRef?.course },
-        end: { lat: valid[valid.length - 1].lat, lon: valid[valid.length - 1].lon, course: endRef?.course },
-      });
+      const res = await context.detectAirports({ start: endpoint(false), end: endpoint(true) });
       if (detection !== detectionVersion || token !== generation || record !== currentRecord) return;
       detectedAirports = res;
       renderDetectedAirports();
@@ -1086,14 +1246,15 @@ export function createFlightLog(context) {
 
   function details(point, i, time) {
     const prior = record.points[i - 1];
-    const secs = n => finite(n) ? n.toFixed(2) + " s" : "—";
+    const secs = n => finite(n) && n >= 0 ? n.toFixed(2) + " s" : "—";
     put("time", point && !untimed() ? new Date(point.time * 1000).toISOString().replace("T", " ") : "—");
     put("coordinates", point ? point.lat.toFixed(6) + ", " + point.lon.toFixed(6) : "—");
     put("hae", finite(point?.ellipsoidM) ? altitude(point.ellipsoidM) + " " + altitudeUnit() : "—");
     put("interval", secs(point && prior?.segment === point.segment ? point.time - prior.time : null));
     put("delay", secs(finite(point?.received) ? Math.max(0, point.received - point.time) : null));
-    put("speedAccuracy", finite(point?.speedAccuracy) ? point.speedAccuracy.toFixed(1) + " m/s" : "—");
-    put("courseAccuracy", finite(point?.courseAccuracy) ? whole(point.courseAccuracy) + "°" : "—");
+    put("speedAccuracy", finite(point?.speedAccuracy) && point.speedAccuracy >= 0
+      ? (point.speedAccuracy * (settings.metric ? 3.6 : 3600 / 1852)).toFixed(1) + " " + speedUnit() : "—");
+    put("courseAccuracy", finite(point?.courseAccuracy) && point.courseAccuracy >= 0 ? whole(point.courseAccuracy) + "°" : "—");
     const validP = pressureAt(time);
     put("cabin", validP ? validP.hPa.toFixed(1) + " hPa" : "—");
     const cabM = validP ? isaCabinAltitudeMeters(validP.hPa) : null;
@@ -1109,15 +1270,17 @@ export function createFlightLog(context) {
   function renderSummaryHero() {
     if (!record) return;
     const s = record.summary;
+    get("health").disabled = true;
+    selectedIndex = -1;
     setPill("health", untimed() ? tr("library.noTime") : tr("modeSummary"), "is-good");
     put("errors", `${whole(s.count)} ${tr("pointsWord")}`);
-    put("altLabel", tr("maxAlt"));
+    pfdLabel("alt", "maxAlt", "shortMaxAlt");
     put("altUnit", altitudeUnit());
     put("alt", altitude(s.maxAltitudeM));
-    put("groundLabel", tr("maxSpeed"));
+    pfdLabel("ground", "maxSpeed", "shortMaxSpeed");
     put("groundUnit", speedUnit());
     put("ground", speed(s.maxSpeedMps));
-    put("trackAngleLabel", tr("actual"));
+    pfdLabel("trackAngle", "actual", "shortDistance");
     put("trackAngleUnit", settings.metric ? "km" : "NM");
     put("trackAngle", finite(s.distanceM) ? (settings.metric ? (s.distanceM / 1000).toFixed(1) : (s.distanceM / 1852).toFixed(1)) : "—");
 
@@ -1128,8 +1291,7 @@ export function createFlightLog(context) {
     const latest = record.points.at(-1);
     put("source", latest ? hint("source." + latest.source, "source.import") : "—");
     put("cursor", !untimed() && record.points.length > 1 ? tr("scrubHint") : "");
-    const resetBtn = action("summaryReset");
-    if (resetBtn) resetBtn.hidden = true;
+    syncPlaybackControls();
     const peaks = [];
     if (finite(s.maxAltitudeM)) peaks.push(`${tr("maxAlt")} ${altitude(s.maxAltitudeM)} ${altitudeUnit()}`);
     if (finite(s.maxSpeedMps)) peaks.push(`${tr("maxSpeed")} ${speed(s.maxSpeedMps)} ${speedUnit()}`);
@@ -1137,6 +1299,46 @@ export function createFlightLog(context) {
     details(null, -1, null);
     updateComparisonMetrics(null);
     if (canPlot()) mapLayer?.cursor(null, { follow: false });
+  }
+
+  function inspectTime(time) {
+    if (!record || !finite(time)) return;
+    stopPlayback();
+    debriefMode = "cursor";
+    inspecting = isLive();
+    seek(time, false, true);
+  }
+
+  function jumpTo(index) {
+    const point = record?.points[index];
+    if (!point) return;
+    profile.resetZoom();
+    inspectTime(orderedBySample() ? index : point.time);
+    if (active()) {
+      map.panTo([point.lat, point.lon + 360 * Math.round((map.getCenter().lng - point.lon) / 360)], { animate: false });
+      get("profile").scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  async function saveReviewMark() {
+    const text = get("reviewNote").value.trim();
+    if (!text || !record || isLive() || !selectedMark) return;
+    const { summary, points } = record;
+    const { index, time } = selectedMark;
+    const token = generation;
+    const point = points[index];
+    await request("addMark", {
+      id: summary.id, revision: summary.revision ?? summary.id, name: text,
+      sampleIndex: point ? index : null, markTime: point?.time ?? time,
+    });
+    if (token !== generation) return;
+    show("review-mark", false);
+    selectedMark = null;
+    if (await loadPages(summary.id, token)) {
+      render();
+      inspectTime(time);
+      notify(tr("added"), "success");
+    }
   }
 
   function seek(time, live = false, sample = false) {
@@ -1155,7 +1357,8 @@ export function createFlightLog(context) {
     const stale = live && (!status.latest || age(latest) > 15 || status.active.state !== "recording" || status.warning);
     const index = live ? (stale ? -1 : points.length - 1)
       : orderedBySample() ? (finite(time) ? Math.round(time) : -1)
-      : untimed() ? -1 : sampleIndex(points, time, intervals.gapLimit, intervals.boundaries);
+      : sampleIndex(points, time, intervals.gapLimit, intervals.boundaries);
+    selectedIndex = index;
     const point = points[index];
     let health = "noSample";
     let tone = "is-warn";
@@ -1181,17 +1384,18 @@ export function createFlightLog(context) {
       health = "status.finished";
       tone = "is-good";
     }
-    setPill("health", untimed() ? tr("library.noTime") : tr(health), tone);
-    put("errors", quality(point));
-    put("altLabel", tr("alt"));
+    get("health").disabled = !inspecting;
+    setPill("health", inspecting ? tr("returnLive") : untimed() ? tr("library.noTime") : tr(health), inspecting ? "is-inspecting" : tone);
+    put("errors", finite(point?.horizontalM) || finite(point?.verticalM) ? quality(point) : "");
+    pfdLabel("alt", "alt", "series.alt");
     put("altUnit", "MSL · " + altitudeUnit());
     put("alt", altitude(point?.altitudeM));
-    put("groundLabel", tr("ground"));
+    pfdLabel("ground", "ground", "series.spd");
     put("groundUnit", speedUnit());
     put("ground", speed(point?.speedMps));
-    put("trackAngleLabel", tr("trackAngle"));
+    pfdLabel("trackAngle", "trackAngle", "series.track");
     put("trackAngleUnit", "°T");
-    put("trackAngle", finite(point?.course) ? String(Math.round(point.course) % 360).padStart(3, "0") : "—");
+    put("trackAngle", finite(point?.course) && point.course >= 0 ? String(Math.round(point.course) % 360).padStart(3, "0") : "—");
     const rate = verticalRate(points, index);
     const vs = !finite(rate) ? "—" : settings.metric ? rate.toFixed(1) + " m/s" : whole(rate * 60 / 0.3048) + " fpm";
     const { validP, cabM } = details(point, index, orderedBySample() ? point?.time : time);
@@ -1205,8 +1409,7 @@ export function createFlightLog(context) {
     const delay = live && finite(age(measured)) ? tr("age", { seconds: Math.floor(age(measured)) }) + " · " : "";
     put("cursor", untimed() ? "" : delay + utc(stamp));
 
-    const resetBtn = action("summaryReset");
-    if (resetBtn) resetBtn.hidden = live;
+    syncPlaybackControls();
 
     const readoutParts = [
       finite(point?.altitudeM) ? `${altitude(point.altitudeM)} ${altitudeUnit()}` : "",
@@ -1214,7 +1417,8 @@ export function createFlightLog(context) {
       validP && cabM != null ? `${tr("cabinAltShort")} ${altitude(cabM)} ${altitudeUnit()} (${validP.hPa.toFixed(0)} hPa)` : "",
       !untimed() && finite(stamp) ? utc(stamp) : "",
     ].filter(Boolean);
-    profile.setReadout(readoutParts.join(" · "));
+    if (untimed() && index >= 0) readoutParts.unshift("#" + (index + 1));
+    profile.setReadout(readoutParts.join(" · "), !isLive() && !playing && finite(time) && (!orderedBySample() || Boolean(point)));
 
     updateComparisonMetrics(point);
     if (!live) profile.cursor(time);
@@ -1228,6 +1432,9 @@ export function createFlightLog(context) {
     lastTimeline = key;
     const entries = events.map(event => ({
       time: event.time,
+      sampleIndex: event.sampleIndex,
+      lat: event.lat,
+      lon: event.lon,
       name: hint("event." + event.kind, "event.mark"),
       text: event.kind === "interruption" ? hint("error." + event.text, "lost") : event.text,
     }));
@@ -1250,7 +1457,7 @@ export function createFlightLog(context) {
     const list = get("eventList");
     list.replaceChildren();
     show("markers", entries.length > 0);
-    entries.sort((a, b) => a.time - b.time);
+    if (!orderedBySample()) entries.sort((a, b) => a.time - b.time);
     let cursor = 0;
     const makeRow = (label, detail, onClick) => {
       const btn = document.createElement("button");
@@ -1268,10 +1475,13 @@ export function createFlightLog(context) {
       const limit = Math.min(entries.length, cursor + 50);
       while (cursor < limit) {
         const e = entries[cursor++];
-        list.append(makeRow(e.name + " · " + utc(e.time), e.text || "", () => {
-          stopPlayback();
-          debriefMode = "cursor";
-          seek(e.time);
+        const stamp = untimed() ? (finite(e.sampleIndex) ? "#" + (e.sampleIndex + 1) : "") : utc(e.time);
+        list.append(makeRow([e.name, stamp].filter(Boolean).join(" · "), e.text || "", () => {
+          if (!orderedBySample()) return inspectTime(e.time);
+          const index = e.sampleIndex ?? record.points.findIndex(p =>
+            (finite(e.lat) && finite(e.lon) ? p.lat === e.lat && p.lon === e.lon : p.time === e.time));
+          if (index >= 0) jumpTo(index);
+          else if (finite(e.lat) && finite(e.lon)) map.panTo([e.lat, e.lon]);
         }));
       }
       if (cursor < entries.length) {
@@ -1287,13 +1497,11 @@ export function createFlightLog(context) {
     put("elapsed", untimed() || orderedBySample() ? "—" : formatDuration((summary.ended ?? Date.now() / 1000) - summary.started));
     put("duration", untimed() ? "—" : formatDuration(summary.duration));
     put("actual", formatDistance(summary.distanceM));
-    // Prefer moving/bounded average speed from FlightLogPhaseSummary (fixes avgSpeed > maxSpeed anomaly).
+    // The moving mean includes timed inferred legs as well as measured ones.
     const boundedAvg = record.phases?.avgGroundSpeedMps;
     const travelTime = summary.covered + intervals.sparse;
     const rawAvg = travelTime > 0 ? summary.distanceM / travelTime : null;
-    const effectiveAvg = finite(boundedAvg)
-      ? boundedAvg
-      : (finite(rawAvg) && finite(summary.maxSpeedMps) ? Math.min(rawAvg, summary.maxSpeedMps) : rawAvg);
+    const effectiveAvg = finite(boundedAvg) ? boundedAvg : rawAvg;
     put("avgSpeed", finite(effectiveAvg) ? speed(effectiveAvg) + " " + speedUnit() : "—");
     put("maxSpeed", finite(summary.maxSpeedMps) ? speed(summary.maxSpeedMps) + " " + speedUnit() : "—");
     put("maxAlt", finite(summary.maxAltitudeM) ? altitude(summary.maxAltitudeM) + " " + altitudeUnit() : "—");
@@ -1318,18 +1526,32 @@ export function createFlightLog(context) {
     }
   }
 
+  function syncPlaybackControls() {
+    const review = !isLive();
+    const canPlay = review && !untimed() && record.points.length > 1;
+    const canReset = review && debriefMode === "cursor";
+    action("play").hidden = !canPlay;
+    action("summaryReset").hidden = !canReset;
+    show("play-speed", canPlay);
+    show("playback-bar", canPlay || canReset);
+  }
+
   function togglePlayback() {
-    if (!record || isLive() || untimed() || !record.points.length) return;
+    if (!record || isLive() || untimed() || record.points.length < 2) return;
     if (playing) {
       stopPlayback();
+      seek(cursorTime, false, true);
       return;
     }
+    show("review-mark", false);
+    selectedMark = null;
     playing = true;
     debriefMode = "cursor";
     const bySample = orderedBySample();
     const minT = bySample ? 0 : record.summary.started;
-    const maxT = bySample ? Math.max(0, record.points.length - 1) : (record.summary.ended ?? record.points.at(-1)?.time ?? minT);
+    const maxT = bySample ? Math.max(0, record.points.length - 1) : wallTimeEnd(record);
     if (!finite(cursorTime) || cursorTime >= maxT) cursorTime = minT;
+    seek(cursorTime, false, true);
     const playBtn = action("play");
     if (playBtn) {
       playBtn.textContent = tr("pausePlay");
@@ -1343,8 +1565,8 @@ export function createFlightLog(context) {
       const advance = bySample ? dt * Math.max(1, playSpeed / 2) : dt * playSpeed;
       const nextTime = (cursorTime ?? minT) + advance;
       if (nextTime >= maxT) {
-        seek(maxT, false, true);
         stopPlayback();
+        seek(maxT, false, true);
         return;
       }
       seek(nextTime, false, true);
@@ -1355,9 +1577,31 @@ export function createFlightLog(context) {
 
   function syncMapOverlayContext() {
     const showOverlays = active() && (Boolean(record) || footprintsActive);
+    pinned.hidden = active() || !keepOnMap || !record?.points.length;
+    pinned.lastElementChild.setAttribute("aria-label", tr("unpin"));
     context.review(showOverlays);
     if (mapLayer) {
       mapLayer.setVisible(shouldKeepMapVisible());
+    }
+  }
+
+  function renderLegend() {
+    const dark = context.isDark();
+    const key = [colorMode, settings.metric, currentLanguage(), dark].join(":");
+    if (legendKey === key) return;
+    legendKey = key;
+    const legend = get("legend");
+    const scale = trackLegend(colorMode, settings.metric, dark, t);
+    legend.hidden = !scale;
+    legend.replaceChildren();
+    if (!scale) return;
+    legend.style.setProperty("--bands", scale.colors.map((c, i) =>
+      `${c} ${100 * i / scale.colors.length}% ${100 * (i + 1) / scale.colors.length}%`).join(","));
+    legend.title = (scale.thresholds || scale.labels).join(" · ");
+    for (const text of scale.labels) {
+      const label = document.createElement("span");
+      label.textContent = text;
+      legend.append(label);
     }
   }
 
@@ -1377,7 +1621,8 @@ export function createFlightLog(context) {
       gapLimit: intervals.gapLimit,
       live,
       waiting,
-      follow: active() && live && follow && running && !waiting,
+      inspecting,
+      follow: active() && live && !inspecting && follow && running && !waiting,
       comparePlan,
       compareFR24,
       planProfile: comparePlan ? planProfile() : null,
@@ -1393,7 +1638,8 @@ export function createFlightLog(context) {
     if (shouldKeepMapVisible()) {
       mapLayer.render(record, options);
     }
-    const heldTime = active() && !libraryVisible ? profile.render(record, options) : null;
+    if (active() && !libraryVisible) profile.render(record, options);
+    renderLegend();
 
     const heroCard = get("hero-card");
     if (heroCard) heroCard.classList.toggle("is-live-card", live);
@@ -1418,9 +1664,15 @@ export function createFlightLog(context) {
     show("noReference", !hasReference);
     show("map-controls", record.points.length > 0);
     show("color-bar", record.points.length > 0);
-    show("live-actions", live && !activeDialog);
+    if (!running && activeDialog === "mark") {
+      activeDialog = "";
+      show("mark-box", false);
+    }
+    show("live-actions", live && activeDialog !== "finish");
+    show("more", live);
+    get("more").setAttribute("aria-label", tr("moreLive"));
+    show("flight-options", !live || get("more").ariaExpanded === "true");
     show("review-actions", !live);
-    show("playback-bar", !live && !untimed() && record.points.length > 1);
     show("extra", live && supportsActivities() && settings.liveActivity && status.active.state !== "interrupted");
     action("pause").hidden = !running;
     action("resume").hidden = running;
@@ -1451,8 +1703,8 @@ export function createFlightLog(context) {
     renderDetectedAirports();
 
     const origin = orderedBySample() ? 0 : record.points[0]?.time ?? summary.started;
-    if (live && finite(heldTime)) {
-      seek(heldTime, false, true);
+    if (live && inspecting) {
+      seek(cursorTime, false, true);
     } else if (live) {
       seek(Date.now() / 1000, true, true);
     } else if (debriefMode === "cursor") {
@@ -1467,9 +1719,17 @@ export function createFlightLog(context) {
     cancelAnimationFrame(trimFrame);
     trimFrame = 0;
     generation++;
+    loading = false;
+    show("busy", false);
     record = null;
     revision = "";
     cursorTime = null;
+    selectedIndex = -1;
+    inspecting = false;
+    matching = matchedRoute = false;
+    selectedMark = null;
+    get("more").ariaExpanded = "false";
+    show("review-mark", false);
     debriefMode = "summary";
     detectedAirports = null;
     trimWindow = null;
@@ -1509,6 +1769,15 @@ export function createFlightLog(context) {
     show("logbook", showBook);
     show("track", Boolean(record));
 
+    // The same sensor facts belong in preflight before start and in the
+    // collapsed fix details while recording, never on someone else's debrief.
+    const signals = get("signal-details");
+    const target = isLive() ? get("details-box") : get("preflight");
+    if (!target.contains(signals)) {
+      if (isLive()) target.querySelector(".log-details-body").prepend(signals);
+      else get("sessionMap").before(signals);
+    }
+
     if (!record && !footprintsActive) {
       mapLayer?.clear();
     }
@@ -1519,7 +1788,7 @@ export function createFlightLog(context) {
     }
   }
 
-  function updateStatus(next) {
+  function updateStatus(next, settingsAtRead = settings) {
     if (next.startError && next.startError !== status.startError) notify(explain(next.startError));
     if (pendingStart && !next.authorizing) {
       pendingStart = false;
@@ -1532,14 +1801,25 @@ export function createFlightLog(context) {
     }
     status = next;
     if (next.checking === false) preview = false;
-    if (next.settings && !settingsPending) settings = next.settings;
+    // A slow poll may predate a completed write on the independent settings lane.
+    if (next.settings && !settingsPending && settingsAtRead === settings) settings = next.settings;
     syncOptions();
     updateDevice();
     if (!loading) show("busy", false);
-    const info = next.active;
+    renderIndicator();
+    syncOfflinePolicy();
+  }
+
+  function syncOfflinePolicy() {
+    context.setLogOffline(Boolean(status.active && (settings.offline || status.active.offlineOnly)));
+  }
+
+  function renderIndicator() {
+    const info = status.active;
     indicator.hidden = !info;
     if (info) {
       let state = "status." + info.state;
+      const next = status;
       if (info.state === "recording" && !next.latest) state = "waiting";
       if (info.state === "recording" && (next.warning || (next.latest && age(next.latest) > 15))) state = "lost";
       const badge = state === "status.recording" ? "REC" : tr(state);
@@ -1552,53 +1832,80 @@ export function createFlightLog(context) {
         + (metrics.length ? `<span class="log-hud-sep">·</span><span class="log-hud-metrics">${metrics.join(" · ")}</span>` : "");
       indicator.dataset.state = state;
     }
-    context.setLogOffline(Boolean(info && (settings.offline || info.offlineOnly)));
-    if (finite(next.bytes) && next.bytes > 0) {
-      storageBytes = next.bytes;
-      put("storage", formatBytes(next.bytes));
-    }
+  }
+
+  function updateStorage(bytes) {
+    if (!finite(bytes)) return;
+    storageBytes = bytes;
+    lastStorageRead = Date.now();
+    put("storage", formatBytes(bytes));
+    put("career-storage", formatBytes(bytes));
   }
 
   async function loadPages(id, token, sequence = pollSequence) {
+    // A late batch can replace the entire journal. Keep the current selection
+    // and plan usable while the replacement is still arriving in pages.
+    let next = record;
+    let nextRevision = revision;
+    let knownEvents = eventCount;
+    const wasSampleAxis = orderedBySample();
     let page;
     do {
       page = await request("open", {
-        id, revision, eventCount,
-        segmentCount: record?.summary.segments,
-        offset: record?.points.length || 0,
-        pressureOffset: record?.pressure.length || 0,
+        id, revision: nextRevision, eventCount: knownEvents,
+        segmentCount: next?.summary.segments,
+        offset: next?.points.length || 0,
+        pressureOffset: next?.pressure.length || 0,
       });
       if (token !== generation || sequence !== pollSequence) return false;
-      if (revision !== page.revision || !record || record.summary.id !== id) {
-        version++;
-        revision = page.revision;
-        record = page.record;
-        savedPlan = Boolean(record.summary.plan?.length);
-        if (!savedPlan) record.summary.plan = context.flightPlan().plan;
+      if (nextRevision !== page.revision || !next || next.summary.id !== id) {
+        nextRevision = page.revision;
+        next = page.record;
       } else {
-        if (page.offset !== record.points.length || page.pressureOffset !== record.pressure.length) return false;
-        const plan = record.summary.plan;
-        record.summary = page.record.summary;
-        record.summary.plan = plan;
-        record.points.push(...page.record.points);
-        record.pressure.push(...page.record.pressure);
-        if (page.record.events.length) record.events = page.record.events;
+        if (page.offset !== next.points.length || page.pressureOffset !== next.pressure.length) return false;
+        next.summary = { ...page.record.summary, plan: next.summary.plan };
+        next.points.push(...page.record.points);
+        next.pressure.push(...page.record.pressure);
+        if (page.record.events.length) next.events = page.record.events;
       }
-      if (page.timing) record.timing = page.timing;
-      if (page.phases) record.phases = page.phases;
-      eventCount = record.events.length;
+      if (page.timing) next.timing = page.timing;
+      if (page.phases) next.phases = page.phases;
+      knownEvents = next.events.length;
     } while (page.hasMore);
-    if (isLive()) record.summary = { ...status.active, plan: record.summary.plan };
+
+    if (inspecting && next.summary.discontinuousTime && (!wasSampleAxis || next !== record)) {
+      // UTC is no longer unique. Keep the actual fix selected, never an epoch
+      // interpreted as an array index or an adjacent fix inserted by replay.
+      const held = record.points[selectedIndex];
+      const sameFix = point => point?.time === held.time && point.lat === held.lat && point.lon === held.lon;
+      if (held && !sameFix(next.points[selectedIndex])) selectedIndex = next.points.findIndex(sameFix);
+      cursorTime = selectedIndex >= 0 ? selectedIndex : null;
+    }
+    if (next !== record) {
+      version++;
+      summaryXteCache = null;
+      revision = nextRevision;
+      record = next;
+      savedPlan = Boolean(record.summary.plan?.length);
+      if (!savedPlan) record.summary.plan = context.flightPlan().plan;
+    }
+    eventCount = knownEvents;
+    if (isLive() && record.summary.state === "recording" && status.active.state === "recording") {
+      record.summary.duration = Math.max(record.summary.duration, status.active.duration);
+      record.summary.ended = null;
+    }
     return true;
   }
 
   async function open(id) {
     if (!id) return;
     if (context.telemetryRunning()) {
-      if (!window.confirm(tr("switch"))) return;
+      if (!window.confirm(tr(status.active?.id === id ? "switch" : "switchReview"))) {
+        showBookExplicitly = true;
+        return;
+      }
       context.stopTelemetry();
     }
-    if (preview || status.authorizing) await stopCheck();
     showBookExplicitly = false;
     clearFootprints();
     libraryVisible = false;
@@ -1611,7 +1918,8 @@ export function createFlightLog(context) {
     put("busy", tr("loading"));
     scrollTop();
     try {
-      if (!await loadPages(id, token)) return;
+      if (preview || status.authorizing) await stopCheck();
+      if (token !== generation || !await loadPages(id, token)) return;
       follow = isLive();
       debriefMode = isLive() ? "cursor" : "summary";
       compare = context.comparison();
@@ -1619,12 +1927,12 @@ export function createFlightLog(context) {
       action("fr24").ariaPressed = "false";
       get("summary").open = false;
       views();
-      render(!isLive());
+      render(!isLive() && active());
       if (!isLive()) detectTrackAirports(record, token);
     } catch (error) {
       if (token === generation) { resetRecord(); views(); notify(error.message); }
     } finally {
-      if (token === generation || !record) { loading = false; show("busy", false); views(); }
+      if (token === generation) { loading = false; show("busy", false); views(); }
     }
   }
 
@@ -1716,6 +2024,7 @@ export function createFlightLog(context) {
         const { openLog } = await request("takeLink");
         if (!openLog) return;
         updateStatus(await request("status"));
+        library.suspendEdit();
         context.showLogTab();
         await open(openLog);
       });
@@ -1723,10 +2032,14 @@ export function createFlightLog(context) {
     const seq = ++pollSequence;
     const token = generation;
     try {
-      const next = await request(tab === "settings" ? "storage" : "status");
+      const settingsAtRead = settings;
+      const includeStorage = tab === "settings" && Date.now() - lastStorageRead >= 15000;
+      const listAtRead = librarySequence;
+      const next = await request(includeStorage ? "storage" : "status");
       if (seq !== pollSequence || busy || loading || token !== generation) return;
+      if (includeStorage && listAtRead === librarySequence) updateStorage(next.bytes);
       const previous = status.active;
-      updateStatus(next);
+      updateStatus(next, settingsAtRead);
       if (record && token === generation && next.active?.id === record.summary.id) {
         if (await loadPages(record.summary.id, token, seq)) render();
       } else if (active() && !showBookExplicitly && !libraryVisible && next.active && !record) {
@@ -1797,14 +2110,16 @@ export function createFlightLog(context) {
 
   async function quickMark(kind) {
     const label = kind !== "custom" ? tr(kind) : "";
-    await control("mark", { name: label });
+    if (label) await control("mark", { name: label });
+    else markTime = null;
     markPrefix = label;
     show("mark-kinds", false);
     get("markNote").value = "";
-    put("mark-close", tr("skipNote"));
+    put("mark-close", tr(label ? "skipNote" : "cancel"));
     action("add").disabled = true;
     show("mark-note-wrap", true);
-    put("mark-heading", `${tr("markSaved")} (${label || tr("event.mark")})`);
+    put("mark-heading", label ? tr("added") + " · " + label : tr("custom"));
+    action("add").textContent = tr(label ? "addNote" : "library.save");
     if (kind === "custom") get("markNote").focus();
   }
 
@@ -1866,17 +2181,23 @@ export function createFlightLog(context) {
       return;
     }
     const btn = action("matchPlan");
-    if (btn) btn.disabled = true;
+    matching = true;
+    if (btn) { btn.disabled = true; btn.textContent = tr("matchBusy"); }
     try {
       const current = () => generation === token && active();
       const result = await context.matchTrackToPlan({ departure: dep, arrival: arr, points: sampled, current });
       if (!current() || !result) return;
       // Refresh current plan reference so user can immediately compare real vs matched plan!
       if (!savedPlan) record.summary.plan = context.flightPlan().plan;
+      matchedRoute = true;
       notify(tr("matchPlanDone", { dep, arr }), "success");
       render();
+    } catch (error) {
+      if (error?.name !== "AbortError") throw error;
     } finally {
+      matching = false;
       if (btn) btn.disabled = false;
+      if (token === generation) renderDetectedAirports();
     }
   }
 
@@ -1886,7 +2207,40 @@ export function createFlightLog(context) {
       case "recheck": return control(status.device.authorization === "approximate" ? "precision" : "permissions");
       case "always":
         await control("always");
-        if (status.device?.authorizationScope !== "always") notify(tr("alwaysCheck"));
+        alwaysRequested = status.device?.authorizationScope !== "always";
+        updateDevice();
+        return;
+      case "returnLive":
+        inspecting = false;
+        follow = true;
+        profile.resetZoom();
+        return render();
+      case "moreLive":
+        get("more").ariaExpanded = String(get("more").ariaExpanded !== "true");
+        show("flight-options", get("more").ariaExpanded === "true");
+        if (!get("flight-options").hidden) get("flight-options").scrollIntoView({ block: "nearest" });
+        return;
+      case "airports": return library.showAirports();
+      case "saveMark": return saveReviewMark();
+      case "cancelMark": selectedMark = null; return show("review-mark", false);
+      case "peakRate":
+        if (finite(record.phases?.maxCabinRateTime)) {
+          profile.resetZoom();
+          inspectTime(record.phases.maxCabinRateTime);
+          get("profile").scrollIntoView({ block: "nearest" });
+        }
+        return;
+      case "leftPeak": case "rightPeak": return jumpTo(summaryXteCache?.[name]?.index);
+      case "toPlan": return context.showWorkbenchTab("plan");
+      case "toCalc": return context.showWorkbenchTab("calculate");
+      case "enablePlan":
+        if (!record) return;
+        record.summary.plan = context.flightPlan().plan;
+        savedPlan = false;
+        action("plan").ariaPressed = "true";
+        action("fr24").ariaPressed = "false";
+        render();
+        get("compare").scrollIntoView({ block: "nearest" });
         return;
       case "start": return launch();
       case "finish": return dialog(name);
@@ -1897,14 +2251,15 @@ export function createFlightLog(context) {
         if (status.device.authorization === "approximate") return control("precision");
         if (status.device.authorization === "notDetermined") return checking();
         if (status.device.authorization !== "precise") return control("permissions");
-        if (status.device.receiver === "wifiOnly") return checking();
+        if (status.device.receiver === "wifiOnly" && !status.device.canResumeAccessory) return checking();
         return control("resume");
       case "pause": case "discard": case "precision": case "permissions": case "activity":
         return control(name);
       case "add": {
         const text = get("markNote").value.trim();
         const combined = [markPrefix, text].filter(Boolean).join(" · ");
-        if (combined && markTime != null) {
+        if (!markPrefix && text) await control("mark", { name: text });
+        else if (combined && markTime != null) {
           await control("annotate", { name: combined, markTime });
         }
         markPrefix = "";
@@ -1974,21 +2329,30 @@ export function createFlightLog(context) {
     }
   }
 
-  async function saveSettings(next) {
-    if (settingsPending) return;
+  async function saveSettings(next, { resetting = false } = {}) {
+    if (settingsPending) {
+      syncOptions();
+      if (resetting) throw new Error(tr("error.busy"));
+      return;
+    }
     settingsPending = true;
     syncOptions();
     try {
       if (bridge) {
         const response = await request("settings", { settings: next });
         settings = response.settings;
-        updateStatus(response);
+        // Apply the saved options, not a possibly older recorder snapshot.
+        syncOfflinePolicy();
       } else {
         try { localStorage.setItem("simnavLogMetric", String(next.metric)); } catch {}
         settings = next;
       }
       renderCareerAndLogbook();
       if (record) render();
+      library.refreshPreview?.();
+    } catch (error) {
+      if (resetting) throw error;
+      notify(error.message);
     } finally {
       settingsPending = false;
       syncOptions();
@@ -1997,7 +2361,10 @@ export function createFlightLog(context) {
 
   async function prepare() {
     try {
-      updateStatus(await request("storage"));
+      const settingsAtRead = settings;
+      const initial = await request("storage");
+      updateStorage(initial.bytes);
+      updateStatus(initial, settingsAtRead);
     } catch (error) {
       notify(error.message);
     }
@@ -2030,8 +2397,8 @@ export function createFlightLog(context) {
     }
     if (record) {
       if (context.telemetryRunning() && !libraryVisible) {
-        if (window.confirm(tr("switch"))) context.stopTelemetry();
-        else resetRecord();
+        if (window.confirm(tr(isLive() ? "switch" : "switchReview"))) context.stopTelemetry();
+        else { showBookExplicitly = true; resetRecord(); }
       }
     }
     if (record) {
@@ -2045,14 +2412,19 @@ export function createFlightLog(context) {
   }
 
   function localize() {
+    renderIndicator();
     syncOptions();
+    action("play").textContent = tr(playing ? "pausePlay" : "play");
     updateDevice();
     if (!record && !libraryVisible) renderCareerAndLogbook();
     if (libraryVisible) library.localize();
     if (activeDialog === "mark") {
       const editing = !get("mark-note-wrap").hidden;
-      put("mark-close", tr(editing && !get("markNote").value.trim() ? "skipNote" : "cancel"));
-      if (editing) put("mark-heading", `${tr("markSaved")} (${markPrefix || tr("event.mark")})`);
+      put("mark-close", tr(editing && markPrefix && !get("markNote").value.trim() ? "skipNote" : "cancel"));
+      if (editing) {
+        put("mark-heading", markPrefix ? tr("added") + " · " + markPrefix : tr("custom"));
+        action("add").textContent = tr(markPrefix ? "addNote" : "library.save");
+      }
     }
     if (record) render();
   }
@@ -2092,7 +2464,7 @@ export function createFlightLog(context) {
       }
       const powerBtn = event.target.closest("[data-log-power]");
       if (powerBtn) {
-        run(() => saveSettings({ ...settings, power: powerBtn.dataset.logPower }));
+        saveSettings({ ...settings, power: powerBtn.dataset.logPower });
         return;
       }
       const buttonEl = event.target.closest("[data-log]");
@@ -2107,7 +2479,7 @@ export function createFlightLog(context) {
         get("arrival").value = plan.arrival;
       }
       if (node.dataset.logUnit) {
-        run(() => saveSettings({ ...settings, metric: node.dataset.logUnit === "metric" }));
+        saveSettings({ ...settings, metric: node.dataset.logUnit === "metric" });
         return;
       }
       if (node.dataset.logColor) {
@@ -2117,20 +2489,32 @@ export function createFlightLog(context) {
         return;
       }
       const key = node.dataset.logSetting;
-      if (key) run(() => saveSettings({ ...settings, [key]: node.checked }));
+      if (key) saveSettings({ ...settings, [key]: node.checked });
     });
   }
 
   get("markNote").addEventListener("input", event => {
     const hasText = Boolean(event.target.value.trim());
     action("add").disabled = !hasText;
-    put("mark-close", tr(hasText ? "cancel" : "skipNote"));
+    put("mark-close", tr(hasText || !markPrefix ? "cancel" : "skipNote"));
   });
   get("markNote").addEventListener("keydown", event => {
     if (event.key === "Enter" && !event.isComposing) action("add").click();
   });
 
+  pinned.firstElementChild.addEventListener("click", () => context.showLogTab());
+  pinned.lastElementChild.addEventListener("click", () => {
+    keepOnMap = false;
+    try { localStorage.setItem("simnavLogKeepOnMap", "false"); } catch {}
+    syncOptions();
+    syncMapOverlayContext();
+  });
+  get("reviewNote").addEventListener("keydown", event => {
+    if (event.key === "Enter" && !event.isComposing) action("saveMark").click();
+    if (event.key === "Escape") action("cancelMark").click();
+  });
   indicator.addEventListener("click", () => {
+    library.suspendEdit();
     context.showLogTab();
     if (isLive()) {
       if (activeDialog) get(activeDialog === "mark" ? "mark-box" : "confirm").scrollIntoView({ block: "nearest" });
@@ -2168,8 +2552,32 @@ export function createFlightLog(context) {
     start,
     setTab,
     localize,
+    planChanged(profileOnly = false) {
+      if (!record) {
+        if (!profileOnly && active()) show("link", context.flightPlan().plan.length > 1);
+        return;
+      }
+      if (!profileOnly) {
+        matchedRoute = false;
+        if (savedPlan) renderDetectedAirports();
+      }
+      if (savedPlan || (profileOnly && action("plan").ariaPressed !== "true")) return;
+      if (!profileOnly) {
+        record.summary.plan = context.flightPlan().plan;
+        if (!record.summary.plan.length) action("plan").ariaPressed = "false";
+      }
+      if (canPlot()) render();
+    },
+    comparisonChanged() {
+      if (!record) return;
+      compare = context.comparison();
+      if (!compare.length) action("fr24").ariaPressed = "false";
+      if (canPlot()) render();
+    },
     refreshTheme() {
       mapLayer?.refreshTheme?.();
+      if (record) renderLegend();
+      library.refreshPreview?.();
     },
     databaseChanged() {
       detectionVersion++;
@@ -2181,7 +2589,7 @@ export function createFlightLog(context) {
       detectTrackAirports(record, generation);
     },
     async resetSettings() {
-      if (!status.active && !settingsPending) await saveSettings({ ...defaults });
+      if (!status.active) await saveSettings({ ...defaults }, { resetting: true });
       keepOnMap = false;
       colorMode = "teal";
       syncOptions();
@@ -2189,8 +2597,8 @@ export function createFlightLog(context) {
       if (record) render();
     },
     blockTelemetry() {
-      if (!pendingStart && !status.authorizing && !status.active && !(active() && record)) return false;
-      notify(tr("simConflict"));
+      if (!pendingStart && !status.authorizing && !status.active && !canPlot()) return false;
+      notify(tr(status.active || pendingStart || status.authorizing ? "simConflict" : "simConflictReview"));
       return true;
     },
   };

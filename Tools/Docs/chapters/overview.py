@@ -27,8 +27,8 @@ CHAPTER = {
     "short_en": "Overview",
     "title_zh": "第 1 册 · 产品全景与核心工作流",
     "title_en": "Vol. 1 · Product Overview & Core Workflows",
-    "summary_zh": "本地优先设计、三端平台差异、五个模拟飞行工作流实景、v140 源码中的飞行记录本及其与 v1.0.0 发行版的区别。",
-    "summary_en": "Local-first design, three platforms, five illustrated simulator workflows, and how Flight Log in the v140 source differs from the v1.0.0 release.",
+    "summary_zh": "本地优先设计、三端平台差异、五个模拟飞行工作流实景、v142 源码中的飞行记录本及其与 v1.0.0 发行版的区别。",
+    "summary_en": "Local-first design, three platforms, five illustrated simulator workflows, and how Flight Log in the v142 source differs from the v1.0.0 release.",
     "sections": [
         {
             "id": "sec-01",
@@ -48,8 +48,8 @@ CHAPTER = {
                 ),
                 diagram(
                     "fig-01",
-                    "SimNav Studio 系统全景架构：顶层双传输共享核心（Apple WKWebView vs Local Web Hummingbird/SwiftNIO），中层 01–05 五步核心工作流与跨模块数据回流，底层五大相互隔离的本地存储与缓存域。",
-                    "SimNav Studio system panorama: dual-transport shared core at top (Apple WKWebView vs. Local Web Hummingbird/SwiftNIO), five numbered core workflows with cross-module feedback in the middle, and five isolated local data &amp; cache domains at bottom.",
+                    "三端共用工作台和 Swift 核心。中间是六个工作流及其可选在线服务，底部是六个本地数据域。",
+                    "All three platforms share one workspace and Swift core. The middle shows six workflows and optional services; six local data domains appear below.",
                     [
                         ("blue", "UI / 传输入口", "UI / Transport Entry"),
                         ("teal", "本地优先核心", "Local-First Core"),
@@ -63,8 +63,8 @@ CHAPTER = {
                         (
                             "设计原则",
                             "Core Principle",
-                            "<strong>图中的模拟飞行工作流</strong>：航路规划（Plan）产出的标准 payload 直接被机场（Airport）、计算（Calc）与查询（Query）复用；Procedure 选择同时约束剖面高度与轨迹拟合边界；设置页（Settings）管理导航库和地图。飞行记录本不依赖这条流程。",
-                            "<strong>Simulator workflows in the diagram</strong>: Plan feeds Airport, Calc, and Query; selected procedures constrain profile altitudes and track matching. Settings manages navigation databases and maps. Flight Log runs independently of these workflows.",
+                            "在<strong>计划</strong>中规划航路或导入 SimBrief 计划，结合<strong>机场</strong>的程序选择查看<strong>计算</strong>剖面。<strong>查询</strong>可将 FR24 实际航迹拟合成计划。<strong>记录</strong>独立保存个人航迹，也可将拟合结果发送到计划。<strong>设置</strong>管理数据源、地图和记录偏好。",
+                            "<strong>Plan</strong> builds a route or imports one from SimBrief. Procedures from <strong>Airport</strong> inform the <strong>Calc</strong> profile. <strong>Query</strong> matches FR24 tracks to a plan. <strong>Log</strong> independently stores personal tracks and can send a match to Plan. <strong>Settings</strong> manages data sources, maps and recording preferences.",
                         ),
                         (
                             "单源同构",
@@ -231,12 +231,12 @@ CHAPTER = {
             "num": "04",
             "kicker_zh": "04 · 当前源码树 vs 历史归档边界",
             "kicker_en": "04 · Active Source Tree vs. Historical Archive",
-            "title_zh": "v140 源码、v1.0.0（构建 4）与历史归档",
-            "title_en": "Source v140, Version 1.0.0 (Build 4) and Archives",
+            "title_zh": "v142 源码、v1.0.0（构建 4）与历史归档",
+            "title_en": "Source v142, Version 1.0.0 (Build 4) and Archives",
             "body": "\n".join([
                 p_bi(
-                    "飞行记录本及日夜界面配色优化对应源码中的 Web 资源版本 <code>20261224-panel-layout-v140</code>，不是新的发行版。下表所列 v1.0.0（构建 4）的 IPA、DMG 与 Web ZIP 均使用 v132，不含「记录」页签。历史包的校验结果不适用于新源码。",
-                    "Flight Log and the refined Night/Day theme belong to Web resource version <code>20261224-panel-layout-v140</code> in source, not a new release. The v1.0.0 (build 4) IPA, DMG and Web ZIP below use v132 and do not include Log. Archive checks do not validate later source changes.",
+                    "飞行记录本及日夜界面配色优化对应源码中的 Web 资源版本 <code>20261224-flight-log-v142</code>，不是新的发行版。下表所列 v1.0.0（构建 4）的 IPA、DMG 与 Web ZIP 均使用 v132，不含「记录」页签。历史包的校验结果不适用于新源码。",
+                    "Flight Log and the refined Night/Day theme belong to Web resource version <code>20261224-flight-log-v142</code> in source, not a new release. The v1.0.0 (build 4) IPA, DMG and Web ZIP below use v132 and do not include Log. Archive checks do not validate later source changes.",
                 ),
                 table(
                     [

@@ -1505,19 +1505,55 @@ export function prepareTrackReference(points, startsRun) {
     legs.push({ i, a, b, n, forward: cross3(n, a), back: cross3(b, n), angle });
     distanceM += angle * radius;
   }
+  // A spherical arc never leaves the chord's bounding box expanded by
+  // its sagitta. Index consecutive arcs in 3D so the same pruning works
+  // over the poles and at ±180°, without sampling away a short excursion.
+  function build(start, end) {
+    const node = { start, end, low: [Infinity, Infinity, Infinity], high: [-Infinity, -Infinity, -Infinity] };
+    if (end - start > 12) {
+      const mid = (start + end) >>> 1;
+      node.left = build(start, mid);
+      node.right = build(mid, end);
+      for (let axis = 0; axis < 3; axis++) {
+        node.low[axis] = Math.min(node.left.low[axis], node.right.low[axis]);
+        node.high[axis] = Math.max(node.left.high[axis], node.right.high[axis]);
+      }
+    } else {
+      for (let index = start; index < end; index++) {
+        const { a, b, angle } = legs[index];
+        const margin = 1 - Math.cos(angle / 2);
+        for (let axis = 0; axis < 3; axis++) {
+          node.low[axis] = Math.min(node.low[axis], Math.min(a[axis], b[axis]) - margin);
+          node.high[axis] = Math.max(node.high[axis], Math.max(a[axis], b[axis]) + margin);
+        }
+      }
+    }
+    return node;
+  }
+  const root = build(0, legs.length);
+  function bound(p, node) {
+    let square = 0;
+    for (let axis = 0; axis < 3; axis++) {
+      const outside = Math.max(0, node.low[axis] - p[axis], p[axis] - node.high[axis]);
+      square += outside * outside;
+    }
+    return 1 - square / 2 + 1e-14;
+  }
   function nearest(point) {
     const p = latLonToUnitVector(point.lat, point.lon);
     let best = null;
     let maxDot = -Infinity;
-    for (const leg of legs) {
+    let bestIndex = Infinity;
+    function consider(leg) {
       const { i, a, b, n, forward, back, angle } = leg;
       const height = dot3(p, n);
       const along = dot3(p, forward);
       const inside = along >= 0 && dot3(p, back) >= 0;
       const da = dot3(p, a), db = dot3(p, b);
       const score = inside ? Math.sqrt(Math.max(0, 1 - height * height)) : Math.max(da, db);
-      if (score <= maxDot) continue;
+      if (score < maxDot || (score === maxDot && i >= bestIndex)) return;
       maxDot = score;
+      bestIndex = i;
       const t = inside ? clamp(Math.atan2(along, da) / angle, 0, 1) : (da >= db ? 0 : 1);
       const error = inside ? Math.asin(clamp(Math.abs(height), 0, 1)) : angularDistanceRad(p, t === 0 ? a : b);
       const absM = error * radius;
@@ -1528,6 +1564,22 @@ export function prepareTrackReference(points, startsRun) {
       else if (t === 1 && Number.isFinite(to)) altM = to;
       best = { absM, signedM: height > 0 ? -absM : absM, altM };
     }
+    function visit(node, upper) {
+      if (upper < maxDot) return;
+      if (!node.left) {
+        for (let i = node.start; i < node.end; i++) consider(legs[i]);
+        return;
+      }
+      const left = bound(p, node.left), right = bound(p, node.right);
+      if (left >= right) {
+        visit(node.left, left);
+        visit(node.right, right);
+      } else {
+        visit(node.right, right);
+        visit(node.left, left);
+      }
+    }
+    visit(root, 1);
     return best;
   }
   return { distanceM, nearest };

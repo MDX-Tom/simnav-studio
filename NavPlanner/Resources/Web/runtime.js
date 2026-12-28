@@ -41,9 +41,12 @@
     return false;
   }
 
+  for (const payload of window.__simnavEarlyDiagnostics || []) postEvent("runtimeDiagnostic", payload);
+  delete window.__simnavEarlyDiagnostics;
+
   function filePickerTypes(kind) {
     if (kind === "flight-log") {
-      return { accept: ".gpx,.kml,.csv,application/gpx+xml,application/vnd.google-earth.kml+xml,text/csv" };
+      return { accept: ".simnavlog,.gpx,.kml,.csv,application/gpx+xml,application/vnd.google-earth.kml+xml,text/csv" };
     }
     if (kind === "database") {
       return {
@@ -117,17 +120,15 @@
         if (cancelFallbackTimer) {
           window.clearTimeout(cancelFallbackTimer);
         }
-        // Prefer the native cancel event when supported; keep a conservative
-        // focus fallback so slow OS dialogs are not prematurely cancelled.
-        const delayMs = supportsCancelEvent ? 1200 : 600;
+        // Older engines lack the cancel event. Never race a supported native picker.
         cancelFallbackTimer = window.setTimeout(() => {
           cancelFallbackTimer = 0;
           finish(input.files?.[0] || null);
-        }, delayMs);
+        }, 600);
       };
       input.addEventListener("change", () => finish(input.files?.[0] || null), { once: true });
       input.addEventListener("cancel", () => finish(null), { once: true });
-      window.addEventListener("focus", detectCancellation, { once: true, capture: true });
+      if (!supportsCancelEvent) window.addEventListener("focus", detectCancellation, { once: true, capture: true });
       input.click();
     });
   }
