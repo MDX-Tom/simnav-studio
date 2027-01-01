@@ -722,13 +722,19 @@ export function createLogLibrary({
 
     const count = element("span", "log-lib-meta");
     count.setAttribute("role", "status");
-    filterRow.append(filterPills, count);
+    const clearYear = button("", () => {
+      year.value = filterYear = "";
+      filter(favoritesOnly);
+      manageBtn.focus({ preventScroll: true });
+    }, "ghost-button log-clear-year");
+    filterRow.append(filterPills, clearYear, count);
     const menu = element("div", "log-lib-card log-manage-menu");
     menu.hidden = !manageOpen;
     function toggleMenu() {
       manageOpen = !manageOpen;
       menu.hidden = !manageOpen;
       manageBtn.ariaExpanded = String(manageOpen);
+      clearYear.hidden = manageOpen || !filterYear;
       if (!manageOpen && multi) {
         multi = false;
         selected.clear();
@@ -746,7 +752,7 @@ export function createLogLibrary({
       });
       return select;
     }
-    const yearFor = item => item.untimed ? "undated" : String(new Date(item.started * 1000).getUTCFullYear());
+    const yearFor = item => item.untimed ? "undated" : String(new Date(item.started * 1000).getFullYear());
     const years = [...new Set(records.map(yearFor))].sort().reverse();
     if (!years.includes(filterYear)) filterYear = "";
     const year = menuSelect(tr("year"), [["", tr("allYears")],
@@ -780,13 +786,41 @@ export function createLogLibrary({
     archive.dataset.library = "archive";
     const remove = button(tr("deleteMany"), () => applyBatch("deleteMany"), "ghost-button danger-button");
     remove.dataset.library = "deleteMany";
-    batch.append(selectAll, row(archive, remove), element("span", "log-lib-meta", tr("archiveHint")));
+    const review = element("details", "log-selection-review");
+    const selectionCount = element("summary");
+    const dateRange = element("span", "log-lib-meta");
+    const checklist = element("div", "log-selection-list");
+    review.append(selectionCount, checklist);
+    review.addEventListener("toggle", drawSelection);
+    batch.append(selectAll, review, dateRange, row(archive, remove), element("span", "log-lib-meta", tr("archiveHint")));
     menu.append(selectors, row(multiToggle, importBtn), batch);
     toolbar.append(searchRow, filterRow, menu);
     const selectable = item => item.state === "finished" && item.id !== activeId;
     const validIds = new Set(records.filter(selectable).map(item => item.id));
     for (const id of selected.keys()) if (!validIds.has(id)) selected.delete(id);
     let filtered = [];
+    let chosen = [];
+    function drawSelection() {
+      checklist.replaceChildren();
+      if (!review.open) return;
+      const matches = new Set(filtered);
+      let next = 0;
+      function moreRows() {
+        const end = Math.min(next + batchSize, chosen.length);
+        while (next < end) {
+          const item = chosen[next++];
+          const route = [item.departure, item.arrival].filter(Boolean).join(" → ");
+          const label = [!matches.has(item) && tr("hidden"), item.name || item.flight || tr("untitled"),
+            route, item.untimed ? tr("noTime") : formatTime(item.started)].filter(Boolean).join(" · ");
+          checklist.append(element("div", "log-lib-meta", label));
+        }
+        if (next < chosen.length) {
+          const more = button(t("log.more"), () => { more.remove(); moreRows(); });
+          checklist.append(more);
+        }
+      }
+      moreRows();
+    }
     function updateSelection() {
       multiToggle.textContent = tr(multi ? "exitMulti" : "multi");
       multiToggle.ariaPressed = String(multi);
@@ -796,11 +830,30 @@ export function createLogLibrary({
       selectAll.disabled = !selectableRows.length;
       selectAll.ariaPressed = String(selectableRows.length > 0 && selectableRows.every(item => selected.has(item.id)));
       count.textContent = multi ? tr("selected", { count: selected.size }) : `${filtered.length} / ${records.length}`;
+      review.hidden = dateRange.hidden = !selected.size;
+      if (!selected.size) { chosen = []; checklist.replaceChildren(); return; }
+      chosen = records.filter(item => selected.has(item.id));
+      const visible = selectableRows.filter(item => selected.has(item.id)).length;
+      selectionCount.textContent = tr("selectionReview", { count: chosen.length, hidden: chosen.length - visible });
+      let first = Infinity, last = -Infinity, undated = 0;
+      for (const item of chosen) {
+        if (item.untimed || !Number.isFinite(item.started)) { undated++; continue; }
+        first = Math.min(first, item.started);
+        last = Math.max(last, item.started);
+      }
+      const dates = Number.isFinite(first) ? [formatTime(first)] : [];
+      if (last > first) dates.push(formatTime(last));
+      dateRange.textContent = [dates.join(" → "), undated && tr("undatedCount", { count: undated })]
+        .filter(Boolean).join(" · ");
+      drawSelection();
     }
     async function applyBatch(action) {
       const selection = [...selected].map(([id, revision]) => ({ id, revision }));
       if (!selection.length) return;
-      if (action === "deleteMany" && !window.confirm(tr("confirmMany", { count: selection.length }))) return;
+      if (action === "deleteMany") {
+        const question = [tr("confirmMany", { count: selection.length }), selectionCount.textContent, dateRange.textContent];
+        if (!window.confirm(question.join("\n"))) return;
+      }
       archive.disabled = remove.disabled = true;
       try {
         await manage(action, selection);
@@ -854,7 +907,10 @@ export function createLogLibrary({
       if (filterYear && yearFor(item) !== filterYear) return false;
       if (!terms.length) return true;
       if (!searchText.has(item)) {
-        const dates = item.untimed ? tr("noTime") : formatTime(item.started) + " " + timestamp(item.started);
+        const date = new Date(item.started * 1000);
+        const localDate = [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+          .map(n => String(n).padStart(2, "0")).join("-");
+        const dates = item.untimed ? tr("noTime") : formatTime(item.started) + " " + localDate;
         const route = [item.departure, item.arrival].filter(Boolean).join(" → ");
         searchText.set(item, [dates, item.name, item.flight, route, item.notes].join(" ").toLowerCase());
       }
@@ -864,6 +920,10 @@ export function createLogLibrary({
 
     function drawCards(append = false) {
       query = search.value;
+      const yearLabel = filterYear === "undated" ? tr("noYear") : filterYear;
+      clearYear.hidden = manageOpen || !filterYear;
+      clearYear.textContent = yearLabel + " ×";
+      clearYear.setAttribute("aria-label", tr("clearYear", { year: yearLabel }));
       allBtn.classList.toggle("active", !favoritesOnly);
       favBtn.classList.toggle("active", favoritesOnly);
       allBtn.ariaPressed = String(!favoritesOnly);
@@ -898,7 +958,7 @@ export function createLogLibrary({
           });
         } else {
           openBtn.disabled = multi;
-          openBtn.addEventListener("click", () => open(item.id));
+          openBtn.addEventListener("click", () => open(item.id, openBtn));
         }
 
         const head = element("div", "log-flight-head");
@@ -944,7 +1004,13 @@ export function createLogLibrary({
               finally { star.disabled = false; }
             });
 
-            const openAction = button(tr("open"), () => open(item.id), "ghost-button log-open-again");
+            const more = button("•••", () => {
+              const expanded = more.ariaExpanded !== "true";
+              more.ariaExpanded = String(expanded);
+              renameBtn.hidden = removeBtn.hidden = !expanded;
+            }, "ghost-button log-flight-more");
+            more.setAttribute("aria-label", tr("actions"));
+            more.ariaExpanded = "false";
             function rename(focus) {
               actions.classList.add("is-confirm");
               actions.replaceChildren();
@@ -996,7 +1062,9 @@ export function createLogLibrary({
               cancel.focus();
             }, "ghost-button danger-button");
 
-            actions.replaceChildren(star, openAction, renameBtn, removeBtn);
+            renameBtn.dataset.library = "rename";
+            renameBtn.hidden = removeBtn.hidden = true;
+            actions.replaceChildren(star, more, renameBtn, removeBtn);
             if (renameDrafts.has(item.id)) rename(false);
           };
           renderActions();
@@ -1106,7 +1174,8 @@ export function createLogLibrary({
       const markChanges = [];
       for (const [index, input] of marks) {
         if (input.disabled || input.value !== events[index].text.replace(/\r\n?/g, "\n")) {
-          markChanges.push({ index, time: events[index].time, text: input.disabled ? null : input.value });
+          const { time, markId } = events[index];
+          markChanges.push({ index, time, markId, text: input.disabled ? null : input.value });
         }
       }
       if (markChanges.length) changes.markChanges = markChanges;
@@ -1126,9 +1195,10 @@ export function createLogLibrary({
     }
   }
 
-  function exportRecord(record) {
+  function exportRecord(record, changed = false) {
     const { summary, points = [] } = record;
-    redraw = () => exportRecord(record);
+    const previewRevision = summary.revision ?? summary.id;
+    redraw = () => exportRecord(record, changed);
     const { body, run } = page("export");
     if (summary.state !== "finished") {
       body.textContent = tr("unfinished");
@@ -1191,7 +1261,7 @@ export function createLogLibrary({
     const extrudeT = toggle(switches, tr("kmlExtrude"), "kmlExtrude", true);
 
     let options;
-    const submit = button(tr("export"), () => run(() => exportFile(summary.id, options)), "primary-button");
+    const submit = button(tr("export"), () => run(() => exportFile(summary.id, options, previewRevision)), "primary-button");
     dataCard.append(element("span", "log-lib-meta", tr("privacy")), submit);
     body.append(dataCard);
 
@@ -1239,8 +1309,9 @@ export function createLogLibrary({
       pressureT.wrapper.hidden = rawT.wrapper.hidden = !csv;
       threeDT.wrapper.hidden = format !== "geojson";
       extrudeT.wrapper.hidden = !kml;
-      detailsT.wrapper.hidden = format === "geojson" || (csv && clipped);
-      detailsT.title.textContent = tr(csv ? "id" : clipped ? "fixes" : "details");
+      detailsT.wrapper.hidden = format === "geojson" || ((csv || kml) && clipped);
+      detailsT.title.textContent = tr(csv ? "id" : kml ? "kmlNotes" : clipped ? "fixes" : "details");
+      eventsT.title.textContent = tr(kml ? "kmlMarks" : "events");
 
       options = {
         format,
@@ -1269,15 +1340,27 @@ export function createLogLibrary({
       souvenirCard.hidden = clipped || !count;
       souvenirBtn.disabled = souvenirCard.hidden;
       preview.replaceChildren(
-        element("strong", "", tr("preview")),
+        element("strong", "", [tr("preview"), summary.name || summary.flight].filter(Boolean).join(" · ")),
         element("span", "", tr("counts", { points: count, segments })),
       );
+      if (changed) preview.append(element("div", "log-warn-box", tr("previewChanged")));
       if (!count || !timed) {
         preview.append(element("span", "log-lib-meta", tr(count ? "noTime" : "noPoints")));
       } else {
         preview.append(
           element("span", "log-lib-meta", timestamp(first) + "  →  " + timestamp(final)),
         );
+      }
+      if (count) {
+        const fields = [tr(csv ? "csvFields" : "baseFields")];
+        if (options.details) fields.push(detailsT.title.textContent);
+        if (options.events) fields.push(eventsT.title.textContent);
+        if (options.pressure) fields.push(tr("pressure"));
+        if (options.raw) fields.push(tr("raw"));
+        if (options.threeD) fields.push(tr("threeD"));
+        if (options.kmlExtrude) fields.push(tr("kmlExtrude"));
+        preview.append(element("span", "log-lib-meta", format.toUpperCase() + " · " + fields.join(" · ")));
+        if (clipped) preview.append(element("span", "log-lib-meta", tr("clipped", { count: indices.length - count })));
       }
     }
     body.addEventListener("input", update);

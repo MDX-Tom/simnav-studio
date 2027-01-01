@@ -54,6 +54,8 @@ struct OfflineCoverage {
     let vectorZoom: Int
     let terrainZoom: Int?
     let corridorNM: Int?
+    // Checkpoints overlap; never sum them or persist the plan with a pack.
+    let checkpoints: [String: Set<OfflineCell>]
 
     init(payload: [String: Any]) throws {
         let provider = payload["provider"] as? String ?? "openfreemap_vector"
@@ -69,13 +71,52 @@ struct OfflineCoverage {
         let baseZoom = try Self.integer(payload["base_max_zoom"], fallback: min(2, vectorZoom), range: 0...14)
         var cover = Builder()
         let highest = max(vectorZoom, dem)
+        func pyramid(_ tiles: Set<OfflineCell>) throws -> Set<OfflineCell> {
+            var result = Set<OfflineCell>()
+            for tile in tiles {
+                for z in minZoom...vectorZoom {
+                    result.insert(OfflineCell(z: z, x: tile.x >> (highest - z), y: tile.y >> (highest - z)))
+                }
+                if dem > 0 {
+                    for z in 0...dem {
+                        result.insert(OfflineCell(z: z, x: tile.x >> (highest - z), y: tile.y >> (highest - z), terrain: true))
+                    }
+                }
+                guard result.count <= Self.maxCells else { throw OfflineAtlasError.tooLarge }
+            }
+            return result
+        }
+        var sections: [String: Set<OfflineCell>] = [:]
         if let route = payload["route"] {
             guard let waypoints = route as? [[String: Any]], (2...10_000).contains(waypoints.count)
             else { throw OfflineAtlasError.invalid }
             let width = try Self.integer(payload["corridor_nm"], fallback: 50, range: 5...150)
             corridorNM = width
             let points = try waypoints.map { try Position($0) }
-            try cover.corridor(points, radius: Double(width) / Self.nmiPerRadian, zoom: highest)
+            let radius = Double(width) / Self.nmiPerRadian
+            let arrival = points[points.count - 1]
+            try cover.corridor(points, radius: radius, zoom: highest)
+            var endpoints = ["departure": points[0], "arrival": arrival]
+            let preflight = payload["preflight"] as? Bool == true
+            if preflight { sections["corridor"] = try pyramid(cover.cells) }
+            if let value = payload["alternate"] {
+                guard let point = value as? [String: Any] else { throw OfflineAtlasError.invalid }
+                let alternate = try Position(point)
+                if preflight {
+                    var diversion = Builder()
+                    try diversion.corridor([arrival, alternate], radius: radius, zoom: highest)
+                    sections["diversion"] = try pyramid(diversion.cells)
+                }
+                try cover.corridor([arrival, alternate], radius: radius, zoom: highest)
+                endpoints["alternate"] = alternate
+            }
+            if preflight {
+                for (key, point) in endpoints {
+                    var airport = Builder()
+                    try airport.addCap(latitude: point.lat, longitude: point.lon * 180 / .pi, radius: radius, zoom: highest)
+                    sections[key] = try pyramid(airport.cells)
+                }
+            }
             bounds = cover.extent
         } else {
             corridorNM = nil
@@ -86,18 +127,8 @@ struct OfflineCoverage {
 
         // All lower zooms are parents of a covered tile, not the bounding
         // rectangle of the route. This also deduplicates crossings and holds.
-        var result = Set<OfflineCell>()
-        for tile in cover.cells {
-            for z in minZoom...vectorZoom {
-                result.insert(OfflineCell(z: z, x: tile.x >> (highest - z), y: tile.y >> (highest - z)))
-            }
-            if dem > 0 {
-                for z in 0...dem {
-                    result.insert(OfflineCell(z: z, x: tile.x >> (highest - z), y: tile.y >> (highest - z), terrain: true))
-                }
-            }
-            guard result.count <= Self.maxCells else { throw OfflineAtlasError.tooLarge }
-        }
+        checkpoints = sections
+        var result = try pyramid(cover.cells)
         if global, baseZoom >= minZoom {
             let overview = try Self.readBounds(payload, prefix: "base_")
             var base = Builder()
@@ -197,7 +228,7 @@ struct OfflineCoverage {
             }
         }
 
-        private mutating func addCap(latitude: Double, longitude: Double, radius: Double, zoom: Int) throws {
+        mutating func addCap(latitude: Double, longitude: Double, radius: Double, zoom: Int) throws {
             guard abs(latitude) + radius <= OfflineCoverage.mercatorLimit * .pi / 180
             else { throw OfflineAtlasError.polar }
             let mid = longitude + 360 * (((previousLongitude ?? longitude) - longitude) / 360).rounded()

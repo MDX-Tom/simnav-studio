@@ -26,6 +26,8 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent.parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
+from chapters.validation_counts import BREAKDOWN, BREAKDOWN_PATTERN  # noqa: E402
+
 from chapters import (  # noqa: E402
     FIGURES_BY_ID,
     FIGURES_META,
@@ -112,7 +114,7 @@ def scope_svg_ids(svg_text: str, prefix: str) -> str:
     return cleaned
 
 
-def load_svgs(figures_dir: Path, allow_placeholders: bool) -> dict[str, str]:
+def load_svgs(figures_dir: Path, allow_placeholders: bool, *, update_counts: bool) -> dict[str, str]:
     svgs: dict[str, str] = {}
     missing: list[str] = []
     for meta in FIGURES_META:
@@ -120,6 +122,11 @@ def load_svgs(figures_dir: Path, allow_placeholders: bool) -> dict[str, str]:
         svg_path = figures_dir / meta["file"]
         if svg_path.is_file():
             raw = svg_path.read_text(encoding="utf-8")
+            if fig_id == "fig-08":
+                updated = BREAKDOWN_PATTERN.sub(BREAKDOWN, raw)
+                if update_counts and updated != raw:
+                    svg_path.write_text(updated, encoding="utf-8")
+                raw = updated
             svgs[fig_id] = scope_svg_ids(raw, meta["prefix"])
         elif allow_placeholders:
             svgs[fig_id] = make_placeholder_svg(fig_id)
@@ -324,7 +331,7 @@ def render_portal(svgs: dict[str, str]) -> str:
   <section class="portal-hero">
     <p class="kicker">
       <span>{bi("SIMNAV STUDIO · 工程与架构技术文档", "SIMNAV STUDIO · TECHNICAL DOCUMENTATION")}</span>
-      <span>{bi("源码 v145 · 发行版 v1.0.0（v132）· 离线手册", "Source v145 · Release v1.0.0 (v132) · Offline manual")}</span>
+      <span>{bi("源码 v150 · 发行版 v1.0.0（v132）· 离线手册", "Source v150 · Release v1.0.0 (v132) · Offline manual")}</span>
     </p>
     <h1>{bi("SimNav Studio 技术手册", "SimNav Studio Technical Manual")}</h1>
     <p class="subtitle">{bi(
@@ -725,7 +732,10 @@ def render_reference() -> str:
 
 
 def build_all(output_dir: Path, figures_dir: Path, allow_placeholders: bool, dry_run: bool) -> list[tuple[str, int]]:
-    svgs = load_svgs(figures_dir, allow_placeholders=allow_placeholders)
+    # Make the standalone validation diagram agree with the inline copies.
+    # Out-of-tree previews and dry runs never mutate the supplied figures.
+    update_counts = not dry_run and output_dir == REPO_ROOT / "docs" and figures_dir == output_dir / "figures"
+    svgs = load_svgs(figures_dir, allow_placeholders, update_counts=update_counts)
     pages: list[tuple[str, str]] = [
         ("index.html", render_portal(svgs)),
     ]

@@ -72,11 +72,11 @@
     }
     if (kind === "flight-plan") {
       return {
-        accept: ".pln,.fms,.rte,.gpx,.simnav,.json,application/json,application/xml,text/xml,text/plain",
+        accept: ".pln,.fms,.rte,.gpx,.geojson,.simnav,.json,application/geo+json,application/json,application/xml,text/xml,text/plain",
         types: [{
           description: "Flight plan or SimNav workspace",
           accept: {
-            "application/octet-stream": [".pln", ".fms", ".rte", ".gpx", ".simnav", ".json"],
+            "application/octet-stream": [".pln", ".fms", ".rte", ".gpx", ".geojson", ".simnav", ".json"],
           },
         }],
       };
@@ -146,7 +146,7 @@
     return payload;
   }
 
-  async function selectDatabase() {
+  async function selectDatabase(onProgress) {
     if (isWebKit()) {
       postEvent("selectDatabase");
       return { pending_native: true };
@@ -158,6 +158,7 @@
     if (!file) {
       return { local_status: "cancelled", message: "Database selection cancelled." };
     }
+    onProgress?.({ phase: "uploading" });
     const response = await fetch("/api/databases/import", authorizeFetchOptions({
       method: "POST",
       headers: {
@@ -207,21 +208,38 @@
     return Array.from(element?.getElementsByTagName("*") || []);
   }
 
+  function collectTracks(documentNode, filename, kind, name, parseSegments) {
+    const candidates = Array.from(documentNode.getElementsByTagNameNS("*", name));
+    const tracks = (candidates.length ? candidates : [documentNode]).flatMap(node => {
+      const label = Array.from(node.children).find(child => child.localName === "name")?.textContent?.trim() || "";
+      const segments = parseSegments(node).filter(points => points.length);
+      if (segments.length > 1) {
+        segments.forEach((points, i) => {
+          for (const point of points) point.segment = i;
+        });
+      }
+      const track_points = segments.flat();
+      return track_points.length > 1 ? [{ name: label, track_points }] : [];
+    });
+    if (!tracks.length) throw new Error(`The ${kind} file does not contain enough valid track points.`);
+    return {
+      filename,
+      track_points: tracks[0].track_points,
+      track_point_count: tracks[0].track_points.length,
+      ...(tracks.length > 1 ? { tracks } : {}),
+      source_format: kind.toLowerCase(),
+      message: kind + " track imported.",
+    };
+  }
+
   function parseGPX(data, filename = "track.gpx") {
     const documentNode = new DOMParser().parseFromString(data, "application/xml");
-    const parserError = documentNode.querySelector("parsererror");
-    if (parserError) {
-      throw new Error("GPX XML could not be parsed.");
-    }
-    const trackNodes = Array.from(documentNode.getElementsByTagNameNS("*", "trkpt"));
-    const fallbackNodes = trackNodes.length
-      ? trackNodes
-      : Array.from(documentNode.getElementsByTagName("trkpt"));
-    const trackPoints = fallbackNodes.flatMap((node) => {
+    if (documentNode.querySelector("parsererror")) throw new Error("GPX XML could not be parsed.");
+    function parsePoint(node) {
       const lat = optionalNumber(node.getAttribute("lat"));
       const lon = optionalNumber(node.getAttribute("lon"));
       if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
-        return [];
+        return null;
       }
       const point = { lat, lon };
       childElements(node).forEach((element) => {
@@ -260,17 +278,13 @@
           }
         }
       });
-      return [point];
-    });
-    if (trackPoints.length < 2) {
-      throw new Error("The GPX file does not contain enough track points.");
+      return point;
     }
-    return {
-      filename,
-      track_points: trackPoints,
-      track_point_count: trackPoints.length,
-      message: "GPX track imported.",
-    };
+    return collectTracks(documentNode, filename, "GPX", "trk", track => {
+      const segments = Array.from(track.getElementsByTagNameNS("*", "trkseg"));
+      return (segments.length ? segments : [track]).map(segment =>
+        Array.from(segment.getElementsByTagNameNS("*", "trkpt"), parsePoint).filter(Boolean));
+    });
   }
 
   function parseCSVRows(data) {
@@ -386,62 +400,33 @@
     if (documentNode.querySelector("parsererror")) {
       throw new Error("KML XML could not be parsed.");
     }
-    const candidates = [];
-    const trackNodes = Array.from(documentNode.getElementsByTagNameNS("*", "Track"));
-    trackNodes.forEach((trackNode) => {
-      const times = Array.from(trackNode.getElementsByTagNameNS("*", "when"))
-        .map((node) => Date.parse(String(node.textContent || "").trim()))
-        .map((value) => Number.isFinite(value) ? Math.floor(value / 1000) : null);
-      const points = Array.from(trackNode.getElementsByTagNameNS("*", "coord")).flatMap((node, index) => {
-        const values = String(node.textContent || "").trim().split(/\s+/).map(optionalNumber);
-        const [lon, lat, altitudeMeters] = values;
-        if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
-          return [];
-        }
-        const point = { lat, lon };
-        if (Number.isFinite(altitudeMeters)) {
-          point.altitude_m = altitudeMeters;
-          point.altitude_ft = altitudeMeters * 3.280839895;
-          point.altitude = point.altitude_ft;
-        }
-        if (Number.isFinite(times[index])) {
-          point.timestamp = times[index];
-        }
-        return [point];
-      });
-      if (points.length >= 2) {
-        candidates.push(points);
+    function parsePoint(values, timestamp) {
+      const [lon, lat, altitudeMeters] = values.map(optionalNumber);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+      const point = { lat, lon };
+      if (Number.isFinite(altitudeMeters)) {
+        point.altitude_m = altitudeMeters;
+        point.altitude_ft = altitudeMeters * 3.280839895;
+        point.altitude = point.altitude_ft;
       }
-    });
-    Array.from(documentNode.getElementsByTagNameNS("*", "coordinates")).forEach((node) => {
-      const points = String(node.textContent || "").trim().split(/\s+/).flatMap((token) => {
-        const [lon, lat, altitudeMeters] = token.split(",").map(optionalNumber);
-        if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
-          return [];
-        }
-        const point = { lat, lon };
-        if (Number.isFinite(altitudeMeters)) {
-          point.altitude_m = altitudeMeters;
-          point.altitude_ft = altitudeMeters * 3.280839895;
-          point.altitude = point.altitude_ft;
-        }
-        return [point];
-      });
-      if (points.length >= 2) {
-        candidates.push(points);
-      }
-    });
-    const points = candidates.sort((left, right) => right.length - left.length)[0] || [];
-    if (points.length < 2) {
-      throw new Error("The KML file does not contain enough valid track points.");
+      if (Number.isFinite(timestamp)) point.timestamp = Math.floor(timestamp / 1000);
+      return point;
     }
-    return {
-      filename,
-      track_points: points,
-      track_point_count: points.length,
-      source_format: "kml",
-      message: "KML track imported.",
-    };
+    return collectTracks(documentNode, filename, "KML", "Placemark", placemark => {
+      const segments = [];
+      // Preserve document order, even when gx:Track and LineString coexist.
+      for (const node of childElements(placemark)) {
+        if (node.localName === "Track") {
+          const times = Array.from(node.getElementsByTagNameNS("*", "when"), el => Date.parse(el.textContent.trim()));
+          const coords = Array.from(node.getElementsByTagNameNS("*", "coord"));
+          segments.push(coords.map((el, i) => parsePoint(el.textContent.trim().split(/\s+/), times[i])).filter(Boolean));
+        } else if (node.localName === "coordinates" && !["LinearRing", "Polygon"].includes(node.parentNode?.localName)) {
+          const coords = node.textContent.trim().split(/\s+/);
+          segments.push(coords.map(token => parsePoint(token.split(","))).filter(Boolean));
+        }
+      }
+      return segments;
+    });
   }
 
   function parseFlightTrack(data, filename = "track.gpx") {
@@ -560,44 +545,95 @@
     return download(downloadURL, title || "simnav-download");
   }
 
-  async function exportTextFile({ filename = "simnav-export.txt", content = "", mimeType = "text/plain;charset=utf-8" } = {}) {
+  function exceedsUTF8Limit(text, maxBytes) {
+    // One UTF-16 code unit accounts for at most three UTF-8 bytes. Avoid
+    // encoding ordinary drafts again on every autosave.
+    if (text.length <= maxBytes / 3) return false;
+    return text.length > maxBytes || new TextEncoder().encode(text).length > maxBytes;
+  }
+
+  // Interim notifications cannot settle the WebKit promise. Only the
+  // corresponding reply can confirm that the selected activity completed.
+  const exportProgress = new Map();
+  let exportSequence = 0;
+  window.__simnavExportProgress = (receipt) => {
+    if (["generated", "share_requested", "presented"].includes(receipt?.status)) {
+      exportProgress.get(receipt.requestID)?.(receipt);
+    }
+  };
+
+  async function exportTextFile({
+    filename = "simnav-export.txt", content = "", mimeType = "text/plain;charset=utf-8", onProgress,
+  } = {}) {
     const safeName = String(filename || "simnav-export.txt").trim().replace(/[\\/:"*?<>|]+/g, "_") || "simnav-export.txt";
     const text = String(content ?? "");
     const resolvedMime = String(mimeType || "text/plain;charset=utf-8");
+    const payload = { filename: safeName, content: text, mimeType: resolvedMime };
+    const exchange = window.webkit?.messageHandlers?.fileExchange;
     const handler = webKitHandler();
-    if (handler) {
-      handler.postMessage({
-        type: "exportTextFile",
-        payload: { filename: safeName, content: text, mimeType: resolvedMime },
-        filename: safeName,
-        content: text,
-        mimeType: resolvedMime,
-      });
-      return { pending_native: true, filename: safeName };
+    if (exchange || handler) {
+      if (exceedsUTF8Limit(text, 32 * 1024 * 1024)) {
+        return { status: "failed", code: "file_too_large", filename: safeName };
+      }
+      if (exchange && typeof onProgress === "function") {
+        payload.requestID = window.crypto?.randomUUID?.() ?? [Date.now(), ++exportSequence].join("-");
+        exportProgress.set(payload.requestID, onProgress);
+      }
+      try {
+        if (!exchange) {
+          handler.postMessage({ type: "exportTextFile", payload, ...payload });
+          return { status: "pending_native", pending_native: true, filename: safeName };
+        }
+        const result = await exchange.postMessage({ type: "exportTextFile", payload });
+        if (["completed", "cancelled", "failed"].includes(result?.status)) {
+          return { filename: safeName, ...result };
+        }
+        return { status: "failed", code: "invalid_reply", filename: safeName };
+      } catch (_) {
+        return { status: "failed", code: "bridge_failed", filename: safeName };
+      } finally {
+        exportProgress.delete(payload.requestID);
+      }
     }
-    const blob = new Blob([text], { type: resolvedMime });
-    const objectURL = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = objectURL;
-    link.download = safeName;
-    link.rel = "noopener";
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(objectURL), 1_000);
-    return { exported: true, downloaded: true, filename: safeName };
+    let objectURL;
+    let link;
+    try {
+      objectURL = URL.createObjectURL(new Blob([text], { type: resolvedMime }));
+      link = document.createElement("a");
+      link.href = objectURL;
+      link.download = safeName;
+      link.rel = "noopener";
+      document.body.appendChild(link);
+      link.click();
+      return { status: "download_requested", generated: true, filename: safeName };
+    } catch (_) {
+      return { status: "failed", code: "download_failed", filename: safeName };
+    } finally {
+      link?.remove();
+      if (objectURL) window.setTimeout(() => URL.revokeObjectURL(objectURL), 1_000);
+    }
   }
 
   async function pickFlightPlanFile() {
+    const exchange = window.webkit?.messageHandlers?.fileExchange;
+    if (exchange) {
+      const result = await exchange.postMessage({ type: "pickFlightPlanFile" });
+      if (result?.cancelled || result?.error || (typeof result?.filename === "string" && typeof result.text === "string")) {
+        return result;
+      }
+      throw new Error("The flight plan picker is unavailable.");
+    }
     const handler = webKitHandler();
     if (handler) {
       if (typeof window.__simnavImportedFlightPlanFile === "function") {
         handler.postMessage({ type: "pickFlightPlanFile", payload: {} });
         return { pending_native: true };
       }
-      return new Promise((resolve) => {
+      return new Promise((resolve, reject) => {
         let settled = false;
+        const cancel = () => onNativePicked(null, null);
         const cleanup = () => {
+          window.removeEventListener("pagehide", cancel);
           if (window.__simnavImportedFlightPlanFile === onNativePicked) {
             delete window.__simnavImportedFlightPlanFile;
           }
@@ -606,6 +642,10 @@
           if (settled) return;
           settled = true;
           cleanup();
+          if (filename && typeof filename === "object") {
+            resolve(filename);
+            return;
+          }
           if (filename == null && text == null) {
             resolve({ cancelled: true, filename: "", text: "" });
             return;
@@ -616,7 +656,13 @@
           });
         };
         window.__simnavImportedFlightPlanFile = onNativePicked;
-        handler.postMessage({ type: "pickFlightPlanFile", payload: {} });
+        window.addEventListener("pagehide", cancel, { once: true });
+        try {
+          handler.postMessage({ type: "pickFlightPlanFile", payload: {} });
+        } catch (error) {
+          cleanup();
+          reject(error);
+        }
       });
     }
     const file = await chooseFile("flight-plan");
@@ -660,6 +706,17 @@
     }
   }
 
+  async function workspace(value = null) {
+    const handler = window.webkit?.messageHandlers?.workspace;
+    if (!handler) return;
+    // Older shells clear their previous draft if they receive an oversized
+    // write. Check before posting, while preserving "" as an explicit clear.
+    if (typeof value === "string" && exceedsUTF8Limit(value, 2_000_000)) {
+      throw new Error("workspace_too_large");
+    }
+    return handler.postMessage(value);
+  }
+
   const capabilities = Object.freeze({
     mode: isWebKit() ? "webkit" : "http",
     databaseImport: isWebKit() || isHTTP(),
@@ -680,7 +737,7 @@
       ? body => window.webkit.messageHandlers.flightLog.postMessage(body)
       : null,
     pickLogFile: () => chooseFile("flight-log"),
-    workspace: (value = null) => window.webkit?.messageHandlers?.workspace?.postMessage(value),
+    workspace,
     optionalNumber,
     version: 1,
     capabilities,

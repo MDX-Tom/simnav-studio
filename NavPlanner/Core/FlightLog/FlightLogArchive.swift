@@ -137,7 +137,11 @@ enum FlightLogArchive {
               (0...summary.count).contains(summary.segments), header.events.count <= 10_000,
               header.chunks >= 0, header.chunks <= (FlightLogExchange.maximumPoints + chunkSize - 1) / chunkSize
         else { throw FlightLogError("invalid") }
+        var markIDs = Set<UUID>()
         for event in header.events {
+            if let id = event.markId {
+                guard event.kind == "mark", markIDs.insert(id).inserted else { throw FlightLogError("invalid") }
+            }
             guard validTime(event.time), event.kind.utf8.count <= 64,
                   event.text.utf8.count <= 16_384, event.positionTime.map(validTime) ?? true,
                   (event.lat == nil && event.lon == nil) || valid(event.lat ?? .nan, event.lon ?? .nan)

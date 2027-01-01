@@ -459,6 +459,113 @@ async function runSimulatorAirportMapStress(sequence) {
   };
 }
 
+// Keep the actual observations local. A count (or a maximum) alone can't
+// detect a swapped identifier, a missing world copy or a changed marker.
+class MapObservations {
+  items = new Map();
+  duplicates = new Map();
+
+  add(id, x, y, shape, geometry) {
+    const key = JSON.stringify(id);
+    const occurrence = this.duplicates.get(key) || 0;
+    this.duplicates.set(key, occurrence + 1);
+    this.items.set(key + ":" + occurrence, { x, y, shape, geometry });
+  }
+
+  compare(other) {
+    let compared = 0;
+    let maxAnchorErrorPx = 0;
+    let geometryMismatches = 0;
+    let shapeMismatches = 0;
+    for (const [key, a] of this.items) {
+      const b = other.items.get(key);
+      if (!b) continue;
+      compared++;
+      maxAnchorErrorPx = Math.max(maxAnchorErrorPx, Math.hypot(a.x - b.x, a.y - b.y));
+      if (a.shape !== b.shape) shapeMismatches++;
+      if (a.geometry !== b.geometry) geometryMismatches++;
+    }
+    // A wrapped network uses the same physical segments and projection for
+    // every copy. Compare each double / direction, not just the buffer size.
+    const a = this.lines;
+    const b = other.lines;
+    const common = Math.min(a.indices.length, b.indices.length);
+    for (let i = 0; i < common; i++) {
+      const from = a.indices[i];
+      const to = b.indices[i];
+      if (a.names[i] !== b.names[i] || a.dir[from] !== b.dir[to]) shapeMismatches++;
+      for (let j = 0; j < 4; j++) {
+        if (a.xy[4 * from + j] === b.xy[4 * to + j]) continue;
+        geometryMismatches++;
+        break;
+      }
+    }
+    return {
+      missing: this.items.size - compared + a.indices.length - common,
+      added: other.items.size - compared + b.indices.length - common,
+      compared: compared + common, segments: common,
+      geometryMismatches, shapeMismatches, maxAnchorErrorPx,
+    };
+  }
+}
+
+// Include the sparse plan / procedure paths as well as the dense nav layers.
+// The live renderer can still have a scaled preview after the camera stops.
+function observePaths(records, metrics) {
+  const { mapRect, scaleX, scaleY } = metrics;
+  const errors = [];
+  const scene = navigation.scene;
+  const { airways } = scene;
+  records.lines = {
+    indices: airways.indices.slice(), names: airways.indices.map(i => airways.name(i)),
+    xy: airways.xy.slice(), dir: airways.dir.slice(),
+  };
+  const lineFrame = navigation.lines.frame;
+  if (lineFrame) {
+    const rect = navigation.lines.element.getBoundingClientRect();
+    const origin = map.getPixelOrigin().subtract(map._getMapPanePos());
+    const x = rect.left - mapRect.left;
+    const y = rect.top - mapRect.top;
+    errors.push(Math.hypot(x - (lineFrame.left - origin.x) * scaleX, y - (lineFrame.top - origin.y) * scaleY));
+    records.add("nav-lines", x, y, JSON.stringify([navigation.selected, scene.dark, scene.vector, scene.density]),
+      JSON.stringify([lineFrame.left, lineFrame.top, lineFrame.scale, rect.width, rect.height, scene.runways, scene.ils]));
+  }
+  map.eachLayer(renderer => {
+    if (!(renderer instanceof L.Renderer) || !["routePane", "pointPane"].includes(renderer.options.pane)) return;
+    const bounds = renderer._bounds;
+    const size = bounds.getSize();
+    const rect = renderer._container.getBoundingClientRect();
+    const sx = rect.width / size.x;
+    const sy = rect.height / size.y;
+    for (const layer of Object.values(renderer._layers)) {
+      const { weight, color, radius, dashArray, className } = layer.options;
+      const shape = JSON.stringify([renderer._container.localName, weight, color, radius, dashArray, className, renderer._zoom]);
+      if (layer._point) {
+        const x = rect.left - mapRect.left + (layer._point.x - bounds.min.x) * sx;
+        const y = rect.top - mapRect.top + (layer._point.y - bounds.min.y) * sy;
+        const expected = map.latLngToContainerPoint(layer.getLatLng());
+        errors.push(Math.hypot(x - expected.x * scaleX, y - expected.y * scaleY));
+        records.add(["circle", L.stamp(layer)], x, y, shape, layer.getElement?.()?.getAttribute("d"));
+      } else if (layer._parts) {
+        records.add(["path", L.stamp(layer)], rect.left - bounds.min.x * sx, rect.top - bounds.min.y * sy,
+          shape, JSON.stringify(layer._parts));
+      }
+    }
+  });
+  for (const marker of [...state.labelMarkers.values(), ...(state.procedureOverview?.cards || [])]) {
+    const node = marker.getElement()?.firstElementChild;
+    if (!node) continue;
+    const rect = node.getBoundingClientRect();
+    if (rect.right <= mapRect.left || rect.left >= mapRect.right || rect.bottom <= mapRect.top || rect.top >= mapRect.bottom) continue;
+    const point = map.latLngToContainerPoint(marker.getLatLng());
+    const anchor = marker.getElement().getBoundingClientRect();
+    errors.push(Math.hypot(anchor.left - mapRect.left - point.x * scaleX, anchor.top - mapRect.top - point.y * scaleY));
+    records.add(["card", node.textContent, marker.getLatLng()], rect.left, rect.top, node.className,
+      JSON.stringify([node.style.transform, node.offsetWidth, node.offsetHeight]));
+  }
+  return errors;
+}
+
 function simulatorDebugAlignmentSummary(errors) {
   const values = errors
     .map((value) => Number(value))
@@ -469,7 +576,8 @@ function simulatorDebugAlignmentSummary(errors) {
       ? Number((values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(2))
       : 0,
     p95Px: Number(simulatorDebugPercentile(values, 0.95).toFixed(2)),
-    maxPx: Number(Math.max(0, ...values).toFixed(2)),
+    maxPx: values.reduce((max, value) => Math.max(max, value), 0),
+    invalid: errors.length - values.length,
   };
 }
 
@@ -478,7 +586,7 @@ function simulatorDebugAlignmentSummary(errors) {
  * 输入：label 为量测阶段名称。
  * 输出：各渲染层的误差摘要；仅由 DEBUG 启动配置调用。
  */
-function simulatorDebugMapAlignmentSnapshot(label = "") {
+function simulatorDebugMapAlignmentSnapshot(label = "", records = null) {
   const metrics = mapViewportMetrics();
   const { mapRect, scaleX, scaleY } = metrics;
   const mapPanePosition = map._getMapPanePos?.() || L.point(0, 0);
@@ -499,6 +607,7 @@ function simulatorDebugMapAlignmentSnapshot(label = "") {
       // The GL canvas extends past the visible map on all four sides.
       const screenX = rect.left + projected.x * rect.width / canvas.clientWidth;
       const screenY = rect.top + projected.y * rect.height / canvas.clientHeight;
+      records?.add(["vector", x, y], screenX, screenY, canvas.localName, vectorMap.getZoom());
       tileErrors.push(Math.hypot(screenX - mapRect.left - point.x * scaleX, screenY - mapRect.top - point.y * scaleY));
     }
   }
@@ -516,16 +625,25 @@ function simulatorDebugMapAlignmentSnapshot(label = "") {
     }
     const tileSize = baseLayers.terrain.getTileSize();
     const tileTopLeft = L.point(coords.x * tileSize.x, coords.y * tileSize.y);
-    const latlng = map.unproject(tileTopLeft, coords.z);
-    const expected = map.latLngToContainerPoint(latlng);
-    tileErrors.push(Math.hypot(
-      rect.left - mapRect.left - expected.x * scaleX,
-      rect.top - mapRect.top - expected.y * scaleY,
-    ));
+    const expected = tileTopLeft.multiplyBy(map.getZoomScale(map.getZoom(), coords.z))
+      .subtract(map.getPixelOrigin()).add(mapPanePosition);
+    if (!vectorVisible && coords.z === baseLayers.terrain._tileZoom) {
+      records?.add(["tile", coords.z, coords.x, coords.y], rect.left, rect.top, tile.localName,
+        JSON.stringify([rect.width, rect.height]));
+    }
+    // The continuous world projection and Leaflet's rounded marker anchor
+    // are both contracts. Check the worse error, not just one or the other.
+    const marker = map.latLngToContainerPoint(map.unproject(tileTopLeft, coords.z));
+    const error = point => Math.hypot(
+      rect.left - mapRect.left - point.x * scaleX,
+      rect.top - mapRect.top - point.y * scaleY,
+    );
+    tileErrors.push(Math.max(error(expected), error(marker)));
   });
 
-  // Test the live ink surface at its actual CSS size, including workbench zoom.
+  // Read the rendered SVG paths, not just the expected sprite metadata.
   const airwayAnchorErrors = [];
+  const glyphErrors = [];
   let shapeMismatches = 0;
   function spriteErrors(surface, items) {
     const errors = [];
@@ -534,30 +652,84 @@ function simulatorDebugMapAlignmentSnapshot(label = "") {
     const rect = element.getBoundingClientRect();
     const sx = rect.width / frame.width;
     const sy = rect.height / frame.height;
+    const symbols = surface === navigation.symbols;
+    const templates = new Map();
+    const outlines = new Map();
+    const positions = new Map();
+    const cursors = new Map();
+    if (symbols) {
+      for (const [type, { node }] of surface.ink.batches) {
+        const template = element.querySelector("#nav-pin-" + type);
+        templates.set(type, [node.getAttribute("marker-mid"), template?.outerHTML]);
+        outlines.set(type, template?.querySelector("path")?.getAttribute("d"));
+        // VectorInk uses M0 0L ... 0 0, with one marker per interior vertex.
+        const path = node.getAttribute("d");
+        positions.set(type, path ? path.slice(5).split(" ").map(Number) : []);
+      }
+    }
     for (const item of items) {
       if (!item.drawn) continue;
-      const { sprite, latlng, x, y } = item;
-      const actualX = rect.left - mapRect.left + x * sx;
-      const actualY = rect.top - mapRect.top + y * sy;
-      if (actualX < 0 || actualY < 0 || actualX >= mapRect.width || actualY >= mapRect.height) continue;
+      const { sprite, latlng, type } = item;
+      const dx = item.offsetX ?? sprite.offsetX;
+      const dy = item.offsetY ?? sprite.offsetY;
+      const batch = item.active ? "active" : sprite.type || type;
+      const cursor = cursors.get(batch) || 0;
+      const coords = positions.get(batch);
+      cursors.set(batch, cursor + (symbols ? 2 : sprite.text.length));
+      const actualX = rect.left - mapRect.left + (symbols ? coords[cursor] + dx : item.x) * sx;
+      const actualY = rect.top - mapRect.top + (symbols ? coords[cursor + 1] + dy : item.y) * sy;
+      if (actualX + sprite.width * sx <= 0 || actualY + sprite.height * sy <= 0
+          || actualX >= mapRect.width || actualY >= mapRect.height) continue;
       const expected = map.latLngToContainerPoint(latlng);
       errors.push(Math.hypot(
-        actualX - (expected.x + (item.offsetX ?? sprite.offsetX)) * scaleX,
-        actualY - (expected.y + (item.offsetY ?? sprite.offsetY)) * scaleY,
+        actualX - (expected.x + dx) * scaleX,
+        actualY - (expected.y + dy) * scaleY,
       ));
-      if (item.type === "airway") {
+      let text = sprite.text;
+      if (!symbols && surface.vector) {
+        const node = surface.ink.batches.get(batch).node;
+        text = node.textContent.slice(cursor, cursor + sprite.text.length);
+        const start = node.getStartPositionOfChar(cursor).matrixTransform(node.getScreenCTM());
+        glyphErrors.push(Math.hypot(
+          start.x - mapRect.left - (expected.x + dx + sprite.inset) * scaleX,
+          start.y - mapRect.top - (expected.y + dy + sprite.baseline) * scaleY,
+        ));
+      } else if (!symbols) {
+        const snap = value => Math.round(value * frame.ratio) / frame.ratio;
+        glyphErrors.push(Math.hypot(
+          rect.left - mapRect.left + snap(item.x) * sx - (expected.x + dx) * scaleX,
+          rect.top - mapRect.top + snap(item.y) * sy - (expected.y + dy) * scaleY,
+        ));
+      }
+      if (type === "airway") {
         airwayAnchorErrors.push(Math.hypot(
           actualX + sprite.width * sx / 2 - expected.x * scaleX,
           actualY + sprite.height * sy / 2 - expected.y * scaleY,
         ));
       }
-      if (surface === navigation.symbols && item.type === "waypoint"
-          && (sprite.shape !== "box" || Math.abs(sprite.width - sprite.height) > 0.1)) shapeMismatches++;
+      if (symbols && (type === "waypoint" || type === "small-waypoint")) {
+        const shape = type === "waypoint" ? "box" : "triangle";
+        if (sprite.shape !== shape || sprite.width !== sprite.height
+            || outlines.get(type) !== "M9 9" + sprite.outline) shapeMismatches++;
+      }
+      const anchor = item.nominal || latlng;
+      records?.add([symbols ? "symbol" : "label", type, item.group, item.point?.ident || item.text,
+        item.airway?.from, item.airway?.to, anchor.lat, anchor.lng], actualX, actualY,
+        JSON.stringify([batch, text, sprite.shape, sprite.outline, sprite.width, sprite.height, templates.get(type)]),
+        JSON.stringify([item.world.x, item.world.y, latlng.lat, latlng.lng, dx, dy, item.placement, item.radius]));
     }
     return errors;
   }
   const snapshotLabelErrors = spriteErrors(navigation.labels, navigation.scene?.labels || []);
   const snapshotSymbolErrors = spriteErrors(navigation.symbols, navigation.scene?.symbols || []);
+  const pathErrors = records ? observePaths(records, metrics) : [];
+  const snapshotMode = [navigation.lines, navigation.symbols, navigation.labels].map(surface => {
+    if (!surface.frame) return "empty";
+    return surface.element.localName + (surface.frame === navigation.frame ? ":live" : ":preview");
+  }).join("/");
+  const origin = map.getPixelOrigin().subtract(mapPanePosition);
+  records?.add("camera", origin.x, origin.y, snapshotMode,
+    JSON.stringify([map.getZoom(), map.options.crs.code, map.getSize(), scaleX, scaleY]));
   return {
     label,
     zoom: Number(map.getZoom().toFixed(4)),
@@ -570,14 +742,55 @@ function simulatorDebugMapAlignmentSnapshot(label = "") {
     mapPanePosition: { x: mapPanePosition.x, y: mapPanePosition.y },
     moving: map.getContainer().classList.contains("is-map-moving"),
     smoothZooming: map.getContainer().classList.contains("is-smooth-zooming"),
-    snapshotMode: navigation.mode,
+    snapshotMode,
+    interactionMode: navigation.mode,
+    pathAnchors: simulatorDebugAlignmentSummary(pathErrors),
     base: vectorVisible ? state.baseMap : "raster",
     tiles: simulatorDebugAlignmentSummary(tileErrors),
-    liveLabels: simulatorDebugAlignmentSummary(snapshotLabelErrors),
+    liveLabels: simulatorDebugAlignmentSummary(glyphErrors),
     snapshotLabels: simulatorDebugAlignmentSummary(snapshotLabelErrors),
     snapshotSymbols: simulatorDebugAlignmentSummary(snapshotSymbolErrors),
     airwayAnchors: simulatorDebugAlignmentSummary(airwayAnchorErrors),
     waypointSnapshotShapeMismatches: shapeMismatches,
+  };
+}
+
+function mapFrameReady() {
+  return navigation.scene && !state.navOverlayAbortController && !state.navOverlayRetryTimer
+    && !state.routeLabelRenderFrame && !navigation.zoomSettleFrame
+    && state.navOverlayDrawZoom === Math.round(map.getZoom());
+}
+
+// Keep heavy geometry local to the page until the real input is released.
+// The same capture works with WebKit's DOM input and the browser's own CDP
+// mouse / touch stream. No manual redraw or camera restoration in between.
+export async function captureHeldMapInteraction(type, timeout = 12_000) {
+  if (!await simulatorDebugWaitFor(mapFrameReady, timeout)) throw new Error("Held map did not settle");
+  await simulatorDebugNextPaint(3);
+  const pressed = new MapObservations();
+  const held = simulatorDebugMapAlignmentSnapshot("held", pressed);
+  return async () => {
+    const lifted = new MapObservations();
+    const root = map.getContainer();
+    // Include the real debounced collision pass and any queued swap. A sample
+    // taken synchronously from dragend would miss release-only regressions.
+    await new Promise(resolve => setTimeout(resolve, MAP_ZOOM.wheelIdleDelay + 80));
+    const idle = await simulatorDebugWaitFor(() => mapFrameReady() && !navigation.mode
+      && !root.matches(".is-map-moving, .is-smooth-zooming"), timeout);
+    await simulatorDebugNextPaint(3);
+    const released = simulatorDebugMapAlignmentSnapshot("released", lifted);
+    const pair = pressed.compare(lifted);
+    const aligned = sample => sample.tiles.samples > 0
+      && (sample.zoom < 5.5 ? pair.segments > 0 : sample.snapshotLabels.samples > 0 && sample.snapshotSymbols.samples > 0)
+      && [sample.tiles, sample.snapshotLabels, sample.snapshotSymbols, sample.liveLabels,
+        sample.airwayAnchors, sample.pathAnchors].every(metric => metric.maxPx < 1 && !metric.invalid)
+      && sample.waypointSnapshotShapeMismatches === 0;
+    const passed = idle && held.moving && held.interactionMode === type && !released.moving
+      && held.snapshotMode === released.snapshotMode && !held.snapshotMode.includes("preview")
+      && held.base === released.base && aligned(held) && aligned(released)
+      && pair.compared > 0 && pair.maxAnchorErrorPx < 1 && !pair.missing && !pair.added
+      && !pair.shapeMismatches && !pair.geometryMismatches;
+    return { type, passed, held, released, pair };
   };
 }
 
@@ -597,72 +810,59 @@ export async function runSimulatorHeldMapInteractionProbe(options = {}) {
     map.setZoom(clampZoom(map, prepareZoom), { animate: false });
     await refreshNavOverlay();
   }
-  await simulatorDebugWaitFor(
-    () => navigation.scene?.labels.length > 0 && state.navOverlayDrawZoom === Math.round(map.getZoom()),
-    Math.max(1000, Number(options.waitForLabelsMs) || 12_000),
-    80,
-  );
+  const timeout = Math.max(1000, Number(options.waitForLabelsMs) || 12_000);
+  if (!await simulatorDebugWaitFor(mapFrameReady, timeout)) throw new Error("Initial map did not settle");
   await simulatorDebugNextPaint(4);
   const before = simulatorDebugMapAlignmentSnapshot("before");
   const type = options.type === "zoom" ? "zoom" : "pan";
-  let panStartPosition = null;
+  const root = map.getContainer();
+  const { mapRect, scaleX, scaleY } = mapViewportMetrics();
+  const clientX = Math.round(mapRect.left + mapRect.width / 2);
+  const clientY = Math.round(mapRect.top + mapRect.height / 2);
+  const mouse = (name, t) => {
+    const event = new MouseEvent(name, {
+      bubbles: true, cancelable: true, button: 0, buttons: name === "mouseup" ? 0 : 1,
+      clientX: clientX + Math.round((Number(options.deltaX) || 180) * t * scaleX),
+      clientY: clientY + Math.round((Number(options.deltaY) || 96) * t * scaleY),
+    });
+    if (name === "mousedown" && !event.which) Object.defineProperty(event, "which", { value: 1 });
+    root.dispatchEvent(event);
+  };
+  const gesture = (name, scale) => {
+    const event = new Event(name, { bubbles: true, cancelable: true });
+    Object.assign(event, { clientX, clientY, scale: scale ** (1 / MAP_ZOOM.trackpadGestureSpeed) });
+    root.dispatchEvent(event);
+  };
+  let finish;
   try {
+    // Use the normal camera adapter and Leaflet drag handler, including their
+    // real finish paths. Neither directly repositions the pane for the test.
     if (type === "zoom") {
-      map._moveStart(true, false);
-      const startZoom = map.getZoom();
-      for (const scale of [1.08, 1.16, 1.25, Number(options.scale) || 1.34]) {
-        map._move(
-          map.getCenter(),
-          clampZoom(map, startZoom + Math.log2(Math.max(0.05, scale))),
-          { pinch: true, round: false },
-        );
+      gesture("gesturestart", 1);
+      const scale = Math.max(0.05, Number(options.scale) || 1.34);
+      for (let step = 1; step <= 4; step++) {
+        gesture("gesturechange", scale ** (step / 4));
         await simulatorDebugNextPaint(1);
       }
     } else {
-      map._stop();
-      panStartPosition = map._getMapPanePos?.().clone() || L.point(0, 0);
-      map.fire("movestart").fire("dragstart");
-      const deltaX = Number(options.deltaX) || 180;
-      const deltaY = Number(options.deltaY) || 96;
-      for (const ratio of [0.2, 0.4, 0.6, 0.8, 1]) {
-        L.DomUtil.setPosition(map._mapPane, panStartPosition.add([
-          deltaX * ratio,
-          deltaY * ratio,
-        ]));
-        map.fire("move").fire("drag");
+      mouse("mousedown", 0);
+      for (let step = 1; step <= 5; step++) {
+        mouse("mousemove", step / 5);
         await simulatorDebugNextPaint(1);
       }
     }
     await simulatorDebugNextPaint(3);
-    const held = simulatorDebugMapAlignmentSnapshot("held");
     postNativeEvent("runtimeDiagnostic", {
       level: "warning",
-      message: `NavPlanner held map interaction ready ${JSON.stringify({ type, held })}`,
+      message: `NavPlanner held map interaction ready ${JSON.stringify({ type, zoom: map.getZoom() })}`,
     });
-    await new Promise((resolve) => window.setTimeout(resolve, Math.max(300, Number(options.holdMs) || 2400)));
-    const passed = held.tiles.samples > 0
-      && held.tiles.maxPx <= 2
-      && held.snapshotLabels.samples > 0
-      && held.snapshotLabels.maxPx <= 1
-      && held.snapshotSymbols.samples > 0
-      && held.snapshotSymbols.maxPx <= 1
-      && held.airwayAnchors.maxPx <= 1
-      && held.waypointSnapshotShapeMismatches === 0;
-    return { type, passed, before, held };
+    await new Promise(resolve => setTimeout(resolve, Math.max(300, Number(options.holdMs) || 2400)));
+    finish = await captureHeldMapInteraction(type, timeout);
   } finally {
-    if (type === "zoom") {
-      map._moveEnd(true);
-    } else {
-      if (panStartPosition) {
-        L.DomUtil.setPosition(map._mapPane, panStartPosition);
-      }
-      map.fire("dragend").fire("moveend");
-    }
-    await simulatorDebugNextPaint(4);
-    if (type === "zoom") {
-      await new Promise((resolve) => window.setTimeout(resolve, MAP_ZOOM.wheelIdleDelay + 80));
-    }
+    if (type === "zoom") gesture("gestureend", 1);
+    else mouse("mouseup", 1);
   }
+  return { before, ...await finish() };
 }
 
 /**
@@ -1854,7 +2054,7 @@ export async function applySimulatorDebugLaunch() {
   }
   if (config.heldMapInteraction && typeof config.heldMapInteraction === "object") {
     const result = await runSimulatorHeldMapInteractionProbe(config.heldMapInteraction);
-    result.after = simulatorDebugMapAlignmentSnapshot("after");
+    result.after = { ...result.released, label: "after" };
     recordDiagnosticCheck("heldMapInteraction", { passed: result.passed });
     writeLocalStorageValue("navplannerDebugHeldMapInteractionResult", JSON.stringify(result));
     postNativeEvent("runtimeDiagnostic", {

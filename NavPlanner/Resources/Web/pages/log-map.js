@@ -1,4 +1,5 @@
 import { comparisonTimeline, elapsedLabel, startsSegment, wallTimeEnd } from "./log-profile.js";
+import { popupInsets } from "../map/camera.js";
 
 // The recorder owns segmentation. Unwrapping chooses a display world, never
 // whether to connect two fixes. Keep the original samples (and raw data) intact.
@@ -114,6 +115,8 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
   const footprintHalo = createPath("flight-log-footprint-halo");
   const footprintPath = createPath("flight-log-footprint");
   const footprintSelectedPath = createPath("flight-log-footprint is-selected");
+  const isolatedPath = createPath("flight-log-isolated");
+  const isolatedSelected = createPath("flight-log-isolated is-selected");
   const planPath = createPath("flight-log-plan");
   const fr24Path = createPath("flight-log-fr24");
   const trimmedPath = createPath("flight-log-trimmed");
@@ -130,6 +133,7 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
 
   let revision, record, frame, track, plan, comparison, selected, dark, language, endStyle;
   let eventCount = 0;
+  let eventSnapshot = null;
   let metric = false;
   let colorMode = "teal";
   let trimWindow = null;
@@ -188,7 +192,7 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
 
   // Clip in zoom-zero coordinates before serializing small, viewport-local
   // SVG coordinates. A clipped exit and re-entry must not acquire a chord.
-  function geometry(parts, start, end) {
+  function geometry(parts, start, end, onlyCopy = null) {
     const { scale, level, min, max } = frame;
     const tolerance = 0.35 / map.getZoomScale(level, 0);
     let d = "";
@@ -196,8 +200,8 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
       const part = parts[i];
       const bounds = part.bounds;
       if (part.points.length < 2 || bounds.min.y > max.y || bounds.max.y < min.y) continue;
-      const first = Math.ceil((min.x - bounds.max.x) / world);
-      const last = Math.floor((max.x - bounds.min.x) / world);
+      const first = onlyCopy ?? Math.ceil((min.x - bounds.max.x) / world);
+      const last = onlyCopy ?? Math.floor((max.x - bounds.min.x) / world);
       if (first > last) continue;
       if (part.level !== level) {
         part.simple = L.LineUtil.simplify(part.points, tolerance);
@@ -322,21 +326,36 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
     }
   }
 
+  // At world scale pick one copy per trip, preserving date-line geometry.
+  // The hit test must use the same world as the visible paths.
+  function nearestCopy(x) {
+    return Math.round(((frame.min.x + frame.max.x) / 2 - x) / world);
+  }
+
+  function footprintCopy(x) {
+    return frame.width < world * frame.scale ? null : nearestCopy(x);
+  }
+
   function paintFootprintLines() {
-    if (!footprints?.items?.length) {
-      footprintHalo.setAttribute("d", "");
-      footprintPath.setAttribute("d", "");
-      footprintSelectedPath.setAttribute("d", "");
-      return;
-    }
-    let allD = "";
-    let selectedD = "";
+    let dots = "", selectedDots = "";
+    let allD = "", selectedD = "";
     for (const item of footprints.items) {
-      const d = geometry(item.parts, 0, item.parts.length);
-      if (!d) continue;
-      if (item.meta.id === footprints.selectedId) selectedD += d;
+      const selected = item.meta.id === footprints.selectedId;
+      item.copy = footprintCopy(item.centerX);
+      const d = geometry(item.parts, 0, item.parts.length, item.copy);
+      if (selected) selectedD += d;
       else allD += d;
+      for (const point of item.isolated) {
+        if (point.y < frame.min.y || point.y > frame.max.y) continue;
+        const x = point.x + (item.copy ?? nearestCopy(point.x)) * world;
+        if (x < frame.min.x || x > frame.max.x) continue;
+        const dot = `M${((x - frame.min.x) * frame.scale).toFixed(1)} ${((point.y - frame.min.y) * frame.scale).toFixed(1)}h0`;
+        if (selected) selectedDots += dot;
+        else dots += dot;
+      }
     }
+    isolatedPath.setAttribute("d", dots);
+    isolatedSelected.setAttribute("d", selectedDots);
     footprintHalo.setAttribute("d", allD + selectedD);
     footprintPath.setAttribute("d", allD);
     footprintSelectedPath.setAttribute("d", selectedD);
@@ -398,8 +417,9 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
   function eachCopy(point, visit) {
     const projected = map.project([point.lat, point.lon], 0);
     if (projected.y < frame.min.y || projected.y > frame.max.y) return;
-    const first = Math.ceil((frame.min.x - projected.x) / world);
-    const last = Math.floor((frame.max.x - projected.x) / world);
+    const onlyCopy = footprints ? footprintCopy(projected.x) : null;
+    const first = onlyCopy ?? Math.ceil((frame.min.x - projected.x) / world);
+    const last = onlyCopy ?? Math.floor((frame.max.x - projected.x) / world);
     for (let copy = first; copy <= last; copy++) visit(copy, [point.lat, point.lon + 360 * copy]);
   }
 
@@ -490,7 +510,11 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
           const marker = L.marker(location, {
             pane: "flightLogPinPane", title: visit.code, bubblingMouseEvents: false,
             icon: L.divIcon({ className: "flight-log-visit", iconSize: [24, 24] }),
-          }).bindPopup(() => airportPopup(visit), { minWidth: 160, maxWidth: 250 }).addTo(map);
+          }).bindPopup(source => {
+            // The drawer may change height between painting and tapping.
+            Object.assign(source.getPopup().options, popupInsets(map));
+            return airportPopup(visit);
+          }, { minWidth: 160, maxWidth: 250 }).addTo(map);
           marker.getElement().style.setProperty("--visit-size", Math.min(16, 6 + 2 * Math.log2(visit.count)) + "px");
           pins.set(id, { marker });
         });
@@ -523,7 +547,10 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
               iconAnchor: style === "event" ? [13, 30] : [13, 13],
             }),
           });
-          marker.bindPopup(() => pinContent(kind, point, gap), {
+          marker.bindPopup(source => {
+            Object.assign(source.getPopup().options, popupInsets(map));
+            return pinContent(kind, point, gap);
+          }, {
             offset: [0, style === "event" ? -26 : -8], minWidth: 184, maxWidth: 240,
           }).addTo(map);
           marker.getElement().setAttribute("aria-label", label);
@@ -538,7 +565,7 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
         pin(`after${i}`, "after", gap[1], "gap", gap);
       });
       record.events?.forEach((event, i) => {
-        if (hasRecordedPosition(event)) pin(`event${i}`, "event", event, event.kind);
+        if (hasRecordedPosition(event)) pin(`event${event.markId ?? i}`, "event", event, event.kind);
       });
       // Estimated TOC / TOD phase markers (resolved from tocTime/todTime on points)
       const phases = record.phases;
@@ -651,13 +678,22 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
     let bestDistSq = thresholdSq;
 
     for (const item of footprints.items) {
+      for (const point of item.isolated) {
+        const dx = clickZ0.x - point.x - (item.copy ?? nearestCopy(point.x)) * world;
+        const dy = clickZ0.y - point.y;
+        const distance = dx * dx + dy * dy;
+        if (distance < bestDistSq) {
+          bestDistSq = distance;
+          bestItem = item;
+        }
+      }
       for (const part of item.parts) {
         const pts = part.simple || part.points;
         if (pts.length < 2) continue;
         const b = part.bounds;
         if (clickZ0.y < b.min.y - thresholdZ0 || clickZ0.y > b.max.y + thresholdZ0) continue;
-        const first = Math.ceil((clickZ0.x - thresholdZ0 - b.max.x) / world);
-        const last = Math.floor((clickZ0.x + thresholdZ0 - b.min.x) / world);
+        const first = item.copy ?? Math.ceil((clickZ0.x - thresholdZ0 - b.max.x) / world);
+        const last = item.copy ?? Math.floor((clickZ0.x + thresholdZ0 - b.min.x) / world);
         for (let copy = first; copy <= last; copy++) {
           const x = clickZ0.x - copy * world;
           for (let i = 1; i < pts.length; i++) {
@@ -691,7 +727,7 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
       footprints?.onOpen?.(bestItem.meta.id);
     });
     content.append(openBtn);
-    footprintPopup = L.popup({ minWidth: 190, maxWidth: 250 })
+    footprintPopup = L.popup({ minWidth: 190, maxWidth: 250, ...popupInsets(map) })
       .setLatLng(event.latlng)
       .setContent(content)
       .openOn(map);
@@ -781,6 +817,7 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
     svg.style.display = "none";
     record = frame = track = plan = comparison = selected = footprints = trimWindow = null;
     eventCount = 0;
+    eventSnapshot = null;
   }
 
   function renderFootprints(footprintTracks, options = {}) {
@@ -797,12 +834,12 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
     const items = [];
     for (const item of footprintTracks) {
       const parts = [];
+      const isolated = [];
       const bounds = L.latLngBounds([]);
       let prevLon = null;
       for (const seg of item.segments || []) {
-        if (!seg?.length || seg.length < 2) continue;
+        if (!seg?.length) continue;
         const projected = [];
-        const partBounds = L.bounds([]);
         for (const pair of seg) {
           const lat = Array.isArray(pair) ? pair[0] : pair?.lat;
           const lonRaw = Array.isArray(pair) ? pair[1] : pair?.lon;
@@ -812,14 +849,15 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
           const latlng = L.latLng(lat, lon);
           const p = map.project(latlng, 0);
           projected.push(p);
-          partBounds.extend(p);
           bounds.extend(latlng);
         }
-        if (projected.length >= 2) {
-          parts.push({ points: projected, samples: [], bounds: partBounds, level: null });
-        }
+        if (projected.length === 1) isolated.push(projected[0]);
+        else if (projected.length > 1) parts.push({ points: projected, bounds: L.bounds(projected), level: null });
       }
-      if (parts.length) items.push({ meta: item, parts, bounds });
+      if (bounds.isValid()) {
+        const centerX = map.project(bounds.getCenter(), 0).x;
+        items.push({ meta: item, parts, isolated, bounds, centerX });
+      }
     }
     const airports = new Map();
     for (const { meta } of items) {
@@ -886,12 +924,13 @@ export function createLogMap({ map, L, fit, isDark, t, planeMarkup }) {
       nextEndStyle = stale ? "gap" : null;
       if (!options.inspecting) selected = stale ? null : track.last;
     }
-    const changed = update || themeChanged || styleChanged || events !== eventCount || newPlan !== plan
+    const changed = update || themeChanged || styleChanged || events !== eventCount || eventSnapshot !== record.events || newPlan !== plan
       || newComparison !== comparison || nextEndStyle !== endStyle || previousSelection !== selected;
     endStyle = nextEndStyle;
     plan = newPlan;
     comparison = newComparison;
     eventCount = events;
+    eventSnapshot = record.events;
     if (options.fitBounds) fitVisible();
     else if (options.follow) followPoint();
     paint(changed);

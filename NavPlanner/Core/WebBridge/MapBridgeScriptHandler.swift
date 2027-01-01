@@ -2,6 +2,8 @@ import Foundation
 import WebKit
 
 final class MapBridgeScriptHandler: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
+    typealias FileReply = @MainActor ([String: Any]) -> Void
+
     // Lives only as long as this map view, not in preferences or on disk.
     // WebKit can reclaim its content process while the native scene survives.
     private var workspace: String?
@@ -22,6 +24,14 @@ final class MapBridgeScriptHandler: NSObject, WKScriptMessageHandler, WKScriptMe
         didReceive message: WKScriptMessage,
         replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void
     ) {
+        if message.name == "fileExchange" {
+            guard isTrusted(message.frameInfo), let event = message.body as? [String: Any] else {
+                replyHandler(nil, "invalid")
+                return
+            }
+            handleFileExchange(event) { replyHandler($0, nil) }
+            return
+        }
         if message.name == "flightLog" {
             guard isTrusted(message.frameInfo), let environment,
                   let body = message.body as? String, body.utf8.count <= 6_500_000,
@@ -59,12 +69,17 @@ final class MapBridgeScriptHandler: NSObject, WKScriptMessageHandler, WKScriptMe
             return
         }
         guard message.name == "workspace", isTrusted(message.frameInfo) else {
-            replyHandler(nil, nil)
+            replyHandler(nil, "invalid")
             return
         }
         if let snapshot = message.body as? String {
-            workspace = !snapshot.isEmpty && snapshot.utf8.count <= 2_000_000 ? snapshot : nil
-            replyHandler(nil, nil)
+            guard snapshot.utf8.count <= 2_000_000 else {
+                replyHandler(nil, "workspace_too_large")
+                return
+            }
+            // Only an explicit clear (e.g. a database switch) discards the last good draft.
+            workspace = snapshot.isEmpty ? nil : snapshot
+            replyHandler(true, nil)
         } else {
             replyHandler(workspace, nil)
         }
@@ -79,13 +94,37 @@ final class MapBridgeScriptHandler: NSObject, WKScriptMessageHandler, WKScriptMe
     var syncFR24SessionHandler: (() -> Void)?
     var openFR24CacheDirectoryHandler: (() -> Void)?
     var shareFileHandler: ((String, String) -> Void)?
-    var exportTextFileHandler: ((String, String, String) -> Void)?
-    var pickFlightPlanFileHandler: (() -> Void)?
+    var exportTextFileHandler: ((String, String, String, String?, FileReply?) -> Void)?
+    var pickFlightPlanFileHandler: ((FileReply?) -> Void)?
     var focusFormControlHandler: (() -> Void)?
     var blurFormControlHandler: (() -> Void)?
 
     init(environment: AppEnvironment) {
         self.environment = environment
+    }
+
+    // Older pages post the same events without a reply channel. Only their
+    // picker results use the global JS callback, never both delivery paths.
+    private func handleFileExchange(_ event: [String: Any], reply: FileReply?) {
+        let payload = event["payload"] as? [String: Any] ?? event
+        switch event["type"] as? String {
+        case "exportTextFile":
+            if let exportTextFileHandler, let content = payload["content"] as? String {
+                exportTextFileHandler(
+                    navString(payload["filename"]), content, navString(payload["mimeType"]),
+                    payload["requestID"] as? String, reply
+                )
+                return
+            }
+        case "pickFlightPlanFile":
+            if let pickFlightPlanFileHandler {
+                pickFlightPlanFileHandler(reply)
+                return
+            }
+        default:
+            break
+        }
+        reply?(["status": "failed", "code": "unavailable"])
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -152,17 +191,8 @@ final class MapBridgeScriptHandler: NSObject, WKScriptMessageHandler, WKScriptMe
                 self?.shareFileHandler?(navString(payload["path"]), navString(payload["title"]))
                 return
             }
-            if type == "exportTextFile" {
-                let payload = (event["payload"] as? [String: Any]) ?? event
-                self?.exportTextFileHandler?(
-                    navString(payload["filename"]),
-                    navString(payload["content"]),
-                    navString(payload["mimeType"])
-                )
-                return
-            }
-            if type == "pickFlightPlanFile" {
-                self?.pickFlightPlanFileHandler?()
+            if type == "exportTextFile" || type == "pickFlightPlanFile" {
+                self?.handleFileExchange(event, reply: nil)
                 return
             }
             self?.environment?.handleMapEvent(event)

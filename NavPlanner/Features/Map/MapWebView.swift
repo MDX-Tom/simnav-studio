@@ -73,6 +73,9 @@ struct MapWebView: UIViewRepresentable {
             context.coordinator.scriptHandler, contentWorld: .page, name: "workspace"
         )
         configuration.userContentController.addScriptMessageHandler(
+            context.coordinator.scriptHandler, contentWorld: .page, name: "fileExchange"
+        )
+        configuration.userContentController.addScriptMessageHandler(
             context.coordinator.scriptHandler, contentWorld: .page, name: "flightLog"
         )
         configuration.allowsInlineMediaPlayback = true
@@ -247,16 +250,18 @@ struct MapWebView: UIViewRepresentable {
         weak var webView: WKWebView?
         private weak var environment: AppEnvironment?
         private var documentInteractionController: UIDocumentInteractionController?
-        private var activePickerPurposes: [ObjectIdentifier: DocumentPickerPurpose] = [:]
+        private var activePicker: (controller: UIDocumentPickerViewController, purpose: DocumentPickerPurpose, presented: Bool)?
+        private var flightPlanRequest: (id: UUID, reply: MapBridgeScriptHandler.FileReply?)?
+        private var activeExport: TextExport?
         private weak var fr24VerificationController: FR24VerificationViewController?
         private var shortcutObserver: NSObjectProtocol?
         private var logObserver: NSObjectProtocol?
         private var logPicker: CheckedContinuation<URL?, Error>?
         private var activationObserver: NSObjectProtocol?
+        private var terminationObserver: NSObjectProtocol?
         private var needsRecovery = false
         private weak var activeDialog: UIAlertController?
         private var cancelDialog: (() -> Void)?
-        private weak var activePicker: UIDocumentPickerViewController?
         private var hasFinishedInitialLoad = false
         private var recoveryNavigation: WKNavigation?
         private var pendingShortcutRoute: (departure: String, arrival: String)?
@@ -300,11 +305,21 @@ struct MapWebView: UIViewRepresentable {
             self.scriptHandler.shareFileHandler = { [weak self] path, title in
                 self?.shareFile(path: path, title: title)
             }
-            self.scriptHandler.exportTextFileHandler = { [weak self] filename, content, mimeType in
-                self?.exportTextFile(filename: filename, content: content, mimeType: mimeType)
+            self.scriptHandler.exportTextFileHandler = { [weak self] filename, content, mimeType, requestID, reply in
+                guard let self else {
+                    reply?(["status": "failed", "code": "unavailable"])
+                    return
+                }
+                self.exportTextFile(
+                    filename: filename, content: content, mimeType: mimeType, requestID: requestID, reply: reply
+                )
             }
-            self.scriptHandler.pickFlightPlanFileHandler = { [weak self] in
-                self?.presentFlightPlanPicker()
+            self.scriptHandler.pickFlightPlanFileHandler = { [weak self] reply in
+                guard let self else {
+                    reply?(["status": "failed", "code": "unavailable"])
+                    return
+                }
+                self.presentFlightPlanPicker(reply: reply)
             }
             self.scriptHandler.pickLogFile = { [weak self] in
                 guard let self, self.logPicker == nil else { throw FlightLogError("busy") }
@@ -328,6 +343,11 @@ struct MapWebView: UIViewRepresentable {
                 forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
             ) { [weak self] _ in
                 MainActor.assumeIsolated { self?.recoverIfActive() }
+            }
+            terminationObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.willTerminateNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.detach() }
             }
             logObserver = NotificationCenter.default.addObserver(forName: .flightLogOpened, object: nil, queue: .main) { [weak self] _ in
                 self?.webView?.evaluateJavaScript("window.dispatchEvent(new Event('flight-log-open'))")
@@ -353,9 +373,25 @@ struct MapWebView: UIViewRepresentable {
 
         deinit {
             if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
+            if let terminationObserver { NotificationCenter.default.removeObserver(terminationObserver) }
             if let logObserver { NotificationCenter.default.removeObserver(logObserver) }
             cancelDialog?()
             logPicker?.resume(returning: nil)
+            // Dismantling normally finishes these first. A coordinator can
+            // also be released without its SwiftUI dismantle callback.
+            if let flightPlanRequest {
+                let picker = activePicker?.purpose == .flightPlan ? activePicker?.controller : nil
+                Task { @MainActor in
+                    picker?.dismiss(animated: false)
+                    flightPlanRequest.reply?(["cancelled": true])
+                }
+            }
+            if let activeExport {
+                Task { @MainActor in
+                    activeExport.finish(.cancelled)
+                    activeExport.controller?.dismiss(animated: false)
+                }
+            }
             if let shortcutObserver {
                 NotificationCenter.default.removeObserver(shortcutObserver)
             }
@@ -372,10 +408,17 @@ struct MapWebView: UIViewRepresentable {
             let alert = activeDialog
             cancelDialog?()
             alert?.dismiss(animated: false)
-            activePicker?.dismiss(animated: false)
+            let picker = activePicker?.controller
             activePicker = nil
-            activePickerPurposes.removeAll()
+            picker?.dismiss(animated: false)
             completeLogPicker(.success(nil))
+            let pendingPlan = flightPlanRequest
+            flightPlanRequest = nil
+            pendingPlan?.reply?(["cancelled": true])
+            if let export = activeExport {
+                finishExport(export.id, status: .cancelled)
+                export.controller?.dismiss(animated: false)
+            }
         }
 
         private func completeLogPicker(_ result: Result<URL?, Error>) {
@@ -385,7 +428,7 @@ struct MapWebView: UIViewRepresentable {
         }
 
         private func availablePresenter() -> UIViewController? {
-            guard let window = webView?.window, let top = topViewController(),
+            guard activeExport?.controller == nil, let window = webView?.window, let top = topViewController(),
                   top.viewIfLoaded?.window === window, !top.isBeingDismissed, !top.isBeingPresented,
                   top.presentedViewController == nil, top.transitionCoordinator == nil,
                   !(top is UIAlertController), !(top is UIDocumentPickerViewController),
@@ -397,27 +440,51 @@ struct MapWebView: UIViewRepresentable {
         func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
             let presented = presentationController.presentedViewController
             if presented === activeDialog { cancelDialog?() }
-            if let picker = presented as? UIDocumentPickerViewController { documentPickerWasCancelled(picker) }
+            if let export = activeExport, presented === export.controller {
+                let id = export.id
+                DispatchQueue.main.async { [weak self] in self?.finishExport(id, status: .cancelled) }
+            }
+            if let picker = presented as? UIDocumentPickerViewController {
+                // Give the picker delegate's selection/cancellation priority
+                // over the adaptive sheet's fallback dismissal notification.
+                DispatchQueue.main.async { [weak self] in self?.documentPickerWasCancelled(picker) }
+            }
+        }
+
+        private func takePicker(_ controller: UIDocumentPickerViewController) -> DocumentPickerPurpose? {
+            guard let current = activePicker, current.controller === controller else { return nil }
+            activePicker = nil
+            return current.purpose
         }
 
         private func presentDocumentPicker(contentTypes: [UTType], purpose: DocumentPickerPurpose) {
-            guard activePickerPurposes.isEmpty, let presenter = availablePresenter() else {
+            if activePicker?.purpose == purpose { return }
+            guard activePicker == nil, let presenter = availablePresenter() else {
                 notifyDocumentPickerUnavailable(purpose: purpose)
                 return
             }
             let picker = UIDocumentPickerViewController(forOpeningContentTypes: contentTypes, asCopy: true)
             picker.delegate = self
             picker.allowsMultipleSelection = false
-            activePickerPurposes[ObjectIdentifier(picker)] = purpose
-            activePicker = picker
-            presenter.present(picker, animated: true)
-            guard picker.presentingViewController != nil else {
-                activePicker = nil
-                activePickerPurposes.removeValue(forKey: ObjectIdentifier(picker))
-                notifyDocumentPickerUnavailable(purpose: purpose)
-                return
+            activePicker = (picker, purpose, false)
+            // Files can attach asynchronously. A nil presentingViewController
+            // immediately after present() does not mean UIKit refused it.
+            presenter.present(picker, animated: true) { [weak self, weak picker] in
+                guard let self, let picker, self.activePicker?.controller === picker else { return }
+                self.activePicker?.presented = true
+                picker.presentationController?.delegate = self
             }
             picker.presentationController?.delegate = self
+
+            // Only catch a silently refused presentation. Never time out a
+            // visible picker, a provider download, or a newer request.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self, weak picker, weak presenter] in
+                guard let self, let picker, self.activePicker?.controller === picker,
+                      self.activePicker?.presented == false, !picker.isBeingPresented,
+                      picker.presentingViewController == nil, presenter?.presentedViewController !== picker,
+                      picker.viewIfLoaded?.window == nil, let pending = self.takePicker(picker) else { return }
+                self.notifyDocumentPickerUnavailable(purpose: pending)
+            }
         }
 
         private func notifyDocumentPickerUnavailable(purpose: DocumentPickerPurpose) {
@@ -426,12 +493,13 @@ struct MapWebView: UIViewRepresentable {
                 completeLogPicker(.failure(FlightLogError("unavailable")))
             case .database:
                 notifyDatabaseSelection([
-                    "local_status": "cancelled",
+                    "local_status": "picker_unavailable",
+                    "error": true,
                     "message": nativeText("当前无法打开数据库文件选择器。", "The database picker is unavailable.")
                 ])
             case .offlineMap:
                 notifyOfflineMapImported([
-                    "local_status": "cancelled",
+                    "error": true,
                     "message": nativeText("当前无法打开离线地图文件选择器。", "The offline map picker is unavailable.")
                 ])
             case .fr24GPX:
@@ -440,7 +508,10 @@ struct MapWebView: UIViewRepresentable {
                     "message": nativeText("当前无法打开 GPX 文件选择器。", "The GPX picker is unavailable.")
                 ])
             case .flightPlan:
-                notifyFlightPlanFileImported(filename: nil, text: nil)
+                completeFlightPlanPick([
+                    "code": "picker_unavailable",
+                    "error": nativeText("当前无法打开航路文件选择器。", "The flight plan picker is unavailable.")
+                ])
             }
         }
 
@@ -464,18 +535,15 @@ struct MapWebView: UIViewRepresentable {
                     "message": nativeText("已取消选择 GPX 文件。", "GPX selection cancelled.")
                 ])
             case .flightPlan:
-                notifyFlightPlanFileImported(filename: nil, text: nil)
+                completeFlightPlanPick(["cancelled": true])
             }
         }
 
         private func presentDatabasePicker() {
-            let types = [
-                UTType(filenameExtension: "s3db") ?? .data,
-                UTType(filenameExtension: "sqlite") ?? .data,
-                UTType(filenameExtension: "sqlite3") ?? .data,
-                UTType(filenameExtension: "db") ?? .data
-            ]
-            presentDocumentPicker(contentTypes: types, purpose: .database)
+            // Some Files providers advertise .s3db as generic data. The
+            // store still validates the extension, SQLite file and schema.
+            let types = ["s3db", "sqlite", "sqlite3", "db"].compactMap { UTType(filenameExtension: $0) }
+            presentDocumentPicker(contentTypes: types + [.data], purpose: .database)
         }
 
         private func presentFR24GPXPicker() {
@@ -497,12 +565,21 @@ struct MapWebView: UIViewRepresentable {
             presentDocumentPicker(contentTypes: types, purpose: .offlineMap)
         }
 
-        private func presentFlightPlanPicker() {
+        private func presentFlightPlanPicker(reply: MapBridgeScriptHandler.FileReply?) {
+            guard flightPlanRequest == nil else {
+                reply?([
+                    "code": "busy",
+                    "error": nativeText("正在选取或读取航路文件。", "A flight plan is already being selected or read.")
+                ])
+                return
+            }
+            flightPlanRequest = (UUID(), reply)
             let types: [UTType] = [
                 UTType(filenameExtension: "pln"),
                 UTType(filenameExtension: "fms"),
                 UTType(filenameExtension: "rte"),
                 UTType(filenameExtension: "gpx"),
+                UTType(filenameExtension: "geojson"),
                 UTType(filenameExtension: "simnav"),
                 .json,
                 .xml,
@@ -513,8 +590,7 @@ struct MapWebView: UIViewRepresentable {
         }
 
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            guard let purpose = activePickerPurposes.removeValue(forKey: ObjectIdentifier(controller)) else { return }
-            activePicker = nil
+            guard let purpose = takePicker(controller) else { return }
             guard let url = urls.first else {
                 notifyDocumentPickerCancelled(purpose: purpose)
                 return
@@ -529,6 +605,7 @@ struct MapWebView: UIViewRepresentable {
                 return
             }
             let planner = environment?.plannerService
+            let planID = flightPlanRequest?.id
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 defer {
                     if canAccess { url.stopAccessingSecurityScopedResource() }
@@ -536,9 +613,23 @@ struct MapWebView: UIViewRepresentable {
                 }
                 switch purpose {
                 case .database:
-                    guard let planner else { return }
+                    guard let planner else {
+                        DispatchQueue.main.async {
+                            self?.notifyDatabaseSelection(["local_status": "import_failed", "error": true])
+                        }
+                        return
+                    }
                     let payload: [String: Any]
-                    do { payload = try planner.importDatabasePayload(from: url) }
+                    do {
+                        payload = try planner.importDatabasePayload(from: url) { [weak self] phase in
+                            DispatchQueue.main.async {
+                                self?.notifyJavaScript(
+                                    functionName: "window.navplannerDatabaseProgress",
+                                    payload: ["phase": phase.rawValue]
+                                )
+                            }
+                        }
+                    }
                     catch {
                         var failed = planner.headerPayload()
                         failed["local_status"] = "import_failed"
@@ -555,15 +646,15 @@ struct MapWebView: UIViewRepresentable {
                 case .flightPlan:
                     let result = Self.readFlightPlanText(from: url)
                     DispatchQueue.main.async {
-                        self?.notifyFlightPlanFileImported(filename: result?.filename, text: result?.text)
+                        guard let self, let planID, self.flightPlanRequest?.id == planID else { return }
+                        self.completeFlightPlanPick(result)
                     }
                 }
             }
         }
 
         func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-            guard let purpose = activePickerPurposes.removeValue(forKey: ObjectIdentifier(controller)) else { return }
-            activePicker = nil
+            guard let purpose = takePicker(controller) else { return }
             notifyDocumentPickerCancelled(purpose: purpose)
         }
 
@@ -642,8 +733,9 @@ struct MapWebView: UIViewRepresentable {
             decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
         ) {
             guard navigationAction.navigationType == .linkActivated,
+                  navigationAction.sourceFrame.isMainFrame,
                   let url = navigationAction.request.url,
-                  Self.isProjectRepositoryURL(url)
+                  Self.isExternalReference(url)
             else {
                 decisionHandler(.allow)
                 return
@@ -653,15 +745,22 @@ struct MapWebView: UIViewRepresentable {
             UIApplication.shared.open(url)
         }
 
-        private static func isProjectRepositoryURL(_ url: URL) -> Bool {
-            url.scheme?.lowercased() == "https"
-                && url.host?.lowercased() == "github.com"
-                && url.port == nil
-                && url.user == nil
-                && url.password == nil
-                && url.path == "/MDX-Tom/simnav-studio"
-                && url.query == nil
-                && url.fragment == nil
+        // The workspace has no second WKWebView for target="_blank" credits.
+        // Hand only the bundled project and attribution links to the browser.
+        private static func isExternalReference(_ url: URL) -> Bool {
+            guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased(),
+                  url.port == nil, url.user == nil, url.password == nil,
+                  url.query == nil, url.fragment == nil else { return false }
+            switch (host, url.path) {
+            case ("github.com", "/MDX-Tom/simnav-studio"),
+                 ("github.com", "/tilezen/joerd/blob/master/docs/attribution.md"),
+                 ("openfreemap.org", "/"),
+                 ("openmaptiles.org", "/"),
+                 ("www.openstreetmap.org", "/copyright"):
+                return true
+            default:
+                return false
+            }
         }
 
         func webView(
@@ -743,20 +842,26 @@ struct MapWebView: UIViewRepresentable {
         nonisolated private static func readFR24GPX(from url: URL) -> [String: Any] {
             do {
                 let data = try Data(contentsOf: url)
-                let trackPoints = try GPXTrackPointParser.parse(data: data)
-                guard trackPoints.count >= 2 else {
+                let tracks = try GPXTrackPointParser.parse(data: data)
+                guard let first = tracks.first else {
                     return [
                         "error": true,
                         "filename": url.lastPathComponent,
                         "message": nativeText("GPX 文件中的轨迹点不足，无法绘制。", "The GPX track has too few points to draw.")
                     ]
                 }
-                return [
+                var payload: [String: Any] = [
                     "filename": url.lastPathComponent,
-                    "track_points": trackPoints,
-                    "track_point_count": trackPoints.count,
+                    "track_points": first.points,
+                    "track_point_count": first.points.count,
                     "message": nativeText("已导入 GPX 轨迹。", "GPX track imported.")
                 ]
+                // Keep the existing single-track wire format without serializing
+                // every sample twice. A choice includes the default track, too.
+                if tracks.count > 1 {
+                    payload["tracks"] = tracks.map { ["name": $0.name, "track_points": $0.points] as [String: Any] }
+                }
+                return payload
             } catch {
                 return [
                     "error": true,
@@ -770,24 +875,40 @@ struct MapWebView: UIViewRepresentable {
             notifyJavaScript(functionName: "window.navplannerNativeFR24GPXImported", payload: payload)
         }
 
-        nonisolated private static func readFlightPlanText(from url: URL) -> (filename: String, text: String)? {
+        nonisolated private static func readFlightPlanText(from url: URL) -> [String: Any] {
             let maxBytes = 16 * 1_024 * 1_024
-            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-                  values.isRegularFile == true,
-                  let size = values.fileSize,
-                  size <= maxBytes,
-                  let data = try? Data(contentsOf: url),
-                  data.count <= maxBytes else {
-                return nil
+            func readFailure() -> [String: Any] {
+                ["code": "read_failed", "error": nativeText("无法读取航路文件。", "Could not read the flight plan file.")]
             }
-            let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1)
-            guard let text else { return nil }
-            return (url.lastPathComponent, text)
+            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                  values.isRegularFile == true, let size = values.fileSize else { return readFailure() }
+            guard size <= maxBytes else {
+                return [
+                    "code": "file_too_large",
+                    "error": nativeText("航路文件不能超过 16 MiB。", "The flight plan file exceeds 16 MiB.")
+                ]
+            }
+            guard let handle = try? FileHandle(forReadingFrom: url) else { return readFailure() }
+            defer { try? handle.close() }
+            guard let data = try? handle.read(upToCount: size + 1), data.count == size,
+                  let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1)
+            else { return readFailure() }
+            return ["filename": url.lastPathComponent, "text": text]
         }
 
-        private func notifyFlightPlanFileImported(filename: String?, text: String?) {
-            let filenameLiteral = Self.encodeJSONLiteral(filename)
-            let textLiteral = Self.encodeJSONLiteral(text)
+        private func completeFlightPlanPick(_ result: [String: Any]) {
+            guard let request = flightPlanRequest else { return }
+            flightPlanRequest = nil
+            if let reply = request.reply {
+                reply(result)
+                return
+            }
+            if result["error"] != nil {
+                notifyJavaScript(functionName: "window.__simnavImportedFlightPlanFile", payload: result)
+                return
+            }
+            let filenameLiteral = Self.encodeJSONLiteral(result["filename"] as? String)
+            let textLiteral = Self.encodeJSONLiteral(result["text"] as? String)
             webView?.evaluateJavaScript("window.__simnavImportedFlightPlanFile?.(\(filenameLiteral), \(textLiteral));")
         }
 
@@ -1028,35 +1149,131 @@ struct MapWebView: UIViewRepresentable {
             presentActivityController(for: url, title: title)
         }
 
-        private func exportTextFile(filename: String, content: String, mimeType: String) {
-            let maxBytes = 32 * 1_024 * 1_024
-            let data = Data(content.utf8)
-            guard data.count <= maxBytes else { return }
+        private struct TextExport {
+            enum Status: String {
+                case completed, cancelled, failed
+            }
 
-            let safeFilename = Self.sanitizedExportFilename(filename, mimeType: mimeType)
-            let fm = FileManager.default
-            let cacheRoot = fm.urls(for: .cachesDirectory, in: .userDomainMask).first
-                ?? fm.temporaryDirectory
-            let exportsDirectory = cacheRoot
-                .appendingPathComponent("NavPlanner", isDirectory: true)
-                .appendingPathComponent("Exports", isDirectory: true)
-            do {
-                try fm.createDirectory(at: exportsDirectory, withIntermediateDirectories: true)
-                let resolvedExportsDirectory = exportsDirectory.resolvingSymlinksInPath().standardizedFileURL
-                let fileURL = resolvedExportsDirectory
-                    .appendingPathComponent(safeFilename, isDirectory: false)
-                    .standardizedFileURL
-                let prefix = resolvedExportsDirectory.path.hasSuffix("/")
-                    ? resolvedExportsDirectory.path
-                    : resolvedExportsDirectory.path + "/"
-                guard fileURL.path.hasPrefix(prefix),
-                      fileURL.deletingLastPathComponent().path == resolvedExportsDirectory.path else {
-                    return
+            let id = UUID()
+            let filename: String
+            let requestID: String?
+            let reply: MapBridgeScriptHandler.FileReply?
+            var file: URL?
+            var controller: UIActivityViewController?
+            var presented = false
+
+            @MainActor func finish(_ status: Status, code: String? = nil) {
+                controller?.completionWithItemsHandler = nil
+                if let file {
+                    if status == .completed {
+                        // As with log exports, a provider can still be reading after completion.
+                        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 3600) {
+                            FlightLogExports.remove(file)
+                        }
+                    } else {
+                        FlightLogExports.remove(file)
+                    }
                 }
-                try data.write(to: fileURL, options: [.atomic])
-                presentActivityController(for: fileURL, title: safeFilename)
-            } catch {
-                NSLog("NavPlanner exportTextFile failed: %@", error.localizedDescription)
+                var result: [String: Any] = [
+                    "status": status.rawValue, "filename": filename, "generated": file != nil,
+                    "shareRequested": controller != nil, "presented": presented
+                ]
+                result["code"] = code
+                reply?(result)
+            }
+        }
+
+        private func exportTextFile(
+            filename: String, content: String, mimeType: String,
+            requestID: String?, reply: MapBridgeScriptHandler.FileReply?
+        ) {
+            guard activeExport == nil, activePicker == nil else {
+                reply?(["status": "failed", "code": "busy"])
+                return
+            }
+            guard content.utf8.count <= 32 * 1_024 * 1_024 else {
+                reply?(["status": "failed", "code": "file_too_large"])
+                return
+            }
+            let safeName = Self.sanitizedExportFilename(filename, mimeType: mimeType)
+            let export = TextExport(filename: safeName, requestID: requestID, reply: reply)
+            activeExport = export
+            let id = export.id
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                // Each request owns a separate directory, even for identical filenames.
+                let staged = try? FlightLogExports.stage(name: safeName) {
+                    try Data(content.utf8).write(to: $0, options: .atomic)
+                }
+                DispatchQueue.main.async {
+                    guard let self, self.activeExport?.id == id else {
+                        if let file = staged?.file { FlightLogExports.remove(file) }
+                        return
+                    }
+                    guard let file = staged?.file else {
+                        self.finishExport(id, status: .failed, code: "write_failed")
+                        return
+                    }
+                    self.activeExport?.file = file
+                    self.reportExportProgress("generated")
+                    self.presentTextExport(file, id: id)
+                }
+            }
+        }
+
+        private func reportExportProgress(_ status: String) {
+            guard let export = activeExport, let requestID = export.requestID else { return }
+            notifyJavaScript(functionName: "window.__simnavExportProgress", payload: [
+                "requestID": requestID, "filename": export.filename, "status": status
+            ])
+        }
+
+        private func finishExport(_ id: UUID, status: TextExport.Status, code: String? = nil) {
+            guard let export = activeExport, export.id == id else { return }
+            activeExport = nil
+            export.finish(status, code: code)
+        }
+
+        private func presentTextExport(_ file: URL, id: UUID) {
+            guard activePicker == nil, let top = availablePresenter(), let sourceView = top.viewIfLoaded else {
+                finishExport(id, status: .failed, code: "share_unavailable")
+                return
+            }
+            let controller = activityController(for: file, title: file.lastPathComponent, sourceView: sourceView)
+            activeExport?.controller = controller
+            controller.completionWithItemsHandler = { @Sendable [weak self] _, completed, _, error in
+                let finish: @MainActor @Sendable () -> Void = { [weak self] in
+                    if error is CancellationError || (error as? CocoaError)?.code == .userCancelled {
+                        self?.finishExport(id, status: .cancelled)
+                    } else if error != nil {
+                        self?.finishExport(id, status: .failed, code: "share_failed")
+                    } else {
+                        self?.finishExport(id, status: completed ? .completed : .cancelled)
+                    }
+                }
+                // Prefer the activity result over a queued interactive dismissal.
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { finish() }
+                } else {
+                    DispatchQueue.main.async(execute: finish)
+                }
+            }
+            reportExportProgress("share_requested")
+            top.present(controller, animated: true) { [weak self, weak controller] in
+                guard let self, self.activeExport?.id == id else { return }
+                self.activeExport?.presented = true
+                controller?.presentationController?.delegate = self
+                self.reportExportProgress("presented")
+            }
+            controller.presentationController?.delegate = self
+
+            // A delayed sheet is not a failed share. Time out only a silent
+            // refusal, never a user decision or an ongoing provider operation.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self, weak top, weak controller] in
+                guard let self, let controller, self.activeExport?.id == id,
+                      self.activeExport?.presented == false, !controller.isBeingPresented,
+                      controller.presentingViewController == nil, top?.presentedViewController !== controller,
+                      controller.viewIfLoaded?.window == nil else { return }
+                self.finishExport(id, status: .failed, code: "share_unavailable")
             }
         }
 
@@ -1110,7 +1327,7 @@ struct MapWebView: UIViewRepresentable {
             guard let top = availablePresenter(), let sourceView = top.viewIfLoaded else {
                 return false
             }
-            let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+            let controller = activityController(for: url, title: title, sourceView: sourceView)
             if temporary {
                 controller.completionWithItemsHandler = { _, _, _, _ in
                     DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 3600) {
@@ -1118,6 +1335,12 @@ struct MapWebView: UIViewRepresentable {
                     }
                 }
             }
+            top.present(controller, animated: true)
+            return controller.presentingViewController != nil
+        }
+
+        private func activityController(for url: URL, title: String, sourceView: UIView) -> UIActivityViewController {
+            let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
             if !title.isEmpty {
                 controller.setValue(title, forKey: "subject")
             }
@@ -1131,8 +1354,7 @@ struct MapWebView: UIViewRepresentable {
                 )
                 popover.permittedArrowDirections = []
             }
-            top.present(controller, animated: true)
-            return controller.presentingViewController != nil
+            return controller
         }
 
         private func syncFR24SessionFromBrowser(
@@ -1312,16 +1534,27 @@ struct MapWebView: UIViewRepresentable {
 }
 
 private final class GPXTrackPointParser: NSObject, XMLParserDelegate {
-    private var points: [[String: Any]] = []
+    struct Track {
+        var name = ""
+        var points: [[String: Any]] = []
+    }
+
+    private enum Node { case gpx, track, trackName, segment, point, other }
+    private var path: [Node] = []
+    private var gpxNamespace: String?
+    private var tracks: [Track] = []
+    private var track = Track()
+    private var segment = -1
+    private var startsSegment = true
     private var currentPoint: [String: Any]?
     private var textBuffer = ""
-    private var currentElement = ""
     private var parseError: Error?
     private static let isoFormatter = ISO8601DateFormatter()
 
-    static func parse(data: Data) throws -> [[String: Any]] {
+    static func parse(data: Data) throws -> [Track] {
         let parserDelegate = GPXTrackPointParser()
         let parser = XMLParser(data: data)
+        parser.shouldProcessNamespaces = true
         parser.delegate = parserDelegate
         guard parser.parse() else {
             throw parser.parserError ?? parserDelegate.parseError ?? NSError(
@@ -1333,7 +1566,16 @@ private final class GPXTrackPointParser: NSObject, XMLParserDelegate {
         if let parseError = parserDelegate.parseError {
             throw parseError
         }
-        return parserDelegate.points
+        parserDelegate.finishTrack()
+        return parserDelegate.tracks
+    }
+
+    private func finishTrack() {
+        // Never borrow a point from another trk to satisfy the drawing minimum.
+        if track.points.count >= 2 { tracks.append(track) }
+        track = Track()
+        segment = -1
+        startsSegment = true
     }
 
     func parser(
@@ -1343,22 +1585,52 @@ private final class GPXTrackPointParser: NSObject, XMLParserDelegate {
         qualifiedName qName: String?,
         attributes attributeDict: [String: String] = [:]
     ) {
-        let name = (qName ?? elementName).lowercased()
-        currentElement = name
+        if path.isEmpty { gpxNamespace = namespaceURI }
+        var node = Node.other
+        if namespaceURI == gpxNamespace {
+            switch (path.last, elementName.lowercased()) {
+            case (nil, "gpx"):
+                node = .gpx
+            case (.gpx, "trk"), (nil, "trk"):
+                finishTrack()
+                node = .track
+            case (.track, "name"):
+                node = .trackName
+            case (.track, "trkseg"), (.gpx, "trkseg"), (nil, "trkseg"):
+                startsSegment = true
+                node = .segment
+            case (.segment, "trkpt"), (.track, "trkpt"), (.gpx, "trkpt"):
+                // Also accept older exports with no trkseg wrapper.
+                node = .point
+            default:
+                break
+            }
+        }
+        path.append(node)
         textBuffer = ""
-        guard name == "trkpt" else { return }
+        guard node == .point else { return }
         if let lat = Double(attributeDict["lat"] ?? ""),
            let lon = Double(attributeDict["lon"] ?? ""),
            (-90...90).contains(lat),
            (-180...180).contains(lon) {
-            currentPoint = ["lat": lat, "lon": lon]
+            // Number nonempty segments in source order, including singletons.
+            if startsSegment {
+                segment += 1
+                startsSegment = false
+            }
+            currentPoint = ["lat": lat, "lon": lon, "segment": segment]
         } else {
             currentPoint = nil
         }
     }
 
     func parser(_ parser: XMLParser, foundCharacters string: String) {
+        guard currentPoint != nil || path.last == .trackName else { return }
         textBuffer += string
+    }
+
+    func parser(_ parser: XMLParser, foundCDATA data: Data) {
+        self.parser(parser, foundCharacters: String(decoding: data, as: UTF8.self))
     }
 
     func parser(
@@ -1367,22 +1639,28 @@ private final class GPXTrackPointParser: NSObject, XMLParserDelegate {
         namespaceURI: String?,
         qualifiedName qName: String?
     ) {
-        let name = (qName ?? elementName).lowercased()
+        let node = path.popLast()
         let text = textBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
-        defer {
-            textBuffer = ""
-            currentElement = ""
-        }
-        guard var point = currentPoint else { return }
-
-        if name == "trkpt" {
-            points.append(point)
+        textBuffer = ""
+        switch node {
+        case .track:
+            finishTrack()
+        case .trackName:
+            track.name = text
+        case .segment:
+            startsSegment = true
+        case .point:
+            if let currentPoint { track.points.append(currentPoint) }
             currentPoint = nil
-            return
+        default:
+            break
         }
-        guard !text.isEmpty else { return }
+
+        guard var point = currentPoint, !text.isEmpty else { return }
+        let name = elementName.lowercased()
         if name == "ele", let meters = Double(text), meters.isFinite {
             let feet = meters * 3.280839895
+            guard feet.isFinite else { return }
             point["altitude_m"] = meters
             point["altitude_ft"] = feet
             point["altitude"] = feet
@@ -1396,6 +1674,7 @@ private final class GPXTrackPointParser: NSObject, XMLParserDelegate {
             point["speed"] = knots
         } else if name.contains("speed_mps") || name.contains("speed"), let metersPerSecond = Double(text), metersPerSecond.isFinite {
             let knots = metersPerSecond / 0.514444
+            guard knots.isFinite else { return }
             point["speed_kt"] = knots
             point["speed"] = knots
         }

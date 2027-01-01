@@ -39,6 +39,31 @@ final class FlightLogExchangeTests: XCTestCase {
         XCTAssertThrowsError(try FlightLogExchange.readCSV(Data("lat,lon,callsign\n1,2,\"foo\" \"bar\"".utf8)))
     }
 
+    func testLargeCSVKeepsStableOrderPrecisionAndSegmentClockResets() throws {
+        let file = root.appendingPathComponent("mixed.csv")
+        var csv = "type,lat,lon,time,msl_m,segment,event_kind,event_text,pressure_hpa\n"
+        for index in 0..<8200 {
+            let lon = 123.456789012345 + Double(index) / 1e7
+            csv += "point,35,\(lon),\(10000 + index),12345.625,1,,,\n"
+        }
+        csv += "event,,,12000,,,mark,\"one\ntwo\",\npressure,,,12001,,,,,999.875\n"
+        csv += "point,35,80,100.75,7,2,,,\npoint,35,81,100.75,8,2,,,\n"
+        try csv.write(to: file, atomically: true, encoding: .utf8)
+        let ordered = try FlightLogExchange.readCSV(at: file)
+        XCTAssertEqual(ordered.points.count, 8202)
+        XCTAssertEqual(ordered.summary.discontinuousTime, true)
+        XCTAssertEqual(ordered.points[8199].lon, 123.456789012345 + 8199.0 / 1e7)
+        XCTAssertEqual(ordered.points[4096].altitudeM, 12345.625)
+        XCTAssertEqual(ordered.events.first?.text, "one\ntwo")
+        XCTAssertEqual(ordered.pressure.first?.hPa, 999.875)
+        csv += "point,35,82,100.25,9,2,,,\npoint,35,83,,10,3,,,\n"
+        let shuffled = try FlightLogExchange.readCSV(Data(csv.utf8))
+        XCTAssertEqual(shuffled.points.count, 8203)
+        XCTAssertEqual(shuffled.points.prefix(8200), ordered.points.prefix(8200))
+        XCTAssertEqual(shuffled.points.suffix(3).map(\.lon), [82, 80, 81])
+        XCTAssertEqual(shuffled.points.suffix(3).map(\.segment), [2, 2, 2])
+    }
+
     func testCSVSourceQualityAccuracyAndUnixValidation() throws {
         let bytes = Data("""
         lat,lon,time_utc,timestamp,source,quality,horizontal_m,vertical_m,altitude_m,speed_mps,speed_accuracy_mps,course,course_accuracy_deg

@@ -56,12 +56,20 @@ struct OfflineMapResource: Identifiable {
 
     var pack: OfflinePackEntry?
 
+    // A filename is a stable selection key, not a content identity. Give each
+    // parsed import a fresh generation, even when its name and date recur.
+    private let generation = UUID().uuidString.lowercased()
+    var revision: String { pack?.pack.id ?? generation }
+    var tileID: String { pack == nil ? id + "~" + revision : id }
+
     var id: String { pack?.pack.id ?? "local-" + url.lastPathComponent.utf8.map { String(format: "%02x", $0) }.joined() }
 
     func payload(active: Bool) -> [String: Any] {
         var item: [String: Any] = [
             "name": name,
             "id": id,
+            "tile_id": tileID,
+            "revision": revision,
             "file_name": url.lastPathComponent,
             "can_compact": false,
             "label": name,
@@ -97,16 +105,28 @@ final class MapStore {
     private let queue = DispatchQueue(label: "com.navplanner.map-store", qos: .utility)
     private let tileCache = NSCache<NSString, CachedOfflineTile>()
     private var atlas: OfflineAtlas?
-    private var downloadJob: OfflineTransfer?
+    // Mutations stay on the catalogue queue. Polling only needs a retained
+    // reference, never a place in line behind file imports or tile decoding.
+    private let transferLock = NSLock()
+    private var transfer: OfflineTransfer?
+    private var downloadJob: OfflineTransfer? {
+        get { transferLock.withLock { transfer } }
+        set { transferLock.withLock { transfer = newValue } }
+    }
     private let downloadConfiguration: URLSessionConfiguration
     private var atlasDirectory: URL { rootDirectory.appendingPathComponent(".offline-atlas", isDirectory: true) }
     private var catalog: [OfflineMapResource]?
-    private var catalogByURL: [URL: (stamp: [URL: Date], resource: OfflineMapResource)] = [:]
+    private struct FileStamp: Equatable {
+        let modified: Date?
+        let created: Date?
+        let number: UInt64?
+        let size: UInt64?
+    }
+    private var catalogByURL: [URL: (stamp: [URL: FileStamp], resource: OfflineMapResource)] = [:]
     private var activeID: String?
     private var catalogChecked = Date.distantPast
-    private var catalogStamp: [URL: Date] = [:]
+    private var catalogStamp: [URL: FileStamp] = [:]
     private var tileReaders: [URL: TileReader] = [:]
-    private var tileCacheKeysByResource: [URL: Set<NSString>] = [:]
 
     private final class TileReader {
         let db: OpaquePointer
@@ -118,71 +138,62 @@ final class MapStore {
         }
     }
 
-    private func invalidateCatalog() {
-        catalog = nil
-        catalogByURL.removeAll()
-        activeID = nil
-        catalogChecked = .distantPast
-        tileCache.removeAllObjects()
-        tileCacheKeysByResource.removeAll()
-        tileReaders.removeAll()
-    }
-
     private func invalidateResourceCaches(for resourceURL: URL) {
         let normalized = resourceURL.standardizedFileURL
         catalogByURL.removeValue(forKey: normalized)
         tileReaders.removeValue(forKey: normalized)
         tileReaders.removeValue(forKey: normalized.appendingPathComponent("tiles.sqlite").standardizedFileURL)
-        if let keys = tileCacheKeysByResource.removeValue(forKey: normalized) {
-            for key in keys {
-                tileCache.removeObject(forKey: key)
-            }
-        }
+        // Old NSCache entries are unreachable by generation and evict under
+        // the existing count/cost limits. No reverse index can drift behind.
         catalogChecked = .distantPast
     }
 
-    private func resourceModificationDates(for url: URL, isDirectory: Bool) -> [URL: Date] {
-        var urls = [url]
-        if isDirectory {
-            for name in ["metadata.json", "tiles.sqlite", "resource.pmtiles"] {
-                urls.append(url.appendingPathComponent(name))
-            }
-        }
-        var dates: [URL: Date] = [:]
-        for itemURL in urls {
-            dates[itemURL.standardizedFileURL] = (try? fileManager.attributesOfItem(atPath: itemURL.path)[.modificationDate] as? Date) ?? .distantPast
-        }
-        return dates
+    private func stamp(_ url: URL) -> FileStamp {
+        let attrs = try? fileManager.attributesOfItem(atPath: url.path)
+        return FileStamp(modified: attrs?[.modificationDate] as? Date,
+                         created: attrs?[.creationDate] as? Date,
+                         number: (attrs?[.systemFileNumber] as? NSNumber)?.uint64Value,
+                         size: (attrs?[.size] as? NSNumber)?.uint64Value)
     }
 
-    private func modificationDates(_ resources: [OfflineMapResource]) -> [URL: Date] {
-        var dates: [URL: Date] = [:]
-        for url in [rootDirectory, activeFileURL] {
-            dates[url.standardizedFileURL] = (try? fileManager.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
-        }
-        for resource in resources where resource.pack == nil {
-            for (url, date) in resourceModificationDates(for: resource.url, isDirectory: resource.isDirectory) {
-                dates[url] = date
+    private func resourceStamps(for url: URL, isDirectory: Bool) -> [URL: FileStamp] {
+        var result = [url: stamp(url)]
+        if isDirectory {
+            for name in ["metadata.json", "tiles.sqlite", "resource.pmtiles", "tiles"] {
+                let child = url.appendingPathComponent(name)
+                result[child] = stamp(child)
             }
         }
-        return dates
+        return result
+    }
+
+    private func catalogStamps(_ resources: [OfflineMapResource]) -> [URL: FileStamp] {
+        var stamps = [rootDirectory: stamp(rootDirectory), activeFileURL: stamp(activeFileURL)]
+        for resource in resources where resource.pack == nil {
+            stamps.merge(resourceStamps(for: resource.url, isDirectory: resource.isDirectory)) { _, new in new }
+        }
+        return stamps
     }
 
     init(fileManager: FileManager = .default, rootDirectory: URL? = nil,
          downloadConfiguration: URLSessionConfiguration = .ephemeral) {
         self.downloadConfiguration = downloadConfiguration
         self.fileManager = fileManager
+        let directory: URL
         if let rootDirectory {
-            self.rootDirectory = rootDirectory.standardizedFileURL
+            directory = rootDirectory
         } else {
             let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
                 ?? fileManager.temporaryDirectory
             let supportRoot = base.appendingPathComponent("NavPlanner", isDirectory: true)
-            self.rootDirectory = supportRoot.appendingPathComponent("MapOffline", isDirectory: true)
+            directory = supportRoot.appendingPathComponent("MapOffline", isDirectory: true)
         }
+        // Resolve only after creation: a missing child can keep a /tmp alias
+        // while contentsOfDirectory later yields its /private/tmp equivalent.
+        try? fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        self.rootDirectory = directory.resolvingSymlinksInPath().standardizedFileURL
         tileCache.countLimit = 512
         tileCache.totalCostLimit = 32 * 1024 * 1024
-        try? fileManager.createDirectory(at: self.rootDirectory, withIntermediateDirectories: true)
     }
 
     deinit { downloadJob?.cancel() }
@@ -201,7 +212,7 @@ final class MapStore {
 
     func statusPayload() -> [String: Any] {
         queue.sync {
-            statusPayloadLocked(resources: scanResources())
+            statusPayloadLocked(resources: scanResources(checkChanges: true))
         }
     }
 
@@ -279,19 +290,30 @@ final class MapStore {
         }
     }
 
+    private func resourceForRead(_ name: String?) -> OfflineMapResource? {
+        let resources = scanResources()
+        guard let key = name ?? activeID, let resource = resolve(key, in: resources) else { return nil }
+        if resource.pack == nil,
+           catalogByURL[resource.url]?.stamp != resourceStamps(for: resource.url, isDirectory: resource.isDirectory) {
+            // An external replacement may preserve the mtime and happen inside
+            // the catalogue polling interval. Close the old SQLite reader too.
+            let updated = scanResources(forceRefresh: true)
+            guard let next = name ?? activeID else { return nil }
+            return resolve(next, in: updated)
+        }
+        return resource
+    }
+
     func activeTile(z: Int, x: Int, y: Int) -> OfflineTileResult? {
         queue.sync {
-            let resources = scanResources()
-            guard let resource = resources.first(where: { $0.id == activeID }) else {
-                return nil
-            }
+            guard let resource = resourceForRead(nil) else { return nil }
             return tile(resource: resource, z: z, x: x, y: y)
         }
     }
 
     func resourceTile(name: String, z: Int, x: Int, y: Int) -> OfflineTileResult? {
         queue.sync {
-            guard let resource = resolve(name, in: scanResources()) else {
+            guard let resource = resourceForRead(name) else {
                 return nil
             }
             return tile(resource: resource, z: z, x: x, y: y)
@@ -300,16 +322,21 @@ final class MapStore {
 
     func pmtilesFileResponse(name: String, rangeHeader: String?, head: Bool = false) -> OfflineFileRangeResult? {
         queue.sync {
-            guard let resource = resolve(name, in: scanResources()),
+            guard let resource = resourceForRead(name),
                   let url = pmtilesURL(for: resource) else {
                 return nil
             }
-            return fileRangeResponse(url: url, contentType: "application/octet-stream", rangeHeader: rangeHeader, head: head)
+            return fileRangeResponse(url: url, contentType: "application/octet-stream", rangeHeader: rangeHeader,
+                                     head: head, pinned: name == resource.tileID)
         }
     }
 
     /// Older clients send display names. Never guess when more than one file matches.
     private func resolve(_ value: String, in resources: [OfflineMapResource]) -> OfflineMapResource? {
+        if value.hasPrefix("local-"), value.contains("~") {
+            // A stale page must not resolve a retired generation by display name.
+            return resources.first { $0.tileID == value }
+        }
         if let match = resources.first(where: { $0.id == value }) { return match }
         guard !value.isEmpty else { return nil }
         let matches = resources.filter { $0.name == value || $0.name == safeResourceName(value) }
@@ -318,7 +345,7 @@ final class MapStore {
 
     func selectResource(name: String) -> [String: Any] {
         queue.sync {
-            let resources = scanResources()
+            let resources = scanResources(checkChanges: true)
             guard let resource = resolve(name, in: resources), resource.kind != "unsupported" else {
                 return ["error": "资源不可用或名称不唯一，请刷新后重新选择。"]
             }
@@ -331,7 +358,7 @@ final class MapStore {
 
     func deleteResource(name: String) -> [String: Any] {
         queue.sync {
-            let resources = scanResources()
+            let resources = scanResources(checkChanges: true)
             if let job = downloadJob?.snapshot, job["running"] as? Bool == true, job["id"] as? String == name {
                 return ["error": "busy"]
             }
@@ -371,6 +398,15 @@ final class MapStore {
     }
 
     func estimateDownload(payload: [String: Any]) throws -> [String: Any] {
+        // A running job already publishes an immutable snapshot. A stale ID
+        // means the client must reconcile the catalogue, not adopt another job.
+        if let id = payload["progress_id"] as? String {
+            guard let job = downloadJob?.snapshot,
+                  job["id"] as? String == id || job["transfer_id"] as? String == id else {
+                return ["download_job": NSNull()]
+            }
+            return ["download_job": job]
+        }
         if let id = payload["resume_id"] as? String {
             return try queue.sync { try localAtlas().resume(id: id).payload }
         }
@@ -379,7 +415,18 @@ final class MapStore {
             let store = try localAtlas()
             var pack = OfflinePack(name: "", coverage: coverage)
             pack.vectorEdition = store.latestVectorEdition
-            return try store.quote(pack: pack, cells: coverage.cells).payload
+            let quote = try store.quote(pack: pack, cells: coverage.cells)
+            var result = quote.payload
+            if !coverage.checkpoints.isEmpty {
+                let missing = Set(quote.missing)
+                result["checkpoints"] = coverage.checkpoints.mapValues { cells in
+                    let gaps = cells.intersection(missing)
+                    let dem = gaps.filter(\.terrain).count
+                    return ["total": cells.count, "new_vector_tiles": gaps.count - dem, "new_dem_tiles": dem]
+                }
+                result["matching_pack"] = try store.matchingPack(cells: coverage.cells)
+            }
+            return result
         }
         // Share the exact highest-zoom footprint with the preview. Sending
         // compact XYZ pairs avoids separate Web and native planning math.
@@ -409,16 +456,31 @@ final class MapStore {
                     quote = try store.quote(pack: quotePack, cells: coverage.cells)
                 } else { throw OfflineAtlasError.invalid }
                 if let reason = quote.blocked { throw reason }
+                // Recalculate on this queue immediately before committing. A
+                // stale estimate (another window, cache eviction, edition
+                // change) must not silently authorize a larger transfer.
+                if let confirmed = payload["confirmed_quote"] {
+                    guard let approved = confirmed as? [String: Any],
+                          let vector = approved["vector_bytes"] as? Int,
+                          let dem = approved["dem_bytes"] as? Int,
+                          let reused = approved["reused"] as? Int,
+                          approved["vector_edition"] as? String == quote.pack.vectorEdition,
+                          vector >= quote.vectorBytes, dem >= quote.terrainBytes,
+                          reused <= quote.budget.reused else { throw OfflineAtlasError.editionChanged }
+                } else if let original = quote.pack.initialBudget, quote.budget.exceeds(original) {
+                    throw OfflineAtlasError.editionChanged
+                }
                 let needsEdition = quote.missing.contains { !$0.terrain }
                     && (resume == nil || quote.pack.vectorEdition == nil)
                 if let coverage {
                     var pack = quote.pack
                     // A local estimate can refer to a previous snapshot. Bind
                     // the new selection only after metadata confirms its edition.
+                    pack.initialBudget = quote.budget
                     if needsEdition { pack.vectorEdition = nil }
                     try store.begin(pack, cells: coverage.cells)
                 }
-                if catalog == nil { _ = scanResources() }
+                _ = scanResources(checkChanges: true)
                 let previous = activeID
                 let job = OfflineTransfer(
                     quote: quote, cache: onlineCache, configuration: downloadConfiguration,
@@ -429,7 +491,7 @@ final class MapStore {
                     },
                     save: { [weak self] tiles in
                         guard let self else { throw OfflineAtlasError.cancelled }
-                        try self.queue.sync { try store.save(tiles) }
+                        return try self.queue.sync { try store.save(tiles) }
                     },
                     complete: { [weak self] failure in
                         guard let self else { return .cancelled }
@@ -438,7 +500,6 @@ final class MapStore {
                             do {
                                 try store.finish(id: quote.pack.id)
                                 let shouldSelect = self.activeID == previous
-                                self.invalidateCatalog()
                                 let resources = self.scanResources(forceRefresh: true)
                                 guard let pack = resources.first(where: { $0.id == quote.pack.id }) else { return .storage }
                                 if shouldSelect { try self.writeActiveResource(pack) }
@@ -461,7 +522,7 @@ final class MapStore {
     func cancelDownload(id: String? = nil) -> [String: Any] {
         queue.sync {
             guard let job = downloadJob, job.snapshot["running"] as? Bool == true,
-                  id == nil || job.snapshot["id"] as? String == id else {
+                  id == nil || job.snapshot["id"] as? String == id || job.snapshot["transfer_id"] as? String == id else {
                 return ["running": false, "aborted": true, "reason": "missing"]
             }
             job.cancel()
@@ -478,11 +539,11 @@ final class MapStore {
         }
     }
 
-    private func scanResources(forceRefresh: Bool = false) -> [OfflineMapResource] {
+    private func scanResources(forceRefresh: Bool = false, checkChanges: Bool = false) -> [OfflineMapResource] {
         if !forceRefresh, let catalog {
-            if Date().timeIntervalSince(catalogChecked) < 1 { return catalog }
+            if !checkChanges, Date().timeIntervalSince(catalogChecked) < 1 { return catalog }
             catalogChecked = Date()
-            if modificationDates(catalog) == catalogStamp { return catalog }
+            if catalogStamps(catalog) == catalogStamp { return catalog }
         }
         try? fileManager.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
         guard let items = try? fileManager.contentsOfDirectory(
@@ -507,7 +568,7 @@ final class MapStore {
             let isRegularFile = values?.isRegularFile == true
             guard isDirectory || isRegularFile else { continue }
 
-            let stamp = resourceModificationDates(for: url, isDirectory: isDirectory)
+            let stamp = resourceStamps(for: url, isDirectory: isDirectory)
             if let cached = catalogByURL[url],
                cached.stamp == stamp {
                 resources.append(cached.resource)
@@ -540,7 +601,7 @@ final class MapStore {
         resources.sort { $0.name == $1.name ? $0.id < $1.id : $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         catalog = resources
         catalogChecked = Date()
-        catalogStamp = modificationDates(resources)
+        catalogStamp = catalogStamps(resources)
         let available = resources.filter { $0.kind != "unsupported" }
         if let data = try? Data(contentsOf: activeFileURL),
            let marker = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
@@ -912,8 +973,11 @@ final class MapStore {
 
     private func tile(resource: OfflineMapResource, z: Int, x: Int, y: Int) -> OfflineTileResult? {
         guard (0...30).contains(z), x >= 0, y >= 0, x < 1 << z, y < 1 << z else { return nil }
-        let cacheKey = "\(resource.url.path)|\(z)|\(x)|\(y)" as NSString
-        if let cached = tileCache.object(forKey: cacheKey) {
+        let cacheKey = "\(resource.revision)|\(z)|\(x)|\(y)" as NSString
+        // Mutable legacy directory tiles are independent files: reading one
+        // directly avoids trusting a parent directory timestamp for its bytes.
+        let cacheable = !resource.isDirectory
+        if cacheable, let cached = tileCache.object(forKey: cacheKey) {
             return cached.result
         }
 
@@ -951,16 +1015,11 @@ final class MapStore {
         let result = OfflineTileResult(
             data: payloadData,
             contentType: resource.contentType,
-            headers: [:]
+            headers: cacheable ? [:] : ["Cache-Control": "no-store"]
         )
-        tileCache.setObject(CachedOfflineTile(result: result), forKey: cacheKey, cost: payloadData.count)
-        let normalizedURL = resource.url.standardizedFileURL
-        var keys = tileCacheKeysByResource[normalizedURL] ?? []
-        if keys.count >= 600 {
-            keys.removeAll(keepingCapacity: true)
+        if cacheable {
+            tileCache.setObject(CachedOfflineTile(result: result), forKey: cacheKey, cost: payloadData.count)
         }
-        keys.insert(cacheKey)
-        tileCacheKeysByResource[normalizedURL] = keys
         return result
     }
 
@@ -998,7 +1057,7 @@ final class MapStore {
         let data = try JSONSerialization.data(withJSONObject: ["id": resource.id, "name": resource.name])
         try data.write(to: activeFileURL, options: [.atomic])
         activeID = resource.id
-        catalogStamp = modificationDates(catalog ?? [])
+        catalogStamp = catalogStamps(catalog ?? [])
     }
 
     private func statusPayloadLocked(resources: [OfflineMapResource]) -> [String: Any] {
@@ -1015,10 +1074,6 @@ final class MapStore {
                 if groups[resource.name, default: []].count > 1 {
                     item["label"] = "\(resource.name) · \(resource.url.lastPathComponent)"
                 }
-                let updated = resource.isDirectory ? ["tiles.sqlite", "resource.pmtiles", "metadata.json"].compactMap {
-                    catalogStamp[resource.url.appendingPathComponent($0).standardizedFileURL]
-                }.max() : nil
-                item["revision"] = resource.pack?.pack.created ?? max(updated ?? .distantPast, catalogStamp[resource.url.standardizedFileURL] ?? .distantPast).timeIntervalSince1970
                 return item
             },
             "providers": [["key": "openfreemap_vector", "kind": "vector", "format": "pbf",
@@ -1061,7 +1116,9 @@ final class MapStore {
         case unsatisfiable
     }
 
-    private func fileRangeResponse(url: URL, contentType: String, rangeHeader: String?, head: Bool) -> OfflineFileRangeResult? {
+    private func fileRangeResponse(url: URL, contentType: String, rangeHeader: String?, head: Bool,
+                                   pinned: Bool) -> OfflineFileRangeResult? {
+        let cacheControl = pinned ? "public, max-age=31536000, immutable" : "no-store"
         let size = fileSize(url)
         let range = parseRange(rangeHeader, fileSize: size)
         if case .unsatisfiable = range {
@@ -1073,7 +1130,7 @@ final class MapStore {
                     "Accept-Ranges": "bytes",
                     "Content-Length": "0",
                     "Content-Range": "bytes */\(max(0, size))",
-                    "Cache-Control": "public, max-age=31536000, immutable"
+                    "Cache-Control": cacheControl
                 ]
             )
         }
@@ -1102,7 +1159,7 @@ final class MapStore {
                 headers: [
                     "Accept-Ranges": "bytes",
                     "Content-Length": "0",
-                    "Cache-Control": "public, max-age=31536000, immutable"
+                    "Cache-Control": cacheControl
                 ]
             )
         }
@@ -1118,7 +1175,7 @@ final class MapStore {
         var headers = [
             "Accept-Ranges": "bytes",
             "Content-Length": "\(length)",
-            "Cache-Control": "public, max-age=31536000, immutable"
+            "Cache-Control": cacheControl
         ]
         if statusCode == 206 {
             headers["Content-Range"] = "bytes \(start)-\(end)/\(size)"

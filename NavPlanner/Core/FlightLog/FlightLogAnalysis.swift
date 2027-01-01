@@ -213,9 +213,37 @@ struct FlightLogAnalysis: Sendable {
         state.totals.write(to: &record.summary)
     }
 
+    /// Legacy/imported logs may have explicit pauses or interruptions but
+    /// no matching segment IDs. A pause belongs after the last measured fix;
+    /// a resume belongs before the first new one. Repeated UTC is ambiguous.
+    struct Boundaries {
+        private var events: ArraySlice<FlightLogEvent> = []
+        private var paused = false
+
+        init(_ record: FlightLogRecord) {
+            guard record.summary.untimed != true, record.summary.discontinuousTime != true else { return }
+            events = record.events.filter {
+                $0.kind == "pause" || $0.kind == "resume" || $0.kind == "interruption"
+            }.sorted { $0.time < $1.time }[...]
+        }
+
+        mutating func breakBefore(_ point: FlightLogPoint) -> Bool {
+            var split = paused
+            while let event = events.first, event.time <= point.time {
+                if event.time == point.time && event.kind == "pause" { break }
+                events.removeFirst()
+                if event.kind == "pause" { paused = true }
+                if event.kind == "resume" { paused = false }
+                split = true
+            }
+            return split
+        }
+    }
+
     /// Imported measurements are already selected. Don't require live sensor
     /// accuracies, sort across GPX segments or discard untimed/sparse geometry.
     static func summarize(_ record: inout FlightLogRecord) {
+        var boundaries = Boundaries(record)
         var totals = Totals()
         var start = 0
         while start < record.points.count {
@@ -239,7 +267,8 @@ struct FlightLogAnalysis: Sendable {
                 let previous = index > 0 ? record.points[index - 1] : nil
                 var point = record.points[index]
                 let gap = point.time - (previous?.time ?? point.time)
-                let split = index == start || (dense && gap > gapSeconds)
+                let explicit = boundaries.breakBefore(point)
+                let split = explicit || index == start || (dense && gap > gapSeconds)
                 point.segment = totals.segments + (split ? 1 : 0)
                 record.points[index].segment = point.segment
                 totals.add(point, after: previous)
@@ -567,26 +596,54 @@ struct FlightLogAnalysis: Sendable {
     /// Segment-preserving Douglas-Peucker simplification for the global flight
     /// footprint map. Never merges separate segments or invents coordinates.
     static func simplifyTrack(_ points: [FlightLogPoint], maxPerSegment: Int = 96) -> [[FlightLogCoordinate]] {
-        guard !points.isEmpty else { return [] }
-        var result: [[FlightLogCoordinate]] = []
-        var segment: [FlightLogPoint] = []
-        func flush() {
-            guard segment.count >= 2 else { return }
-            let simplified = douglasPeucker(segment, targetCount: max(2, maxPerSegment))
-            result.append(simplified.map { FlightLogCoordinate(lat: $0.lat, lon: $0.lon) })
-        }
-        for point in points where point.segment > 0 && (-90...90).contains(point.lat) && (-180...180).contains(point.lon) {
-            if let last = segment.last, last.segment != point.segment {
-                flush()
-                segment.removeAll(keepingCapacity: true)
-            }
-            segment.append(point)
-        }
-        flush()
-        return result
+        var builder = FootprintBuilder(maxPerSegment: maxPerSegment)
+        builder.append(points)
+        return builder.finish()
     }
 
-    private static func douglasPeucker(_ segment: [FlightLogPoint], targetCount: Int) -> [FlightLogPoint] {
+    /// Keep only coordinates in the open run, even across SQLite packet
+    /// boundaries. A singleton is real geometry, not a line to its neighbor.
+    struct FootprintBuilder {
+        private let limit: Int
+        private var paths: [[FlightLogCoordinate]] = []
+        private var coordinates: [FlightLogCoordinate] = []
+        private var previous: FlightLogPoint?
+        var boundaries: Boundaries?
+
+        init(maxPerSegment: Int = 96) {
+            limit = max(2, maxPerSegment)
+        }
+
+        mutating func append(_ points: [FlightLogPoint]) {
+            for point in points {
+                guard point.segment > 0, (-90...90).contains(point.lat), (-180...180).contains(point.lon) else {
+                    flush()
+                    continue
+                }
+                let explicit = boundaries?.breakBefore(point) == true
+                if let previous, explicit || previous.segment != point.segment || previous.source != point.source
+                    || previous.time > point.time {
+                    flush()
+                }
+                coordinates.append(.init(lat: point.lat, lon: point.lon))
+                previous = point
+            }
+        }
+
+        private mutating func flush() {
+            guard !coordinates.isEmpty else { return }
+            paths.append(douglasPeucker(coordinates, targetCount: limit))
+            coordinates = []
+            previous = nil
+        }
+
+        mutating func finish() -> [[FlightLogCoordinate]] {
+            flush()
+            return paths
+        }
+    }
+
+    private static func douglasPeucker(_ segment: [FlightLogCoordinate], targetCount: Int) -> [FlightLogCoordinate] {
         guard segment.count > targetCount else { return segment }
         // Unwrap along the recorded path, not relative to each chord's
         // first point. A flight can travel east for more than half a world.
@@ -595,88 +652,62 @@ struct FlightLogAnalysis: Sendable {
         for i in 1..<segment.count {
             longitude.append(longitude[i - 1] + unwrapDeltaLon(segment[i].lon - segment[i - 1].lon))
         }
-        var low = 0.0
-        var high = 2.0
-        var best = strideSample(segment, count: targetCount)
-        for _ in 0..<10 {
-            let mid = (low + high) / 2
-            if let candidate = dpReduce(segment, longitude: longitude, epsilonDeg: mid, limit: targetCount) {
-                best = candidate
-                high = mid
-            } else {
-                low = mid
-            }
+        // Split the worst remaining chord first. Unlike searching a tolerance
+        // with repeated whole-track passes, each candidate is evaluated once.
+        struct Split {
+            let start: Int
+            let end: Int
+            let index: Int
+            let errorSquared: Double
         }
-        return best.count <= targetCount ? best : strideSample(segment, count: targetCount)
-    }
-
-    private static func dpReduce(_ points: [FlightLogPoint], longitude: [Double],
-                                 epsilonDeg: Double, limit: Int) -> [FlightLogPoint]? {
-        var retained = 2
-        guard points.count > 2 else { return points }
-        var keep = Array(repeating: false, count: points.count)
-        keep[0] = true
-        keep[points.count - 1] = true
-        var stack: [(Int, Int)] = [(0, points.count - 1)]
-        while let (start, end) = stack.popLast() {
-            guard end - start > 1 else { continue }
-            let a = points[start]
-            let b = points[end]
-            let scale = cos((a.lat + b.lat) * .pi / 360)
+        let tolerance = 2.0 / 1024  // Finest previous overview tolerance, degrees.
+        var pending: [Split] = []
+        func consider(_ start: Int, _ end: Int) {
+            guard end - start > 1 else { return }
             let delta = longitude[end] - longitude[start]
+            if abs(delta) >= 180 {
+                // Prefer preserving the recorded world to adding local detail.
+                pending.append(Split(start: start, end: end, index: (start + end) / 2, errorSquared: .infinity))
+                return
+            }
+            let a = segment[start], b = segment[end]
+            let scale = cos((a.lat + b.lat) * .pi / 360)
             let dx = delta * scale
             let dy = b.lat - a.lat
-            let lenSq = dx * dx + dy * dy
-            var maxDist = -1.0
-            var maxIndex = start
+            let lengthSquared = dx * dx + dy * dy
+            var worst = tolerance * tolerance
+            var index = start
             for i in (start + 1)..<end {
-                let p = points[i]
                 let px = (longitude[i] - longitude[start]) * scale
-                let py = p.lat - a.lat
-                let dist: Double
-                if lenSq <= 1e-12 {
-                    dist = hypot(px, py)
-                } else {
-                    let t = min(1, max(0, (px * dx + py * dy) / lenSq))
-                    dist = hypot(px - t * dx, py - t * dy)
-                }
-                if dist > maxDist {
-                    maxDist = dist
-                    maxIndex = i
+                let py = segment[i].lat - a.lat
+                let t = lengthSquared <= 1e-12 ? 0 : min(1, max(0, (px * dx + py * dy) / lengthSquared))
+                let x = px - t * dx, y = py - t * dy
+                let error = x * x + y * y
+                if error > worst {
+                    worst = error
+                    index = i
                 }
             }
-            // A displayed chord is drawn in the nearest world. Keep a
-            // midpoint so a long arc cannot fold back across the dateline.
-            if abs(delta) >= 180 {
-                maxIndex = (start + end) / 2
-            }
-            if abs(delta) >= 180 || maxDist > epsilonDeg {
-                retained += 1
-                if retained > limit { return nil }
-                keep[maxIndex] = true
-                stack.append((start, maxIndex))
-                stack.append((maxIndex, end))
+            if index != start {
+                pending.append(Split(start: start, end: end, index: index, errorSquared: worst))
             }
         }
-        return points.enumerated().compactMap { keep[$0.offset] ? $0.element : nil }
+        var kept = [0, segment.count - 1]
+        consider(0, segment.count - 1)
+        while kept.count < targetCount,
+              let next = pending.indices.max(by: { pending[$0].errorSquared < pending[$1].errorSquared }) {
+            let split = pending.remove(at: next)
+            kept.append(split.index)
+            consider(split.start, split.index)
+            consider(split.index, split.end)
+        }
+        return kept.sorted().map { segment[$0] }
     }
 
     private static func unwrapDeltaLon(_ delta: Double) -> Double {
         if delta > 180 { return delta - 360 }
         if delta < -180 { return delta + 360 }
         return delta
-    }
-
-    private static func strideSample(_ points: [FlightLogPoint], count: Int) -> [FlightLogPoint] {
-        guard points.count > count, count >= 2 else { return points }
-        var result: [FlightLogPoint] = []
-        result.reserveCapacity(count)
-        let last = points.count - 1
-        for i in 0..<count {
-            let idx = Int((Double(i) * Double(last) / Double(count - 1)).rounded())
-            result.append(points[idx])
-        }
-        return result
     }
 }
 
@@ -699,7 +730,10 @@ extension FlightLogPhaseSummary {
         }
 
         // Independent cabin pressurization analysis (strictly isolated from MSL).
-        let validPressure = record.pressure.filter { $0.hPa.isFinite && $0.hPa > 100 && $0.hPa < 1200 }
+        func valid(_ sample: FlightLogPressure) -> Bool {
+            sample.hPa.isFinite && sample.hPa > 100 && sample.hPa < 1200
+        }
+        let validPressure = record.pressure.allSatisfy(valid) ? record.pressure : record.pressure.filter(valid)
         if !validPressure.isEmpty {
             var minHPa = Double.infinity
             var maxCabinM = -Double.infinity
@@ -748,29 +782,30 @@ extension FlightLogPhaseSummary {
         let timed = record.summary.untimed != true && record.summary.discontinuousTime != true
         guard timed, points.count >= 2 else { return result }
 
+        // Only the two transition searches need individual speeds. Reuse
+        // leg distances for the peak instead of retaining a speed per fix.
+        func speed(at index: Int, distance: Double? = nil) -> Double {
+            let point = points[index]
+            if let measured = point.speedMps, measured.isFinite, measured >= 0 { return measured }
+            guard index > 0 else { return 0 }
+            let previous = points[index - 1]
+            let dt = point.time - previous.time
+            guard point.segment == previous.segment, dt > 0, dt <= FlightLogMotion.maximumLegSeconds else { return 0 }
+            let inferred = (distance ?? FlightLogAnalysis.distance(previous, point)) / dt
+            return inferred.isFinite && inferred <= 450 ? inferred : 0
+        }
+
         var motion = FlightLogMotion()
+        var peakSpeed = speed(at: 0)
         for i in 1..<points.count {
             let a = points[i - 1], b = points[i]
-            motion.add(a, b, distance: FlightLogAnalysis.distance(a, b))
+            let distance = FlightLogAnalysis.distance(a, b)
+            motion.add(a, b, distance: distance)
+            peakSpeed = max(peakSpeed, speed(at: i, distance: distance))
         }
         result.avgGroundSpeedMps = motion.average
 
-        // Helper for local effective ground speed (measured or short-leg implied).
-        var speeds = Array(repeating: Double?.none, count: points.count)
-        for i in points.indices {
-            if let s = points[i].speedMps, s.isFinite, s >= 0 {
-                speeds[i] = s
-            } else if i > 0, points[i].segment == points[i - 1].segment {
-                let dt = points[i].time - points[i - 1].time
-                if dt > 0 && dt <= FlightLogMotion.maximumLegSeconds {
-                    let s = FlightLogAnalysis.distance(points[i - 1], points[i]) / dt
-                    if s.isFinite && s <= 450 { speeds[i] = s }
-                }
-            }
-        }
-
-        let peakSpeed = speeds.compactMap { $0 }.max() ?? 0
-        let validAlts = points.compactMap(\.altitudeM)
+        let validAlts = points.lazy.compactMap(\.altitudeM)
         let minAlt = validAlts.min() ?? 0
         let maxAlt = validAlts.max() ?? 0
         let altGain = maxAlt - minAlt
@@ -785,7 +820,7 @@ extension FlightLogPhaseSummary {
         // or climbing clearly above field elevation (>= +100 m with speed, or >= +300 m on sparse imports).
         var takeoffIdx: Int?
         for i in points.indices {
-            let spd = speeds[i] ?? 0
+            let spd = speed(at: i)
             let aboveStart = (points[i].altitudeM ?? startGroundAlt) - startGroundAlt
             let speedEvidence = spd >= 38 && (!useHeightEnvelope || points[i].speedMps != nil)
             if speedEvidence || (aboveStart >= 100 && spd >= 22) || aboveStart >= 300 {
@@ -799,7 +834,7 @@ extension FlightLogPhaseSummary {
         var landingIdx: Int?
         if let toIdx = takeoffIdx {
             for i in stride(from: points.count - 1, through: toIdx, by: -1) {
-                let spd = speeds[i] ?? 0
+                let spd = speed(at: i)
                 let aboveEnd = (points[i].altitudeM ?? endGroundAlt) - endGroundAlt
                 let speedEvidence = spd >= 38 && (!useHeightEnvelope || points[i].speedMps != nil)
                 if speedEvidence || (aboveEnd >= 100 && spd >= 22) || aboveEnd >= 300 {
@@ -832,8 +867,8 @@ extension FlightLogPhaseSummary {
         result.airborneSeconds = max(0, landingTime - takeoffTime)
 
         // Determine main cruise altitude (100 m mode over the upper-altitude airborne points).
-        let airborneAlts = points[toIdx...ldIdx].compactMap(\.altitudeM)
-        guard airborneAlts.count >= 3 else { return result }
+        let airborneAlts = points[toIdx...ldIdx].lazy.compactMap(\.altitudeM)
+        guard airborneAlts.prefix(3).count == 3 else { return result }
         let airbornePeak = airborneAlts.max() ?? maxAlt
         guard airbornePeak - min(startGroundAlt, endGroundAlt) >= 250 else { return result }
 
@@ -845,8 +880,12 @@ extension FlightLogPhaseSummary {
         }
         let cruiseAlt: Double
         if let bestBin = bins.max(by: { a, b in a.value == b.value ? a.key < b.key : a.value < b.value })?.key {
-            let nearBin = airborneAlts.filter { abs($0 - Double(bestBin)) <= 120 }.sorted()
-            cruiseAlt = nearBin.isEmpty ? Double(bestBin) : nearBin[nearBin.count / 2]
+            // Keep the exact median. This is the only altitude array needed.
+            var nearBin = [Double]()
+            nearBin.reserveCapacity(bins[bestBin] ?? 0)
+            for altitude in airborneAlts where abs(altitude - bestBin) <= 120 { nearBin.append(altitude) }
+            nearBin.sort()
+            cruiseAlt = nearBin.isEmpty ? bestBin : nearBin[nearBin.count / 2]
         } else {
             cruiseAlt = airbornePeak
         }

@@ -10,6 +10,7 @@ on:
       - NavPlanner/Resources/Web/**
       - LocalWeb/**
       - Tools/LocalWeb/**
+      - Tools/Docs/chapters/validation_counts.py
       - .github/workflows/local-web-linux.yml
 
 permissions:

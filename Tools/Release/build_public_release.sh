@@ -115,6 +115,11 @@ INVALID_RELEASE_ENTRY="$(
     \( ! -type d -o ! -name 'release-*' \) -print -quit
 )"
 if [ -n "$INVALID_RELEASE_ENTRY" ]; then
+  if [[ "${INVALID_RELEASE_ENTRY##*/}" == .navplanner-build-* ]]; then
+    echo "Active or interrupted release build: $INVALID_RELEASE_ENTRY" >&2
+    echo "Check whether the build is still running. Preserve its files and inspect any incomplete output before retrying." >&2
+    exit 2
+  fi
   echo "releases/ may contain only preserved release-<version>/ directories: $INVALID_RELEASE_ENTRY" >&2
   exit 2
 fi

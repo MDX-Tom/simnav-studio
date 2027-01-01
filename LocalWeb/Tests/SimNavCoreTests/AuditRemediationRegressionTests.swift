@@ -338,6 +338,228 @@ final class AuditRemediationRegressionTests: XCTestCase {
         let starRunway = planner.procedurePayload(type: "star", airport: "ZTEST", procedure: "ARR1", transition: "RW18L")
         let starRunwayIdents = (starRunway["items"] as? [[String: Any]] ?? []).compactMap { $0["waypoint_identifier"] as? String }
         XCTAssertEqual(starRunwayIdents, ["STAR1", "STAR2", "FIN01", "RW18L"])
+
+        // A missing named branch is not equivalent to selecting the common leg.
+        let missing = planner.procedurePayload(type: "sid", airport: "ZTEST", procedure: "DEP1", transition: "RW18L")
+        XCTAssertEqual((missing["items"] as? [[String: Any]])?.count, 0)
+        let preview = planner.procedurePreviewPayload(type: "star", airport: "ZTEST", selections: [
+            ["procedure_identifier": "ARR1", "transition_identifier": "INB2"],
+            ["procedure_identifier": "ARR1", "transition_identifier": "ALL"],
+        ])
+        let choices = try XCTUnwrap(preview["procedures"] as? [[String: Any]])
+        XCTAssertEqual(choices.compactMap { $0["transition_identifier"] as? String }, ["ALL"])
+    }
+
+    func testStandaloneDCTIsExplicitPointToPointAndNotAutoRouting() throws {
+        let fixture = try XCTUnwrap(Bundle.module.resourceURL).appendingPathComponent("Fixtures/Synthetic.sql")
+        let db = root.appendingPathComponent("direct.sqlite")
+        try createSQLite(db, sql: String(contentsOf: fixture, encoding: .utf8) + """
+            INSERT INTO tbl_airports VALUES ('NEXT','Next','ZZ','NXT',0,-179);
+            """)
+        let planner = PlannerService(dataStore: LocalDataStore(databaseURL: db))
+        let router = SimNavRuntimeRouter(plannerService: planner)
+        for route in ["DCT", "  dCt\t\n"] {
+            let response = router.handle(RuntimeRequest(
+                method: "POST", path: "/api/route/resolve", headers: ["Content-Type": "application/json"],
+                body: try JSONSerialization.data(withJSONObject: ["departure": "TEST", "arrival": "NEXT", "route": route])
+            ))
+            XCTAssertEqual(response.status, 200)
+            let result = try XCTUnwrap(JSONSerialization.jsonObject(with: response.body) as? [String: Any])
+            XCTAssertNil(result["error"])
+            XCTAssertEqual(result["generated"] as? Bool, false)
+            XCTAssertEqual(result["route_display"] as? String, "DCT")
+            XCTAssertEqual((result["selected_procedures"] as? [String: Any])?.count, 0)
+            XCTAssertEqual((result["points"] as? [[String: Any]])?.compactMap { $0["ident"] as? String }, ["TEST", "NEXT"])
+            let segments = try XCTUnwrap(result["segments"] as? [String: [[String: Any]]])
+            XCTAssertEqual(segments["enroute"]?.count, 0)
+            XCTAssertEqual(segments["departure"]?.count, 2)
+            XCTAssertEqual(segments["arrival"]?.count, 2)
+            let legs = try XCTUnwrap(result["legs"] as? [[String: Any]])
+            XCTAssertEqual(legs.count, 1)
+            XCTAssertEqual(legs.first?["type"] as? String, "direct")
+            XCTAssertEqual(legs.first?["entry"] as? String, "TEST")
+            XCTAssertEqual(legs.first?["exit"] as? String, "NEXT")
+            XCTAssertEqual(navDouble(result["distance_nm"]) ?? 0, 120.08, accuracy: 0.01)
+            XCTAssertEqual(navDouble(legs.first?["distance_nm"]), navDouble(result["distance_nm"]))
+        }
+        for invalid in ["DCT WEST", "DCT XXX", "EAST DCT"] {
+            XCTAssertNotNil(planner.routeResolvePayload(departure: "TEST", arrival: "NEXT", route: invalid)["error"])
+        }
+        XCTAssertEqual(planner.routeResolvePayload(departure: "TEST", arrival: "NEXT", route: "")["generated"] as? Bool, true)
+    }
+
+    func testManualAirwayKeepsSelectedDatelineChainAndDirection() throws {
+        let fixture = try XCTUnwrap(Bundle.module.resourceURL).appendingPathComponent("Fixtures/Synthetic.sql")
+        let sql = try String(contentsOf: fixture, encoding: .utf8) + """
+            UPDATE tbl_airports SET airport_ref_longitude = 178;
+            INSERT INTO tbl_airports VALUES ('NEXT','Next','ZZ','NXT',0,-178);
+            INSERT INTO tbl_enroute_waypoints VALUES
+                ('EAST','Other East','','AA','',0,5), ('WEST','Other West','','AA','',0,6);
+            DELETE FROM tbl_enroute_airways;
+            """
+        for (localStart, otherStart) in [(1001, 1), (1, 1001), (1, 1)] {
+            for restriction in ["", "F", "B"] {
+                let local = """
+                    ('X1',\(localStart),'EAST',0,179,'',90,90,'ZZ','ZZ',''),
+                    ('X1',\(localStart+1),'WEST',0,-179,'\(restriction)',90,90,'ZZ','ZZ','')
+                    """
+                let other = """
+                    ('X1',\(otherStart),'EAST',0,5,'',90,90,'AA','AA',''),
+                    ('X1',\(otherStart+1),'WEST',0,6,'',90,90,'AA','AA','')
+                    """
+                for rows in [[local, other], [other, local]] {
+                    let db = root.appendingPathComponent("\(UUID().uuidString).sqlite")
+                    try createSQLite(db, sql: sql + "INSERT INTO tbl_enroute_airways VALUES \(rows.joined(separator: ","));")
+                    let planner = PlannerService(dataStore: LocalDataStore(databaseURL: db))
+                    for forward in [true, false] {
+                        let plan = planner.routeResolvePayload(
+                            departure: forward ? "TEST" : "NEXT", arrival: forward ? "NEXT" : "TEST",
+                            route: forward ? "EAST X1 WEST" : "WEST X1 EAST"
+                        )
+                        if restriction == (forward ? "B" : "F") {
+                            XCTAssertNotNil(plan["error"], "A legal namesake cannot replace a prohibited local leg")
+                            continue
+                        }
+                        XCTAssertNil(plan["error"])
+                        XCTAssertEqual(navDouble(plan["distance_nm"]) ?? 0, 240.16, accuracy: 0.02)
+                        let points = plan["points"] as? [[String: Any]] ?? []
+                        XCTAssertEqual(points.compactMap { navDouble($0["lon"]) },
+                                       forward ? [178, 179, -179, -178] : [-178, -179, 179, 178])
+                        let legs = plan["legs"] as? [[String: Any]]
+                        XCTAssertEqual(legs?.last?["direction"] as? String, restriction.isEmpty ? "U" : "F")
+                    }
+                }
+            }
+        }
+    }
+
+    func testAirwayRepeatedFixesAndTrackUseTheConnectedSection() throws {
+        let fixture = try XCTUnwrap(Bundle.module.resourceURL).appendingPathComponent("Fixtures/Synthetic.sql")
+        let db = root.appendingPathComponent("repeated.sqlite")
+        try createSQLite(db, sql: String(contentsOf: fixture, encoding: .utf8) + """
+            UPDATE tbl_airports SET airport_ref_longitude = 178;
+            INSERT INTO tbl_airports VALUES ('NEXT','Next','ZZ','NXT',0,-178);
+            UPDATE tbl_enroute_airways SET seqno = seqno + 1000;
+            INSERT INTO tbl_enroute_airways VALUES
+                ('X1',1,'EAST',0,5,'',90,90,'ZZ','ZZ',''),
+                ('X1',2,'WEST',0,6,'F',90,90,'ZZ','ZZ',''),
+                ('X1',1000,'EAST',2,178,'',90,90,'ZZ','ZZ',''),
+                ('X1',1003,'WEST',2,-178,'F',90,90,'ZZ','ZZ',''),
+                ('Y2',1,'WEST',2,-178,'',90,90,'ZZ','ZZ',''),
+                ('Y2',2,'FINAL',2,-177,'F',90,90,'ZZ','ZZ',''),
+                ('Y2',1001,'WEST',0,-179,'',90,90,'ZZ','ZZ',''),
+                ('Y2',1002,'FINAL',0,-178,'',90,90,'ZZ','ZZ','');
+            CREATE TABLE tbl_sids(airport_identifier TEXT, procedure_identifier TEXT, transition_identifier TEXT,
+              seqno INTEGER, waypoint_identifier TEXT, waypoint_latitude REAL, waypoint_longitude REAL,
+              path_termination TEXT, route_type TEXT);
+            INSERT INTO tbl_sids VALUES ('TEST','REMOTE','ALL',1,'EAST',0,5,'TF','2');
+            CREATE TABLE tbl_stars AS SELECT * FROM tbl_sids WHERE 0;
+            INSERT INTO tbl_stars VALUES ('NEXT','REMOTE','ALL',1,'WEST',0,6,'TF','5');
+            """)
+        let planner = PlannerService(dataStore: LocalDataStore(databaseURL: db))
+        let manual = planner.routeResolvePayload(departure: "TEST", arrival: "NEXT", route: "EAST X1 WEST Y2 FINAL")
+        XCTAssertNil(manual["error"])
+        XCTAssertEqual(navDouble(manual["distance_nm"]) ?? 0, 240.16, accuracy: 0.02)
+        let track = planner.trackMatchPayload(departure: "TEST", arrival: "NEXT", trackPoints: [
+            ["lat": 0, "lon": 179], ["lat": 0, "lon": -179]
+        ])
+        XCTAssertNil(track["error"], "\(String(describing: track["error"]))")
+        XCTAssertEqual(navDouble(track["distance_nm"]) ?? 0, 240.16, accuracy: 0.02)
+        let selected = try XCTUnwrap(track["selected_procedures"] as? [String: Any])
+        XCTAssertNil(selected["sid"])
+        XCTAssertNil(selected["star"])
+        let leg = try XCTUnwrap((track["legs"] as? [[String: Any]])?.first)
+        XCTAssertEqual(leg["direction"] as? String, "U")
+        XCTAssertNil(leg["entry_point"])
+        XCTAssertNil(leg["exit_point"])
+    }
+
+    func testManualAirwayUsesPublishedNDBOfSameRegionalVORPair() throws {
+        let fixture = try XCTUnwrap(Bundle.module.resourceURL).appendingPathComponent("Fixtures/Synthetic.sql")
+        let db = root.appendingPathComponent("paired-navaids.sqlite")
+        try createSQLite(db, sql: String(contentsOf: fixture, encoding: .utf8) + """
+            INSERT INTO tbl_airports VALUES ('NEXT','Next','ZZ','NXT',0,-179);
+            ALTER TABLE tbl_vhfnavaids ADD COLUMN id TEXT;
+            ALTER TABLE tbl_vhfnavaids ADD COLUMN icao_code TEXT;
+            ALTER TABLE tbl_vhfnavaids ADD COLUMN area_code TEXT;
+            ALTER TABLE tbl_enroute_ndbnavaids ADD COLUMN id TEXT;
+            ALTER TABLE tbl_enroute_ndbnavaids ADD COLUMN icao_code TEXT;
+            ALTER TABLE tbl_enroute_ndbnavaids ADD COLUMN area_code TEXT;
+            ALTER TABLE tbl_enroute_airways ADD COLUMN id TEXT;
+            INSERT INTO tbl_vhfnavaids VALUES ('PAIR','Station',0,179.011,'ZZPAIR','ZZ','ZZ');
+            INSERT INTO tbl_enroute_ndbnavaids VALUES
+                ('PAIR','Station',0,179,'ZZPAIR','ZZ','ZZ'),
+                ('PAIR','Different station',0,5,'ZZPAIR','ZZ','ZZ'),
+                ('PAIR','Station',0,179.022,'AAPAIR','AA','AA');
+            INSERT INTO tbl_enroute_airways VALUES
+                ('A1',1,'PAIR',0,179,'',90,90,'ZZ','ZZ','','tbl_enroute_ndbnavaids|ZZPAIR'),
+                ('A1',2,'WEST',0,-179,'F',90,90,'ZZ','ZZ','',NULL),
+                ('B2',1,'PAIR',0,179.022,'',90,90,'AA','AA','','tbl_enroute_ndbnavaids|AAPAIR'),
+                ('B2',2,'WEST',0,-179,'',90,90,'AA','AA','',NULL),
+                ('C3',1,'PAIR',0,179,'',90,90,'ZZ','ZZ','','tbl_enroute_ndbnavaids|ZZPAIR'),
+                ('C3',2,'WEST',0,-179,'F',90,90,'ZZ','ZZ','',NULL),
+                ('C3',1001,'PAIR',0,179.011,'',90,90,'ZZ','ZZ','','tbl_vhfnavaids|ZZPAIR'),
+                ('C3',1002,'WEST',0,-179,'B',90,90,'ZZ','ZZ','',NULL),
+                ('D4',1,'PAIR',0,5,'',90,90,'ZZ','ZZ','','tbl_enroute_ndbnavaids|ZZPAIR'),
+                ('D4',2,'WEST',0,6,'',90,90,'ZZ','ZZ','',NULL);
+            """)
+        let planner = PlannerService(dataStore: LocalDataStore(databaseURL: db))
+        let direct = planner.routeResolvePayload(departure: "TEST", arrival: "NEXT", route: "PAIR")
+        XCTAssertEqual((direct["points"] as? [[String: Any]])?.dropFirst().first?["kind"] as? String, "vor")
+        let plan = planner.routeResolvePayload(departure: "TEST", arrival: "NEXT", route: "PAIR A1 WEST")
+        XCTAssertNil(plan["error"])
+        XCTAssertEqual((plan["points"] as? [[String: Any]])?.compactMap { navDouble($0["lon"]) }, [179, 179, -179, -179])
+        XCTAssertEqual((plan["legs"] as? [[String: Any]])?.last?["direction"] as? String, "F")
+        XCTAssertNotNil(planner.routeResolvePayload(departure: "NEXT", arrival: "TEST", route: "WEST A1 PAIR")["error"])
+        XCTAssertNotNil(planner.routeResolvePayload(departure: "TEST", arrival: "NEXT", route: "PAIR B2 WEST")["error"])
+        XCTAssertNotNil(planner.routeResolvePayload(departure: "TEST", arrival: "NEXT", route: "PAIR C3 WEST")["error"])
+        XCTAssertNotNil(planner.routeResolvePayload(departure: "TEST", arrival: "NEXT", route: "PAIR D4 WEST")["error"])
+        let via = planner.routeResolvePayload(departure: "TEST", arrival: "NEXT", route: "WEST DCT PAIR A1 WEST")
+        let directLeg = (via["legs"] as? [[String: Any]])?.first { navString($0["type"]) == "direct" }
+        XCTAssertEqual(navDouble(directLeg?["distance_nm"]) ?? 0, 120.08, accuracy: 0.01)
+    }
+
+    func testAirwayCommonEntrySelectsExitConnectedToDestinationRegardlessOfOrder() throws {
+        let fixture = try XCTUnwrap(Bundle.module.resourceURL).appendingPathComponent("Fixtures/Synthetic.sql")
+        let sql = try String(contentsOf: fixture, encoding: .utf8)
+        for order in [0, 1000] {
+            let db = root.appendingPathComponent("equal-entry-\(order).sqlite")
+            try createSQLite(db, sql: sql + """
+                INSERT INTO tbl_airports VALUES ('NEXT','Next','ZZ','NXT',0,-178);
+                DELETE FROM tbl_enroute_airways;
+                INSERT INTO tbl_enroute_airways VALUES
+                    ('X1',\(order + 1),'EAST',0,179,'',90,90,'ZZ','ZZ',''),
+                    ('X1',\(order + 2),'WEST',0,178,'',90,90,'ZZ','ZZ',''),
+                    ('X1',\(1001 - order),'EAST',0,179,'',90,90,'ZZ','ZZ',''),
+                    ('X1',\(1002 - order),'WEST',0,-179,'F',90,90,'ZZ','ZZ','');
+                """)
+            let planner = PlannerService(dataStore: LocalDataStore(databaseURL: db))
+            let plan = planner.routeResolvePayload(departure: "TEST", arrival: "NEXT", route: "EAST X1 WEST")
+            XCTAssertEqual(navDouble(plan["distance_nm"]) ?? 0, 180.12, accuracy: 0.02)
+            XCTAssertEqual((plan["legs"] as? [[String: Any]])?.last?["direction"] as? String, "F")
+        }
+    }
+
+    func testAirwayRetainsDistinctConsecutiveNamesakesAndRequiresLegalContinuation() throws {
+        let fixture = try XCTUnwrap(Bundle.module.resourceURL).appendingPathComponent("Fixtures/Synthetic.sql")
+        let db = root.appendingPathComponent("continuation.sqlite")
+        try createSQLite(db, sql: String(contentsOf: fixture, encoding: .utf8) + """
+            INSERT INTO tbl_airports VALUES ('NEXT','Next','ZZ','NXT',0,-177);
+            INSERT INTO tbl_enroute_airways VALUES
+                ('X1',3,'WEST',0,-178,'F',90,90,'ZZ','ZZ',''),
+                ('Y2',1,'WEST',0,-179,'',90,90,'ZZ','ZZ',''),
+                ('Y2',2,'DONE',0,-177,'B',90,90,'ZZ','ZZ',''),
+                ('Y2',1001,'WEST',0,-178,'',90,90,'ZZ','ZZ',''),
+                ('Y2',1002,'DONE',0,-177,'F',90,90,'ZZ','ZZ','');
+            """)
+        let planner = PlannerService(dataStore: LocalDataStore(databaseURL: db))
+        let plan = planner.routeResolvePayload(departure: "TEST", arrival: "NEXT", route: "EAST X1 WEST Y2 DONE")
+        XCTAssertNil(plan["error"])
+        let points = try XCTUnwrap(plan["points"] as? [[String: Any]])
+        let west = points.filter { navString($0["ident"]) == "WEST" }
+        XCTAssertEqual(west.compactMap { navDouble($0["lon"]) }, [-179, -178])
+        let legs = try XCTUnwrap(plan["legs"] as? [[String: Any]])
+        XCTAssertEqual(legs.compactMap { $0["direction"] as? String }, ["mixed", "F"])
     }
 
     // 7. Cross-180° antimeridian distance calculation

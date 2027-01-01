@@ -78,7 +78,7 @@ function drainRequests(layer) {
 }
 
 function enqueue(layer, tile) {
-  if (tile._plannerCancelled || tile._plannerDone || tile._plannerAbortController
+  if (tile._plannerCancelled || tile._plannerDone || tile._plannerAbortController || tile._plannerCopyPending
       || tile._plannerRetryTimer || tile._plannerSuspended || document.hidden
       || (navigator.onLine === false && tile._plannerAttempt > 0)) return;
   layer.requests.add(tile);
@@ -444,6 +444,43 @@ async function loadAsyncCachedTileBuffer(tile, buffer, mimeType, done) {
   }
 }
 
+// Reuse only a live, same-layer preview with the exact provider, version
+// and wrapped URL. Pending, parent and cancelled tiles are not sharp hits.
+// Keeping the promise on its source avoids a second cache or unload policy.
+function worldPreviewRequest(layer, tile, url, request, done) {
+  tile._plannerPreviewURL = url;
+  return async () => {
+    const source = Object.values(layer._tiles).find(({ el }) => el !== tile && !el._plannerCancelled
+      && el._plannerPreviewURL === url && (el._plannerDrawing || el.dataset.plannerCacheState === 'ready'))?.el;
+    if (source) {
+      tile._plannerCopyPending = true;
+      let copied = false;
+      try {
+        // Even a warm hit must let Leaflet register the new slot first.
+        await source._plannerDrawing;
+        if (tile._plannerCancelled || tile._plannerDone) return;
+        if (!source._plannerCancelled && source.dataset.plannerCacheState === 'ready') {
+          tileContext(tile).drawImage(source, 0, 0);
+          copied = true;
+        }
+      } catch {
+        // An unavailable canvas must not strand a waiting slot. Fall
+        // through to the normal decoder, cancellation and retry path.
+      } finally {
+        tile._plannerCopyPending = false;
+      }
+      if (copied) {
+        tile.dataset.plannerCacheState = 'ready';
+        tile._plannerDone = true;
+        done(null, tile);
+        return;
+      }
+    }
+    tile._plannerDrawing = request().finally(() => { tile._plannerDrawing = null; });
+    await tile._plannerDrawing;
+  };
+}
+
 const AsyncCachedTileLayer = L.TileLayer.extend({
   getEvents() {
     const events = L.TileLayer.prototype.getEvents.call(this);
@@ -476,6 +513,17 @@ const AsyncCachedTileLayer = L.TileLayer.extend({
   // HTMLImageElement, detaches it and bypasses the tileunload cleanup hook.
   _abortLoading() {},
 
+  _setZoomTransform(level, center, zoom) {
+    if (!L.Browser.any3d) {
+      return L.GridLayer.prototype._setZoomTransform.call(this, level, center, zoom);
+    }
+    // Leaflet already rounds the pixel origin. Rounding the scaled layer
+    // a second time can put a tile corner >1px from a marker at that corner.
+    const scale = this._map.getZoomScale(zoom, level.zoom);
+    const offset = level.origin.multiplyBy(scale).subtract(this._map._getNewPixelOrigin(center, zoom));
+    L.DomUtil.setTransform(level.el, offset, scale);
+  },
+
   _resetView(event) {
     // A short burst uses just the transformed grid. A long pinch can sit at
     // a new scale for seconds before lift-off: converge while fingers are
@@ -505,10 +553,14 @@ const AsyncCachedTileLayer = L.TileLayer.extend({
   _getTiledPixelBounds(center) {
     const bounds = L.GridLayer.prototype._getTiledPixelBounds.call(this, center);
     if (!this.options.preview) return bounds;
-    // Include the edges *before* the next gesture, even when the current
-    // center sits close to a tile boundary. Limit padding to one tile per side.
+    // At world zoom Leaflet can wrap the pane by a full world between two
+    // move events. The z1 overview has only two physical columns; keep a
+    // whole extra copy in reserve until the next settled grid is ready.
     const size = bounds.getSize();
     const padding = L.point(Math.min(size.x * 4, 256), Math.min(size.y * 4, 256));
+    if (this._tileZoom === 1 && this._map.getZoom() <= 2 && this._map.options.worldCopyJump) {
+      padding.x += this._map.getPixelWorldBounds(1).getSize().x;
+    }
     return L.bounds(bounds.min.subtract(padding), bounds.max.add(padding));
   },
 
@@ -690,7 +742,9 @@ const AsyncCachedTileLayer = L.TileLayer.extend({
       }
     };
 
-    tile._plannerRequestTile = requestTile;
+    tile._plannerRequestTile = this.options.preview && coords.z === 1
+      ? worldPreviewRequest(this, tile, coordinateUrl, requestTile, done)
+      : requestTile;
     enqueue(this, tile);
     return tile;
   },

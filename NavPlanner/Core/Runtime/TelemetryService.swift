@@ -17,16 +17,47 @@ public final class TelemetryService: @unchecked Sendable {
     private static let minimumTrailAltitudeDeltaFt = 100.0
     private static let maxUDPPacketBytes = 8_192
 
+    private enum Feed: Equatable {
+        case bridge(String?)
+        case udpJSON(UInt16?, String?)
+        case xPlane(UInt16?, UInt8)
+
+        var source: String {
+            if case .bridge = self { return "bridge" }
+            return "udp"
+        }
+    }
+
+    private struct Timestamp {
+        let date: Date
+        let instant: ContinuousClock.Instant
+
+        func age(at now: ContinuousClock.Instant) -> TimeInterval {
+            let elapsed = instant.duration(to: now).components
+            return Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+        }
+    }
+
+    private struct Metric {
+        let value: Double
+        let expires: ContinuousClock.Instant
+
+        func fresh(at instant: ContinuousClock.Instant) -> Double? {
+            instant <= expires ? value : nil
+        }
+    }
+
     private struct Snapshot {
-        var source: String = "none"
+        var feed: Feed?
+        var sessionID = UUID()
         var lat: Double?
         var lon: Double?
-        var altitudeFt: Double?
-        var headingDeg: Double?
-        var groundSpeedKt: Double?
-        var verticalSpeedFpm: Double?
-        var updatedAt: Date?
-        var positionUpdatedAt: Date?
+        var altitudeFt: Metric?
+        var headingDeg: Metric?
+        var groundSpeedKt: Metric?
+        var verticalSpeedFpm: Metric?
+        var updatedAt: Timestamp?
+        var positionUpdatedAt: Timestamp?
         var trail: [[Double]] = []
     }
 
@@ -37,6 +68,11 @@ public final class TelemetryService: @unchecked Sendable {
         var headingDeg: Double?
         var groundSpeedKt: Double?
         var verticalSpeedFpm: Double?
+
+        // Missing DATA groups do not invalidate other groups. A group that
+        // was supplied with an unavailable value explicitly clears that metric.
+        var groups: Set<Int32> = []
+        var sessionID: String?
 
         var hasAnyValue: Bool {
             lat != nil || lon != nil || altitudeFt != nil || headingDeg != nil || groundSpeedKt != nil || verticalSpeedFpm != nil
@@ -64,9 +100,9 @@ public final class TelemetryService: @unchecked Sendable {
         private var stopRequested = false
         private let stoppedSemaphore = DispatchSemaphore(value: 0)
         private let socketFD: Int32
-        private let onPacket: @Sendable (Data) -> Void
+        private let onPacket: @Sendable (Data, UInt16) -> Void
 
-        init(socketFD: Int32, onPacket: @escaping @Sendable (Data) -> Void) {
+        init(socketFD: Int32, onPacket: @escaping @Sendable (Data, UInt16) -> Void) {
             self.socketFD = socketFD
             self.onPacket = onPacket
         }
@@ -114,12 +150,14 @@ public final class TelemetryService: @unchecked Sendable {
                 }
                 for _ in 0..<64 {
                     if isStopRequested { break }
+                    var sender = sockaddr_in()
                     let receivedCount: Int = buffer.withUnsafeMutableBytes { rawBuffer in
                         guard let baseAddress = rawBuffer.baseAddress else { return -1 }
-                        return TelemetryService.receiveDatagram(socketFD, buffer: baseAddress, capacity: rawBuffer.count)
+                        return TelemetryService.receiveDatagram(socketFD, buffer: baseAddress,
+                                                                capacity: rawBuffer.count, sender: &sender)
                     }
                     if receivedCount > 0 {
-                        onPacket(Data(buffer[0..<receivedCount]))
+                        onPacket(Data(buffer[0..<receivedCount]), sender.sin_port)
                     } else {
                         break
                     }
@@ -139,7 +177,9 @@ public final class TelemetryService: @unchecked Sendable {
     }()
     private let staleTimeout: TimeInterval
     private let now: @Sendable () -> Date
+    private let monotonicNow: @Sendable () -> ContinuousClock.Instant
     private var snapshot = Snapshot()
+    private var listenerID: UUID?
     private var udpPort: Int
     private var listening = false
 #if canImport(Darwin) || canImport(Glibc)
@@ -149,11 +189,13 @@ public final class TelemetryService: @unchecked Sendable {
     public init(
         defaultPort: Int = TelemetryService.defaultUDPPort,
         staleTimeout: TimeInterval = 15,
+        monotonicNow: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.udpPort = Self.isValidPort(defaultPort) ? defaultPort : Self.defaultUDPPort
-        self.staleTimeout = max(1, staleTimeout)
+        self.staleTimeout = staleTimeout.isFinite ? max(1, staleTimeout) : 15
         self.now = now
+        self.monotonicNow = monotonicNow
     }
 
     deinit {
@@ -199,8 +241,12 @@ public final class TelemetryService: @unchecked Sendable {
         targetEnabled = enabled ?? currentlyListening
 
         let needsRestart = currentlyListening && (!targetEnabled || targetPort != currentPort)
+        if snapshot.feed?.source == "udp" && (enabled == false || targetPort != currentPort) {
+            snapshot = Snapshot()
+        }
         if needsRestart {
             listening = false
+            listenerID = nil
 #if canImport(Darwin) || canImport(Glibc)
             sessionToStop = activeSession
             activeSession = nil
@@ -227,10 +273,13 @@ public final class TelemetryService: @unchecked Sendable {
 #if canImport(Darwin) || canImport(Glibc)
                 switch Self.openLoopbackUDPSocket(port: UInt16(targetPort)) {
                 case let .success(fd):
-                    let session = UDPListenerSession(socketFD: fd) { [weak self] packet in
-                        self?.ingestUDPPacket(packet)
+                    let id = UUID()
+                    let session = UDPListenerSession(socketFD: fd) { [weak self] packet, sender in
+                        self?.ingestUDPPacket(packet, sender: sender, listener: id)
                     }
                     lock.lock()
+                    listenerID = id
+                    if snapshot.feed?.source == "udp" { snapshot = Snapshot() }
                     activeSession = session
                     udpPort = targetPort
                     listening = true
@@ -258,42 +307,38 @@ public final class TelemetryService: @unchecked Sendable {
     }
 
     public func updateFromBridge(_ payload: [String: Any]) -> [String: Any] {
-        guard let lat = Self.extractDouble(payload, keys: ["lat", "latitude"]),
-              let lon = Self.extractDouble(payload, keys: ["lon", "lng", "longitude"]),
-              Self.isValidCoordinate(lat: lat, lon: lon) else {
+        guard let update = Self.parseJSONUpdate(payload) else {
             return ["error": "Invalid telemetry coordinates (lat must be -90..90, lon must be -180..180)."]
         }
-
-        let altitudeFt = Self.extractDouble(payload, keys: ["altitude_ft", "altitude", "alt_ft"])
-            .flatMap { (-2_000...150_000).contains($0) ? $0 : nil }
-        let headingDeg = Self.extractDouble(payload, keys: ["heading_deg", "heading", "hdg", "track_deg"])
-            .map(Self.normalizedHeading)
-        let groundSpeedKt = Self.extractDouble(payload, keys: ["ground_speed_kt", "ground_speed", "gs_kt", "speed_kt"])
-            .flatMap { (0...3_000).contains($0) ? $0 : nil }
-        let verticalSpeedFpm = Self.extractDouble(payload, keys: ["vertical_speed_fpm", "vertical_speed", "vs_fpm", "vsi"])
-            .flatMap { (-30_000...30_000).contains($0) ? $0 : nil }
-
-        let update = ParsedUpdate(
-            lat: lat,
-            lon: lon,
-            altitudeFt: altitudeFt,
-            headingDeg: headingDeg,
-            groundSpeedKt: groundSpeedKt,
-            verticalSpeedFpm: verticalSpeedFpm
-        )
-        applyUpdate(update, source: "bridge", replaceMissingFields: true)
-        return statePayload()
+        lock.lock()
+        applyUpdateLocked(update, feed: .bridge(update.sessionID))
+        let state = captureStateLocked()
+        lock.unlock()
+        return buildStatePayload(from: state, error: nil)
     }
 
     public func ingestUDPPacket(_ data: Data) {
+        ingestUDPPacket(data, sender: nil, listener: nil)
+    }
+
+    private func ingestUDPPacket(_ data: Data, sender: UInt16?, listener: UUID?) {
         guard !data.isEmpty, data.count <= Self.maxUDPPacketBytes else { return }
-        if let update = Self.parseXPlaneDATAPacket(data), update.hasAnyValue {
-            applyUpdate(update, source: "udp", replaceMissingFields: false)
+        let update: ParsedUpdate
+        let feed: Feed
+        if let parsed = Self.parseXPlaneDATAPacket(data) {
+            update = parsed
+            feed = .xPlane(sender, data[data.startIndex + 4])
+        } else if let parsed = Self.parseJSONPacket(data) {
+            update = parsed
+            feed = .udpJSON(sender, parsed.sessionID)
+        } else {
             return
         }
-        if let update = Self.parseJSONPacket(data), update.hasAnyValue {
-            applyUpdate(update, source: "udp", replaceMissingFields: true)
-        }
+        lock.lock()
+        defer { lock.unlock() }
+        // A stopped listener can still finish parsing an in-flight datagram.
+        if let listener, listenerID != listener { return }
+        applyUpdateLocked(update, feed: feed)
     }
 
     private func stopListenerSync() {
@@ -313,73 +358,50 @@ public final class TelemetryService: @unchecked Sendable {
 #endif
     }
 
-    private func applyUpdate(
-        _ update: ParsedUpdate,
-        source: String,
-        replaceMissingFields: Bool
-    ) {
-        let timestamp = now()
-        lock.lock()
-        let previousSessionExpired: Bool
-        if let previousUpdatedAt = snapshot.updatedAt {
-            previousSessionExpired = timestamp.timeIntervalSince(previousUpdatedAt) > staleTimeout
-        } else {
-            previousSessionExpired = false
+    private func applyUpdateLocked(_ update: ParsedUpdate, feed: Feed) {
+        let timestamp = Timestamp(date: now(), instant: monotonicNow())
+        let expired = (snapshot.updatedAt?.age(at: timestamp.instant) ?? 0) > staleTimeout
+        if snapshot.feed != feed || expired {
+            guard update.hasAnyValue else { return }
+            snapshot = Snapshot(feed: feed)
         }
-        snapshot.source = source
-        let hasFreshPosition: Bool
-        if let lat = update.lat, let lon = update.lon, Self.isValidCoordinate(lat: lat, lon: lon) {
-            snapshot.lat = lat
-            snapshot.lon = lon
-            snapshot.positionUpdatedAt = timestamp
-            hasFreshPosition = true
-        } else {
-            hasFreshPosition = false
+        let expiry = timestamp.instant.advanced(by: .seconds(staleTimeout))
+        func sample(_ value: Double?) -> Metric? {
+            value.map { Metric(value: $0, expires: expiry) }
         }
-        if replaceMissingFields {
-            snapshot.altitudeFt = update.altitudeFt
-            snapshot.headingDeg = update.headingDeg.map(Self.normalizedHeading)
-            snapshot.groundSpeedKt = update.groundSpeedKt
-            snapshot.verticalSpeedFpm = update.verticalSpeedFpm
-        } else {
-            if previousSessionExpired && hasFreshPosition {
-                snapshot.altitudeFt = nil
-                snapshot.headingDeg = nil
-                snapshot.groundSpeedKt = nil
-                snapshot.verticalSpeedFpm = nil
-            }
-            if let altitudeFt = update.altitudeFt {
-                snapshot.altitudeFt = altitudeFt
-            }
-            if let headingDeg = update.headingDeg {
-                snapshot.headingDeg = Self.normalizedHeading(headingDeg)
-            }
-            if let groundSpeedKt = update.groundSpeedKt {
-                snapshot.groundSpeedKt = groundSpeedKt
-            }
-            if let verticalSpeedFpm = update.verticalSpeedFpm {
-                snapshot.verticalSpeedFpm = verticalSpeedFpm
-            }
-        }
+        let completeFrame = update.groups.isEmpty
+        if completeFrame || update.groups.contains(20) { snapshot.altitudeFt = sample(update.altitudeFt) }
+        if completeFrame || update.groups.contains(17) { snapshot.headingDeg = sample(update.headingDeg) }
+        if completeFrame || update.groups.contains(3) { snapshot.groundSpeedKt = sample(update.groundSpeedKt) }
+        if completeFrame || update.groups.contains(4) { snapshot.verticalSpeedFpm = sample(update.verticalSpeedFpm) }
+        guard update.hasAnyValue else { return }
         snapshot.updatedAt = timestamp
-        if hasFreshPosition, let lat = snapshot.lat, let lon = snapshot.lon {
-            appendTrailPointLocked(lat: lat, lon: lon, altitudeFt: snapshot.altitudeFt ?? 0)
+        guard let lat = update.lat, let lon = update.lon else { return }
+        if let previous = snapshot.positionUpdatedAt, previous.age(at: timestamp.instant) > staleTimeout {
+            // Heading packets may still be flowing during a position outage.
+            snapshot.sessionID = UUID()
+            snapshot.trail.removeAll()
         }
-        lock.unlock()
+        snapshot.lat = lat
+        snapshot.lon = lon
+        snapshot.positionUpdatedAt = timestamp
+        appendTrailPointLocked(lat: lat, lon: lon, altitudeFt: update.altitudeFt)
     }
 
-    private func appendTrailPointLocked(lat: Double, lon: Double, altitudeFt: Double) {
+    private func appendTrailPointLocked(lat: Double, lon: Double, altitudeFt: Double?) {
         let roundedLat = (lat * 1_000_000).rounded() / 1_000_000
         let roundedLon = (lon * 1_000_000).rounded() / 1_000_000
-        let roundedAlt = altitudeFt.rounded()
-        if let last = snapshot.trail.last, last.count >= 3 {
+        let roundedAlt = altitudeFt?.rounded()
+        if let last = snapshot.trail.last {
             let distanceNM = Self.greatCircleNM(lat1: last[0], lon1: last[1], lat2: roundedLat, lon2: roundedLon)
-            let altDelta = abs(roundedAlt - last[2])
-            if distanceNM < Self.minimumTrailSpacingNM && altDelta < Self.minimumTrailAltitudeDeltaFt {
+            let altDelta = last.count == 3 ? roundedAlt.map { abs($0 - last[2]) } : nil
+            if distanceNM < Self.minimumTrailSpacingNM && (altDelta ?? 0) < Self.minimumTrailAltitudeDeltaFt {
                 return
             }
         }
-        snapshot.trail.append([roundedLat, roundedLon, roundedAlt])
+        var point = [roundedLat, roundedLon]
+        if let roundedAlt { point.append(roundedAlt) }
+        snapshot.trail.append(point)
         if snapshot.trail.count > Self.maxTrailPoints {
             snapshot.trail.removeFirst(snapshot.trail.count - Self.maxTrailPoints)
         }
@@ -402,13 +424,13 @@ public final class TelemetryService: @unchecked Sendable {
     }
 
     private func buildStatePayload(from state: CapturedState, error: String?) -> [String: Any] {
-        let currentDate = now()
+        let instant = monotonicNow()
         let snapshot = state.snapshot
         let hasPosition = snapshot.lat != nil && snapshot.lon != nil && snapshot.positionUpdatedAt != nil
         let positionAgeSeconds: Double?
         let positionFresh: Bool
         if hasPosition, let positionUpdatedAt = snapshot.positionUpdatedAt {
-            let rawAge = currentDate.timeIntervalSince(positionUpdatedAt)
+            let rawAge = positionUpdatedAt.age(at: instant)
             positionAgeSeconds = (max(0.0, rawAge) * 1000).rounded() / 1000
             positionFresh = rawAge <= staleTimeout
         } else {
@@ -418,8 +440,8 @@ public final class TelemetryService: @unchecked Sendable {
         let stale = hasPosition && !positionFresh
         let connected = hasPosition && positionFresh
         let active = connected
-        let updatedAtString: Any = snapshot.updatedAt.map { formatISO8601($0) } ?? NSNull()
-        let positionUpdatedAtString: Any = snapshot.positionUpdatedAt.map { formatISO8601($0) } ?? NSNull()
+        let updatedAtString: Any = snapshot.updatedAt.map { formatISO8601($0.date) } ?? NSNull()
+        let positionUpdatedAtString: Any = snapshot.positionUpdatedAt.map { formatISO8601($0.date) } ?? NSNull()
         let positionAgeValue: Any = positionAgeSeconds ?? NSNull()
 
         var payload: [String: Any] = [
@@ -428,20 +450,22 @@ public final class TelemetryService: @unchecked Sendable {
             "stale": stale,
             "positionFresh": positionFresh,
             "position_fresh": positionFresh,
-            "source": snapshot.source,
+            "source": snapshot.feed?.source ?? "none",
+            "session_id": snapshot.sessionID.uuidString,
             "listening": state.listening,
             "udp_port": state.udpPort,
             "lat": snapshot.lat ?? NSNull(),
             "lon": snapshot.lon ?? NSNull(),
-            "altitude_ft": snapshot.altitudeFt ?? NSNull(),
-            "heading_deg": snapshot.headingDeg ?? NSNull(),
-            "ground_speed_kt": snapshot.groundSpeedKt ?? NSNull(),
-            "vertical_speed_fpm": snapshot.verticalSpeedFpm ?? NSNull(),
+            "altitude_ft": snapshot.altitudeFt?.fresh(at: instant) ?? NSNull(),
+            "heading_deg": snapshot.headingDeg?.fresh(at: instant) ?? NSNull(),
+            "ground_speed_kt": snapshot.groundSpeedKt?.fresh(at: instant) ?? NSNull(),
+            "vertical_speed_fpm": snapshot.verticalSpeedFpm?.fresh(at: instant) ?? NSNull(),
             "updated_at": updatedAtString,
             "positionUpdatedAt": positionUpdatedAtString,
             "position_updated_at": positionUpdatedAtString,
             "positionAgeSeconds": positionAgeValue,
             "position_age_seconds": positionAgeValue,
+            "position_timeout_seconds": staleTimeout,
             "trail": snapshot.trail
         ]
         if let error {
@@ -450,8 +474,13 @@ public final class TelemetryService: @unchecked Sendable {
         return payload
     }
 
+}
+
+// MARK: - Simulator packet decoding
+
+extension TelemetryService {
     private static func parseXPlaneDATAPacket(_ data: Data) -> ParsedUpdate? {
-        guard data.count >= 41 else { return nil }
+        guard data.count >= 41, (data.count - 5).isMultiple(of: 36) else { return nil }
         return data.withUnsafeBytes { rawBuffer -> ParsedUpdate? in
             let bytes = rawBuffer.bindMemory(to: UInt8.self)
             guard bytes[0] == 0x44, // 'D'
@@ -472,22 +501,22 @@ public final class TelemetryService: @unchecked Sendable {
                 }
                 switch groupIndex {
                 case 3: // Speeds: 0=kias, 1=keas, 2=ktas, 3=ktgs
-                    let candidate = [values[3], values[2], values[0]].first {
-                        isValidXPlaneFloat($0) && $0 >= 0 && $0 <= 3_000
-                    }
-                    if let gs = candidate {
-                        update.groundSpeedKt = round1(Double(gs))
+                    update.groups.insert(groupIndex)
+                    if isValidXPlaneFloat(values[3]), (0...3_000).contains(values[3]) {
+                        update.groundSpeedKt = round1(Double(values[3]))
                     }
                 case 4: // Mach, VVI, G-load: 2=vvi fpm
+                    update.groups.insert(groupIndex)
                     if isValidXPlaneFloat(values[2]), (-30_000...30_000).contains(Double(values[2])) {
                         update.verticalSpeedFpm = Double(values[2]).rounded()
                     }
                 case 17: // Pitch, roll, headings: 2=true heading, 3=mag heading
-                    let candidate = [values[2], values[3]].first { isValidXPlaneFloat($0) }
-                    if let hdg = candidate {
-                        update.headingDeg = round1(normalizedHeading(Double(hdg)))
+                    update.groups.insert(groupIndex)
+                    if isValidXPlaneFloat(values[2]) {
+                        update.headingDeg = normalizedHeading(round1(Double(values[2])))
                     }
                 case 20: // Lat, lon, altitude: 0=lat, 1=lon, 2=alt ftmsl, 3=alt ftagl
+                    update.groups.insert(groupIndex)
                     if isValidXPlaneFloat(values[0]), isValidXPlaneFloat(values[1]) {
                         let lat = Double(values[0])
                         let lon = Double(values[1])
@@ -496,18 +525,15 @@ public final class TelemetryService: @unchecked Sendable {
                             update.lon = lon
                         }
                     }
-                    let altCandidate = [values[2], values[3]].first {
-                        isValidXPlaneFloat($0) && (-2_000...150_000).contains(Double($0))
-                    }
-                    if let alt = altCandidate {
-                        update.altitudeFt = Double(alt).rounded()
+                    if isValidXPlaneFloat(values[2]), (-2_000...150_000).contains(Double(values[2])) {
+                        update.altitudeFt = Double(values[2]).rounded()
                     }
                 default:
                     break
                 }
                 offset += 36
             }
-            return update.hasAnyValue ? update : nil
+            return update.groups.isEmpty ? nil : update
         }
     }
 
@@ -519,6 +545,10 @@ public final class TelemetryService: @unchecked Sendable {
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
             return nil
         }
+        return parseJSONUpdate(object)
+    }
+
+    private static func parseJSONUpdate(_ object: [String: Any]) -> ParsedUpdate? {
         guard let lat = extractDouble(object, keys: ["lat", "latitude"]),
               let lon = extractDouble(object, keys: ["lon", "lng", "longitude"]),
               isValidCoordinate(lat: lat, lon: lon) else {
@@ -526,7 +556,7 @@ public final class TelemetryService: @unchecked Sendable {
         }
         let altitudeFt = extractDouble(object, keys: ["altitude_ft", "altitude", "alt_ft"])
             .flatMap { (-2_000...150_000).contains($0) ? $0 : nil }
-        let headingDeg = extractDouble(object, keys: ["heading_deg", "heading", "hdg", "track_deg"])
+        let headingDeg = extractDouble(object, keys: ["heading_deg", "heading", "hdg"])
             .map(normalizedHeading)
         let groundSpeedKt = extractDouble(object, keys: ["ground_speed_kt", "ground_speed", "gs_kt", "speed_kt"])
             .flatMap { (0...3_000).contains($0) ? $0 : nil }
@@ -539,7 +569,8 @@ public final class TelemetryService: @unchecked Sendable {
             altitudeFt: altitudeFt,
             headingDeg: headingDeg,
             groundSpeedKt: groundSpeedKt,
-            verticalSpeedFpm: verticalSpeedFpm
+            verticalSpeedFpm: verticalSpeedFpm,
+            sessionID: object["session_id"] as? String
         )
     }
 
@@ -595,7 +626,10 @@ public final class TelemetryService: @unchecked Sendable {
         return 3440.065 * c
     }
 
+}
+
 #if canImport(Darwin) || canImport(Glibc)
+extension TelemetryService {
     private enum SocketBindResult {
         case success(Int32)
         case failure(String)
@@ -651,12 +685,15 @@ public final class TelemetryService: @unchecked Sendable {
 #endif
     }
 
-    private static func receiveDatagram(_ fd: Int32, buffer: UnsafeMutableRawPointer, capacity: Int) -> Int {
-#if canImport(Darwin)
-        return Darwin.recv(fd, buffer, capacity, 0)
-#else
-        return Glibc.recv(fd, buffer, capacity, 0)
-#endif
+    private static func receiveDatagram(
+        _ fd: Int32, buffer: UnsafeMutableRawPointer, capacity: Int, sender: inout sockaddr_in
+    ) -> Int {
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        return withUnsafeMutablePointer(to: &sender) { address in
+            address.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                recvfrom(fd, buffer, capacity, 0, $0, &length)
+            }
+        }
     }
 
     private static func closeSocket(_ fd: Int32) {
@@ -674,5 +711,5 @@ public final class TelemetryService: @unchecked Sendable {
         }
         return "errno \(code)"
     }
-#endif
 }
+#endif

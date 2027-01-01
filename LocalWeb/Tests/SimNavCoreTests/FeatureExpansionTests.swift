@@ -309,7 +309,7 @@ final class FeatureExpansionTests: XCTestCase {
         }
         XCTAssertTrue(gotXPlane, "TelemetryService must parse loopback UDP X-Plane DATA\\0 datagrams")
 
-        // Send UTF-8 JSON UDP packet (far enough away to append a 2nd trail point)
+        // A different sender / JSON feed must not inherit the X-Plane trail.
         let jsonPacket = try JSONSerialization.data(withJSONObject: [
             "lat": 39.10,
             "lon": 115.40,
@@ -327,7 +327,7 @@ final class FeatureExpansionTests: XCTestCase {
             if let lat = st["lat"] as? Double, abs(lat - 39.10) < 0.01 {
                 XCTAssertEqual(try XCTUnwrap(st["altitude_ft"] as? Double), 24000, accuracy: 1.0)
                 let trail = try XCTUnwrap(st["trail"] as? [[Double]])
-                XCTAssertGreaterThanOrEqual(trail.count, 2)
+                XCTAssertEqual(trail, [[39.10, 115.40, 24000]])
                 gotJSON = true
                 break
             }
@@ -348,6 +348,8 @@ final class FeatureExpansionTests: XCTestCase {
         XCTAssertEqual(stopResp.status, 200)
         let stopObj = try XCTUnwrap(JSONSerialization.jsonObject(with: stopResp.body) as? [String: Any])
         XCTAssertEqual(stopObj["listening"] as? Bool, false)
+        XCTAssertEqual(stopObj["connected"] as? Bool, false)
+        XCTAssertTrue(stopObj["lat"] is NSNull)
         XCTAssertEqual((stopObj["trail"] as? [[Double]])?.count, 0)
 #endif
     }
@@ -685,7 +687,7 @@ final class FeatureExpansionTests: XCTestCase {
     // 6. P1-03 & P2-03: TelemetryService position freshness separation, expiry, and nullable metrics
     func testTelemetryServicePositionFreshnessExpiryAndNullableMetrics() throws {
         let clock = TelemetryTestClock(Date(timeIntervalSince1970: 1_800_000_000))
-        let telemetry = TelemetryService(staleTimeout: 15, now: { clock.current })
+        let telemetry = TelemetryService(staleTimeout: 15, monotonicNow: { clock.instant }, now: { clock.current })
 
         // Initial idle state: inactive, not connected, not stale, null position timestamps/age
         let initial = telemetry.statePayload()
@@ -703,7 +705,7 @@ final class FeatureExpansionTests: XCTestCase {
         XCTAssertEqual(bridgeState["connected"] as? Bool, true)
         XCTAssertEqual(bridgeState["stale"] as? Bool, false)
         XCTAssertEqual(bridgeState["positionFresh"] as? Bool, true)
-        let firstPositionUpdatedAt = try XCTUnwrap(bridgeState["positionUpdatedAt"] as? String)
+        XCTAssertNotNil(bridgeState["positionUpdatedAt"] as? String)
         XCTAssertEqual(try XCTUnwrap(bridgeState["positionAgeSeconds"] as? Double), 0.0, accuracy: 0.01)
         XCTAssertTrue(bridgeState["altitude_ft"] is NSNull)
         XCTAssertTrue(bridgeState["heading_deg"] is NSNull)
@@ -711,6 +713,9 @@ final class FeatureExpansionTests: XCTestCase {
         XCTAssertTrue(bridgeState["vertical_speed_fpm"] is NSNull)
         XCTAssertEqual((bridgeState["trail"] as? [[Double]])?.count, 1)
 
+        // Establish a position from the SAME feed as the partial packets.
+        telemetry.ingestUDPPacket(makeXPlaneGroupsPacket([(20, [40.08, 116.58])]))
+        let firstPositionUpdatedAt = try XCTUnwrap(telemetry.statePayload()["positionUpdatedAt"] as? String)
         // Advance +10s and ingest X-Plane speed-only & heading-only packets (no group 20 lat/lon):
         // packet updated_at advances, but positionUpdatedAt MUST NOT refresh!
         clock.advance(by: 10)
@@ -753,6 +758,7 @@ final class FeatureExpansionTests: XCTestCase {
         XCTAssertNotEqual(recovered["positionUpdatedAt"] as? String, firstPositionUpdatedAt)
         XCTAssertEqual(try XCTUnwrap(recovered["positionAgeSeconds"] as? Double), 0.0, accuracy: 0.01)
         XCTAssertTrue(recovered["altitude_ft"] is NSNull)
+        XCTAssertEqual((recovered["trail"] as? [[Double]])?.count, 1)
 
         // Silence past TTL expires telemetry cleanly
         clock.advance(by: 16)
@@ -777,6 +783,134 @@ final class FeatureExpansionTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(zeroMetrics["heading_deg"] as? Double), 0.0, accuracy: 0.001)
         XCTAssertEqual(try XCTUnwrap(zeroMetrics["ground_speed_kt"] as? Double), 0.0, accuracy: 0.001)
         XCTAssertEqual(try XCTUnwrap(zeroMetrics["vertical_speed_fpm"] as? Double), 0.0, accuracy: 0.001)
+    }
+
+    func testTelemetrySourceSwitchAndTypedXPlaneGroups() throws {
+        let telemetry = TelemetryService()
+        _ = telemetry.updateFromBridge(["lat": 40, "lon": 116, "ground_speed_kt": 440, "altitude_ft": 34500])
+        telemetry.ingestUDPPacket(makeXPlaneGroupsPacket([(17, [-999, -999, 83])]))
+        let headingOnly = telemetry.statePayload()
+        XCTAssertEqual(headingOnly["source"] as? String, "udp")
+        XCTAssertEqual(headingOnly["active"] as? Bool, false)
+        XCTAssertEqual(headingOnly["heading_deg"] as? Double, 83)
+        for key in ["lat", "lon", "position_updated_at", "position_age_seconds", "altitude_ft", "ground_speed_kt"] {
+            XCTAssertTrue(headingOnly[key] is NSNull, key)
+        }
+        XCTAssertEqual((headingOnly["trail"] as? [[Double]])?.count, 0)
+
+        telemetry.ingestUDPPacket(makeXPlaneGroupsPacket([(20, [3, 5, -999, 900]), (3, [310, 302, 422, -999])]))
+        let position = telemetry.statePayload()
+        XCTAssertEqual(position["active"] as? Bool, true)
+        XCTAssertEqual(position["heading_deg"] as? Double, 83)
+        XCTAssertTrue(position["ground_speed_kt"] is NSNull, "TAS and IAS are not GS")
+        XCTAssertTrue(position["altitude_ft"] is NSNull, "AGL is not MSL")
+        XCTAssertEqual(position["trail"] as? [[Double]], [[3, 5]])
+
+        let bridge = telemetry.updateFromBridge(["lat": 0, "lon": -1, "altitude_ft": 0])
+        XCTAssertEqual(bridge["source"] as? String, "bridge")
+        XCTAssertTrue(bridge["heading_deg"] is NSNull)
+        XCTAssertEqual(bridge["trail"] as? [[Double]], [[0, -1, 0]])
+    }
+
+    func testTelemetrySessionsAndExplicitMissingGroupsDoNotBleed() throws {
+        let telemetry = TelemetryService()
+        let first = telemetry.updateFromBridge(["lat": 1, "lon": 2, "session_id": "A"])
+        let second = telemetry.updateFromBridge(["lat": 3, "lon": 4, "session_id": "A"])
+        XCTAssertEqual(first["session_id"] as? String, second["session_id"] as? String)
+        XCTAssertEqual((second["trail"] as? [[Double]])?.count, 2)
+        let third = telemetry.updateFromBridge(["lat": 5, "lon": 6, "session_id": "B", "track_deg": 93])
+        XCTAssertNotEqual(first["session_id"] as? String, third["session_id"] as? String)
+        XCTAssertEqual(third["trail"] as? [[Double]], [[5, 6]])
+        XCTAssertTrue(third["heading_deg"] is NSNull)
+        XCTAssertEqual(telemetry.configure(enabled: false)["source"] as? String, "bridge")
+
+        telemetry.ingestUDPPacket(Data(#"{"lat":7,"lon":8,"ground_speed_kt":440}"#.utf8))
+        telemetry.ingestUDPPacket(makeXPlaneGroupsPacket([(4, [0, 0, -700]), (17, [0, 0, 90])]))
+        let partial = telemetry.statePayload()
+        XCTAssertFalse(try XCTUnwrap(partial["active"] as? Bool))
+        XCTAssertTrue(partial["ground_speed_kt"] is NSNull)
+        XCTAssertEqual(partial["vertical_speed_fpm"] as? Double, -700)
+        telemetry.ingestUDPPacket(makeXPlaneGroupsPacket([(20, [7, 8, 300]), (3, [0, 0, 0, 80])]))
+        let full = telemetry.statePayload()
+        XCTAssertEqual(full["session_id"] as? String, partial["session_id"] as? String)
+        XCTAssertEqual(full["ground_speed_kt"] as? Double, 80)
+        XCTAssertEqual(full["heading_deg"] as? Double, 90)
+        telemetry.ingestUDPPacket(makeXPlaneGroupsPacket([(17, [0, 0, -999, 77]), (3, [88, 92, 95, -999])]))
+        let missing = telemetry.statePayload()
+        XCTAssertTrue(missing["heading_deg"] is NSNull)
+        XCTAssertTrue(missing["ground_speed_kt"] is NSNull)
+        XCTAssertEqual(missing["vertical_speed_fpm"] as? Double, -700)
+        XCTAssertEqual(missing["altitude_ft"] as? Double, 300)
+        let switched = telemetry.configure(port: 49004)
+        XCTAssertEqual(switched["connected"] as? Bool, false)
+        XCTAssertEqual(switched["trail"] as? [[Double]], [])
+        XCTAssertNotEqual(switched["session_id"] as? String, full["session_id"] as? String)
+    }
+
+    func testTelemetryWallClockRollbackDoesNotExtendPositionLifetime() throws {
+        let clock = TelemetryTestClock(Date(timeIntervalSince1970: 1_800_000_000))
+        let telemetry = TelemetryService(staleTimeout: 15, monotonicNow: { clock.instant }, now: { clock.current })
+        _ = telemetry.updateFromBridge(["lat": 30, "lon": 80])
+        clock.advance(by: 16)
+        clock.adjustWall(by: -3600)
+        let state = telemetry.statePayload()
+        XCTAssertEqual(state["position_age_seconds"] as? Double, 16)
+        XCTAssertEqual(state["position_timeout_seconds"] as? Double, 15)
+        XCTAssertEqual(state["active"] as? Bool, false)
+        XCTAssertEqual(state["stale"] as? Bool, true)
+        clock.adjustWall(by: 7200)
+        XCTAssertEqual(telemetry.statePayload()["position_age_seconds"] as? Double, 16)
+    }
+
+    func testTelemetryMetricLifetimeIndependentOfOtherGroups() throws {
+        let clock = TelemetryTestClock(Date(timeIntervalSince1970: 1_800_000_000))
+        let telemetry = TelemetryService(staleTimeout: 15, monotonicNow: { clock.instant }, now: { clock.current })
+        telemetry.ingestUDPPacket(makeXPlaneDATAPacket(lat: 3, lon: 5, altitudeFt: 10100, headingDeg: 4,
+                                                       groundSpeedKt: 300, verticalSpeedFpm: 900))
+        clock.advance(by: 10)
+        telemetry.ingestUDPPacket(makeXPlaneGroupsPacket([(20, [4, 6, 10600])]))
+        clock.advance(by: 6)
+        telemetry.ingestUDPPacket(makeXPlaneGroupsPacket([(17, [0, 0, 85])]))
+        let state = telemetry.statePayload()
+        XCTAssertEqual(state["active"] as? Bool, true)
+        XCTAssertEqual(state["altitude_ft"] as? Double, 10600)
+        XCTAssertEqual(state["heading_deg"] as? Double, 85)
+        XCTAssertTrue(state["ground_speed_kt"] is NSNull)
+        XCTAssertTrue(state["vertical_speed_fpm"] is NSNull)
+        clock.advance(by: 20)
+        telemetry.ingestUDPPacket(makeXPlaneGroupsPacket([(3, [0, 0, 0, 0])]))
+        telemetry.ingestUDPPacket(makeXPlaneGroupsPacket([(20, [10, 11])]))
+        let resumed = telemetry.statePayload()
+        XCTAssertEqual(resumed["ground_speed_kt"] as? Double, 0)
+        XCTAssertTrue(resumed["altitude_ft"] is NSNull)
+        XCTAssertTrue(resumed["heading_deg"] is NSNull)
+        XCTAssertEqual(resumed["trail"] as? [[Double]], [[10, 11]])
+    }
+
+    func testTelemetryTimeoutBoundaryAndTrailLimit() throws {
+        let clock = TelemetryTestClock(Date(timeIntervalSince1970: 1_800_000_000))
+        let telemetry = TelemetryService(staleTimeout: 5, monotonicNow: { clock.instant }, now: { clock.current })
+        for index in 0...1_200 {
+            telemetry.ingestUDPPacket(makeXPlaneGroupsPacket([(20, [0, Float(index) / 100, 0])]))
+        }
+        let before = telemetry.statePayload()
+        let trail = try XCTUnwrap(before["trail"] as? [[Double]])
+        XCTAssertEqual(trail.count, 1_200)
+        XCTAssertEqual(trail.first, [0, 0.01, 0])
+        XCTAssertEqual(trail.last, [0, 12, 0])
+        clock.advance(by: 5)
+        XCTAssertEqual(telemetry.statePayload()["position_fresh"] as? Bool, true)
+        clock.advance(by: 0.001)
+        let stale = telemetry.statePayload()
+        XCTAssertEqual(stale["position_timeout_seconds"] as? Double, 5)
+        XCTAssertEqual(stale["position_age_seconds"] as? Double, 5.001)
+        XCTAssertTrue(stale["altitude_ft"] is NSNull)
+        XCTAssertEqual(stale["active"] as? Bool, false)
+        telemetry.ingestUDPPacket(makeXPlaneGroupsPacket([(17, [0, 0, 88])]))
+        let newSession = telemetry.statePayload()
+        XCTAssertNotEqual(newSession["session_id"] as? String, before["session_id"] as? String)
+        XCTAssertTrue(newSession["position_updated_at"] is NSNull)
+        XCTAssertEqual(newSession["trail"] as? [[Double]], [])
     }
 
     // MARK: - Helpers
@@ -894,6 +1028,7 @@ final class FeatureExpansionTests: XCTestCase {
 private final class TelemetryTestClock: @unchecked Sendable {
     private let lock = NSLock()
     private var date: Date
+    private var ticks = ContinuousClock.now
 
     init(_ initial: Date) {
         self.date = initial
@@ -905,8 +1040,21 @@ private final class TelemetryTestClock: @unchecked Sendable {
         return date
     }
 
+    var instant: ContinuousClock.Instant {
+        lock.lock()
+        defer { lock.unlock() }
+        return ticks
+    }
+
+    func adjustWall(by seconds: TimeInterval) {
+        lock.lock()
+        date = date.addingTimeInterval(seconds)
+        lock.unlock()
+    }
+
     func advance(by seconds: TimeInterval) {
         lock.lock()
+        ticks = ticks.advanced(by: .seconds(seconds))
         date = date.addingTimeInterval(seconds)
         lock.unlock()
     }

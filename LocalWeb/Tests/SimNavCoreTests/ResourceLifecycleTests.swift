@@ -30,6 +30,7 @@ final class ResourceLifecycleTests: XCTestCase {
     func testPublicFixtureSwitchRestoreAndWrappedOverlay() throws {
         let fixture = try XCTUnwrap(Bundle.module.resourceURL).appendingPathComponent("Fixtures/Synthetic.sql")
         let sql = try String(contentsOf: fixture, encoding: .utf8)
+            + "INSERT INTO tbl_vhfnavaids VALUES ('TST', 'Remote fix', 53, -9);"
         let bundled = try create("source.sqlite", sql: sql)
         let custom = try create("custom.sqlite", sql: sql.replacingOccurrences(of: "'X1'", with: "'Y2'"))
         let store = LocalDataStore(rootDirectory: root, bundledDatabaseURL: bundled)
@@ -42,10 +43,18 @@ final class ResourceLifecycleTests: XCTestCase {
         }
         XCTAssertEqual(planner.search(query: "TEST").first?.ident, "TEST")
         XCTAssertNotNil(planner.airportPayload(ident: "TEST")?["airport"])
+        XCTAssertEqual(planner.search(query: " tst ", limit: 1).first?.ident, "TEST")
+        XCTAssertEqual(planner.search(query: "TST").map(\.ident), ["TEST", "TST"])
         let compact = planner.navOverlayPayload(south: -1, west: 178, north: 1, east: -178, zoom: 4, compactAirways: true)
         XCTAssertEqual((compact["airway_rows"] as? [[Any]])?.first?.first as? String, "X1")
         XCTAssertEqual(try airway(), "X1")
-        _ = try planner.importDatabasePayload(from: custom)
+        let previousID = try XCTUnwrap(planner.headerPayload()["database_revision"] as? String)
+        let imported = try planner.importDatabasePayload(from: custom)
+        let currentID = try XCTUnwrap(planner.headerPayload()["database_revision"] as? String)
+        XCTAssertNotEqual(currentID, previousID)
+        XCTAssertEqual(imported["database_revision"] as? String, currentID)
+        let listed = try XCTUnwrap(planner.databaseListPayload()["database"] as? [String: Any])
+        XCTAssertEqual(listed["database_revision"] as? String, currentID)
         XCTAssertEqual(try airway(), "Y2")
         let broken = try create("incomplete.sqlite", sql: sql.replacingOccurrences(of: "airport_ref_latitude", with: "x"))
         XCTAssertThrowsError(try planner.importDatabasePayload(from: broken))
@@ -70,7 +79,107 @@ final class ResourceLifecycleTests: XCTestCase {
         XCTAssertThrowsError(try store.restoreBundledDatabase())
         XCTAssertEqual(try Data(contentsOf: active), original)
         XCTAssertEqual(PlannerService(dataStore: store).headerPayload()["revision"] as? String, "synthetic")
+        let restarted = LocalDataStore(rootDirectory: root, bundledDatabaseURL: bundled)
+        XCTAssertEqual(restarted.databaseURL, active)
+        XCTAssertEqual(PlannerService(dataStore: restarted).headerPayload()["revision"] as? String, "synthetic")
+        try FileManager.default.removeItem(at: marker)
+        XCTAssertEqual(try store.restoreBundledDatabase()["local_status"] as? String, "ready")
+        XCTAssertEqual(try Data(contentsOf: active), try Data(contentsOf: bundled))
     }
+
+#if canImport(Darwin)
+    func testRestoreFailuresPreserveSelectionAndRestart() throws {
+        let fixture = try XCTUnwrap(Bundle.module.resourceURL).appendingPathComponent("Fixtures/Synthetic.sql")
+        let sql = try String(contentsOf: fixture, encoding: .utf8)
+        let bundled = try create("old.sqlite", sql: sql)
+        let custom = try create("custom.sqlite", sql: sql.replacingOccurrences(of: "synthetic", with: "custom"))
+        let replacement = try create("new.sqlite", sql: sql.replacingOccurrences(of: "synthetic", with: "new"))
+        for useCustom in [false, true] {
+            for failure in RestoreFaults.Failure.allCases {
+                let directory = root.appendingPathComponent(UUID().uuidString)
+                let seed = LocalDataStore(rootDirectory: directory, bundledDatabaseURL: bundled)
+                let installed = try XCTUnwrap(seed.databaseURL)
+                if useCustom { _ = try seed.importDatabase(from: custom) }
+                let selected = try XCTUnwrap(seed.databaseURL)
+                let marker = directory.appendingPathComponent("Database/.active-database")
+                let selection = try Data(contentsOf: marker)
+                let files = RestoreFaults()
+                let store = LocalDataStore(fileManager: files, rootDirectory: directory, bundledDatabaseURL: replacement,
+                                           writeMarker: { data, url in
+                    if files.failure == .marker { throw CocoaError(.fileWriteOutOfSpace) }
+                    try data.write(to: url, options: .atomic)
+                })
+                let identity = store.statusPayload()["database_revision"] as? String
+                files.failure = failure
+                XCTAssertThrowsError(try store.restoreBundledDatabase(), "\(failure)")
+                XCTAssertEqual(store.statusPayload()["local_status"] as? String, "ready", "\(failure)")
+                XCTAssertEqual(store.statusPayload()["database_revision"] as? String, identity)
+                XCTAssertEqual(store.databaseURL, selected)
+                XCTAssertEqual(try Data(contentsOf: installed), try Data(contentsOf: bundled))
+                XCTAssertEqual(try Data(contentsOf: marker), selection)
+                XCTAssertEqual(try Data(contentsOf: selected), try Data(contentsOf: useCustom ? custom : bundled))
+                XCTAssertEqual(PlannerService(dataStore: store).headerPayload()["revision"] as? String,
+                               useCustom ? "custom" : "synthetic")
+                let filesAfterFailure = try files.contentsOfDirectory(atPath: installed.deletingLastPathComponent().path)
+                XCTAssertFalse(filesAfterFailure.contains { $0.hasPrefix(".restore-") || $0.hasPrefix(".previous-") })
+                let restarted = LocalDataStore(rootDirectory: directory, bundledDatabaseURL: replacement)
+                XCTAssertEqual(restarted.databaseURL, selected)
+                XCTAssertEqual(PlannerService(dataStore: restarted).headerPayload()["revision"] as? String,
+                               useCustom ? "custom" : "synthetic")
+                files.failure = nil
+                XCTAssertEqual(try store.restoreBundledDatabase()["local_status"] as? String, "ready")
+                XCTAssertEqual(try Data(contentsOf: installed), try Data(contentsOf: replacement))
+                XCTAssertEqual(LocalDataStore(rootDirectory: directory, bundledDatabaseURL: replacement).databaseURL,
+                               installed)
+            }
+        }
+    }
+
+    func testRestoreRollbackFailureRetainsBackupAndCauses() throws {
+        let fixture = try XCTUnwrap(Bundle.module.resourceURL).appendingPathComponent("Fixtures/Synthetic.sql")
+        let bundled = try create("source.sqlite", sql: String(contentsOf: fixture, encoding: .utf8))
+        let files = RestoreFaults()
+        let store = LocalDataStore(fileManager: files, rootDirectory: root, bundledDatabaseURL: bundled)
+        let installed = try XCTUnwrap(store.databaseURL)
+        let old = try Data(contentsOf: installed)
+        _ = try create("source.sqlite", sql: "UPDATE tbl_header SET revision='replacement'")
+        files.failure = .install
+        files.failRollback = true
+        XCTAssertThrowsError(try store.restoreBundledDatabase()) { error in
+            let details = (error as NSError).userInfo
+            XCTAssertEqual((details[NSUnderlyingErrorKey] as? CocoaError)?.code, .fileWriteOutOfSpace)
+            XCTAssertEqual((details["rollbackError"] as? CocoaError)?.code, .fileWriteNoPermission)
+        }
+        let directory = installed.deletingLastPathComponent()
+        let backup = try XCTUnwrap(files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .first { $0.lastPathComponent.hasPrefix(".previous-") })
+        XCTAssertEqual(try Data(contentsOf: backup), old)
+        XCTAssertEqual(PlannerService(dataStore: store).headerPayload()["revision"] as? String, "synthetic")
+        let restarted = LocalDataStore(rootDirectory: root, bundledDatabaseURL: bundled)
+        XCTAssertEqual(PlannerService(dataStore: restarted).headerPayload()["revision"] as? String, "synthetic")
+    }
+
+    private final class RestoreFaults: FileManager, @unchecked Sendable {
+        enum Failure: CaseIterable { case backup, install, open, marker }
+        var failure: Failure?
+        var failRollback = false
+
+        override func moveItem(at source: URL, to destination: URL) throws {
+            let installing = source.lastPathComponent.hasPrefix(".restore-")
+            if failRollback && source.lastPathComponent.hasPrefix(".previous-") {
+                throw CocoaError(.fileWriteNoPermission)
+            }
+            if failure == .backup && source.lastPathComponent == "navdata.sqlite" {
+                throw CocoaError(.fileWriteNoPermission)
+            }
+            if failure == .install && installing { throw CocoaError(.fileWriteOutOfSpace) }
+            try super.moveItem(at: source, to: destination)
+            if failure == .open && installing {
+                try removeItem(at: destination)
+            }
+        }
+    }
+#endif
 
     func testAirwaySectionsAndDistantNamesakes() throws {
         let fixture = try XCTUnwrap(Bundle.module.resourceURL).appendingPathComponent("Fixtures/Synthetic.sql")
@@ -172,6 +281,199 @@ final class ResourceLifecycleTests: XCTestCase {
         XCTAssertNotNil(planner.airportPayload(ident: "TEST")?["airport"])
         let overlay = planner.navOverlayPayload(south: -1, west: 178, north: 1, east: -178, zoom: 8)
         XCTAssertEqual((overlay["airways"] as? [[String: Any]])?.count, 1)
+    }
+
+    private final class PlaybackFixture: FR24BrowserFetching {
+        var requests = 0
+        func performJSONRequest(path: String, params: [(String, String)]) throws -> [String: Any] {
+            XCTAssertEqual(path, "/common/v1/flight-playback.json")
+            requests += 1
+            return ["trail": [
+                ["lat": 10, "lon": 21, "timestamp": 1_800_000_000],
+                ["lat": 11, "lon": 22, "timestamp": 1_800_000_100]
+            ]]
+        }
+        func performFlightHistoryPageRequest(flightToken: String) throws -> [String: Any] {
+            XCTFail("No history lookup expected")
+            return [:]
+        }
+    }
+
+    func testFR24FailureWritingGPXDoesNotPublishJSON() throws {
+        let cache = root.appendingPathComponent("cache")
+        let service = FR24Service(rootDirectory: cache, sessionFileURL: root.appendingPathComponent("session"),
+                                  browserFetcher: PlaybackFixture())
+        let json = cache.appendingPathComponent("sample.json")
+        let original = Data(#"{"flight":{"flight":"OLD"}}"#.utf8)
+        try original.write(to: json)
+        let failed = service.downloadPayload(flightID: "sample", flight: ["flight": String(repeating: "X", count: 1024)])
+        XCTAssertNotNil(failed["error"])
+        XCTAssertEqual(try Data(contentsOf: json), original)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: cache.path), ["sample.json"])
+    }
+
+    func testFR24GenerationFailureKeepsLegacyFavoriteRetryAndExportConsistent() throws {
+        for stage in ["json", "gpx", "meta"] {
+            let cache = root.appendingPathComponent(stage)
+            try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+            let session = root.appendingPathComponent("session")
+            let playback = PlaybackFixture()
+            // Pre-generation layouts may have only a GPX path from another
+            // sandbox, a flat playback JSON and no embedded track array.
+            let meta = cache.appendingPathComponent("sample.meta.json")
+            let json = cache.appendingPathComponent("sample.json")
+            let gpx = cache.appendingPathComponent("old.gpx")
+            let old = Data(#"{"flight":{"flight":"OLD"},"favorite":true,"gpx_path":"/old/root/old.gpx","json_filename":"sample.json"}"#.utf8)
+            try old.write(to: meta)
+            try Data("{}".utf8).write(to: json)
+            try Data("<gpx>old</gpx>".utf8).write(to: gpx)
+
+            let failing = FR24Service(rootDirectory: cache, sessionFileURL: session, browserFetcher: playback,
+                                      cacheWriter: { data, url in
+                let step = url.lastPathComponent.hasSuffix(".meta.json") ? "meta" : url.pathExtension
+                if step == stage { throw CocoaError(.fileWriteOutOfSpace) }
+                try data.write(to: url, options: .atomic)
+            })
+            let failure = failing.downloadPayload(flightID: "sample", flight: ["flight": "NEW"])
+            XCTAssertNotNil(failure["error"])
+            XCTAssertEqual(try Data(contentsOf: meta), old)
+            XCTAssertEqual(try Data(contentsOf: json), Data("{}".utf8))
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: cache.path).count, 3)
+            let restarted = FR24Service(rootDirectory: cache, sessionFileURL: session, browserFetcher: playback)
+            XCTAssertEqual(restarted.cacheExport(cacheKey: "sample")?.data, Data("<gpx>old</gpx>".utf8))
+            let listed = restarted.cacheListPayload(query: "OLD", limit: 5)["items"] as? [[String: Any]]
+            XCTAssertEqual(listed?.first?["favorite"] as? Bool, true)
+
+            let success = restarted.downloadPayload(flightID: "sample", flight: ["flight": "NEW"])
+            XCTAssertNil(success["error"])
+            XCTAssertEqual(success["cache_hit"] as? Bool, false)
+            XCTAssertEqual((success["flight"] as? [String: Any])?["favorite"] as? Bool, true)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: gpx.path))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: json.path))
+            let committed = try Data(contentsOf: meta)
+            let after = FR24Service(rootDirectory: cache, sessionFileURL: session, browserFetcher: playback)
+            let cleared = after.clearCachePayload()
+            XCTAssertEqual(cleared["favorite_count"] as? Int, 1)
+            XCTAssertEqual(cleared["preserved_favorite_file_count"] as? Int, 3)
+            let hit = after.downloadPayload(flightID: "sample", flight: [:])
+            XCTAssertEqual(hit["cache_hit"] as? Bool, true)
+            XCTAssertEqual(playback.requests, 2)
+            let path = try XCTUnwrap(hit["gpx_path"] as? String)
+            let exported = try XCTUnwrap(after.cacheExport(cacheKey: "sample"))
+            XCTAssertEqual(exported.data, try Data(contentsOf: URL(fileURLWithPath: path)))
+            XCTAssertTrue(String(decoding: exported.data, as: UTF8.self).contains(#"lat="10.0" lon="21.0""#))
+            XCTAssertEqual(after.shareCacheItemPayload(cacheKey: "sample")["share_path"] as? String, path)
+            XCTAssertEqual(try Data(contentsOf: meta), committed, "Sharing an existing GPX must not rewrite its index")
+            XCTAssertEqual(after.cacheStatusPayload()["file_count"] as? Int, 3)
+            XCTAssertEqual(after.deleteCacheItemPayload(cacheKey: "sample")["removed_file_count"] as? Int, 3)
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: cache.path), [])
+        }
+    }
+
+    func testFR24RepairAndFavoriteFailuresDoNotClaimSuccessOrLoseOldMetadata() throws {
+        let cache = root.appendingPathComponent("cache")
+        let session = root.appendingPathComponent("session")
+        let playback = PlaybackFixture()
+        let service = FR24Service(rootDirectory: cache, sessionFileURL: session, browserFetcher: playback)
+        let meta = cache.appendingPathComponent("legacy.meta.json")
+        let old = Data(#"{"flight":{"flight":"OLD"},"favorite":true,"gpx_filename":"old.gpx","track_points":[{"lat":1,"lon":2},{"lat":3,"lon":4}]}"#.utf8)
+        try old.write(to: meta)
+        let json = cache.appendingPathComponent("legacy.json")
+        try Data(#"{"playback":{"trail":[{"lat":31,"lon":32},{"lat":33,"lon":34}]}}"#.utf8).write(to: json)
+        let failing = FR24Service(rootDirectory: cache, sessionFileURL: session, browserFetcher: playback,
+                                  cacheWriter: { data, url in
+            if url.lastPathComponent.hasSuffix(".meta.json") { throw CocoaError(.fileWriteOutOfSpace) }
+            try data.write(to: url, options: .atomic)
+        })
+        XCTAssertNotNil(failing.downloadPayload(flightID: "legacy", flight: [:])["error"])
+        XCTAssertNotNil(failing.shareCacheItemPayload(cacheKey: "legacy")["error"])
+        XCTAssertNil(failing.cacheExport(cacheKey: "legacy"))
+        XCTAssertNotNil(failing.updateCacheFavoritePayload(cacheKey: "legacy", favorite: false)["error"])
+        XCTAssertEqual(try Data(contentsOf: meta), old)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: cache.path).count, 2)
+        let hit = service.downloadPayload(flightID: "legacy", flight: [:])
+        XCTAssertEqual(hit["cache_hit"] as? Bool, true)
+        XCTAssertEqual((hit["track_points"] as? [[String: Any]])?.first?["lat"] as? Int, 1)
+        let exported = try XCTUnwrap(service.cacheExport(cacheKey: "legacy"))
+        XCTAssertTrue(String(decoding: exported.data, as: UTF8.self).contains(#"lat="1.0" lon="2.0""#))
+        let committed = try Data(contentsOf: meta)
+        let path = try XCTUnwrap(hit["gpx_path"] as? String)
+        try FileManager.default.removeItem(atPath: path)
+        XCTAssertNotNil(failing.downloadPayload(flightID: "legacy", flight: [:])["error"])
+        XCTAssertEqual(try Data(contentsOf: meta), committed)
+        XCTAssertEqual(service.cacheExport(cacheKey: "legacy")?.data, exported.data)
+        XCTAssertEqual(playback.requests, 0)
+        XCTAssertNil(service.updateCacheFavoritePayload(cacheKey: "legacy", favorite: false)["error"])
+        XCTAssertNil(service.clearCachePayload()["error"])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: cache.path), [])
+    }
+
+    func testFR24FlatCacheSurvivesRelocationAndMissingIndexDoesNotPublishAPartialGeneration() throws {
+        let cache = root.appendingPathComponent("relocated")
+        let session = root.appendingPathComponent("session")
+        let playback = PlaybackFixture()
+        let service = FR24Service(rootDirectory: cache, sessionFileURL: session, browserFetcher: playback)
+        let meta = cache.appendingPathComponent("abc123.meta.json")
+        let gpxName = "2026-12-28T0830+0800_AB123_B123_abc123.gpx"
+        let flight: [String: Any] = ["flight": "AB123", "fr24_id": "abc123", "cache_key": "abc123"]
+        let track = [["lat": 1, "lon": 5], ["lat": 2, "lon": 6]]
+        let original: [String: Any] = [
+            "flight": flight, "track_points": track, "downloaded_at": 1_798_464_000,
+            "gpx_filename": gpxName, "gpx_path": "/old/container/\(gpxName)",
+            "json_filename": "abc123.json", "favorite": true
+        ]
+        try JSONSerialization.data(withJSONObject: original).write(to: meta)
+        try JSONSerialization.data(withJSONObject: ["flight": flight, "track_points": track, "playback": ["trail": track]])
+            .write(to: cache.appendingPathComponent("abc123.json"))
+        let gpx = cache.appendingPathComponent(gpxName)
+        let bytes = Data(#"<gpx><trk><trkseg><trkpt lat="1" lon="5"/><trkpt lat="2" lon="6"/></trkseg></trk></gpx>"#.utf8)
+        try bytes.write(to: gpx)
+        let hit = service.downloadPayload(flightID: "ABC123", flight: [:])
+        XCTAssertEqual(hit["cache_hit"] as? Bool, true)
+        XCTAssertEqual(hit["gpx_path"] as? String, gpx.path)
+        XCTAssertEqual(service.cacheExport(cacheKey: "abc123")?.data, bytes)
+        XCTAssertEqual(service.shareCacheItemPayload(cacheKey: "abc123")["share_path"] as? String, gpx.path)
+        XCTAssertEqual(service.clearCachePayload()["preserved_favorite_file_count"] as? Int, 3)
+
+        // Simulate interruption before a new generation is indexed.
+        let partial = cache.appendingPathComponent("abc123.\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: partial, withIntermediateDirectories: false)
+        try Data("incomplete".utf8).write(to: partial.appendingPathComponent("abc123.json"))
+        let restarted = FR24Service(rootDirectory: cache, sessionFileURL: session, browserFetcher: playback)
+        XCTAssertEqual((restarted.cacheListPayload(query: "", limit: 10)["items"] as? [[String: Any]])?.count, 1)
+        XCTAssertEqual(restarted.cacheExport(cacheKey: "abc123")?.data, bytes)
+        XCTAssertEqual(restarted.clearCachePayload()["file_count"] as? Int, 3)
+        XCTAssertEqual(playback.requests, 0)
+    }
+
+    func testFR24LegacyFlatJSONOnlyTrackAndInterruptedRewrite() throws {
+        let cache = root.appendingPathComponent("cache")
+        let session = root.appendingPathComponent("session")
+        let playback = PlaybackFixture()
+        let service = FR24Service(rootDirectory: cache, sessionFileURL: session, browserFetcher: playback)
+        let index = cache.appendingPathComponent("old.meta.json")
+        let json = cache.appendingPathComponent("old.json")
+        let gpx = cache.appendingPathComponent("old.gpx")
+        let committed = [["lat": 6, "lon": 7], ["lat": 8, "lon": 9]]
+        try Data(#"{"flight":{"flight":"OLD"},"favorite":true,"json_filename":"old.json"}"#.utf8).write(to: index)
+        try JSONSerialization.data(withJSONObject: ["track_points": committed]).write(to: json)
+        let hit = service.downloadPayload(flightID: "old", flight: [:])
+        XCTAssertEqual(hit["cache_hit"] as? Bool, true)
+        XCTAssertEqual(hit["track_points"] as? [[String: Int]], committed)
+        XCTAssertEqual(playback.requests, 0)
+        XCTAssertNil(service.deleteCacheItemPayload(cacheKey: "old")["error"])
+
+        // v146 could replace both files before the index write failed.
+        try JSONSerialization.data(withJSONObject: [
+            "flight": ["flight": "OLD"], "track_points": committed, "favorite": true
+        ]).write(to: index)
+        try Data(#"{"track_points":[{"lat":30,"lon":31},{"lat":32,"lon":33}]}"#.utf8).write(to: json)
+        try Data("<gpx>wrong generation</gpx>".utf8).write(to: gpx)
+        let exported = try XCTUnwrap(service.cacheExport(cacheKey: "old"))
+        XCTAssertTrue(String(decoding: exported.data, as: UTF8.self).contains(#"lat="6.0" lon="7.0""#))
+        let restarted = FR24Service(rootDirectory: cache, sessionFileURL: session, browserFetcher: playback)
+        XCTAssertEqual(restarted.cacheExport(cacheKey: "old")?.data, exported.data)
+        XCTAssertEqual(restarted.clearCachePayload()["preserved_favorite_file_count"] as? Int, 3)
     }
 
     func testFavoritesSurviveRestartAndUnreadableMetadataStopsCleanup() throws {

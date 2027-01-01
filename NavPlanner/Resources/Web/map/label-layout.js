@@ -42,6 +42,7 @@ export class LabelIndex {
           const dy = Math.min(bottom, other.bottom) - Math.max(top, other.top);
           if (dy <= 0) continue;
           const overlap = dx * dy / (other.kind === 'route' ? area : Math.min(area, other.area));
+          if (other.kind === 'obstacle' && priority === 'callout') return Infinity;
           if (other.kind === 'label' || other.kind === 'route') {
             if (background) return Infinity;
             if (overlap > this.threshold && priority !== 'required') return Infinity;
@@ -157,6 +158,7 @@ export function placeCallout(index, point, width, height, gap, below, required =
   const positions = [
     [middle, first], [middle, second], [gap, -height / 2], [-width - gap, -height / 2],
     [-width + gap, first], [-gap, first], [-width + gap, second], [-gap, second],
+    [-width - gap, first], [gap, first], [-width - gap, second], [gap, second],
   ];
   let best = Infinity;
   let chosen;
@@ -173,7 +175,11 @@ export function placeCallout(index, point, width, height, gap, below, required =
     // collision. Keep offscreen look-ahead and required procedure cards intact.
     if (inView && !required && (left < 1 || top < 1
         || left + width > index.width - 1 || top + height > index.height - 1)) continue;
-    const score = index.cost(left, top, width, height, inView, required ? 'required' : 'normal');
+    // Reserve a small gap for the rounded DOM anchor and its border. Try
+    // another quadrant before dropping any optional route information.
+    const score = required
+      ? index.cost(left, top, width, height, inView, 'required')
+      : index.cost(left - 2, top - 2, width + 4, height + 4, inView, 'callout');
     if (score >= best) continue;
     best = score;
     chosen = { left, top, right: left + width, bottom: top + height };

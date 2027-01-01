@@ -4,11 +4,23 @@ import * as app from '../app.js';
 
 const { map, state } = app;
 const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+const round = value => Math.round(10 * value) / 10;
+
+function frameStats(deltas) {
+  if (!deltas.length) return null;
+  deltas.sort((a, b) => a - b);
+  const elapsed = deltas.reduce((sum, dt) => sum + dt, 0);
+  return {
+    frames: deltas.length, fps: round(1000 * deltas.length / elapsed),
+    p95Ms: round(deltas[Math.ceil(deltas.length * 0.95) - 1]),
+    maxMs: round(deltas.at(-1)), over50Ms: deltas.filter(n => n > 50).length,
+  };
+}
 
 function covered() {
   const current = map.getBounds();
   const covers = b => b && b.south <= current.getSouth() && b.north >= current.getNorth()
-    && b.west <= current.getWest() && b.east >= current.getEast();
+    && (b.repeatWorld || (b.west <= current.getWest() && b.east >= current.getEast()));
   return covers(state.navOverlayDrawBounds) && covers(state.navOverlayFetchBounds);
 }
 
@@ -24,6 +36,41 @@ async function waitForIdle() {
     if (performance.now() - start > 8000) throw new Error('Camera did not finish the gesture');
     await frame();
   }
+}
+
+// At z0 much of a tall viewport lies outside the Mercator tile grid.
+// Probe the visible strip, including repeated copies on both sides.
+function worldRasterProbe(root) {
+  const { mapRect, scaleX, scaleY } = app.mapViewportMetrics();
+  const tested = new WeakSet();
+  function painted(tile) {
+    if (tested.has(tile)) return true;
+    if (!tile.getContext('2d').getImageData(1, 1, 1, 1).data[3]) return false;
+    tested.add(tile);
+    return true;
+  }
+  return (origin, world, size) => {
+    const top = Math.max(0, -origin.y);
+    const bottom = Math.min(size.y, world - origin.y);
+    if (bottom <= top) return true;
+    const boxes = [];
+    for (const tile of root.querySelectorAll('.terrain-pane canvas[data-planner-cache-state]')) {
+      if (!tile.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+      const rect = tile.getBoundingClientRect();
+      if (rect.left >= mapRect.right || rect.right <= mapRect.left) continue;
+      boxes.push({ tile, rect });
+    }
+    for (const u of [0.06, 0.5, 0.94]) {
+      const x = mapRect.left + size.x * u * scaleX;
+      for (const v of [0.06, 0.5, 0.94]) {
+        const y = mapRect.top + (top + (bottom - top) * v) * scaleY;
+        // Avoid synchronous GPU readback for dozens of unrelated tiles.
+        if (!boxes.some(({ tile, rect }) => x >= rect.left && x <= rect.right
+            && y >= rect.top && y <= rect.bottom && painted(tile))) return false;
+      }
+    }
+    return true;
+  };
 }
 
 async function measure(name, action) {
@@ -43,12 +90,9 @@ async function measure(name, action) {
     // Include deferred paint, old-layer retirement, and idle work.
     while (last < ready + 350) await frame();
     const metrics = state.navOverlayBuildMetrics;
-    deltas.sort((a, b) => a - b);
-    const round = value => Math.round(10 * value) / 10;
     return {
       name, covered: Boolean(currentViewPainted()), readyMs: round(ready - start),
-      frames: deltas.length, p95Ms: round(deltas[Math.ceil(deltas.length * 0.95) - 1]),
-      maxMs: round(deltas.at(-1)), over50Ms: deltas.filter(n => n > 50).length,
+      ...frameStats(deltas),
       buildMs: round(metrics?.totalMs), swapMs: round(metrics?.phases.swap),
       labels: state.navOverlayLabelStats?.accepted, nodes: map.getContainer().querySelectorAll('*').length,
       ...(gesture?.dragEvents ? { gesture } : {}),
@@ -68,9 +112,12 @@ export async function measureDrag(name, drive = driveMouse) {
     let maxGap = 0;
     let samples = 0;
     let dataMissFrames = 0;
+    let blankFrames = 0;
     let dragEvents = 0;
     let prematureEnds = 0;
     let minLabels = Infinity;
+    let lastHeldFrame;
+    const heldDeltas = [];
     const start = event => {
       pointer = map.mouseEventToContainerPoint(event);
       anchor = map.containerPointToLatLng(pointer);
@@ -83,13 +130,16 @@ export async function measureDrag(name, drive = driveMouse) {
       if (map.dragging.moving()) prematureEnds++;
     };
     const root = map.getContainer();
+    const rasterCovered = map.getZoom() <= 2 && map.hasLayer(app.baseLayers.terrain) ? worldRasterProbe(root) : null;
     root.addEventListener('mousedown', start, true);
     map.on('drag', drag);
     map.on('moveend', end);
     let timer;
-    function sample() {
+    function sample(time) {
       timer = requestAnimationFrame(sample);
       if (!anchor || !map.dragging.moving()) return;
+      if (lastHeldFrame != null) heldDeltas.push(time - lastHeldFrame);
+      lastHeldFrame = time;
       samples++;
       const pane = L.DomUtil.getPosition(map.getPane('mapPane'));
       const actual = map.project(anchor, map.getZoom()).subtract(map.getPixelOrigin()).add(pane);
@@ -98,13 +148,24 @@ export async function measureDrag(name, drive = driveMouse) {
       actual.x -= Math.round((actual.x - pointer.x) / world) * world;
       maxError = Math.max(maxError, actual.distanceTo(pointer));
       if (!covered()) dataMissFrames++;
-      const buffer = app.navigation?.frame;
-      if (buffer) {
-        const topLeft = buffer.position.add(pane);
-        const size = map.getSize();
-        maxGap = Math.max(maxGap, topLeft.x, topLeft.y,
-          size.x - buffer.width - topLeft.x, size.y - buffer.height - topLeft.y);
-        minLabels = Math.min(minLabels, app.navigation.scene.labels.length);
+      const nav = app.navigation;
+      if (!nav?.frame || !nav.lines.frame || nav.lines.element.style.display === 'none') {
+        blankFrames++;
+        return;
+      }
+      minLabels = Math.min(minLabels, nav.scene.labels.length);
+      // A freshly allocated target frame says nothing about what was
+      // actually painted. Check all live surfaces, including scaled buffers.
+      const size = map.getSize();
+      const origin = map.getPixelOrigin().subtract(pane);
+      if (rasterCovered && !rasterCovered(origin, world, size)) blankFrames++;
+      for (const { frame: buffer } of [nav.lines, nav.symbols, nav.labels]) {
+        if (!buffer) continue;
+        const scale = nav.frame.scale / buffer.scale;
+        const left = buffer.left * scale - origin.x;
+        const top = buffer.top * scale - origin.y;
+        maxGap = Math.max(maxGap, left, top,
+          size.x - buffer.width * scale - left, size.y - buffer.height * scale - top);
       }
     }
     try {
@@ -113,8 +174,8 @@ export async function measureDrag(name, drive = driveMouse) {
       await frame();
       await waitForIdle();
       return {
-        samples, dragEvents, prematureEnds, dataMissFrames, minLabels,
-        maxAnchorErrorPx: +maxError.toFixed(3), maxCanvasGapPx: +maxGap.toFixed(2),
+        samples, dragEvents, prematureEnds, dataMissFrames, blankFrames, minLabels, held: frameStats(heldDeltas),
+        maxAnchorErrorPx: maxError, maxCanvasGapPx: maxGap,
       };
     } finally {
       root.removeEventListener('mousedown', start, true);

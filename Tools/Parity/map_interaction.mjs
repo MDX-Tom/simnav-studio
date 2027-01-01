@@ -6,9 +6,32 @@ const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH
 const origin = process.env.SIMNAV_ORIGIN || 'http://127.0.0.1:8010';
 assert.equal(new URL(origin).hostname, '127.0.0.1');
 
+function verifyPair({ type, held, released, pair, passed }) {
+  assert.ok(held.moving && !released?.moving && released?.label === 'released', 'Missing release at the held camera');
+  assert.equal(held.interactionMode, type);
+  assert.equal(released.interactionMode, '');
+  assert.equal(held.snapshotMode, released.snapshotMode);
+  assert.equal(held.zoom, released.zoom);
+  for (const phase of [held, released]) {
+    assert.ok(phase.tiles.samples && phase.snapshotLabels.samples && phase.snapshotSymbols.samples);
+    for (const metric of [phase.tiles, phase.liveLabels, phase.snapshotLabels, phase.snapshotSymbols,
+      phase.airwayAnchors, phase.pathAnchors]) {
+      assert.ok(!metric.invalid && metric.maxPx < 1, `${phase.label} projection error: ${metric.maxPx}px`);
+    }
+    assert.equal(phase.waypointSnapshotShapeMismatches, 0);
+  }
+  assert.ok(pair.compared >= held.snapshotLabels.samples + held.snapshotSymbols.samples);
+  assert.equal(pair.missing, 0);
+  assert.equal(pair.added, 0);
+  assert.equal(pair.shapeMismatches, 0);
+  assert.equal(pair.geometryMismatches, 0);
+  assert.ok(pair.maxAnchorErrorPx < 1 && passed);
+}
+
 async function run(width, height, offset, uiZoom = 0) {
   const touch = width === 1366;
   const page = await browser.newPage({ viewport: { width, height }, hasTouch: touch, deviceScaleFactor: touch ? 2 : 1 });
+  await page.route(url => url.origin !== new URL(origin).origin, route => route.abort());
   const errors = [];
   page.on('pageerror', error => { errors.push(error); console.error(error); });
   page.on('response', r => { if (r.status() >= 400) console.warn(r.status(), r.url()); });
@@ -142,14 +165,57 @@ async function run(width, height, offset, uiZoom = 0) {
   assert.ok(!result.negative);
   assert.ok(result.resets <= 1);
   if (width === 1800 && !offset) assert.ok(result.requests <= 316);
-  if (!offset) {
-    for (const type of ['zoom', 'pan']) {
-      const probe = await page.evaluate(type => window.navplannerPerformanceProbe.runHeldMapInteraction({
-        type, prepareZoom: 8, holdMs: 330, deltaX: 90, deltaY: 55,
-      }), type);
-      console.log(type, JSON.stringify(probe.held));
-      assert.ok(probe.passed);
-    }
+  for (const type of ['zoom', 'pan']) {
+    const probe = await page.evaluate(type => window.navplannerPerformanceProbe.runHeldMapInteraction({
+      type, prepareZoom: 8, holdMs: 330, deltaX: 90, deltaY: 55,
+    }), type);
+    console.log(type, JSON.stringify({ held: probe.held, released: probe.released, pair: probe.pair }));
+    verifyPair(probe);
+  }
+  if (width === 1800 && !offset) {
+    // A rounded grid translation and Leaflet's independent marker rounding
+    // can compound to >1px even if each is within half a pixel per axis.
+    const fractional = await page.evaluate(async () => {
+      const { map, baseLayers, mapViewportMetrics } = await import('/app.js');
+      const layer = baseLayers.terrain;
+      const size = layer.getTileSize();
+      const errors = [];
+      for (const z of [8.03, 8.102, 8.51, 8.582, 8.75, 8.774, 8.822, 8.918]) {
+        map.setView([50, 8.55], z, { animate: false });
+        await new Promise(requestAnimationFrame);
+        const { mapRect, scaleX, scaleY } = mapViewportMetrics();
+        for (const { el, coords } of Object.values(layer._tiles)) {
+          const r = el.getBoundingClientRect();
+          if (r.left >= mapRect.right || r.right <= mapRect.left || r.top >= mapRect.bottom || r.bottom <= mapRect.top) continue;
+          const corner = map.unproject([coords.x * size.x, coords.y * size.y], coords.z);
+          const p = map.latLngToContainerPoint(corner);
+          errors.push(Math.hypot(r.left - mapRect.left - p.x * scaleX, r.top - mapRect.top - p.y * scaleY));
+        }
+      }
+      return { samples: errors.length, maxPx: Math.max(...errors) };
+    });
+    console.log('fractional-grid', JSON.stringify(fractional));
+    assert.ok(fractional.samples > 0 && fractional.maxPx < 1);
+    // Release-only mutations must fail even though the held sample is intact.
+    const changed = await page.evaluate(async () => {
+      const { map, navigation } = await import('/app.js');
+      const surface = navigation.symbols.element;
+      const pin = surface.querySelector('#nav-pin-waypoint path');
+      const outline = pin.getAttribute('d');
+      map.once('dragend', () => {
+        pin.setAttribute('d', 'M0 0L2 2');
+        surface.style.translate = '1.5px 0';
+      });
+      try {
+        return await window.navplannerPerformanceProbe.runHeldMapInteraction({
+          type: 'pan', holdMs: 330, deltaX: 15, deltaY: 10,
+        });
+      } finally {
+        pin.setAttribute('d', outline);
+        surface.style.translate = '';
+      }
+    });
+    assert.ok(!changed.passed && changed.pair.shapeMismatches > 0 && changed.released.snapshotSymbols.maxPx >= 1);
   }
   if (touch) await checkDeepZoom(page);
   assert.deepEqual(errors, []);
@@ -266,6 +332,25 @@ async function checkDeepZoom(page) {
   }));
   console.log('pinch', JSON.stringify({ zooms, drag }));
   assert.ok(drag.zoom > 14 && drag.lng < 110 && drag.covered && !drag.moving);
+
+  // Pair actual browser contacts on a populated chart, not just the
+  // synthetic trackpad adapter. Keep the existing deep-zoom tests intact.
+  await page.evaluate(() => { window.testMap.setView([50.0333, 8.5705], 9, { animate: false }); });
+  await page.waitForFunction(() => window.navplannerPerformanceProbe.snapshot().navOverlayLabels?.zoom === 9);
+  await touch('touchStart', 80);
+  try {
+    for (const distance of [90, 100, 112, 126, 140]) await touch('touchMove', distance);
+    await page.waitForTimeout(350);
+    await page.evaluate(async () => {
+      const { captureHeldMapInteraction } = await import('/diagnostics/probes.js');
+      window.finishPinch = await captureHeldMapInteraction('zoom');
+    });
+  } finally {
+    await touch('touchEnd');
+  }
+  const pinch = await page.evaluate(() => window.finishPinch());
+  console.log('pinch-pair', JSON.stringify(pinch));
+  verifyPair(pinch);
 }
 
 try {

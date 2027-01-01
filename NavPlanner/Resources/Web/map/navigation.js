@@ -151,10 +151,25 @@ export class NavigationLayer {
     map.on('zoom', () => this.render());
     map.on('move', () => {
       if (!this.frame || map._animatingZoom) return;
-      const { position, pad } = this.frame;
+      const { position, pad, scale } = this.frame;
       const pane = L.DomUtil.getPosition(map.getPane('mapPane'));
       if (Math.abs(pane.x + position.x + pad) > pad * 0.78 ||
-          Math.abs(pane.y + position.y + pad) > pad * 0.78) this.render(true);
+          Math.abs(pane.y + position.y + pad) > pad * 0.78) {
+        this.render(true);
+        return;
+      }
+      if (!this.zoomSettleFrame) return;
+      // A drag can arrive between two wheel paints. The target frame is
+      // padded, but the scaled source may already end at the screen edge.
+      const origin = map.getPixelOrigin().subtract(pane);
+      const size = map.getSize();
+      const view = { left: origin.x, top: origin.y, width: size.x, height: size.y };
+      for (const { frame } of [this.lines, this.symbols, this.labels]) {
+        if (frame && frame !== this.frame && !frameCovers(frame, view, scale / frame.scale, 0)) {
+          this.render(true);
+          break;
+        }
+      }
     });
     map.on('moveend viewreset resize', () => this.render());
     map.on('zoomanim', ({ center, zoom }) => {
@@ -472,20 +487,21 @@ export class NavigationLayer {
     const zoomMotion = !force && this.mode === 'zoom';
     const prevLines = this.lines.frame;
     const linesFactor = prevLines && scale / prevLines.scale;
+    let deferred = false;
     if (zoomMotion && prevLines && linesFactor > 0.58 && linesFactor < 1.72
         && frameCovers(prevLines, frame, linesFactor, pad)) {
       // Reuse the painted geometry only while the camera is in motion.
       this.lines.transform(scale, origin);
+      deferred = true;
     } else {
       this.paintGeometry(frame);
     }
-    let deferredTextOrSymbols = false;
     const prevSymbols = this.symbols.frame;
     const symbolsFactor = prevSymbols && scale / prevSymbols.scale;
     if (zoomMotion && prevSymbols && symbolsFactor > 0.58 && symbolsFactor < 1.72
         && frameCovers(prevSymbols, frame, symbolsFactor, pad)) {
       this.symbols.transform(scale, origin);
-      deferredTextOrSymbols = true;
+      deferred = true;
     } else {
       this.paintItems(this.symbols, scene.symbols, frame);
     }
@@ -494,11 +510,11 @@ export class NavigationLayer {
     if (zoomMotion && prevLabels && labelsFactor > 0.58 && labelsFactor < 1.72
         && frameCovers(prevLabels, frame, labelsFactor, pad)) {
       this.labels.transform(scale, origin);
-      deferredTextOrSymbols = true;
+      deferred = true;
     } else {
       this.paintItems(this.labels, scene.labels, frame);
     }
-    if (deferredTextOrSymbols) this.scheduleZoomSettle();
+    if (deferred) this.scheduleZoomSettle();
     else this.cancelZoomSettle();
     this.paintHover();
   }

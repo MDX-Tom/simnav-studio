@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import XCTest
 @testable import SimNavCore
 #if canImport(SQLite3)
@@ -13,6 +16,371 @@ final class OfflineAtlasTests: XCTestCase {
 
     private func coverage(_ fields: [String: Any]) throws -> OfflineCoverage {
         try OfflineCoverage(payload: fields)
+    }
+
+    private func makeMBTiles(_ url: URL, data: Data, count: Int) throws {
+        var handle: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &handle), SQLITE_OK)
+        defer { sqlite3_close(handle) }
+        let hex = data.map { String(format: "%02x", $0) }.joined()
+        try execute("""
+            CREATE TABLE tiles(zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB,
+                               PRIMARY KEY(zoom_level, tile_column, tile_row));
+            WITH RECURSIVE xs(x) AS (VALUES(0) UNION ALL SELECT x+1 FROM xs WHERE x+1 < \(count))
+            INSERT INTO tiles SELECT 11,x,2047,X'\(hex)' FROM xs;
+            """, handle: try XCTUnwrap(handle))
+    }
+
+    func testSameNameReimportNeverReturnsOldRasterOrVectorTiles() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        let maps = root.appendingPathComponent("maps", isDirectory: true)
+        let source = root.appendingPathComponent("same.mbtiles")
+        let red = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"))
+        let blue = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC"))
+        let land = Data([0x1a, 9, 0x0a, 5] + Array("earth".utf8) + [0x78, 2])
+        try fm.createDirectory(at: maps, withIntermediateDirectories: true)
+        for (first, next) in [(red, blue), (Self.vector, land)] {
+            for count in [500, 601, 1201] {
+                let store = MapStore(rootDirectory: maps)
+                try makeMBTiles(source, data: first, count: count)
+                let before = try XCTUnwrap(store.importResource(from: source)["imported"] as? [String: Any])
+                let id = try XCTUnwrap(before["id"] as? String)
+                for x in 0..<count {
+                    XCTAssertEqual(store.resourceTile(name: id, z: 11, x: x, y: 0)?.data, first)
+                }
+                XCTAssertNil(store.deleteResource(name: id)["error"])
+                try fm.removeItem(at: source)
+                try makeMBTiles(source, data: next, count: count)
+                let after = try XCTUnwrap(store.importResource(from: source)["imported"] as? [String: Any])
+                XCTAssertEqual(after["id"] as? String, id)
+                let cold = MapStore(rootDirectory: maps)
+                let stale = (0..<count).reversed().filter { x in
+                    let current = store.activeTile(z: 11, x: x, y: 0)?.data
+                    return current != next || current != cold.resourceTile(name: id, z: 11, x: x, y: 0)?.data
+                }
+                XCTAssertEqual(stale.count, 0, "warm=\(count), format=\(before["format"] ?? "")")
+                XCTAssertNotEqual(before["tile_id"] as? String, after["tile_id"] as? String)
+                if let oldID = before["tile_id"] as? String {
+                    XCTAssertNil(store.resourceTile(name: oldID, z: 11, x: 0, y: 0))
+                    XCTAssertNotNil(store.deleteResource(name: oldID)["error"])
+                }
+                XCTAssertNil(store.deleteResource(name: id)["error"])
+                try fm.removeItem(at: source)
+            }
+        }
+    }
+
+    func testAliasFirstImportAndTwoReadersKeepTheirOwnResources() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        let real = root.appendingPathComponent("real", isDirectory: true)
+        try fm.createDirectory(at: real, withIntermediateDirectories: true)
+        #if os(Windows)
+        let alias = real
+        #else
+        let alias = root.appendingPathComponent("alias", isDirectory: true)
+        try fm.createSymbolicLink(at: alias, withDestinationURL: real)
+        #endif
+        let maps = alias.appendingPathComponent("missing/maps", isDirectory: true)
+        let store = MapStore(rootDirectory: maps)
+        var ids = [String]()
+        for name in ["west", "east"] {
+            let source = root.appendingPathComponent(name + ".mbtiles")
+            try makeMBTiles(source, data: Data(name.utf8), count: 40)
+            let imported = try XCTUnwrap(store.importResource(from: source)["imported"] as? [String: Any])
+            ids.append(try XCTUnwrap(imported["tile_id"] as? String))
+        }
+        for x in 0..<40 {
+            XCTAssertNil(store.selectResource(name: ids[x % 2])["error"])
+            XCTAssertEqual(store.resourceTile(name: ids[0], z: 11, x: x, y: 0)?.data, Data("west".utf8))
+            XCTAssertEqual(store.resourceTile(name: ids[1], z: 11, x: x, y: 0)?.data, Data("east".utf8))
+        }
+    }
+
+    func testMutableLegacyDirectoryDoesNotCacheNestedTileReplacements() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        let folder = root.appendingPathComponent("MapOffline/city/tiles/1/0", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let tile = folder.appendingPathComponent("0.png")
+        try Data([1]).write(to: tile)
+        let router = SimNavRuntimeRouter(configuration: RuntimeConfiguration(dataRoot: root))
+        let request = RuntimeRequest(method: "GET", path: "/api/offline-maps/resource/city/_v1/1/0/0.png")
+        let first = router.handle(request)
+        XCTAssertEqual(first.body, Data([1]))
+        XCTAssertEqual(first.headers["Cache-Control"], "no-store")
+        try Data([2]).write(to: tile, options: .atomic)
+        XCTAssertEqual(router.handle(request).body, Data([2]))
+        try fm.removeItem(at: tile)
+        XCTAssertEqual(router.handle(request).headers["X-Offline-Map"], "MISS")
+    }
+
+    func testAtomicReplacementWithPreservedDateInvalidatesReadersAndRevision() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        let maps = root.appendingPathComponent("maps", isDirectory: true)
+        try fm.createDirectory(at: maps, withIntermediateDirectories: true)
+        let file = maps.appendingPathComponent("source.mbtiles")
+        let replacement = root.appendingPathComponent("replacement.mbtiles")
+        try makeMBTiles(file, data: Self.vector, count: 2)
+        let store = MapStore(rootDirectory: maps)
+        let before = try XCTUnwrap((store.statusPayload()["resources"] as? [[String: Any]])?.first)
+        XCTAssertEqual(store.activeTile(z: 11, x: 0, y: 0)?.data, Self.vector)
+        let date = try XCTUnwrap(fm.attributesOfItem(atPath: file.path)[.modificationDate] as? Date)
+        let new = Data([0x1a, 9, 0x0a, 5] + Array("earth".utf8) + [0x78, 2])
+        try makeMBTiles(replacement, data: new, count: 2)
+        try fm.setAttributes([.modificationDate: date], ofItemAtPath: replacement.path)
+        try fm.removeItem(at: file)
+        try fm.moveItem(at: replacement, to: file)
+        XCTAssertEqual(store.activeTile(z: 11, x: 0, y: 0)?.data, new)
+        XCTAssertEqual(store.activeTile(z: 11, x: 1, y: 0)?.data, new)
+        let after = try XCTUnwrap((store.statusPayload()["resources"] as? [[String: Any]])?.first)
+        XCTAssertEqual(after["id"] as? String, before["id"] as? String)
+        XCTAssertNotEqual(try XCTUnwrap(after["revision"] as? String), before["revision"] as? String)
+    }
+
+    private func waitForJob(_ store: MapStore) throws -> [String: Any] {
+        for _ in 0..<200 {
+            if let job = store.statusPayload()["download_job"] as? [String: Any],
+               job["running"] as? Bool == false { return job }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        throw OfflineAtlasError.busy
+    }
+
+    func testCachedDEMUsesNoNetworkAndCountsLocalStorageSeparately() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        let maps = root.appendingPathComponent("maps", isDirectory: true)
+        let cacheRoot = root.appendingPathComponent("cache", isDirectory: true)
+        let payload = ["west": -40, "east": -35, "south": 10, "north": 15, "source_max_zoom": 0, "dem_zoom": 1]
+        let cover = try coverage(payload)
+        let png = try Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/valid-terrarium.png"))
+        let atlas = try OfflineAtlas(directory: maps.appendingPathComponent(".offline-atlas"))
+        var pack = OfflinePack(name: "cached", coverage: cover)
+        pack.vectorEdition = "20261221_010000_pt"
+        try atlas.begin(pack, cells: cover.cells)
+        for cell in cover.cells {
+            if cell.terrain {
+                let folder = cacheRoot.appendingPathComponent(String(format: "terrain_terrarium/z%02d/0000", cell.z))
+                try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+                try png.write(to: folder.appendingPathComponent(String(format: "%08x_%08x.png", cell.x, cell.y)))
+            } else {
+                try atlas.save([.init(cell: cell, data: Self.vector, edition: pack.vectorEdition!)])
+            }
+        }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [AtlasMetadataStub.self]
+        let cache = SimNavOnlineTileCache(rootDirectory: cacheRoot, sessionConfiguration: config)
+        let store = MapStore(rootDirectory: maps, downloadConfiguration: config)
+        XCTAssertEqual(store.startDownload(payload: payload, onlineCache: cache)["running"] as? Bool, true)
+        let job = try waitForJob(store)
+        XCTAssertEqual(job["aborted"] as? Bool, false)
+        XCTAssertEqual(job["bytes_downloaded"] as? Int, 0)
+        XCTAssertEqual(job["network_bytes"] as? Int, 0)
+        XCTAssertEqual(job["bytes_per_second"] as? Int, 0)
+        XCTAssertEqual(job["cache_bytes"] as? Int, png.count * 2)
+        XCTAssertEqual(job["reused_bytes"] as? Int64, Int64(Self.vector.count))
+        XCTAssertEqual(job["bytes_saved"] as? Int, png.count * 2)
+        XCTAssertEqual(job["reserved_bytes"] as? Int, 0)
+    }
+
+    func testEditionIncreasePreservesOriginalEstimateAndRequiresFreshConsent() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        let payload = ["west": -40, "east": -35, "south": 10, "north": 15, "source_max_zoom": 1]
+        let cover = try coverage(payload)
+        let atlas = try OfflineAtlas(directory: root.appendingPathComponent(".offline-atlas"))
+        var pack = OfflinePack(name: "old overview", coverage: cover)
+        pack.vectorEdition = "20261221_010000_pt"
+        try atlas.begin(pack, cells: cover.cells)
+        try atlas.save([.init(cell: cover.cells[0], data: Self.vector, edition: pack.vectorEdition!)])
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [AtlasMetadataStub.self]
+        let store = MapStore(rootDirectory: root, downloadConfiguration: config)
+        let original = try store.estimateDownload(payload: payload)
+        let start = store.startDownload(payload: payload)
+        let id = try XCTUnwrap(start["id"] as? String)
+        let job = try waitForJob(store)
+        XCTAssertEqual(job["reason"] as? String, "editionChanged")
+        let transfer = try XCTUnwrap(job["transfer_id"] as? String)
+        let terminal = try store.estimateDownload(payload: ["progress_id": transfer])
+        XCTAssertEqual((terminal["download_job"] as? [String: Any])?["reason"] as? String, "editionChanged")
+        XCTAssertGreaterThan(try XCTUnwrap(job["network_bytes"] as? Int), 0)
+        XCTAssertEqual(job["network_bytes"] as? Int, job["metadata_bytes"] as? Int)
+        XCTAssertEqual(job["bytes_downloaded"] as? Int, 0)
+        let restarted = MapStore(rootDirectory: root, downloadConfiguration: config)
+        let updated = try restarted.estimateDownload(payload: ["resume_id": id])
+        XCTAssertEqual(updated["vector_edition"] as? String, "20261228_120000_pt")
+        XCTAssertEqual(updated["reused"] as? Int, 0)
+        let previous = try XCTUnwrap(updated["previous_quote"] as? [String: Any])
+        XCTAssertEqual(previous["vector_edition"] as? String, pack.vectorEdition)
+        XCTAssertEqual(previous["estimated_bytes"] as? Int, original["estimated_bytes"] as? Int)
+        XCTAssertEqual(previous["reused"] as? Int, 1)
+        XCTAssertEqual(restarted.startDownload(payload: ["resume_id": id, "confirmed_quote": original])["reason"] as? String,
+                       "editionChanged")
+        XCTAssertEqual(restarted.startDownload(payload: ["resume_id": id])["reason"] as? String, "editionChanged")
+        let resumed = restarted.startDownload(payload: ["resume_id": id, "confirmed_quote": updated])
+        XCTAssertEqual(resumed["running"] as? Bool, true)
+        XCTAssertNotEqual(resumed["transfer_id"] as? String, transfer)
+        XCTAssertNil(try restarted.estimateDownload(payload: ["progress_id": transfer])["download_job"] as? [String: Any])
+        XCTAssertEqual(restarted.cancelDownload(id: transfer)["reason"] as? String, "missing")
+        let done = try waitForJob(restarted)
+        XCTAssertEqual(done["aborted"] as? Bool, false)
+        XCTAssertEqual(done["bytes_downloaded"] as? Int, Self.vector.count * 2)
+        XCTAssertEqual(done["network_bytes"] as? Int, Self.vector.count * 2)
+        XCTAssertEqual(done["metadata_bytes"] as? Int, 0)
+        XCTAssertNotNil(try atlas.read(cover.cells[0], packID: id))
+    }
+
+    func testApprovedLocalReuseCannotTurnIntoADownloadAfterDeletion() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let atlas = try OfflineAtlas(directory: root.appendingPathComponent(".offline-atlas"))
+        var payload: [String: Any] = [
+            "west": 16, "east": 17, "north": 40, "south": 39, "source_max_zoom": 0
+        ]
+        let region = try coverage(payload)
+        var pack = OfflinePack(name: "shared", coverage: region)
+        pack.vectorEdition = "20261228_120000_pt"
+        try atlas.begin(pack, cells: region.cells)
+        try atlas.save(region.cells.map { .init(cell: $0, data: Self.vector, edition: pack.vectorEdition!) })
+        try atlas.finish(id: pack.id)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [AtlasMetadataStub.self]
+        let store = MapStore(rootDirectory: root, downloadConfiguration: config)
+        let estimate = try store.estimateDownload(payload: payload)
+        XCTAssertEqual(estimate["estimated_bytes"] as? Int, 0)
+        XCTAssertNil(store.deleteResource(name: pack.id)["error"])
+        payload["confirmed_quote"] = estimate
+        let job = store.startDownload(payload: payload)
+        XCTAssertEqual(job["reason"] as? String, "editionChanged")
+        XCTAssertTrue(try atlas.entries().isEmpty)
+    }
+
+    func testPreflightUsesRouteAndAlternateWithoutBuildingOrMixingPackages() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let atlas = try OfflineAtlas(directory: root.appendingPathComponent(".offline-atlas"))
+        let main: [String: Any] = [
+            "route": [["lat": 25, "lon": 179], ["lat": 26, "lon": -178]],
+            "source_max_zoom": 6, "dem_zoom": 5, "corridor_nm": 25
+        ]
+        var plan = main
+        plan["alternate"] = ["lat": 12, "lon": -154]
+        plan["preflight"] = true
+        let primary = try coverage(main)
+        let complete = try coverage(plan)
+        XCTAssertGreaterThan(complete.cells.count, primary.cells.count)
+        XCTAssertGreaterThan(complete.bounds.west, complete.bounds.east)
+
+        func seed(_ region: OfflineCoverage, edition: String, name: String) throws -> String {
+            var pack = OfflinePack(name: name, coverage: region)
+            pack.vectorEdition = edition
+            try atlas.begin(pack, cells: region.cells)
+            try atlas.save(region.cells.map {
+                .init(cell: $0, data: Self.vector, edition: $0.terrain ? "terrarium" : edition)
+            })
+            try atlas.finish(id: pack.id)
+            return pack.id
+        }
+
+        let older = try seed(complete, edition: "20261221_010000_pt", name: "older full route")
+        _ = try seed(primary, edition: "20261228_120000_pt", name: "new overview")
+        let store = MapStore(rootDirectory: root)
+        let quote = try store.estimateDownload(payload: plan)
+        let sections = try XCTUnwrap(quote["checkpoints"] as? [String: [String: Int]])
+        for key in ["departure", "arrival", "corridor"] {
+            XCTAssertEqual(sections[key]?["new_vector_tiles"], 0)
+            XCTAssertEqual(sections[key]?["new_dem_tiles"], 0)
+        }
+        XCTAssertGreaterThan(try XCTUnwrap(sections["alternate"]?["new_vector_tiles"]), 0)
+        XCTAssertGreaterThan(try XCTUnwrap(sections["diversion"]?["new_vector_tiles"]), 0)
+        XCTAssertEqual(sections["alternate"]?["new_dem_tiles"], 0)
+        XCTAssertEqual(quote["vector_edition"] as? String, "20261228_120000_pt")
+        let best = try XCTUnwrap(quote["matching_pack"] as? [String: Any])
+        XCTAssertEqual(best["id"] as? String, older)
+        XCTAssertEqual(best["matched"] as? Int, complete.cells.count)
+        XCTAssertGreaterThan(try XCTUnwrap(quote["free_bytes"] as? Int64), 0)
+        XCTAssertEqual(quote["reserve_bytes"] as? Int, OfflineQuote.reserve)
+        XCTAssertTrue(JSONSerialization.isValidJSONObject(quote))
+        var directPlan = plan
+        directPlan.removeValue(forKey: "preflight")
+        XCTAssertEqual(try coverage(directPlan).cells, complete.cells)
+        XCTAssertEqual(try coverage(directPlan).bounds, complete.bounds)
+        XCTAssertEqual(try atlas.entries().count, 2)
+        XCTAssertNil(store.statusPayload()["download_job"] as? [String: Any])
+        plan["alternate"] = ["lat": 89, "lon": 20]
+        XCTAssertThrowsError(try store.estimateDownload(payload: plan))
+    }
+
+    func testProgressSnapshotDoesNotEnumeratePackagesWhileReadingTiles() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let atlas = try OfflineAtlas(directory: root.appendingPathComponent(".offline-atlas"))
+        let payload = ["west": -180, "east": 180, "south": -85, "north": 85, "source_max_zoom": 5]
+        let region = try coverage(payload)
+        XCTAssertEqual(region.cells.count, 1365)
+        let edition = "20261228_120000_pt"
+        try atlas.save(region.cells.map { .init(cell: $0, data: Self.vector, edition: edition) })
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [AtlasMetadataStub.self]
+        var prior = 0
+        for count in [1, 20, 80, 200] {
+            var pendingID = ""
+            for index in prior..<count {
+                var pack = OfflinePack(name: "test-\(index)", coverage: region)
+                pack.vectorEdition = edition
+                try atlas.begin(pack, cells: region.cells)
+                if index == count - 1 {
+                    pendingID = pack.id
+                } else {
+                    try atlas.finish(id: pack.id)
+                }
+            }
+            let store = MapStore(rootDirectory: root, downloadConfiguration: config)
+            let start = store.startDownload(payload: ["resume_id": pendingID])
+            let id = try XCTUnwrap(start["id"] as? String)
+            _ = try waitForJob(store)
+            prior = count
+            let ready = try atlas.entries()
+            XCTAssertEqual(ready.count, prior)
+            XCTAssertTrue(ready.allSatisfy { $0.ready && $0.bytes == Int64(1365 * Self.vector.count) })
+            let group = DispatchGroup()
+            let reading = DispatchSemaphore(value: 0)
+            DispatchQueue.global().async(group: group) {
+                for (index, cell) in region.cells.enumerated() {
+                    XCTAssertEqual(store.resourceTile(name: id, z: cell.z, x: cell.x, y: cell.y)?.data, Self.vector)
+                    if index == 0 { reading.signal() }
+                }
+            }
+            defer { group.wait() }
+            XCTAssertEqual(reading.wait(timeout: .now() + 5), .success)
+            let attempt = try XCTUnwrap(start["transfer_id"] as? String)
+            var timings = [Double]()
+            for _ in 0..<100 {
+                let start = DispatchTime.now().uptimeNanoseconds
+                let result = try store.estimateDownload(payload: ["progress_id": attempt])
+                let encoded = try JSONSerialization.data(withJSONObject: result)
+                timings.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
+                XCTAssertLessThan(encoded.count, 4096)
+                XCTAssertNil(result["resources"])
+                let job = try XCTUnwrap(result["download_job"] as? [String: Any])
+                XCTAssertEqual(job["id"] as? String, id)
+                XCTAssertEqual(job["running"] as? Bool, false)
+            }
+            print("Atlas progress + JSON, \(count) packs, p95 \(timings.sorted()[94]) ms")
+            let other = try store.estimateDownload(payload: ["progress_id": "different"])
+            XCTAssertNil(other["download_job"] as? [String: Any])
+        }
     }
 
     func testCoverageCrossesDateLineAndKeepsVectorAndTerrainNamespacesSeparate() throws {
@@ -206,7 +574,7 @@ final class OfflineAtlasTests: XCTestCase {
 
     func testLegacyMixedPartialPackageOnlyRebindsMissingTilesToNewEdition() throws {
         let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("simnav-offline-mixed-resume-\\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("simnav-offline-mixed-resume-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let cover = try coverage(["west": 0, "east": 180, "south": 0, "north": 85,
                                   "source_max_zoom": 1])
@@ -256,7 +624,9 @@ final class OfflineAtlasTests: XCTestCase {
             try atlas.finish(id: source.id)
         }
 
-        let store = MapStore(rootDirectory: root)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [AtlasMetadataStub.self]
+        let store = MapStore(rootDirectory: root, downloadConfiguration: config)
         let response = store.startDownload(payload: [
             "name": "offline reuse", "provider": "openfreemap_vector",
             "west": -180, "east": 180, "south": -85, "north": 85, "source_max_zoom": 0,
@@ -358,4 +728,30 @@ final class OfflineAtlasTests: XCTestCase {
                           unsafeBitCast(-1, to: sqlite3_destructor_type.self))
         XCTAssertEqual(sqlite3_step(tileStatement), SQLITE_DONE)
     }
+}
+
+private final class AtlasMetadataStub: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url,
+              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
+            return
+        }
+        let metadata = #"{"tiles":["https://tiles.openfreemap.org/planet/20261228_120000_pt/{z}/{x}/{y}.pbf"]}"#
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if url == OfflineTransfer.metadataURL {
+            client?.urlProtocol(self, didLoad: Data(metadata.utf8))
+        } else if url.path.hasPrefix("/planet/20261228_120000_pt/") {
+            client?.urlProtocol(self, didLoad: Data([0x1a, 9, 0x0a, 5] + Array("water".utf8) + [0x78, 2]))
+        } else {
+            client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
+            return
+        }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }

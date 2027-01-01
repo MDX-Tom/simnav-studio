@@ -11,6 +11,11 @@
 
 #map {
   container: map-viewport / size;
+  --popup-top-inset: 8px;
+  --popup-tip: 20px;
+  /* Leaflet pans its panes. Focusing a corner control must not scroll
+     the entire viewport, even for a frame after resizing the drawer. */
+  overflow: clip;
   --airway-badge-height: 14px;
   --route-label-size: 11.5px;
   --route-label-height: 19px;
@@ -153,15 +158,50 @@ html[data-mobile-layout="true"] #map {
   z-index: 500;
 }
 
-.leaflet-pane.leaflet-popup-pane,
-.leaflet-pane.planner-popup-pane {
-  z-index: 980;
+#map > .planner-popup-pane {
+  /* Above Leaflet's corner controls, without promoting the map itself. */
+  z-index: 1100;
   pointer-events: none;
 }
 
-.leaflet-pane.leaflet-popup-pane .leaflet-popup,
-.leaflet-pane.planner-popup-pane .leaflet-popup {
+/* A card constrained by an edge no longer points straight at its pin. */
+#map > .planner-popup-pane.is-inset .leaflet-popup-tip-container {
+  visibility: hidden;
+}
+
+#map[data-map-height-band="compact"] {
+  --popup-top-inset: 44px;
+  --popup-tip: 12px;
+}
+
+#map[data-map-height-band="tight"],
+body[data-mobile-keyboard="open"] #map {
+  --popup-top-inset: 36px;
+  --popup-tip: 12px;
+}
+
+#map > .planner-popup-pane .leaflet-popup {
+  /* Keep the history row, bottom padding and tip outside the card. */
+  --popup-card-height: calc(100cqh - var(--popup-top-inset) - var(--popup-tip) - 14px);
+  margin-bottom: var(--popup-tip);
   pointer-events: auto;
+}
+
+#map > .planner-popup-pane .leaflet-popup-close-button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  touch-action: manipulation;
+}
+
+#map .leaflet-popup:not(.nav-point-popup) .leaflet-popup-content {
+  margin: 10px 32px 10px 12px;
+  max-width: calc(100cqw - 68px);
+}
+
+#map:not([data-map-height-band="normal"]):has(.leaflet-popup) ~ #globalToastHost {
+  visibility: hidden;
 }
 
 .leaflet-pane.terrain-pane {
@@ -424,18 +464,31 @@ html[data-theme="day"] .map-type-menu {
   border-color: currentColor;
 }
 
-#overlayDensityToggle:not([data-level=""])::after {
+#overlayDensityToggle svg {
+  translate: -2px -2px;
+}
+
+/* ::after is the transparent expanded touch target on mobile. */
+#overlayDensityToggle::before {
   content: attr(data-level);
   position: absolute;
-  right: -4px;
-  bottom: -4px;
-  padding: 2px 3px;
+  pointer-events: none;
+  right: -5px;
+  bottom: -3px;
+  padding: 1px 3px;
+  z-index: 1;
   border-radius: 6px;
   background: #0c5896;
   color: white;
   font-size: 9px;
   font-weight: 750;
   line-height: 1;
+}
+
+#overlayDensityToggle[data-level="0"]::before {
+  background: var(--map-ctrl-bg);
+  color: var(--map-ctrl-color);
+  box-shadow: 0 0 0 1px var(--map-ctrl-border);
 }
 
 #overlayDensityPopover {
@@ -1319,32 +1372,114 @@ html[data-mobile-layout="true"] #map .leaflet-control-zoom a {
   transform: translate(-50%, -50%);
 }
 
-.leaflet-control-attribution {
-  max-width: min(46vw, 340px);
-  margin: 0 6px 6px 6px !important;
-  padding: 3px 6px !important;
-  border: 1px solid color-mix(in srgb, var(--border-soft) 80%, transparent);
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--panel) 88%, transparent) !important;
-  color: var(--muted) !important;
-  font-size: calc(8px - var(--device-font-size-reduction));
-  line-height: 1.35;
-  text-align: left;
-  white-space: normal;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+#mapCredits:empty,
+#mapCreditsToggle {
+  display: none;
 }
 
-#map .leaflet-bottom.leaflet-right {
-  right: auto;
-  left: 0;
+#mapCredits,
+#mapCreditsToggle {
+  margin: 0 0 6px 6px;
+  border: 1px solid var(--map-ctrl-border);
+  border-radius: 8px;
+  background: var(--map-ctrl-bg);
+  color: var(--map-ctrl-color);
 }
 
-#map .leaflet-control-attribution a {
-  color: var(--muted) !important;
+#mapCredits {
+  max-width: min(320px, 100cqw - 16px);
+  padding: 3px 6px;
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+#mapCredits a {
+  color: inherit;
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
   text-underline-offset: 1px;
+}
+
+/* Use the map's own dimensions, not the device width: on a split desktop
+   the map can be narrower than a phone. The button never sizes the dock. */
+@container map-viewport (max-width: 880px) or (max-height: 440px) {
+  #mapCreditsToggle:has(+ #mapCredits:not(:empty)) {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    font-size: 17px;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  #mapCreditsToggle:focus-visible {
+    outline: 2px solid var(--accent-strong);
+    outline-offset: 1px;
+  }
+
+  #mapCreditsToggle[aria-expanded="false"] + #mapCredits {
+    display: none;
+  }
+
+  #mapCredits {
+    position: absolute;
+    bottom: 80px;
+    left: 42px;
+    max-width: min(320px, 100cqw - 96px);
+    max-height: calc(100cqh - 96px);
+    overflow: auto;
+    overflow-wrap: anywhere;
+    width: max-content;
+    padding: 6px 9px;
+    font-size: 12px;
+    line-height: 1.7;
+    box-shadow: var(--map-ctrl-shadow);
+  }
+}
+
+/* The overlay group is two columns in compact height and three in
+   tight/keyboard mode. Open credits beside it, never across its buttons. */
+#map[data-map-height-band="compact"] #mapCredits {
+  left: 88px;
+  max-width: min(320px, 100cqw - 144px);
+  max-height: calc(100cqh - 132px);
+}
+
+#map[data-map-height-band="tight"] #mapCredits,
+body[data-mobile-keyboard="open"] #map #mapCredits {
+  bottom: 34px;
+  left: 88px;
+  max-width: min(320px, 100cqw - 100px);
+  max-height: calc(100cqh - 80px);
+}
+
+@container map-viewport (max-width: 310px) {
+  #mapCredits {
+    padding: 4px 6px;
+    font-size: 11px;
+    overscroll-behavior: contain;
+  }
+
+  #map[data-map-height-band="normal"] #mapCredits {
+    bottom: 36px;
+    max-height: max(30px, 100cqh - 226px);
+    left: 50px;
+    max-width: calc(100cqw - 108px);
+  }
+
+  :where(body:not([data-mobile-keyboard="open"])) #map[data-map-height-band="compact"] #mapCredits {
+    bottom: 120px;
+    max-width: calc(100cqw - 100px);
+    max-height: calc(100cqh - 172px);
+  }
+}
+
+/* Short maps have just one free lane for transient notices or credits.
+   A newly posted notice closes the disclosure and takes priority. */
+#map:not([data-map-height-band="normal"]):has(#mapCreditsToggle[aria-expanded="true"]) ~ #globalToastHost {
+  visibility: hidden;
 }
 
 .maplibregl-ctrl-attrib,
@@ -1481,11 +1616,7 @@ html[data-theme="day"] .nav-point-popup .leaflet-popup-content-wrapper {
     inset 0 1px 0 rgba(255, 255, 255, 0.9);
 }
 
-.leaflet-pane.leaflet-popup-pane .nav-point-popup.leaflet-popup,
-.leaflet-pane.planner-popup-pane .nav-point-popup.leaflet-popup,
-.nav-point-popup .leaflet-popup-content-wrapper,
-.nav-point-popup .leaflet-popup-tip,
-.nav-point-popup .nav-popup-card {
+.nav-point-popup .leaflet-popup-tip {
   pointer-events: none;
 }
 
@@ -1497,9 +1628,9 @@ html[data-theme="day"] .nav-point-popup .leaflet-popup-content-wrapper {
 
 .nav-point-popup .leaflet-popup-content {
   margin: 0;
-  width: min(346px, calc(100vw - 32px));
-  min-width: min(260px, calc(100vw - 32px));
-  max-width: min(346px, calc(100vw - 32px));
+  width: min(346px, calc(100cqw - 24px));
+  min-width: min(260px, calc(100cqw - 24px));
+  max-width: min(346px, calc(100cqw - 24px));
   font-size: calc(10.5px - var(--device-font-size-reduction));
   line-height: 1.32;
 }
@@ -1544,10 +1675,14 @@ html[data-theme="day"] .nav-point-popup .leaflet-popup-tip {
 }
 
 .nav-popup-card {
+  display: flex;
+  flex-direction: column;
+  max-height: var(--popup-card-height);
   background: transparent;
 }
 
 .nav-popup-head {
+  flex: none;
   margin: 8px 8px 0;
   background:
     radial-gradient(circle at top left, rgba(84, 189, 255, 0.2), transparent 50%),
@@ -1593,8 +1728,9 @@ html[data-theme="day"] .nav-point-popup .leaflet-popup-tip {
 }
 
 .nav-popup-body {
+  min-height: 0;
   padding: 9px 11px 12px;
-  max-height: min(58vh, 480px);
+  max-height: 480px;
   overflow-y: auto;
   overscroll-behavior: contain;
   touch-action: pan-y;
@@ -1603,7 +1739,7 @@ html[data-theme="day"] .nav-point-popup .leaflet-popup-tip {
 }
 
 .nav-point-popup.airport-popup .nav-popup-body {
-  max-height: min(38vh, 320px);
+  max-height: 320px;
 }
 
 .nav-popup-row {
@@ -3367,7 +3503,7 @@ html #map[data-map-height-band="compact"] .telemetry-panel {
   max-height: min(320px, max(84px, calc(100cqh - 50px)));
 }
 
-/* Tight band (<220px) or open mobile keyboard */
+/* Tight band (below the two-column toolbar height) or open mobile keyboard */
 html #map[data-map-height-band="tight"] .leaflet-top.leaflet-left .leaflet-control,
 html body[data-mobile-keyboard="open"] #map .leaflet-top.leaflet-left .leaflet-control {
   margin-top: 4px !important;
@@ -3622,3 +3758,43 @@ html #map[data-map-width-band="narrow"][data-map-height-band="tight"] .telemetry
 html body[data-mobile-keyboard="open"] #map[data-map-width-band="narrow"] .telemetry-hud-item:nth-child(n + 2) {
   display: none !important;
 }
+
+/* The footprint layer supplies its own labels and hit targets. */
+#map[data-footprints] :is(.nav-pane, .point-pane, .nav-label-pane) {
+  opacity: .22;
+  pointer-events: none;
+}
+
+.map-layer-choices { display: contents; }
+.map-layer-choices .map-overlay-toggle span, #mapLayersToggle { display: none; }
+
+#mapLayerList .map-layer-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 142px), 1fr));
+  gap: 8px;
+}
+
+#mapLayerList .map-overlay-toggle {
+  grid-template-columns: 22px minmax(0, 1fr) 16px;
+  justify-items: start;
+  min-height: 48px;
+  padding: 8px;
+  width: 100%;
+  height: auto;
+  gap: 4px;
+  font-size: 13px;
+  text-align: start;
+  border-color: var(--action-rest-border);
+  color: var(--text);
+  background: var(--action-rest-background);
+  opacity: 1;
+  box-shadow: none;
+}
+
+#mapLayerList .map-overlay-toggle span { display: block; }
+#mapLayerList .map-overlay-toggle[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 11%, var(--panel-soft));
+  border-color: color-mix(in srgb, var(--accent) 48%, transparent);
+}
+#mapLayerList .map-overlay-toggle[aria-pressed="true"]::after { content: "✓"; color: var(--accent); }
+#mapLayerList .map-overlay-toggle[aria-pressed="false"] svg { opacity: .55; }

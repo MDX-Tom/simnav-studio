@@ -85,7 +85,7 @@ Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完�
 | 🗺️ | **多图层工作区与实时跟飞** | 独立控制底图、航路、Procedure、FR24 轨迹、导航图层（支持五档密度和单向航路箭头）与 ETOPS 圈并支持撤销/重做；支持本机回环 `127.0.0.1` UDP（X-Plane `DATA` / JSON）、HTTP 推流或内置离线演示飞行，配顶部精简 HUD、品红尾迹、`gs/20` 3 分钟预测向量与共享沿航路 TOD 同步。 |
 | 📐 | **飞行计算工作台** | 配置机型、重量、燃油、巡航、Cost Index（未改动失焦不覆写手调 Mach）、阶梯爬升建议、保留爬升/下降包线的阶梯高度覆盖、真实高空 OAT/ISA 温度、ALTN 备降油量、自洽一键补齐最低起飞油，以及可导入/导出的自定义 JSON 机型性能包。 |
 | 📡 | **FR24 轨迹对照** | 先通过共享后端直接查询。只有 FR24 实际要求验证时，Apple/macOS Local Web 才打开 App 自有 WebKit 会话，Windows/Linux Local Web 才打开隔离的 Chromium 验证会话，完成后自动同步并关闭。无需填写官方 API，即可下载、绘制并拟合轨迹，Apple 文件选择器支持 GPX，Local Web 另支持 FR24 CSV/KML。 |
-| 📓 | **[记录 · 飞行记录本](docs/ecosystem.html#sec-06)**（源码 `20261228-offline-atlas-v145`，v1.0.0 不含此功能） | 在兼容的 iPhone / iPad 上实录，三端均可复盘。支持不中断记录的历史回看、补标、对照偏差、到访机场足迹和 `.simnavlog` 本地迁移。 |
+| 📓 | **[记录 · 飞行记录本](docs/ecosystem.html#sec-06)**（源码 `20261229-workbench-v150`，v1.0.0 不含此功能） | 在兼容的 iPhone / iPad 上实录，三端均可复盘。支持不中断记录的历史回看、补标、对照偏差、到访机场足迹和 `.simnavlog` 本地迁移。 |
 | 💾 | **离线地图、暗色矢量与可选地形** | 导入 PMTiles（Protomaps v4 / OpenMapTiles）、MBTiles、SQLite 或旧版瓦片目录；也可按当前视野、手绘区域或 ±10/25/50/100 NM 航路走廊创建共享 OpenFreeMap 矢量包。可选 Terrarium DEM 用于本地地形阴影与计算剖面采样。 |
 | 🗄️ | **本地导航数据库** | 导入 `.s3db`、`.sqlite`、`.sqlite3` 或 `.db`，切换数据库、删除未使用副本，并恢复内置数据库。 |
 
@@ -113,6 +113,8 @@ Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完�
 <details open>
 <summary><strong>1 · 规划并绘制航路</strong></summary>
 
+留空自动规划；整栏只填 `DCT` 表示起降场直飞。改动后，复制使用草稿，文件几何仍须重算。对照框只显示变化项，时间和油量为无风估算；取消保留上次有效计划。导入时若要替换未计算的输入，会先提示。地图上的撤销可同时找回草稿和上次绘制。
+
 1. 打开 **计划** 页。
 2. 输入起飞机场和到达机场（例如 `KLAX` 与 `KJFK`），可点击 `⇄` 一键互换起降，或按需填写可选备降场（`ALTN`）。
 3. 选择起飞 / 到达跑道（在线获取 METAR 时会附带实时风分量提示），或保持自动选择。
@@ -138,9 +140,11 @@ Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完�
 <details open>
 <summary><strong>2 · 查看机场和 Procedure</strong></summary>
 
+先看报文时间，再看风和气压。未知值显示为「—」。静风、可变风和缺少真风向时不推荐跑道；建议与已选跑道分别标注。
+
 1. 生成航路后打开 **机场** 页，并在起飞、到达（如 EDDM）及可选 `ALTN` 备降场槽位间切换。
 2. 查看顶部可选的实时 **METAR / TAF** 卡片（含 `VFR`/`MVFR`/`IFR`/`LIFR` 飞行类别徽标、风向风速、QNH、温度及可展开原始报文，断网静默降级）以及跑道顶风/侧风分量标签。
-3. 选择 `RW08R` 等跑道，再查看筛选后的 Procedure 列表。
+3. 点空槽位的搜索按钮可直接填写相应机场。起飞、到达场选择 `RW08R` 等跑道时，会同步修改计划并筛选程序；手动机场和备降场的跑道只用于预览。
 4. 点击 **STAR** 标题在地图中预览全部匹配 STAR，或点击单个 Procedure 聚焦其路径，同步检查跑道资料、通信频率和完整程序几何。
 
 <table align="center" width="92%">
@@ -160,6 +164,8 @@ Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完�
 
 <details open>
 <summary><strong>3 · 计算飞行剖面与燃油</strong></summary>
+
+先核对航程、时间、燃油和来源。情景比较可试算另一套高度和轮挡油，不改动当前输入。计划待计算时，原剖面只供参照，重算后再调整参数或补齐油量。切换图源或气象模型不会复用标成新来源的旧样本。
 
 1. 先在 **计划** 页生成航路（可按需设置 `ALTN` 备降场），并选择所需 `SID`、`STAR` 或 `APPROACH`。
 2. 打开 **计算** 页，选择飞机公司和具体机型（或导入/导出自定义 JSON 机型性能包），再调整 ZFW、携带燃油（支持一键 **补齐最低起飞油**）、巡航高度、巡航 Mach、**Cost Index (`CI`)**、下降率、气象数据源、重量单位和 QNH 单位。
@@ -185,6 +191,8 @@ Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完�
 
 <details open>
 <summary><strong>4 · FR24 轨迹：查询、下载、回放、拟合</strong></summary>
+
+先确认是实际轨迹而非计划预览。结果保留查询时的起降点。多条 GPX 航迹可按编号选取，Local Web 也支持 KML，断段不连线。查询页可拟合至多 180,000 个有效点，支持跨日界线。拟合的是模拟航路，不代表实际放行航路。
 
 1. 在计划页填写起飞机场和到达机场，再打开 **查询** 页。
 2. 直接查询该航线最近最多 10 个航班，或手动搜索航班号 / flightId。Apple 与 Local Web 都会先通过同一 FR24 后端在后台尝试，无需填写官方 API。
@@ -219,6 +227,8 @@ Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完�
 <details open>
 <summary><strong>5 · 管理离线地图和导航数据库</strong></summary>
 
+在设置页点当前图源，打开 **离线出发检查**，查看已应用计划的走廊、备降区、矢量和地形缺口。检查只读本地 Atlas，不检查外部包或自动下载。续传前核对版次与预算差额。**重置与清理** 默认不勾选项目，可按项重试，保留导航库、离线图、机型、记录和 FR24 收藏。
+
 **选择底图**
 
 首次启动或重置设置后，默认使用**航空图（Aero）**，隐藏 8 类杂项源图层与 28 个显式图层 ID。在 **设置 → 地图选择 → 在线地图来源** 中，可改用保留道路与建筑的**地形矢量**，或选择 ArcGIS 等栅格底图。升级时保留已选图源和离线模式；在线矢量图加载失败时临时回退到 ArcGIS，不覆盖已保存的选择。这两种矢量底图使用 OpenFreeMap 并需要 WebGL，按水系/机场语义严格排序地形图层，开启暗色地图时与离线 Protomaps v4 / OpenMapTiles 矢量包一样支持原生暗色航空矢量样式。
@@ -226,6 +236,8 @@ Apple App 以 SwiftUI 构建外壳；Local Web 则从 localhost 直接提供完�
 点击地图左侧工具栏最下方的滑杆图标，或打开 **设置 → 地图选择 → 叠加层密度**。可选 `-2`、`-1`、`0`（默认）、`+1`、`+2`，数值越大，显示的航点、标注和方向箭头越多。两处同步生效并在本机记住选择，不改变地图比例尺、底图清晰度或已规划航路。UI 缩放、地图清晰度和叠加层密度采用相同的分段按钮样式，前两项各四档，密度五档；调整按钮高度为原来的 85%。
 
 仅选择栅格图源时显示清晰度设置。高密度屏幕上，**地图清晰度 Offset 0** 会先显示可用预览，再补高清栅格瓦片；浏览器报告开启节省流量时除外。**−1** 节省流量，**+1、+2** 固定请求更高层级，受图源上限约束。航路编号沿可见线段稳定定位；连续缩放和平移时，徽标点击仍打开正确航段。
+
+地图来源位于左下角。图幅较窄或较矮时，点 **ⓘ** 查看，点外部或按 Esc 关闭。跟飞与缩放键固定在右下方，和飞行记录的定位精度读数分开。
 
 **Offline Atlas、航空矢量与可选地形**
 
@@ -248,7 +260,7 @@ OpenFreeMap 图源与署名遵循其[现行服务条款](https://openfreemap.org
 
 1. 在 **设置** → **导航数据库** 中点击 **选择 s3db**。
 2. 从 Files 中选择 `.s3db`、`.sqlite`、`.sqlite3` 或 `.db` 文件，格式须符合 [导入自定义导航数据库兼容格式](#nav-db-compatible-format) 部分所述。
-3. SimNav Studio 切换到导入的数据库，并刷新航路、Procedure 和 nav-overlay 缓存。
+3. 等待「文件」完成复制。验证通过后，SimNav Studio 才切换数据库并刷新航路、程序与导航叠加层缓存。取消选择或导入无效文件不会改变当前使用的数据库。
 
 **外观与 UI 缩放**
 
@@ -320,9 +332,11 @@ Procedure 或 ILS 表）时，仅对应功能不可用。自定义数据库的�
 </details>
 
 <details>
-<summary><strong>6 · 实录、复盘和迁移航迹（v145 源码）</strong></summary>
+<summary><strong>6 · 实录、复盘和迁移航迹（v150 源码）</strong></summary>
 
-1. 在兼容的 iPhone / iPad 上打开 **记录 → 开始记录**。可选精度、舱压或附加计划快照。Core Location 不能证明仅使用卫星定位；舱压与定位高度 MSL、椭球高 HAE 分开存储。
+复盘可从定位覆盖率时间轴跳到异常区间。参考线端点外距离不计入左右偏峰值或 RMS。反推超过 180,000 点的航班时只对拟合输入抽样，不改原记录。导出前核对版本与裁剪范围。
+
+1. 在兼容的 iPhone / iPad 上打开 **记录 → 开始记录**。可选精度、舱压或附加计划快照。关联时保存当时的航路。若要改用新计划，请取消勾选后重新关联。Core Location 不能证明仅使用卫星定位；舱压与定位高度 MSL、椭球高 HAE 分开存储。
 2. 预设标记一触即存；自定义标记确认后才保存。点剖面回看历史点不会中断采集；点 **返回实时** 恢复跟踪。锁屏和快捷指令可快速标记、暂停或回前台继续。
 3. 三端均可导入 GPX、KML、CSV 航迹或打开已有记录。局部缩放剖面、补打标记、核对机场和跑道，或对照计划与 FR24 实际航迹。阶段估算、最大偏差与均方根偏差仅供复盘。
 4. 可导出 GPX、3D KML、CSV、GeoJSON 或深浅主题纪念卡 PNG。**排序与管理** 提供年份筛选、批量删除和本地 `.simnavlog` ZIP 迁移。归档含完整未裁剪数据、备注、收藏和所附计划；导入按 UUID 跳过已有记录，不自动同步。
@@ -562,8 +576,11 @@ node --check Tools/Docs/render_architecture_webp.mjs
 node Tools/Docs/render_architecture_webp.mjs
 python3 Tools/Docs/build_docs.py
 python3 Tools/Docs/audit_docs.py
+# macOS：逐套件比对真实发现量
+swift test --force-resolved-versions --skip-build list > /tmp/simnav-test-list.txt
+python3 Tools/Docs/audit_docs.py --swift-list /tmp/simnav-test-list.txt
 # 用另一终端指向已启动的隔离全库 Local Web 服务：
-for suite in flight_log workbench map_interaction map_rendering; do
+for suite in flight_log workbench offline_atlas map_interaction map_rendering; do
   SIMNAV_ORIGIN=http://127.0.0.1:8010 node "Tools/Parity/$suite.mjs"
 done
 Tools/LocalWeb/package_web_release.sh --output /tmp/SimNav-Web-check
@@ -606,8 +623,8 @@ NavPlanner/
   Resources/Web/               App + Local Web 唯一工作区源
     map/                       相机、栅格、矢量运行时、导航绘制、符号、标签布局与压缩航路
     pages/                     计划、机场、查询、计算、记录与设置六个页面模块
-    shared/                    双语文案与 route-exchange 航路交换/风分量/走廊辅助
-    styles/                    页面、地图、响应式及飞行记录本样式（log*.css）
+    shared/                    双语文案、route-exchange 航路交换及 track-data 分段和高精度拟合传输
+    styles/                    页面、地图、响应式及飞行记录本样式（log*.css）与情景比较（calculate.css）
     diagnostics/               Debug 渲染与性能探针
     vendor/                    本地内置 Leaflet、MapLibre GL JS、maplibre-contour、PMTiles
   Support/                     Asset Catalog、隐私清单及 en.lproj / zh-Hans.lproj 本地化

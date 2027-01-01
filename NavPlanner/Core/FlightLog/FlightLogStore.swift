@@ -253,7 +253,35 @@ final class FlightLogStore {
         return try readSnapshot(id: id)
     }
 
-    private func readSnapshot(id: String) throws -> FlightLogRecord {
+    // Decode only the inputs to the position filter in this read lane.
+    // In particular, never materialize importedRaw for an archive overview.
+    private struct GeometryPacket: Decodable {
+        let points: [FlightLogPoint]
+        let imported: Bool?
+        let boundary: Bool
+        let breaks: [Int]?
+        let rejectedTimes: [Double]?
+    }
+
+    func footprint(id: String) throws -> [[FlightLogCoordinate]] {
+        try execute("BEGIN")
+        defer { try? execute("ROLLBACK") }
+        var builder = FlightLogAnalysis.FootprintBuilder()
+        let record = try readSnapshot(id: id) { points, base in
+            if builder.boundaries == nil { builder.boundaries = FlightLogAnalysis.Boundaries(base) }
+            builder.append(points)
+        }
+        // Live journals must finish late-fix replay before reducing geometry.
+        if !record.points.isEmpty {
+            builder.boundaries = FlightLogAnalysis.Boundaries(record)
+            builder.append(record.points)
+        }
+        return builder.finish()
+    }
+
+    private func readSnapshot(
+        id: String, importedGeometry: (([FlightLogPoint], FlightLogRecord) -> Void)? = nil
+    ) throws -> FlightLogRecord {
         var seed: FlightLogRecord?
         var current: FlightLogSummary?
         try statement("SELECT base,summary FROM flights WHERE id=?1", id: id) { row in
@@ -263,21 +291,41 @@ final class FlightLogStore {
         guard var record = seed, var current else { throw FlightLogError("missing") }
         seed = nil
         current.plan = record.summary.plan
+        // Packetized imports and journals have an empty base. The persisted
+        // count is a capacity hint only; still replay every packet in order.
+        if importedGeometry == nil, record.points.isEmpty,
+           (1...FlightLogExchange.maximumPoints).contains(current.count) {
+            record.points.reserveCapacity(current.count)
+        }
         var analysis = FlightLogAnalysis()
         try statement("SELECT packet FROM samples WHERE flight=?1 ORDER BY sequence", id: id) { row in
-            let packet: FlightLogBatch = try self.read(row)
+            let packet: FlightLogBatch
+            if let importedGeometry {
+                let geometry: GeometryPacket = try self.read(row)
+                if geometry.imported == true {
+                    importedGeometry(geometry.points, record)
+                    return
+                }
+                packet = FlightLogBatch(points: geometry.points, boundary: geometry.boundary,
+                                        breaks: geometry.breaks, rejectedTimes: geometry.rejectedTimes)
+            } else {
+                packet = try self.read(row)
+            }
             if packet.imported == true {
                 record.points.append(contentsOf: packet.points)
                 if let raw = packet.importedRaw { record.raw.append(contentsOf: raw) }
             } else if !packet.points.isEmpty || packet.rejectedTimes != nil {
                 analysis.append(packet, to: &record)
             }
+            guard importedGeometry == nil else { return }
             record.pressure.append(contentsOf: packet.pressure)
             record.events.append(contentsOf: packet.events)
             if let replacement = packet.replacementEvents { record.events = replacement }
+            // Legacy annotations contain the original position. An ambiguous
+            // packet cannot safely change either mark; retain both originals.
             if let mark = packet.annotation,
-               let index = record.events.lastIndex(where: { $0.kind == "mark" && $0.time == mark.time }) {
-                record.events[index] = mark
+               let index = record.events.markIndex(id: mark.markId, time: mark.time, position: mark) {
+                record.events[index].text = mark.text
             }
         }
         record.summary = current

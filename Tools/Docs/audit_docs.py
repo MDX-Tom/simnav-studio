@@ -21,6 +21,8 @@ from collections import Counter
 from html.parser import HTMLParser
 from pathlib import Path
 
+from chapters.validation_counts import BREAKDOWN, BREAKDOWN_PATTERN, discovery_errors
+
 EXPECTED_PAGES = [
     "index.html",
     "overview.html",
@@ -164,6 +166,9 @@ def audit_site(
             errors.append(f"Missing generated page: {path}")
             continue
         text = path.read_text(encoding="utf-8")
+        if not allow_placeholders and page in ("index.html", "validation-release.html", "reader.html"):
+            if set(BREAKDOWN_PATTERN.findall(text)) != {BREAKDOWN}:
+                errors.append(f"{page}: stale or missing test totals ({BREAKDOWN})")
         if len(text.strip()) < 200:
             errors.append(f"Page appears empty/truncated: {page}")
             continue
@@ -268,6 +273,7 @@ def audit_site(
 def main() -> int:
     repo_root = Path(__file__).resolve().parent.parent.parent
     parser = argparse.ArgumentParser(description="Audit generated SimNav Studio HTML documentation.")
+    parser.add_argument("--swift-list", type=Path, help="Compare macOS SwiftPM test discovery to the documented suites.")
     parser.add_argument(
         "docs_dir",
         nargs="?",
@@ -292,6 +298,13 @@ def main() -> int:
         allow_placeholders=args.allow_placeholders,
         check_assets=not args.skip_asset_files,
     )
+    figure = args.docs_dir / "figures" / "fig-08-validation-rel.svg"
+    if not args.allow_placeholders and figure.is_file():
+        if set(BREAKDOWN_PATTERN.findall(figure.read_text(encoding="utf-8"))) != {BREAKDOWN}:
+            errors.append(f"{figure}: stale or missing test totals ({BREAKDOWN})")
+    if args.swift_list:
+        errors.extend(discovery_errors(args.swift_list.read_text(encoding="utf-8").splitlines()))
+        print(f"[audit_docs] SwiftPM discovery expected: {BREAKDOWN}")
     print(
         f"[audit_docs] pages={stats['pages_checked']}/{len(EXPECTED_PAGES)} "
         f"links={stats['total_links_checked']} images={stats['total_images_checked']} "

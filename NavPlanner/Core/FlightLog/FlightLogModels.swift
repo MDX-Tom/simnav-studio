@@ -41,6 +41,30 @@ struct FlightLogEvent: Codable, Equatable, Sendable {
     var lon: Double?
     var positionTime: Double?
     var sampleIndex: Int?
+    // Older journals and imported marks have no identity beyond their saved
+    // position/index. Never synthesize a different ID each time they open.
+    var markId: UUID?
+}
+
+extension Array where Element == FlightLogEvent {
+    /// Time alone is only an identifier for legacy clients when unique. An
+    /// explicit ID must match and must never fall back to a neighboring mark.
+    func markIndex(id: UUID?, time: Double?, position: FlightLogEvent? = nil) -> Int? {
+        guard id != nil || time != nil else { return nil }
+        var match: Int?
+        for index in indices {
+            let event = self[index]
+            guard event.kind == "mark", time == nil || event.time == time else { continue }
+            if let id {
+                guard event.markId == id else { continue }
+            } else if let position {
+                guard event.lat == position.lat, event.lon == position.lon else { continue }
+            }
+            guard match == nil else { return nil }
+            match = index
+        }
+        return match
+    }
 }
 
 struct FlightLogPressure: Codable, Equatable, Sendable {

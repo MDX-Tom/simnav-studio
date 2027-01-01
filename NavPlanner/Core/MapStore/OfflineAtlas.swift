@@ -22,6 +22,7 @@ struct OfflinePack: Codable {
     let total: Int
     let terrainCount: Int
     var vectorEdition: String?
+    var initialBudget: OfflineBudget?
 
     init(name: String, coverage: OfflineCoverage) {
         id = "atlas-" + UUID().uuidString.lowercased()
@@ -58,6 +59,27 @@ struct OfflinePackEntry {
     }
 }
 
+/// Keep the original local estimate reviewable even after relaunch.
+struct OfflineBudget: Codable {
+    let edition: String?
+    let vector: Int
+    let terrain: Int
+    let reused: Int
+
+    var payload: [String: Any] {
+        var result: [String: Any] = [
+            "vector_bytes": vector, "dem_bytes": terrain,
+            "estimated_bytes": vector + terrain, "reused": reused
+        ]
+        result["vector_edition"] = edition
+        return result
+    }
+
+    func exceeds(_ previous: OfflineBudget) -> Bool {
+        vector > previous.vector || terrain > previous.terrain || reused < previous.reused
+    }
+}
+
 struct OfflineQuote {
     static let vectorBytesLimit = 50_000_000
     static let vectorTileLimit = 3_000
@@ -71,8 +93,17 @@ struct OfflineQuote {
     let terrainBytes: Int
     let storageBytes: Int
     let blocked: OfflineAtlasError?
+    let freeBytes: Int64?
+    let reusedBytes: Int64
 
-    init(pack: OfflinePack, missing: [OfflineCell], samples: [Int: Int], freeBytes: Int64?) {
+    var budget: OfflineBudget {
+        OfflineBudget(edition: pack.vectorEdition, vector: vectorBytes, terrain: terrainBytes,
+                      reused: pack.total - missing.count)
+    }
+
+    init(pack: OfflinePack, missing: [OfflineCell], samples: [Int: Int], freeBytes: Int64?, reusedBytes: Int64 = 0) {
+        self.freeBytes = freeBytes
+        self.reusedBytes = reusedBytes
         self.pack = pack
         self.missing = missing
         var vector = 0, terrain = 0, demCount = 0
@@ -107,14 +138,16 @@ struct OfflineQuote {
     var payload: [String: Any] {
         let terrain = missing.filter(\.terrain).count
         var result: [String: Any] = [
-            "total": pack.total, "missing": missing.count, "reused": pack.total - missing.count,
+            "total": pack.total, "missing": missing.count,
             "vector_tiles": pack.total - pack.terrainCount, "dem_tiles": pack.terrainCount,
             "new_vector_tiles": missing.count - terrain, "new_dem_tiles": terrain,
-            "vector_bytes": vectorBytes, "dem_bytes": terrainBytes,
-            "estimated_bytes": vectorBytes + terrainBytes, "storage_bytes": storageBytes,
+            "reused_bytes": reusedBytes, "storage_bytes": storageBytes, "reserve_bytes": Self.reserve,
             "allowed": blocked == nil, "bounds": pack.bounds.payload,
             "source_max_zoom": pack.vectorZoom
         ]
+        result.merge(budget.payload) { _, value in value }
+        result["previous_quote"] = pack.initialBudget?.payload
+        result["free_bytes"] = freeBytes
         result["dem_zoom"] = pack.terrainZoom
         result["reason"] = blocked?.rawValue
         return result
@@ -167,6 +200,17 @@ final class OfflineAtlas {
                 """)
             try ensureColumn("vector_edition", in: "packs", definition: "TEXT")
             try migrateTileEditions()
+            try ensureColumn("ready_count", in: "packs", definition: "INTEGER")
+            try ensureColumn("ready_bytes", in: "packs", definition: "INTEGER")
+            // A ready selection is immutable. Migrate old catalogues once in
+            // the same transaction, not on each status or tile request.
+            try execute("""
+                UPDATE packs SET (ready_count,ready_bytes)=(
+                    SELECT COUNT(t.cell),COALESCE(SUM(length(t.data)),0)
+                    FROM members m JOIN tiles t ON t.cell=m.cell AND t.edition=m.edition
+                    WHERE m.pack=packs.id
+                ) WHERE ready=1 AND ready_bytes IS NULL;
+                """)
             try execute("""
                 CREATE INDEX IF NOT EXISTS members_by_tile ON members(cell,edition);
                 CREATE INDEX IF NOT EXISTS tile_samples ON tiles(layer_zoom,source_bytes);
@@ -327,15 +371,17 @@ final class OfflineAtlas {
     }
 
     func entries() throws -> [OfflinePackEntry] {
-        try query("SELECT id,info,ready,vector_edition FROM packs ORDER BY rowid DESC") { statement in
+        try query("SELECT id,info,ready,vector_edition,ready_count,ready_bytes FROM packs ORDER BY rowid DESC") { statement in
             var items: [OfflinePackEntry] = []
             while try step(statement) {
                 let id = String(cString: sqlite3_column_text(statement, 0))
                 var pack = try JSONDecoder().decode(OfflinePack.self, from: blob(statement, 1))
                 pack.vectorEdition = sqlite3_column_type(statement, 3) == SQLITE_NULL
                     ? nil : String(cString: sqlite3_column_text(statement, 3))
-                let stats = try memberStats(id: id, total: pack.total)
-                let ready = stats.saved == pack.total && sqlite3_column_int(statement, 2) != 0
+                guard pack.id == id, pack.total > 0 else { throw OfflineAtlasError.storage }
+                let ready = sqlite3_column_int(statement, 2) != 0 && sqlite3_column_int64(statement, 4) == pack.total
+                let stats = ready ? (saved: pack.total, bytes: sqlite3_column_int64(statement, 5))
+                    : try memberStats(id: id, total: pack.total)
                 items.append(OfflinePackEntry(pack: pack, ready: ready, saved: stats.saved, bytes: stats.bytes))
             }
             return items
@@ -354,19 +400,55 @@ final class OfflineAtlas {
     }
 
     func quote(pack: OfflinePack, cells: [OfflineCell]) throws -> OfflineQuote {
-        let missing = try query("SELECT 1 FROM tiles WHERE cell=? AND edition=?") { statement in
+        var bytes: Int64 = 0
+        let missing = try query("SELECT length(data) FROM tiles WHERE cell=? AND edition=?") { statement in
             try cells.filter { tile in
                 guard let edition = tile.terrain ? "terrarium" : pack.vectorEdition else { return true }
                 sqlite3_reset(statement)
                 sqlite3_bind_int64(statement, 1, tile.key)
                 sqlite3_bind_text(statement, 2, edition, -1, Self.transient)
-                return try !step(statement)
+                guard try step(statement) else { return true }
+                bytes += sqlite3_column_int64(statement, 0)
+                return false
             }
         }
-        return try quote(pack: pack, missing: missing)
+        return try quote(pack: pack, missing: missing, reusedBytes: bytes)
     }
 
-    private func quote(pack: OfflinePack, missing: [OfflineCell]) throws -> OfflineQuote {
+    // A reusable union (including partial packs) is not necessarily displayable
+    // as one map. Only suggest a single ready pack containing every requested
+    // XYZ/layer. Probe a detailed vector tile first, then stop at the first gap.
+    func matchingPack(cells: [OfflineCell]) throws -> [String: Any]? {
+        guard let test = cells.last(where: { !$0.terrain }) else { return nil }
+        return try query("""
+            SELECT p.id,p.info,p.vector_edition,p.ready_count FROM members m JOIN packs p ON p.id=m.pack
+            WHERE m.cell=? AND p.ready=1 ORDER BY p.vector_edition DESC,p.rowid DESC
+            """) { statement in
+            sqlite3_bind_int64(statement, 1, test.key)
+            while try step(statement) {
+                let count = sqlite3_column_int64(statement, 3)
+                guard count >= cells.count else { continue }
+                let pack = try JSONDecoder().decode(OfflinePack.self, from: blob(statement, 1))
+                guard count == pack.total, String(cString: sqlite3_column_text(statement, 0)) == pack.id else { continue }
+                let matched = try query("SELECT 1 FROM members WHERE pack=? AND cell=?", id: pack.id) { member in
+                    for cell in cells.reversed() {
+                        sqlite3_reset(member)
+                        sqlite3_bind_int64(member, 2, cell.key)
+                        if try !step(member) { return false }
+                    }
+                    return true
+                }
+                if matched {
+                    var match: [String: Any] = ["id": pack.id, "name": pack.name, "matched": cells.count]
+                    match["vector_edition"] = sqlite3_column_text(statement, 2).map { String(cString: $0) }
+                    return match
+                }
+            }
+            return nil
+        }
+    }
+
+    private func quote(pack: OfflinePack, missing: [OfflineCell], reusedBytes: Int64) throws -> OfflineQuote {
         let samples = try query("""
             SELECT layer_zoom, CAST(AVG(source_bytes) AS INTEGER)
             FROM tiles GROUP BY layer_zoom HAVING COUNT(*) >= 8
@@ -379,7 +461,7 @@ final class OfflineAtlas {
             }
             return result
         }
-        return OfflineQuote(pack: pack, missing: missing, samples: samples, freeBytes: freeBytes)
+        return OfflineQuote(pack: pack, missing: missing, samples: samples, freeBytes: freeBytes, reusedBytes: reusedBytes)
     }
 
     private func unfinishedPack(id: String) throws -> OfflinePack {
@@ -394,15 +476,22 @@ final class OfflineAtlas {
 
     func resume(id: String) throws -> OfflineQuote {
         let pack = try unfinishedPack(id: id)
+        var bytes: Int64 = 0
         let missing = try query("""
-            SELECT m.cell FROM members m LEFT JOIN tiles t ON t.cell=m.cell AND t.edition=m.edition
-            WHERE m.pack=? AND t.cell IS NULL ORDER BY m.cell
+            SELECT m.cell,length(t.data) FROM members m LEFT JOIN tiles t ON t.cell=m.cell AND t.edition=m.edition
+            WHERE m.pack=? ORDER BY m.cell
             """, id: id) { statement in
             var cells: [OfflineCell] = []
-            while try step(statement) { cells.append(OfflineCell(key: sqlite3_column_int64(statement, 0))) }
+            while try step(statement) {
+                if sqlite3_column_type(statement, 1) == SQLITE_NULL {
+                    cells.append(OfflineCell(key: sqlite3_column_int64(statement, 0)))
+                } else {
+                    bytes += sqlite3_column_int64(statement, 1)
+                }
+            }
             return cells
         }
-        return try quote(pack: pack, missing: missing)
+        return try quote(pack: pack, missing: missing, reusedBytes: bytes)
     }
 
     func resolveVectorEdition(packID: String, edition: String) throws -> OfflineQuote {
@@ -493,8 +582,10 @@ final class OfflineAtlas {
         }
     }
 
-    func save(_ tiles: [Tile]) throws {
-        guard !tiles.isEmpty else { return }
+    @discardableResult
+    func save(_ tiles: [Tile]) throws -> Int {
+        guard !tiles.isEmpty else { return 0 }
+        var written = 0
         if let freeBytes, freeBytes < OfflineQuote.reserve + tiles.reduce(0, { $0 + $1.data.count }) {
             throw OfflineAtlasError.lowSpace
         }
@@ -509,9 +600,11 @@ final class OfflineAtlas {
                     try bind(tile.data, to: statement, at: 5)
                     sqlite3_bind_text(statement, 6, tile.edition, -1, Self.transient)
                     _ = try step(statement)
+                    if sqlite3_changes(db) > 0 { written += tile.data.count }
                 }
             }
         }
+        return written
     }
 
     func finish(id: String) throws {
@@ -519,7 +612,9 @@ final class OfflineAtlas {
             let pack = try unfinishedPack(id: id)
             let stats = try memberStats(id: id, total: pack.total)
             guard stats.saved == pack.total else { throw OfflineAtlasError.missing }
-            try query("UPDATE packs SET ready=1 WHERE id=?", id: id) { statement in
+            try query("UPDATE packs SET ready=1,ready_count=?2,ready_bytes=?3 WHERE id=?1", id: id) { statement in
+                sqlite3_bind_int64(statement, 2, Int64(stats.saved))
+                sqlite3_bind_int64(statement, 3, stats.bytes)
                 _ = try step(statement)
                 guard sqlite3_changes(db) == 1 else { throw OfflineAtlasError.missing }
             }

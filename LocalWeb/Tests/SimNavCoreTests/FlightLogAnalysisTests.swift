@@ -3,6 +3,11 @@ import XCTest
 @testable import SimNavCore
 
 final class FlightLogAnalysisTests: XCTestCase {
+    func testFootprintPreservesEveryDisconnectedFix() {
+        let points = (1...12).map { FlightLogPoint(time: Double($0), lat: 10, lon: Double($0), segment: $0) }
+        XCTAssertEqual(FlightLogAnalysis.simplifyTrack(points), points.map { [.init(lat: $0.lat, lon: $0.lon)] })
+    }
+
     func testShortAirborneOutagePreservesFlightButPauseDoesNot() {
         var log = makeRecord()
         for i in 0...12 {
@@ -51,6 +56,19 @@ final class FlightLogAnalysisTests: XCTestCase {
                       .init(time: 3, lat: 0, lon: 0, segment: 1),
                       .init(time: 45, lat: 0, lon: 0, segment: 2)]
         XCTAssertEqual(FlightLogTiming(log).longest, 0)
+    }
+
+    func testFootprintKeepsExtremesAndEndpointsUnderTightBudget() throws {
+        var points = (0...500).map { FlightLogPoint(time: Double($0), lat: 0, lon: Double($0) * 0.01, segment: 1) }
+        points[100].lat = 4
+        points[375].lat = -3
+        let path = try XCTUnwrap(FlightLogAnalysis.simplifyTrack(points, maxPerSegment: 6).first)
+        XCTAssertLessThanOrEqual(path.count, 6)
+        XCTAssertEqual(path.first?.lon, 0)
+        XCTAssertEqual(path.last?.lon, 5)
+        XCTAssertTrue(path.contains { $0.lat == 4 })
+        XCTAssertTrue(path.contains { $0.lat == -3 })
+        XCTAssertEqual(path.map(\.lon), path.map(\.lon).sorted())
     }
 
     func testFootprintsPreserveLongUnwrappedArcsAndPolarTurns() throws {

@@ -100,12 +100,13 @@ enum FlightLogExchange {
 
     static func readCSV(at url: URL) throws -> FlightLogRecord {
         guard let stream = InputStream(url: url) else { throw FlightLogError("invalid") }
-        return try CSVTrackReader.parse(stream)
+        let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+        return try CSVTrackReader.parse(stream, byteCount: bytes)
     }
 
     static func readCSV(_ data: Data) throws -> FlightLogRecord {
         guard !data.isEmpty, data.count <= maximumBytes else { throw FlightLogError("size") }
-        return try CSVTrackReader.parse(InputStream(data: data))
+        return try CSVTrackReader.parse(InputStream(data: data), byteCount: data.count)
     }
 
     private static func parseKML(_ stream: InputStream) throws -> FlightLogRecord {
@@ -1254,6 +1255,8 @@ private enum CSVTrackReader {
         private var count = 0
         private var total = 0
 
+        var consumedBytes: Int { total - count + index }
+
         init(_ stream: InputStream) throws {
             self.stream = stream
             // Fill at least the three-byte UTF-8 prefix before checking for a
@@ -1338,7 +1341,7 @@ private enum CSVTrackReader {
         }
     }
 
-    static func parse(_ stream: InputStream) throws -> FlightLogRecord {
+    static func parse(_ stream: InputStream, byteCount: Int?) throws -> FlightLogRecord {
         stream.open()
         defer { stream.close() }
         var rows = try Rows(stream)
@@ -1393,7 +1396,8 @@ private enum CSVTrackReader {
         var timed = false
         var lastSegmentKey = ""
         var segmentNumber = 0
-
+        var needsSort = false
+        var hasUntimed = false
         var breakBeforeNext = false
         while let fields = try rows.next() {
             func value(_ idx: Int?) -> String {
@@ -1498,7 +1502,14 @@ private enum CSVTrackReader {
             let hae = finite(Double(value(haeIdx)))
 
             let isTimed = parsedTime != nil
-            if isTimed { timed = true }
+            if let parsedTime {
+                timed = true
+                if let last = points.last, last.segment == segmentNumber, last.time > parsedTime {
+                    needsSort = true
+                }
+            } else {
+                hasUntimed = true
+            }
             var quality = isTimed ? "good" : "untimed"
             if isTimed, qualityCode == "weak" { quality = "weak" }
             if isTimed, let hAcc, hAcc == 0 || hAcc > 30 { quality = "weak" }
@@ -1523,13 +1534,26 @@ private enum CSVTrackReader {
             if point.speedMps == nil { point.speedAccuracy = nil }
             if point.course == nil { point.courseAccuracy = nil }
             points.append(point)
+            // Estimate from accepted rows, not file size alone: a large CSV
+            // can be mostly padding, rejected samples or auxiliary records.
+            // Reserve once before growth starts copying large fix buffers.
+            if points.count == 4096, let byteCount, byteCount > rows.consumedBytes {
+                let bytes = min(byteCount, FlightLogExchange.maximumBytes)
+                let estimate = Int(Double(bytes) * Double(points.count) / Double(rows.consumedBytes))
+                let limit = FlightLogExchange.maximumPoints
+                // Near the limit, a single underestimate would otherwise
+                // double the large allocation past the supported point count.
+                points.reserveCapacity(estimate > limit / 2 ? limit : estimate + estimate / 8)
+            }
         }
 
-        if timed { points.removeAll(where: \.untimed) }
+        if timed && hasUntimed { points.removeAll(where: \.untimed) }
         guard !points.isEmpty else { throw FlightLogError("empty") }
         var summary = FlightLogSummary(started: 0)
         summary.flight = detectedFlight
-        if timed {
+        // Segment numbers already increase in acquisition order. Skip the
+        // stable sort's scratch buffer unless a run actually went backwards.
+        if needsSort {
             points.sort { a, b in a.segment == b.segment ? a.time < b.time : a.segment < b.segment }
         }
         var previous = 0

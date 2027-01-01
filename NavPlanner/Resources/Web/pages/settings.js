@@ -10,7 +10,6 @@ export function registerSettingsPage(context) {
     refreshOfflineMapStatus,
     refreshMapCacheStatus,
     clearMapCache,
-    resetAllSettingsAndCaches,
     applyThemeMode,
     applyDarkMapEnabled,
     applyLanguageMode,
@@ -57,9 +56,6 @@ export function registerSettingsPage(context) {
   });
   elements.clearMapCacheButton?.addEventListener("click", () => {
     clearMapCache().catch(setErrorStatus);
-  });
-  elements.resetAllSettingsButton?.addEventListener("click", () => {
-    resetAllSettingsAndCaches().catch(setErrorStatus);
   });
   elements.themeChoiceButtons.forEach((button) => {
     button.addEventListener("click", () => applyThemeMode(button.dataset.themeChoice));
@@ -141,4 +137,96 @@ export function registerSettingsPage(context) {
     (elements.telemetryRefreshStateBtn || document.getElementById("telemetryRefreshStateBtn"))
       ?.addEventListener("click", () => Promise.resolve(refreshTelemetryState({ announce: true })).catch(setErrorStatus));
   }
+}
+
+// Scope the destructive part of a reset to the user's explicit choices.
+// Leave completed domains unchecked on retry, including after a partial error.
+export function setupReset({ trigger, t, domains, estimates, recording }) {
+  const dialog = document.getElementById("resetReview");
+  const form = dialog.querySelector("form");
+  const run = form.querySelector(".primary-button");
+  const cancel = form.querySelector(".ghost-button");
+  const status = dialog.querySelector('[role="status"]');
+  const choices = Array.from(form.querySelectorAll("input"));
+  let busy = false;
+  const note = (key, text) => {
+    const output = form.querySelector(`[data-reset-note="${key}"]`);
+    output.textContent = text || "";
+  };
+  function sync() {
+    run.disabled = busy || !choices.some(control => control.checked && !control.disabled);
+  }
+
+  trigger.addEventListener("click", () => {
+    const summary = estimates();
+    status.textContent = "";
+    run.textContent = t("settings.resetSelected");
+    cancel.textContent = t("plan.compare.cancel");
+    for (const choice of choices) {
+      const key = choice.value;
+      const skip = key === "log" && recording();
+      choice.checked = false;
+      choice.disabled = skip;
+      note(key, skip ? t("settings.resetBusy") : summary[key]);
+    }
+    sync();
+    dialog.showModal();
+    dialog.scrollTop = 0;
+  });
+  form.addEventListener("change", sync);
+  cancel.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("cancel", event => { if (busy) event.preventDefault(); });
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (busy || run.disabled) return;
+    const selected = choices.filter(control => control.checked && !control.disabled);
+    for (const control of choices) control.disabled = true;
+    busy = true;
+    trigger.disabled = run.disabled = cancel.disabled = true;
+    run.textContent = t("settings.resetAllWorking");
+    const outcomes = new Map();
+    try {
+      for (const choice of selected) {
+        const key = choice.value;
+        if (key === "preferences" && (outcomes.get("map") === "failed" || outcomes.get("fr24") === "failed")) {
+          outcomes.set(key, "deferred");
+          continue;
+        }
+        try {
+          const result = await domains[key]();
+          outcomes.set(key, result === false ? "busy" : "done");
+          choice.checked = result === false;
+        } catch {
+          outcomes.set(key, "failed");
+        }
+      }
+    } finally {
+      busy = false;
+      trigger.disabled = cancel.disabled = false;
+      for (const choice of choices) {
+        choice.disabled = choice.value === "log" && recording();
+        const result = outcomes.get(choice.value);
+        if (result) note(choice.value, t("settings.reset." + result));
+      }
+      const complete = selected.length === [...outcomes.values()].filter(item => item === "done").length;
+      status.textContent = t(complete ? "settings.resetDone" : "settings.resetPartial");
+      run.textContent = t(complete ? "settings.resetSelected" : "settings.resetRetry");
+      cancel.textContent = t("map.done");
+      sync();
+      cancel.focus();
+    }
+  });
+}
+
+export function installSettingsShortcuts(openMaps) {
+  document.getElementById("settingsShortcuts").addEventListener("click", event => {
+    const shortcut = event.target.closest("button");
+    if (!shortcut) return;
+    if (shortcut.id === "currentMap") return openMaps("manage");
+    const target = document.getElementById(shortcut.dataset.settingsTarget);
+    if (!target) return;
+    target.scrollIntoView({ block: "start" });
+    const first = target.querySelector('button:not([disabled]),input:not([disabled]),summary');
+    first?.focus({ preventScroll: true });
+  });
 }

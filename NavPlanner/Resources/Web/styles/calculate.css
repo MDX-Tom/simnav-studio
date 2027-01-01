@@ -1,0 +1,259 @@
+.calculate-section > .section-label {
+  display: none;
+}
+
+.calc-overview {
+  container-type: inline-size;
+  font-variant-numeric: tabular-nums;
+}
+
+.calc-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 13px;
+}
+
+#calcPlanNotice {
+  margin-bottom: 10px;
+  padding-inline-start: 8px;
+  border-inline-start: 3px solid var(--accent-2);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.4;
+  font-weight: 750;
+}
+
+#calcFillMinFuelNotice {
+  margin-top: 6px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text);
+}
+
+#calcFillMinFuelBtn:disabled {
+  cursor: default;
+  background: var(--panel-soft);
+  border-color: var(--border-soft);
+  color: var(--muted);
+}
+
+.calculate-weight-section {
+  container-type: inline-size;
+}
+
+.calculate-weight-field .calculate-ticks-minmax {
+  display: flex;
+  justify-content: space-between;
+}
+
+.calculate-weight-field .calculate-ticks-minmax span {
+  position: static;
+  justify-items: start;
+  transform: none;
+}
+
+.calculate-weight-field .calculate-ticks-minmax span:last-child {
+  justify-items: end;
+}
+
+.calculate-weight-field .calculate-ticks-minmax span b {
+  transform: none;
+}
+
+@container (max-width: 284px) {
+  .calculate-weight-section .calculate-weight-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+#calcEstimateAircraft {
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 760;
+}
+
+.calc-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+  margin: 12px 0;
+}
+
+@container (min-width: 390px) {
+  .calc-metrics {
+    grid-template-columns: 0.9fr 0.9fr 1.1fr 1.1fr;
+  }
+}
+
+.calc-metrics dt {
+  color: var(--muted);
+  font-weight: 650;
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+.calc-metrics dd {
+  margin: 2px 0 0;
+  color: var(--text);
+  font-size: clamp(14px, 4.7cqi, 17px);
+  font-weight: 780;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.calc-overview .is-short {
+  color: var(--danger);
+  font-weight: 800;
+}
+
+#calcOrigins {
+  display: grid;
+  gap: 4px;
+  padding-top: 9px;
+  border-top: 1px solid var(--border-soft);
+}
+
+#calcOrigins .calculate-source-row {
+  grid-template-columns: minmax(0, 1fr) minmax(140px, 52%);
+  align-items: center;
+  gap: 5px;
+  margin: 0 0 2px;
+}
+
+#calcOrigins .calculate-source-row > span,
+#calcOrigins .calculate-source-choice {
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+#calcOrigins .calculate-source-choice {
+  min-height: 30px;
+  padding: 0 3px;
+}
+
+#calcOrigins > div:empty,
+#calcCompare[hidden] {
+  display: none;
+}
+
+#calcStatusText,
+#calcTerrainOrigin,
+#calcAlternateOrigin,
+#calcTrialNotice {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+#calcStatusText {
+  color: var(--text);
+}
+
+#calcAlternateOrigin.is-unresolved {
+  color: var(--accent-2);
+}
+
+.calc-packs .calculate-aircraft-limits,
+.calc-packs .calc-perf-pack-actions {
+  margin: 0;
+}
+
+.calc-packs .calc-perf-pack-actions {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 105px), 1fr));
+}
+
+#calcCompare table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.35;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+#calcCompare th,
+#calcCompare td {
+  padding: 4px 0;
+}
+
+#calcCompare th[scope="row"] {
+  text-align: left;
+  color: var(--muted);
+  font-weight: 650;
+}
+
+#calcCompare input {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 92%;
+  max-width: 106px;
+  margin: 0;
+  padding: 4px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+#calcCompare input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+@container (max-width: 246px) {
+  #calcOrigins .calculate-source-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #calcCompare .plan-utility-body {
+    padding-inline: 6px;
+  }
+
+  #calcCompare table,
+  #calcCompare thead,
+  #calcCompare tbody {
+    display: block;
+  }
+
+  #calcCompare tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: center;
+    text-align: center;
+  }
+
+  #calcCompare thead td {
+    display: none;
+  }
+
+  #calcCompare th[scope="row"] {
+    text-align: center;
+    grid-column: 1 / -1;
+    padding-bottom: 0;
+    border-top: 1px solid var(--border-soft);
+  }
+
+  #calcCompare input {
+    width: 100%;
+    padding-inline: 1px;
+    text-align: center;
+    appearance: textfield;
+    -moz-appearance: textfield;
+  }
+
+  #calcCompare input::-webkit-inner-spin-button {
+    appearance: none;
+    -webkit-appearance: none;
+  }
+}
+
+html[data-platform="ios"] #calcCompare input {
+  font-size: 16px;
+}

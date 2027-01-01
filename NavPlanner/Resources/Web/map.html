@@ -11,7 +11,7 @@
       })();
     </script>
     <meta name="simnav-write-token" content="__SIMNAV_WRITE_TOKEN__" />
-    <meta name="navplanner-resource-version" content="20261228-offline-atlas-v145" />
+    <meta name="navplanner-resource-version" content="20261229-workbench-v150" />
     <title>SimNav Studio</title>
     <link data-simnav-runtime-icon="true" rel="icon" href="/app-icons/style1-day-medium.png" />
     <script>
@@ -92,101 +92,147 @@
     <link rel="stylesheet" href="/styles/log.css" />
     <link rel="stylesheet" href="/styles/log-profile.css" />
     <link rel="stylesheet" href="/styles/log-library.css" />
+    <link rel="stylesheet" href="/styles/calculate.css" />
   </head>
   <body data-mobile-tab="plan">
+    <dialog id="resetReview" class="workbench-dialog" aria-labelledby="resetTitle">
+      <form>
+        <h2 id="resetTitle" data-i18n="settings.resetAll">重置与清理</h2>
+        <p data-i18n="settings.protected">保留数据库、离线图包、性能包、记录及收藏的航迹。</p>
+        <label><input type="checkbox" value="map" /><span data-i18n="settings.mapCache">在线地图缓存</span><small data-reset-note="map"></small></label>
+        <label><input type="checkbox" value="fr24" /><span data-i18n="settings.resetFR">未收藏的 FR24 缓存</span><small data-reset-note="fr24"></small></label>
+        <label><input type="checkbox" value="log" /><span data-i18n="settings.resetLog">记录偏好</span><small data-reset-note="log"></small></label>
+        <label><input type="checkbox" value="connection" /><span data-i18n="settings.resetUDP">停止跟飞、关闭 UDP 并清空尾迹</span><small data-reset-note="connection"></small></label>
+        <label><input type="checkbox" value="preferences" /><span data-i18n="settings.resetPrefs">界面、地图、单位和输入偏好</span><small data-reset-note="preferences"></small></label>
+        <p role="status" aria-live="polite"></p>
+        <footer>
+          <button type="button" class="ghost-button" data-i18n="plan.compare.cancel">取消</button>
+          <button type="submit" class="primary-button" data-i18n="settings.resetSelected">重置所选</button>
+        </footer>
+      </form>
+    </dialog>
+    <dialog id="queryPickTrack" class="workbench-dialog" aria-labelledby="queryPickTrackTitle">
+      <form method="dialog">
+        <h2 id="queryPickTrackTitle" data-i18n="query.chooseTrack">选择航迹</h2>
+        <select aria-labelledby="queryPickTrackTitle" autofocus></select>
+        <footer>
+          <button value="cancel" class="ghost-button" data-i18n="plan.compare.cancel">取消</button>
+          <button value="select" class="primary-button" data-i18n="query.useTrack">显示航迹</button>
+        </footer>
+      </form>
+    </dialog>
+    <dialog id="draftConfirmation" class="workbench-dialog" aria-labelledby="draftTitle">
+      <form method="dialog">
+        <h2 id="draftTitle" data-i18n="plan.loadDraft">载入未完成的草稿？</h2>
+        <p data-i18n="plan.draftOnly">草稿缺少起降点，载入后需要重新计算。当前计划可通过撤销找回。</p>
+        <footer>
+          <button value="cancel" class="ghost-button" data-i18n="plan.compare.cancel" autofocus>取消</button>
+          <button value="apply" class="primary-button" data-i18n="plan.applyDraft">载入草稿</button>
+        </footer>
+      </form>
+    </dialog>
+    <dialog id="planComparison" class="workbench-dialog" aria-labelledby="planCompareTitle">
+      <form method="dialog">
+        <h2 id="planCompareTitle" data-i18n="plan.compare.title">确认计划变更</h2>
+        <dl></dl>
+        <p data-i18n="plan.compare.note">时间与油量为无风估算。取消后保留原计划。</p>
+        <p data-i18n="plan.compare.edits" hidden>应用后将替换待计算的输入。可撤销。</p>
+        <footer>
+          <button value="cancel" type="submit" class="ghost-button" data-i18n="plan.compare.cancel" autofocus>取消</button>
+          <button value="apply" type="submit" class="primary-button" data-i18n="plan.compare.accept">应用新计划</button>
+        </footer>
+      </form>
+    </dialog>
+    <dialog id="mapLayerDialog" class="workbench-dialog" aria-labelledby="mapLayerTitle">
+      <form method="dialog">
+        <h2 id="mapLayerTitle" data-i18n="map.layerMenu">地图图层</h2>
+        <div id="mapLayerList"></div>
+        <footer><button class="primary-button" data-i18n="map.done">完成</button></footer>
+      </form>
+    </dialog>
     <div class="shell">
       <aside class="panel planner-panel">
-        <section>
+        <section class="plan-form">
           <div class="section-label" data-i18n="nav.plan">计划</div>
-          <label class="field-label" for="departureInput" data-i18n="plan.departureAirport">起飞机场</label>
-          <div class="search-wrap">
-            <input id="departureInput" autocomplete="off" placeholder="ICAO / IATA / 航点" data-i18n-placeholder="plan.airportPlaceholder" />
-            <div class="search-results hidden" id="departureResults"></div>
-          </div>
-
-          <div class="plan-airport-swap-row">
-            <label class="field-label" for="arrivalInput" data-i18n="plan.arrivalAirport">到达机场</label>
-            <button
-              id="swapAirportsBtn"
-              class="plan-airport-swap-btn"
-              type="button"
-              title="互换起降机场"
-              aria-label="互换起降机场"
-              data-i18n-title="plan.swapAirports"
-              data-i18n-title-zh="互换起降机场"
-              data-i18n-title-en="Swap departure and arrival"
-              data-i18n-aria-label="plan.swapAirports"
-              data-i18n-aria-label-zh="互换起降机场"
-              data-i18n-aria-label-en="Swap departure and arrival"
-            >⇄</button>
-          </div>
-          <div class="search-wrap">
-            <input id="arrivalInput" autocomplete="off" placeholder="ICAO / IATA / 航点" data-i18n-placeholder="plan.airportPlaceholder" />
-            <div class="search-results hidden" id="arrivalResults"></div>
-          </div>
-
-          <div class="plan-altn-row">
-            <label class="field-label" for="alternateInput" data-i18n="plan.alternateAirport" data-i18n-zh="备降机场 (ALTN)" data-i18n-en="Alternate (ALTN)">备降机场 (ALTN)</label>
+          <div class="plan-endpoints">
             <div class="search-wrap">
-              <input
-                id="alternateInput"
-                autocomplete="off"
-                placeholder="可选，例如 ZBYN"
-                data-i18n-placeholder="plan.alternatePlaceholder"
-                data-i18n-placeholder-zh="可选，例如 ZBYN"
-                data-i18n-placeholder-en="Optional, e.g. ZBYN"
-              />
-              <div class="search-results hidden" id="alternateResults"></div>
+              <label class="field-label" for="departureInput" data-i18n="plan.departureAirport">起飞机场</label>
+              <input id="departureInput" autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="ICAO / IATA" />
+              <div class="search-results hidden" id="departureResults"></div>
+            </div>
+            <button id="swapAirportsBtn" class="plan-airport-swap-btn" type="button"
+                title="互换起降机场" aria-label="互换起降机场"
+                data-i18n-title="plan.swapAirports" data-i18n-aria-label="plan.swapAirports">⇄</button>
+            <div class="search-wrap">
+              <label class="field-label" for="arrivalInput" data-i18n="plan.arrivalAirport">到达机场</label>
+              <input id="arrivalInput" autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="ICAO / IATA" />
+              <div class="search-results hidden" id="arrivalResults"></div>
             </div>
           </div>
-
-          <label class="field-label" for="manualInput" data-i18n="plan.manualAirport">手动机场</label>
-          <div class="search-wrap">
-            <input id="manualInput" autocomplete="off" placeholder="仅用于查看 SID / STAR / APPROACH" data-i18n-placeholder="plan.manualPlaceholder" />
-            <div class="search-results hidden" id="manualResults"></div>
+          <div class="plan-route-caption">
+            <label class="field-label" for="routeInput" data-i18n="plan.route">航路</label>
+            <span id="planDraftState" hidden></span>
           </div>
-          <div class="plan-runway-grid">
-            <div>
-              <label class="field-label" data-i18n="plan.departureRunway">起飞跑道</label>
-              <div id="planDepartureRunway" class="button-choice-group"></div>
-            </div>
-            <div>
-              <label class="field-label" data-i18n="plan.arrivalRunway">到达跑道</label>
-              <div id="planArrivalRunway" class="button-choice-group"></div>
-            </div>
-          </div>
-
-          <label class="field-label" for="routeInput" data-i18n="plan.route">航路</label>
           <div class="route-input-wrap">
-            <textarea
-              id="routeInput"
-              rows="4"
-              placeholder=""
-            ></textarea>
+            <textarea id="routeInput" rows="2" spellcheck="false" autocapitalize="characters"
+              placeholder="留空自动规划" data-i18n-placeholder="plan.autoShort"></textarea>
           </div>
-
           <div class="button-row">
             <button id="planButton" class="primary-button" data-i18n="plan.buildRoute">计算并绘制</button>
-            <button id="recalculateButton" class="ghost-button" data-i18n="plan.recalculate">重新计算</button>
-            <button id="planClearTrackButton" class="ghost-button" type="button" data-i18n="query.clearTrack">清除轨迹绘制</button>
+            <button id="stopRequestButton" class="status-action" type="button" hidden disabled
+                data-i18n="plan.stopTaskShort" data-i18n-aria-label="plan.stopTask" aria-label="停止当前任务">处理中 · 停止</button>
           </div>
-          <div class="reset-replan-row">
-            <button id="resetAndReplanButton" class="ghost-button danger-button reset-replan-button" type="button" data-i18n="plan.resetAndReplan">重置并重新规划</button>
-          </div>
-          <div class="helper-text" data-i18n="plan.autoRouteHint">留空航路以自动规划整条航路，或在航点间输入'***'以自动规划航路片段</div>
-          <div id="planStatus" class="status" data-status-kind="info" aria-live="polite" aria-atomic="true">
+          <div id="planStatus" data-waiting="true" class="status" data-status-kind="info" aria-live="polite" aria-atomic="true">
             <span class="status-indicator" aria-hidden="true"></span>
             <span id="statusText" class="status-message" data-i18n="status.waitingRoute">等待输入航路。</span>
-            <button
-              id="stopRequestButton"
-              class="status-action hidden"
-              type="button"
-              disabled
-              data-i18n="plan.stopTaskShort"
-              data-i18n-aria-label="plan.stopTask"
-              aria-label="停止当前任务"
-            >停止</button>
           </div>
+
+          <details id="planOptions" class="plan-utility-details">
+            <summary>
+              <span data-i18n="plan.options">跑道与备降</span>
+              <span id="planOptionsValue"></span>
+            </summary>
+            <div class="plan-utility-body">
+              <div class="plan-altn-row">
+                <label class="field-label" for="alternateInput" data-i18n="plan.alternateAirport" data-i18n-zh="备降机场 (ALTN)" data-i18n-en="Alternate (ALTN)">备降机场 (ALTN)</label>
+                <div class="search-wrap">
+                  <input
+                    id="alternateInput"
+                    autocomplete="off"
+                    placeholder="可选，例如 ZBYN"
+                    data-i18n-placeholder="plan.alternatePlaceholder"
+                    data-i18n-placeholder-zh="可选，例如 ZBYN"
+                    data-i18n-placeholder-en="Optional, e.g. ZBYN"
+                  />
+                  <div class="search-results hidden" id="alternateResults"></div>
+                </div>
+              </div>
+
+              <label class="field-label" for="manualInput" data-i18n="plan.manualAirport">手动机场</label>
+              <div class="search-wrap">
+                <input id="manualInput" autocomplete="off" placeholder="仅用于查看 SID / STAR / APPROACH" data-i18n-placeholder="plan.manualPlaceholder" />
+                <div class="search-results hidden" id="manualResults"></div>
+              </div>
+              <div class="plan-runway-grid">
+                <div>
+                  <label class="field-label" data-i18n="plan.departureRunway">起飞跑道</label>
+                  <div id="planDepartureRunway" class="button-choice-group"></div>
+                </div>
+                <div>
+                  <label class="field-label" data-i18n="plan.arrivalRunway">到达跑道</label>
+                  <div id="planArrivalRunway" class="button-choice-group"></div>
+                </div>
+              </div>
+              <div class="plan-secondary-actions">
+                <button id="recalculateButton" class="ghost-button" data-i18n="plan.recalculate">重新计算</button>
+                <button id="planClearTrackButton" class="ghost-button" type="button" data-i18n="query.clearTrack">清除轨迹绘制</button>
+              </div>
+              <div class="reset-replan-row">
+                <button id="resetAndReplanButton" class="ghost-button danger-button reset-replan-button" type="button" data-i18n="plan.resetAndReplan">重置并重新规划</button>
+              </div>
+              <div class="helper-text" data-i18n="plan.autoRouteHint">留空航路以自动规划整条航路，或在航点间输入'***'以自动规划航路片段</div>
+            </div>
+          </details>
 
           <details id="planWaypointEditorDetails" class="plan-utility-details">
             <summary data-i18n="plan.waypointEditor.title" data-i18n-zh="航路点编辑与绕飞" data-i18n-en="Route Waypoints &amp; Avoid">航路点编辑与绕飞</summary>
@@ -194,7 +240,7 @@
               <div id="waypointEditorChips" class="waypoint-editor-chips" aria-live="polite"></div>
               <div class="plan-simbrief-row">
                 <input
-                  id="customCoordInput"
+                  id="customCoordInput" data-i18n-aria-label="plan.coordinate"
                   autocomplete="off"
                   spellcheck="false"
                   placeholder="自定义经纬度，如 5030N/02000W"
@@ -220,7 +266,7 @@
             <div class="plan-utility-body">
               <div class="plan-simbrief-row">
                 <input
-                  id="simbriefUsernameInput"
+                  id="simbriefUsernameInput" data-i18n-aria-label="plan.simbrief.label"
                   autocomplete="off"
                   spellcheck="false"
                   placeholder="SimBrief Pilot ID / 用户名"
@@ -327,7 +373,7 @@
               <strong>----</strong>
             </button>
           </div>
-          <div class="airport-placeholder" id="airportEmpty" data-i18n="airport.empty">选择上方机场槽位后搜索，或从机场弹窗设置。</div>
+          <button type="button" class="airport-placeholder" id="airportEmpty" data-i18n="airport.empty">搜索机场</button>
           <div class="airport-panels hidden" id="airportPanels">
             <div class="airport-details" id="departureAirportDetails">
               <div class="subheading" data-i18n="airport.departureAirport">起飞机场</div>
@@ -341,7 +387,7 @@
               <div class="airport-meta" id="departureAirportMeta"></div>
               <div class="airport-metar-card hidden" id="departureMetarCard" aria-live="polite"></div>
               <div class="detail-block">
-                <div class="subheading" data-i18n="airport.runways">跑道</div>
+                <div class="subheading" data-i18n="airport.planRunways">跑道 · 点选用于计划</div>
                 <div id="departureRunwayList"></div>
               </div>
               <div class="detail-block">
@@ -350,7 +396,7 @@
               </div>
               <div class="detail-block">
                 <div class="subheading" data-i18n="airport.procedures">程序</div>
-                <label class="field-label" data-i18n="airport.runwayFilter">跑道筛选</label>
+                <label class="field-label" data-i18n="airport.planFilter">计划跑道与程序筛选</label>
                 <div id="departureRunwaySelect" class="button-choice-group"></div>
                 <div class="procedure-grid">
                   <div>
@@ -386,7 +432,7 @@
               <div class="airport-meta" id="arrivalAirportMeta"></div>
               <div class="airport-metar-card hidden" id="arrivalMetarCard" aria-live="polite"></div>
               <div class="detail-block">
-                <div class="subheading" data-i18n="airport.runways">跑道</div>
+                <div class="subheading" data-i18n="airport.planRunways">跑道 · 点选用于计划</div>
                 <div id="arrivalRunwayList"></div>
               </div>
               <div class="detail-block">
@@ -395,7 +441,7 @@
               </div>
               <div class="detail-block">
                 <div class="subheading" data-i18n="airport.procedures">程序</div>
-                <label class="field-label" data-i18n="airport.runwayFilter">跑道筛选</label>
+                <label class="field-label" data-i18n="airport.planFilter">计划跑道与程序筛选</label>
                 <div id="arrivalRunwaySelect" class="button-choice-group"></div>
                 <div class="procedure-grid">
                   <div>
@@ -527,25 +573,31 @@
             <div class="settings-row">
               <div>
                 <strong id="fr24QueryTitle" data-i18n="query.title">FR24 航班查询</strong>
+                <span id="queryTrackSummary" hidden></span>
                 <span id="fr24QueryStatus" data-i18n="query.statusInitial">填好起飞和到达机场后，可查询该航线的最新 FR24 航班。</span>
               </div>
               <div class="query-primary-actions">
                 <button id="fr24SearchButton" class="primary-button compact-button" type="button" data-i18n="query.search">查询</button>
                 <button id="fr24ImportGPXButton" class="ghost-button compact-button" type="button" data-i18n="query.importGPX">手动导入</button>
-                <button id="fr24MatchImportedButton" class="ghost-button compact-button" type="button" data-i18n="query.matchImported" disabled>拟合当前轨迹</button>
-                <button id="fr24ClearTrackButton" class="ghost-button compact-button" type="button" data-i18n="query.clearTrack">清除轨迹绘制</button>
-                <button id="fr24RestoreMatchButton" class="ghost-button compact-button multiline-button-label" type="button" data-i18n="query.restoreMatch">还原<br />轨迹匹配</button>
+                <button id="queryCancelMatch" class="ghost-button compact-button" type="button" data-i18n="query.cancelMatch" hidden>取消拟合</button>
+                <button id="fr24MatchImportedButton" hidden class="primary-button compact-button" type="button" data-i18n="query.matchImported" disabled>拟合当前轨迹</button>
+                <button id="fr24ClearTrackButton" hidden class="ghost-button compact-button" type="button" data-i18n="query.clearTrack">清除轨迹绘制</button>
+                <button id="fr24RestoreMatchButton" hidden class="ghost-button compact-button multiline-button-label" type="button" data-i18n="query.restoreMatch">还原<br />轨迹匹配</button>
               </div>
             </div>
           </div>
 
           <div class="query-card query-manual-flight-card">
-            <div class="subheading" data-i18n="query.manualHistoryTitle">手动航班历史</div>
+            <label class="subheading" for="fr24ManualHistoryInput" data-i18n="query.manualHistoryTitle">手动航班历史</label>
             <div class="query-manual-flight-grid">
               <input id="fr24ManualHistoryInput" autocomplete="off" spellcheck="false" placeholder="航班号或 flightId，例如 CA1519" data-i18n-placeholder="query.manualHistoryPlaceholder" />
               <button id="fr24ManualHistoryButton" class="ghost-button compact-button" type="button" data-i18n="query.manualHistorySearch">查历史</button>
             </div>
             <div class="helper-text" data-i18n="query.manualHistoryHint">可输入航班号查询 FR24 历史页，或输入 flightId 直接生成可下载 / 匹配的单条历史记录。</div>
+          </div>
+
+          <div id="fr24FlightList" class="query-flight-list" aria-live="polite">
+            <div class="query-empty" data-i18n="query.empty">暂无查询结果。</div>
           </div>
 
           <div class="query-card query-access-card">
@@ -580,10 +632,6 @@
             </details>
           </div>
 
-          <div id="fr24FlightList" class="query-flight-list" aria-live="polite">
-            <div class="query-empty" data-i18n="query.empty">暂无查询结果。</div>
-          </div>
-
           <div class="query-card query-cache-card">
             <div class="subheading" data-i18n="query.cache">FR24 轨迹缓存</div>
             <div class="settings-row">
@@ -595,7 +643,7 @@
             <div class="query-cache-search">
               <div class="subheading query-cache-search-title" data-i18n="query.cacheSearchTitle">检索已下载轨迹</div>
               <div class="query-manual-flight-grid">
-                <input id="fr24CacheSearchInput" autocomplete="off" spellcheck="false" placeholder="航班号 / flightId / 机场 / 机型" data-i18n-placeholder="query.cacheSearchPlaceholder" />
+                <input id="fr24CacheSearchInput" data-i18n-aria-label="query.cacheTitle" autocomplete="off" spellcheck="false" placeholder="航班号 / flightId / 机场 / 机型" data-i18n-placeholder="query.cacheSearchPlaceholder" />
                 <button id="fr24CacheSearchButton" class="ghost-button compact-button" type="button" data-i18n="query.cacheSearch">检索缓存</button>
               </div>
               <div class="helper-text" data-i18n="query.cacheSearchHint">只检索本机已下载的 FR24 GPX / playback 缓存；收藏文件不会被一键删除缓存清掉。</div>
@@ -657,7 +705,7 @@
                     <strong id="calcZfwValue">--</strong>
                   </div>
                   <div class="calculate-slider-control">
-                    <input id="calcZfwInput" class="calculate-slider" type="range" min="0" max="1" step="100" value="0" data-i18n-aria-label="calculate.zfw" aria-label="ZFW" />
+                    <input id="calcZfwInput" class="calculate-slider" type="range" min="0" max="1" step="1" value="0" data-i18n-aria-label="calculate.zfw" aria-label="ZFW" />
                   </div>
                   <div id="calcZfwTicks" class="calculate-ticks calculate-ticks-minmax"></div>
                 </div>
@@ -667,7 +715,7 @@
                     <strong id="calcFuelValue">--</strong>
                   </div>
                   <div class="calculate-slider-control">
-                    <input id="calcFuelInput" class="calculate-slider" type="range" min="0" max="1" step="100" value="0" data-i18n-aria-label="calculate.fuelOnBoard" aria-label="携带燃油" />
+                    <input id="calcFuelInput" class="calculate-slider" type="range" min="0" max="1" step="1" value="0" data-i18n-aria-label="calculate.fuelOnBoard" aria-label="携带燃油" />
                   </div>
                   <div id="calcFuelTicks" class="calculate-ticks calculate-ticks-minmax"></div>
                 </div>
@@ -690,7 +738,7 @@
                 <strong id="calcCruiseAltitudeValue">FL300</strong>
               </div>
               <div class="calculate-slider-control">
-                <input id="calcCruiseAltitudeInput" class="calculate-slider" type="range" min="10000" max="60000" step="100" value="30000" data-i18n-aria-label="calculate.cruiseAltitude" aria-label="目标巡航高度" />
+                <input id="calcCruiseAltitudeInput" class="calculate-slider" type="range" min="100" max="600" step="1" value="300" data-i18n-aria-label="calculate.cruiseAltitude" aria-label="目标巡航高度" />
               </div>
               <div id="calcCruiseAltitudeTicks" class="calculate-ticks"></div>
             </div>
@@ -816,12 +864,34 @@
         </section>
         <section id="settingsSection" class="detail-tab-panel settings-section hidden" data-detail-panel="settings">
           <div class="section-label" data-i18n="nav.settings">设置</div>
-          <div class="settings-card">
+          <nav id="settingsShortcuts" class="settings-card" aria-label="设置" data-i18n-aria-label="nav.settings">
+            <button id="currentDatabase" data-settings-target="databaseSettings" type="button">
+              <span data-i18n="settings.database">导航数据库</span><strong></strong>
+            </button>
+            <button id="currentMap" type="button">
+              <span data-i18n="settings.maps">地图与离线包</span><strong></strong>
+            </button>
+            <div class="settings-jumps">
+              <button type="button" data-settings-target="appearanceSettings" data-i18n="settings.appearance">外观</button>
+              <button type="button" data-settings-target="sourceSettings" data-i18n="settings.source">图源</button>
+              <button type="button" data-settings-target="logSettings" data-i18n="nav.log">记录</button>
+              <button type="button" data-settings-target="connectionSettings" data-i18n="settings.connection">连接</button>
+              <button type="button" data-settings-target="resetSettings" data-i18n="settings.cleanup">清理</button>
+            </div>
+          </nav>
+          <div class="settings-card" id="appearanceSettings">
             <div class="subheading" data-i18n="settings.appearance">外观</div>
             <div class="theme-choice-group" role="radiogroup" aria-label="外观模式" data-i18n-aria-label="settings.appearanceMode">
               <button class="theme-choice active" type="button" role="radio" aria-checked="true" data-theme-choice="system" data-i18n="theme.system">系统自动</button>
               <button class="theme-choice" type="button" role="radio" aria-checked="false" data-theme-choice="day" data-i18n="theme.day">日间</button>
               <button class="theme-choice" type="button" role="radio" aria-checked="false" data-theme-choice="night" data-i18n="theme.night">夜间</button>
+            </div>
+            <div class="phone-layout-choice">
+              <label for="phoneLandscape" data-i18n="settings.phoneLayout">手机横屏</label>
+              <select id="phoneLandscape">
+                <option value="single" data-i18n="settings.onePanel">地图 + 单面板</option>
+                <option value="three" data-i18n="settings.threePanels">三栏</option>
+              </select>
             </div>
             <div class="dark-map-setting">
               <div class="settings-row dark-map-setting-row">
@@ -834,7 +904,7 @@
                   <span class="settings-switch-track" aria-hidden="true"><i></i></span>
                 </label>
               </div>
-              <div class="helper-text" data-i18n="settings.darkMapHint">默认关闭：夜间界面继续使用与日间相同的地图。开启后只请求图源原生暗色瓦片，不使用深色滤镜；当前地图不支持时会自动切换到 ArcGIS。</div>
+              <div class="helper-text" data-i18n="settings.darkMapHint">默认关闭：夜间界面继续使用与日间相同的地图。开启后只请求图源原生暗色瓦片，不使用深色滤镜；在线图源不支持时切换到 ArcGIS，离线栅格保留原图。</div>
             </div>
             <div class="level-control ui-zoom-control">
               <div class="settings-row">
@@ -892,7 +962,7 @@
             <div class="helper-text" data-i18n="settings.appIconHint">先选择图标风格，再选择日间或夜间的高饱和、默认或柔和版本。</div>
           </div>
 
-          <div class="settings-card map-selection-card">
+          <div class="settings-card map-selection-card" id="sourceSettings">
             <div class="subheading" data-i18n="settings.mapSelection">地图选择</div>
             <div class="map-source-choice-group" role="radiogroup" aria-label="地图模式" data-i18n-aria-label="settings.mapSelectionMode">
               <button class="map-source-choice active" type="button" role="radio" aria-checked="true" data-map-source-choice="online">
@@ -1012,7 +1082,7 @@
             <div class="helper-text" data-i18n="settings.pressureUnitHint">影响计算页起降机场 QNH 显示；默认 inHg，内部气象计算仍使用 hPa。</div>
           </div>
 
-          <div class="settings-card">
+          <div class="settings-card" id="databaseSettings">
             <div class="subheading" data-i18n="settings.database">导航数据库</div>
             <div class="settings-row">
               <div>
@@ -1021,7 +1091,8 @@
               </div>
               <button id="selectDatabaseButton" class="ghost-button compact-button" type="button" data-i18n="settings.chooseS3db">选择 s3db</button>
             </div>
-            <div class="helper-text" data-i18n="settings.databaseHint">支持从“文件”中选择 .s3db / .sqlite / .db，导入后核心查询会切换到新的本地数据库。</div>
+            <div id="databaseProgress" role="status" hidden></div>
+            <div class="helper-text" data-i18n="settings.databaseHint">支持从“文件”中选择 .s3db / .sqlite / .sqlite3 / .db，导入成功后切换到新数据库。</div>
             <div class="database-manager">
               <div class="settings-row">
                 <div>
@@ -1030,7 +1101,7 @@
                 </div>
               </div>
               <div class="database-search-row">
-                <input id="databaseSearchInput" autocomplete="off" spellcheck="false" placeholder="搜索数据库、AIRAC 或修订" data-i18n-placeholder="database.searchPlaceholder" />
+                <input id="databaseSearchInput" data-i18n-aria-label="database.searchPlaceholder" autocomplete="off" spellcheck="false" placeholder="搜索数据库、AIRAC 或修订" data-i18n-placeholder="database.searchPlaceholder" />
                 <button id="refreshDatabaseListButton" class="ghost-button compact-button" type="button" data-i18n="common.refreshStatus">刷新状态</button>
                 <button id="restoreBundledDatabaseButton" class="ghost-button compact-button" type="button" data-i18n="database.restoreBuiltIn">恢复内置库</button>
               </div>
@@ -1050,7 +1121,7 @@
           </div>
 
           <div id="logSettings" class="settings-card"></div>
-          <div class="settings-card telemetry-settings-card">
+          <div class="settings-card telemetry-settings-card" id="connectionSettings">
             <div class="subheading" data-i18n="settings.telemetryTitle" data-i18n-zh="模拟器实时跟飞 (UDP 遥测)" data-i18n-en="Live Flight Telemetry (Local UDP)">模拟器实时跟飞 (UDP 遥测)</div>
             <div class="settings-row">
               <div>
@@ -1077,15 +1148,15 @@
             <p class="project-repository"><span data-i18n="settings.githubRepository">项目 GitHub 仓库：</span> <a href="https://github.com/MDX-Tom/simnav-studio" rel="noopener noreferrer">https://github.com/MDX-Tom/simnav-studio</a></p>
           </div>
 
-          <div class="settings-card reset-all-card">
+          <div class="settings-card reset-all-card" id="resetSettings">
             <div class="subheading" data-i18n="settings.resetAll">重置与清理</div>
-            <div class="helper-text" data-i18n="settings.resetAllHint">恢复外观、UI 缩放、语言、重量单位、修正海压单位、图标和地图设置默认值，并清理在线地图缓存与 FR24 轨迹缓存；不会删除导航数据库或离线地图包。</div>
-            <button id="resetAllSettingsButton" class="ghost-button compact-button danger-button reset-all-button" type="button" data-i18n="settings.resetAllButton">重置所有设置并删除全部缓存</button>
+            <div class="helper-text" data-i18n="settings.resetAllHint">按需恢复偏好、停用连接或清理缓存，保留本地数据与收藏。</div>
+            <button id="resetAllSettingsButton" class="ghost-button compact-button danger-button reset-all-button" type="button" data-i18n="settings.resetAllButton" aria-haspopup="dialog">选择重置项目</button>
           </div>
         </section>
       </aside>
 
-      <div id="mobilePanelDragHandle" class="mobile-panel-drag-handle" role="separator" aria-orientation="horizontal" aria-label="调整下方面板高度" data-i18n-aria-label="mobile.dragHandle">
+      <div id="mobilePanelDragHandle" tabindex="0" class="mobile-panel-drag-handle" role="separator" aria-orientation="horizontal" aria-label="调整下方面板高度" data-i18n-aria-label="mobile.dragHandle">
         <span aria-hidden="true"></span>
       </div>
 

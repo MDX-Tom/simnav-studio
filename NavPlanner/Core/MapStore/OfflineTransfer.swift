@@ -30,7 +30,7 @@ final class OfflineTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendab
     private let cache: SimNavOnlineTileCache?
     private let checkEdition: Bool
     private let resolveEdition: (String) throws -> OfflineQuote
-    private let save: ([OfflineAtlas.Tile]) throws -> Void
+    private let save: ([OfflineAtlas.Tile]) throws -> Int
     private let complete: (OfflineAtlasError?) -> OfflineAtlasError?
     private let configuration: URLSessionConfiguration
     private var session: URLSession?
@@ -40,7 +40,12 @@ final class OfflineTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendab
     private var batchBytes = 0
     private var index = 0
     private var vectorBytes = 0
+    // The local DEM cap includes promoted PNGs. Traffic counters do not.
     private var terrainBytes = 0
+    private var promotedBytes = 0
+    private var networkBytes = 0
+    private var metadataBytes = 0
+    private var savedBytes = 0
     private var promoted = 0
     private var saved = 0
     private var stopped = false
@@ -50,7 +55,7 @@ final class OfflineTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendab
 
     init(quote: OfflineQuote, cache: SimNavOnlineTileCache?, configuration: URLSessionConfiguration,
          checkEdition: Bool, resolveEdition: @escaping (String) throws -> OfflineQuote,
-         save: @escaping ([OfflineAtlas.Tile]) throws -> Void,
+         save: @escaping ([OfflineAtlas.Tile]) throws -> Int,
          complete: @escaping (OfflineAtlasError?) -> OfflineAtlasError?) {
         self.quote = quote
         self.cache = cache
@@ -65,6 +70,7 @@ final class OfflineTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendab
         work.qualityOfService = .utility
         work.maxConcurrentOperationCount = 1
         report["id"] = quote.pack.id
+        report["transfer_id"] = UUID().uuidString.lowercased()
         report["name"] = quote.pack.name
         report["running"] = true
         report["download_workers"] = Self.workers
@@ -118,13 +124,18 @@ final class OfflineTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendab
     private func refresh(reason: OfflineAtlasError? = nil) {
         let reused = quote.pack.total - quote.missing.count
         let seconds = max(0.1, Date().timeIntervalSince(started))
-        let received = vectorBytes + terrainBytes
+        let reserved = outstandingBytes(terrain: false) + outstandingBytes(terrain: true)
         lock.lock()
         defer { lock.unlock() }
         report["downloaded"] = reused + saved
         report["skipped"] = reused + promoted
-        report["bytes_downloaded"] = received
-        report["bytes_per_second"] = Int(Double(received) / seconds)
+        report["bytes_downloaded"] = vectorBytes + terrainBytes - promotedBytes
+        report["network_bytes"] = networkBytes
+        report["metadata_bytes"] = metadataBytes
+        report["cache_bytes"] = promotedBytes
+        report["bytes_saved"] = savedBytes
+        report["reserved_bytes"] = reserved
+        report["bytes_per_second"] = Int(Double(networkBytes) / seconds)
         report["active_downloads"] = pending.count
         report["running"] = !stopped
         report["partial"] = stopped && saved < quote.missing.count
@@ -136,7 +147,7 @@ final class OfflineTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendab
 
     private func flush() throws {
         guard !batch.isEmpty else { return }
-        try save(batch)
+        savedBytes += try save(batch)
         saved += batch.count
         batch.removeAll(keepingCapacity: true)
         batchBytes = 0
@@ -196,8 +207,10 @@ final class OfflineTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendab
                             return stop(.terrainLimit)
                         }
                         terrainBytes += data.count
+                        promotedBytes += data.count
                         try accept(data, cell: cell, edition: "terrarium")
                         promoted += 1
+                        if batch.isEmpty { refresh() }
                         continue
                     }
                     guard let url = SimNavOnlineTileCache.providers["terrain_terrarium"]?
@@ -223,6 +236,7 @@ final class OfflineTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendab
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         let task = session.dataTask(with: request)
         pending[task.taskIdentifier] = Request(cell: cell)
+        if cell == nil { refresh() }
         task.resume()
     }
 
@@ -393,6 +407,7 @@ final class OfflineTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendab
                 return
             }
             pending[dataTask.taskIdentifier]?.reservedBytes = reserve
+            refresh()
         }
         completionHandler(.allow)
     }
@@ -401,6 +416,8 @@ final class OfflineTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendab
         let key = dataTask.taskIdentifier
         guard !stopped, let request = pending[key] else { return }
         guard !cancelled else { return stop(.cancelled) }
+        networkBytes += data.count
+        if request.cell == nil { metadataBytes += data.count }
         guard request.bytes.count + data.count <= request.limit else { return stop(.invalidTile) }
         pending[key]?.bytes.append(data)
         if let cell = request.cell {
@@ -415,6 +432,7 @@ final class OfflineTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendab
             }
             if terrain { terrainBytes = received } else { vectorBytes = received }
         }
+        refresh()
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
@@ -427,9 +445,7 @@ final class OfflineTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendab
             } else {
                 let nextEdition = try Self.version(from: request.bytes)
                 let nextQuote = try resolveEdition(nextEdition)
-                let revisedEstimateIncreased = nextQuote.vectorBytes > quote.vectorBytes
-                    || nextQuote.terrainBytes > quote.terrainBytes
-                    || nextQuote.missing.count > quote.missing.count
+                let revisedEstimateIncreased = nextQuote.budget.exceeds(quote.budget)
                 edition = nextEdition
                 quote = nextQuote
                 lock.withLock { report.merge(nextQuote.payload) { _, updated in updated } }

@@ -1,4 +1,5 @@
 import { resolveAlongRouteProgress } from "../shared/route-exchange.js";
+import { createCalcSummary } from "./calc-summary.js";
 
 const BUILTIN_AIRCRAFT_CATALOG = Object.freeze({
   boeing: {
@@ -81,8 +82,10 @@ const BUILTIN_AIRCRAFT_CATALOG = Object.freeze({
 });
 
 const CALC_CUSTOM_PERF_STORAGE_KEY = "simnavCustomPerfPackV1";
+const CALC_CUSTOM_PERF_VERSION = 2;
 const CALC_WEATHER_SNAPSHOT_STORAGE_KEY = "simnavCalculateWeatherSnapshotsV1";
 const CALC_WEATHER_SNAPSHOT_MAX_ENTRIES = 6;
+const CALC_WEATHER_SAMPLING_VERSION = 2;
 const CALC_DEFAULT_COST_INDEX = 35;
 
 let CALC_AIRCRAFT_CATALOG = {};
@@ -101,19 +104,33 @@ function readStorageJson(key, fallback) {
 
 function writeStorageJson(key, value) {
   try {
-    window.localStorage?.setItem(key, JSON.stringify(value));
+    window.localStorage.setItem(key, JSON.stringify(value));
     return true;
   } catch (_) {
     return false;
   }
 }
 
+function manufacturerIdentity(raw) {
+  const name = raw.manufacturer || raw.manufacturerLabel || raw.manufacturerKey;
+  const label = typeof name === "string" ? name.trim() : "";
+  const en = String(name?.en || "").trim();
+  const zh = String(name?.["zh-Hans"] || name?.["zh-CN"] || name?.zh || "").trim();
+  const manufacturerLabel = en || zh ? { en: en || zh, "zh-Hans": zh || en } : label || "custom";
+  // v1's ASCII keys collapsed both Chinese names and mixed labels such
+  // as "Fleet 东" and "Fleet 西". Preserve explicit keys that were not lossy.
+  const storedKey = typeof raw.manufacturerKey === "string" ? raw.manufacturerKey.trim() : "";
+  const normalized = (label || en || zh).normalize("NFC").toLowerCase();
+  const derived = normalized.replace(/[^\p{L}\p{M}\p{N}]+/gu, "_");
+  const oldKey = normalized.replace(/[^a-z0-9]+/g, "_");
+  const manufacturerKey = storedKey && storedKey !== oldKey ? storedKey : derived || "custom";
+  return { manufacturerKey, manufacturerLabel };
+}
+
 function normalizeCustomPerfEntry(raw) {
   if (!raw || typeof raw !== "object") return null;
   const code = String(raw.type || raw.code || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 12);
   if (!code) return null;
-  const rawMfr = String(raw.manufacturer || "custom").trim();
-  const manufacturerKey = rawMfr.toLowerCase().replace(/[^a-z0-9]+/g, "_") || "custom";
   const label = String(raw.label || code).trim().slice(0, 48);
   const oewKg = Number(raw.emptyWeightKg ?? raw.oewKg);
   const zfwKg = Number(raw.maxZeroFuelWeightKg ?? raw.zfwKg);
@@ -130,15 +147,14 @@ function normalizeCustomPerfEntry(raw) {
   const safeMlw = Math.min(Math.max(mlwKg, safeZfw), safeMtow);
   const econMach = Math.min(0.95, Math.max(0.50, Number(raw.defaultCruiseMach ?? raw.econMach) || 0.78));
   const maxMach = Math.min(0.98, Math.max(econMach, Number(raw.maxMach) || (econMach + 0.04)));
-  const defaultCruiseFl = Number(raw.defaultCruiseFl);
+  const defaultCruiseFl = Number(raw.defaultCruiseFl) > 0 ? Number(raw.defaultCruiseFl) : NaN;
   const ceilingFt = Math.min(60000, Math.max(20000, Number(raw.ceilingFt) || (Number.isFinite(defaultCruiseFl) ? Math.max(41000, defaultCruiseFl * 100 + 4000) : 41000)));
   const climbFuelKgH = Number(raw.climbBurnKgHr ?? raw.climbFuelKgH) || Math.round(baseFuelKgH * 1.65);
   const descentFuelKgH = Number(raw.descentBurnKgHr ?? raw.descentFuelKgH) || Math.round(baseFuelKgH * 0.42);
   const taxiKg = Number(raw.taxiFuelKg ?? raw.taxiKg) || Math.max(120, Math.round(baseFuelKgH * 0.09));
   const climbRateFpm = Number(raw.climbRateFpm) || 2200;
   return {
-    manufacturerKey,
-    manufacturerLabel: rawMfr || "Custom",
+    ...manufacturerIdentity(raw),
     code,
     label,
     econMach: Number(econMach.toFixed(2)),
@@ -160,7 +176,7 @@ function normalizeCustomPerfEntry(raw) {
 }
 
 function rebuildAircraftCatalog() {
-  const catalog = {};
+  const catalog = Object.create(null);
   Object.entries(BUILTIN_AIRCRAFT_CATALOG).forEach(([key, entry]) => {
     catalog[key] = {
       label: { ...entry.label },
@@ -171,7 +187,7 @@ function rebuildAircraftCatalog() {
     const key = entry.manufacturerKey;
     if (!catalog[key]) {
       catalog[key] = {
-        label: {
+        label: typeof entry.manufacturerLabel === "object" ? entry.manufacturerLabel : {
           "zh-Hans": key === "custom" ? "自定义机型" : entry.manufacturerLabel,
           en: key === "custom" ? "Custom" : entry.manufacturerLabel,
         },
@@ -188,94 +204,109 @@ function rebuildAircraftCatalog() {
   CALC_AIRCRAFT_CATALOG = catalog;
 }
 
-function loadCustomPerfPacksFromStorage() {
+function storedPerformanceEntries() {
   const stored = readStorageJson(CALC_CUSTOM_PERF_STORAGE_KEY, []);
   const list = Array.isArray(stored) ? stored : Array.isArray(stored?.aircraft) ? stored.aircraft : [];
-  customPerfPackEntries = list.map(normalizeCustomPerfEntry).filter(Boolean);
-  rebuildAircraftCatalog();
+  return list.map(normalizeCustomPerfEntry).filter(Boolean);
 }
 
-loadCustomPerfPacksFromStorage();
+customPerfPackEntries = storedPerformanceEntries();
+rebuildAircraftCatalog();
 
 function weatherSnapshotStore() {
   const parsed = readStorageJson(CALC_WEATHER_SNAPSHOT_STORAGE_KEY, { entries: {} });
-  if (!parsed || typeof parsed !== "object" || !parsed.entries || typeof parsed.entries !== "object") {
+  if (!parsed?.entries || typeof parsed.entries !== "object" || Array.isArray(parsed.entries)) {
     return { entries: {} };
   }
   return parsed;
 }
 
-function routeSnapshotKey(departure, arrival, routeSignature = "") {
-  const dep = String(departure || "").trim().toUpperCase();
-  const arr = String(arrival || "").trim().toUpperCase();
-  if (dep && arr) {
-    return `${dep}-${arr}`;
-  }
-  return String(routeSignature || "").slice(0, 96) || "default";
+function weatherDate(time) {
+  return new Date(/Z$|[+-]\d\d:\d\d$/.test(time) ? time : `${time}Z`);
 }
 
-export function saveCalculateWeatherSnapshot(options = {}) {
-  const instance = activeCalculateInstance;
-  const weather = options.weather || instance?.getOnlineWeather?.();
-  if (!weather || !Array.isArray(weather.points) || !weather.points.length) {
+function weatherHour(time) {
+  if (typeof time !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(time)) return "";
+  const date = weatherDate(time);
+  return Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 13) : "";
+}
+
+// Exact route geometry, not just endpoints or a truncated waypoint string.
+// Bump the sampling version when point selection or field semantics change.
+function routeSnapshotKey(routeSignature, source, hour) {
+  if (!routeSignature || !hour || !CALC_WEATHER_SOURCE_KEYS.has(source)) return "";
+  return JSON.stringify([CALC_WEATHER_SAMPLING_VERSION, routeSignature, source, CALC_WEATHER_MODELS[source], hour]);
+}
+
+function hasWeatherWind(point) {
+  return CALC_WEATHER_LEVELS.some(({ pressure }) => {
+    const level = point?.levels?.[pressure];
+    return Number.isFinite(level?.speedKt) && level.speedKt >= 0 && Number.isFinite(level.directionDeg);
+  });
+}
+
+function matchesWeatherIdentity(weather, signature) {
+  if (!signature || weather?.signature !== signature || weather.samplingVersion !== CALC_WEATHER_SAMPLING_VERSION
+      || weather.model !== CALC_WEATHER_MODELS[weather.source]) return false;
+  const hour = weatherHour(weather.weatherTime);
+  return routeSnapshotKey(weather.routeSignature, weather.source, hour) === signature
+    && Array.isArray(weather.points) && weather.points.length === weather.sampleCount
+    && weather.points.length > 0 && weather.points.length <= CALC_WEATHER_MAX_POINTS
+    && weather.points.every((point, index, points) => hasWeatherWind(point)
+      && weatherHour(point.weatherTime) === hour && Number.isFinite(point.distanceNm)
+      && (index ? point.distanceNm > points[index - 1].distanceNm : point.distanceNm === 0));
+}
+
+function loadWeatherSnapshot(signature) {
+  const snapshot = weatherSnapshotStore().entries[signature];
+  return matchesWeatherIdentity(snapshot, signature) ? { ...snapshot, isOfflineSnapshot: true } : null;
+}
+
+function saveWeatherSnapshot(instance, options = {}) {
+  const weather = options.weather || instance?.getOnlineWeather();
+  const routeInfo = instance?.getRouteSnapshotMeta();
+  if (!matchesWeatherIdentity(weather, routeInfo?.signature) || weather.isOfflineSnapshot
+      || (options.routeSignature && options.routeSignature !== weather.routeSignature)) {
     return { ok: false, reason: "no_weather" };
   }
-  const routeInfo = instance?.getRouteSnapshotMeta?.() || {};
   const departure = String(options.departure || routeInfo.departure || "").trim().toUpperCase();
   const arrival = String(options.arrival || routeInfo.arrival || "").trim().toUpperCase();
-  const routeSignature = String(options.routeSignature || routeInfo.routeSignature || "");
-  const key = routeSnapshotKey(departure, arrival, routeSignature);
+  const key = weather.signature;
   const savedAt = new Date().toISOString();
   const store = weatherSnapshotStore();
-  store.entries[key] = {
-    key,
-    departure,
-    arrival,
-    routeSignature,
-    source: weather.source || "ecmwf",
-    model: weather.model || CALC_WEATHER_MODELS[weather.source] || CALC_WEATHER_MODELS.ecmwf,
-    weatherTime: weather.weatherTime || "",
-    updatedAt: weather.updatedAt || savedAt,
-    savedAt,
-    points: weather.points,
-  };
-  const keys = Object.keys(store.entries).sort((a, b) => (
+  store.entries[key] = { ...weather, departure, arrival, savedAt };
+  const previousKeys = Object.keys(store.entries).filter(item => item !== key).sort((a, b) => (
     String(store.entries[b]?.savedAt || "").localeCompare(String(store.entries[a]?.savedAt || ""))
   ));
-  while (keys.length > CALC_WEATHER_SNAPSHOT_MAX_ENTRIES) {
-    const oldest = keys.pop();
-    delete store.entries[oldest];
+  for (const oldKey of previousKeys.slice(CALC_WEATHER_SNAPSHOT_MAX_ENTRIES - 1)) {
+    delete store.entries[oldKey];
   }
-  const persisted = writeStorageJson(CALC_WEATHER_SNAPSHOT_STORAGE_KEY, store);
-  if (!persisted) {
+  if (!writeStorageJson(CALC_WEATHER_SNAPSHOT_STORAGE_KEY, store)) {
     return { ok: false, reason: "storage_failed" };
   }
   return {
-    ok: true,
-    key,
-    departure,
-    arrival,
-    savedAt,
-    weatherTime: weather.weatherTime || "",
-    pointCount: weather.points.length,
-    source: weather.source || "ecmwf",
+    ok: true, key, departure, arrival, savedAt,
+    weatherTime: weather.weatherTime, pointCount: weather.points.length, source: weather.source,
   };
 }
 
-export function getCalculateWeatherSnapshotStatus() {
+export function saveCalculateWeatherSnapshot(options) {
+  return saveWeatherSnapshot(activeCalculateInstance, options);
+}
+
+function weatherSnapshotStatus(instance) {
   const store = weatherSnapshotStore();
-  const entries = Object.values(store.entries || {});
-  const routeInfo = activeCalculateInstance?.getRouteSnapshotMeta?.() || {};
-  const currentKey = routeSnapshotKey(routeInfo.departure, routeInfo.arrival, routeInfo.routeSignature);
-  const current = store.entries[currentKey]
-    || entries.find((item) => routeInfo.routeSignature && item.routeSignature === routeInfo.routeSignature)
-    || null;
-  const latest = current || entries.sort((a, b) => String(b.savedAt || "").localeCompare(String(a.savedAt || "")))[0] || null;
+  const entries = Object.entries(store.entries)
+    .filter(([key, item]) => matchesWeatherIdentity(item, key))
+    .map(([, item]) => item);
+  const signature = instance?.getRouteSnapshotMeta().signature;
+  const current = entries.find(item => item.signature === signature);
+  const latest = current || entries.sort((a, b) => String(b.savedAt || "").localeCompare(String(a.savedAt || "")))[0];
   return {
     hasSnapshot: entries.length > 0,
     count: entries.length,
     currentRouteHasSnapshot: Boolean(current),
-    key: latest?.key || "",
+    key: latest?.signature || "",
     departure: latest?.departure || "",
     arrival: latest?.arrival || "",
     savedAt: latest?.savedAt || "",
@@ -283,6 +314,11 @@ export function getCalculateWeatherSnapshotStatus() {
     source: latest?.source || "",
   };
 }
+
+export function getCalculateWeatherSnapshotStatus() {
+  return weatherSnapshotStatus(activeCalculateInstance);
+}
+
 const KG_TO_LB = 2.2046226218;
 const CALC_DEFAULT_MANUFACTURER = "boeing";
 const CALC_DEFAULT_AIRCRAFT = "B738";
@@ -299,8 +335,6 @@ const CALC_TERRAIN_TILE_ZOOM = 10;
 const CALC_TERRAIN_FALLBACK_MAX_FT = 16800;
 const CALC_TERRAIN_MAX_RETRIES = 8;
 const CALC_TERRAIN_MAX_CONCURRENT = 4;
-const calculateTerrainRetryCount = new Map();
-const calculateTerrainRetryAfter = new Map();
 const CALC_WEATHER_LEVELS = Object.freeze([
   { pressure: 900, altitudeFt: 3000 },
   { pressure: 800, altitudeFt: 6400 },
@@ -316,10 +350,6 @@ const CALC_WEATHER_LEVELS = Object.freeze([
 const CALC_WEATHER_MODELS = Object.freeze({
   ecmwf: "ecmwf_ifs025",
   gfs: "gfs_seamless",
-});
-const CALC_WEATHER_MODEL_LABELS = Object.freeze({
-  gfs_seamless: "GFS seamless",
-  ecmwf_ifs025: "ECMWF IFS 0.25",
 });
 const CALC_WEATHER_MAX_POINTS = 22;
 
@@ -349,10 +379,16 @@ export function createCalculatePage(context) {
     apiResourceUrl,
   } = context;
   const { optionalNumber } = window.SimNavRuntime;
+  let summary;
   let renderTimer = 0;
   let weatherRetryAfter = 0;
+  let weatherHourTimer = 0;
+  let weatherRecoveryAttempted = false;
   let terrainBytes = 0;
   let terrainRevision = 0;
+  let terrainSource = currentTerrainSource();
+  // The native cache orders generations per consumer, across WebContent lifetimes.
+  const terrainConsumer = `calc-dem-${crypto.getRandomValues(new Uint32Array(4)).join("-")}`;
   let routeGeometry = null;
   let lastProfile;
   let lastConstraints;
@@ -367,6 +403,14 @@ export function createCalculatePage(context) {
   let speedCursorDot = null;
   let stepAltEditMode = false;
   let stepAltPointerActive = false;
+  let fillButton;
+  let fillNotice;
+  let pendingPackRead;
+  const planInputs = [
+    elements.calcManufacturerSelect, elements.calcAircraftSelect, elements.calcImportPerfPackBtn,
+    elements.calcZfwInput, elements.calcFuelInput, elements.calcCruiseAltitudeInput,
+    elements.calcCruiseMachInput, elements.calcCostIndexInput, elements.calcDescentRateInput,
+  ].filter(Boolean);
   let lastCommittedCi = CALC_DEFAULT_COST_INDEX;
   let lastAppliedOverrideSnapshot = "";
   let lastTelemetryAlongNm = null;
@@ -374,6 +418,8 @@ export function createCalculatePage(context) {
   const smoothedCloudCache = new WeakMap();
   const calculateTerrainQueue = [];
   const calculateTerrainJobs = new Map();
+  const calculateTerrainRetryCount = new Map();
+  const calculateTerrainRetryAfter = new Map();
   const calculateTerrainRetryTimers = new Map();
 
   function resolveEl(propName, domId) {
@@ -391,11 +437,11 @@ export function createCalculatePage(context) {
     ));
   }
 
-  function emitCalcToast(message, tone = "info") {
+  function emitCalcToast(message, tone = "info", channel) {
     const text = String(message || "").trim();
     if (!text) return;
     if (typeof context.showGlobalToast === "function") {
-      context.showGlobalToast(text, tone);
+      context.showGlobalToast(text, tone, { channel });
       return;
     }
     if (typeof context.showToast === "function") {
@@ -417,6 +463,7 @@ export function createCalculatePage(context) {
     const toast = document.createElement("div");
     toast.className = `global-toast is-${tone}`;
     toast.dataset.tone = tone;
+    if (channel) toast.dataset.channel = channel;
     toast.setAttribute("role", tone === "error" ? "alert" : "status");
     toast.textContent = text;
     host.appendChild(toast);
@@ -427,8 +474,7 @@ export function createCalculatePage(context) {
   }
 
   function currentCostIndex() {
-    const raw = state.calculateCostIndex;
-    const parsed = raw === null || raw === undefined || raw === "" ? NaN : Number(raw);
+    const parsed = optionalNumber(state.calculateCostIndex);
     return clampNumber(Number.isFinite(parsed) ? Math.round(parsed) : CALC_DEFAULT_COST_INDEX, 0, 99);
   }
 
@@ -448,30 +494,37 @@ export function createCalculatePage(context) {
     return altitude <= 36089 ? 15 - 0.0019812 * altitude : -56.5;
   }
 
+  function alternateInputCode() {
+    return elements.alternateInput?.value?.trim().toUpperCase();
+  }
+
   function resolveAlternateAirportInfo() {
+    const requested = alternateInputCode();
+    if (state.planDirty || requested === "") return null;
     const raw = state.alternateAirportDetail
       || state.airports?.alternate
       || state.airportPayloads?.alternate?.airport
       || state.alternateAirport
-      || (typeof state.currentRoutePayload?.alternate === "object" ? state.currentRoutePayload.alternate : null);
-    if (!raw || typeof raw !== "object") {
-      return null;
-    }
-    const ident = String(raw.airport_identifier || raw.airport_iata_identifier || raw.icao || raw.ident || "").trim().toUpperCase();
-    const lat = optionalNumber(raw.airport_ref_latitude ?? raw.lat ?? raw.latitude);
-    const lon = optionalNumber(raw.airport_ref_longitude ?? raw.lon ?? raw.longitude);
-    if (!ident || !Number.isFinite(lat) || !Number.isFinite(lon)) {
-      return null;
-    }
-    return { ident, lat, lon, name: raw.airport_name || raw.name || "" };
+      || state.currentRoutePayload?.alternate;
+    return alternateAirportInfo(raw, requested);
+  }
+
+  function alternateAirportInfo(raw, requested) {
+    if (!raw || typeof raw !== "object") return null;
+    const ident = String(raw.airport_identifier || raw.icao || raw.ident || raw.airport_iata_identifier || "").trim().toUpperCase();
+    const iata = String(raw.airport_iata_identifier || "").trim().toUpperCase();
+    if (!ident || (requested && requested !== ident && requested !== iata)) return null;
+
+    // Do not treat Number(null) from a derived alias as a real fix.
+    const lat = optionalNumber("airport_ref_latitude" in raw ? raw.airport_ref_latitude : raw.lat ?? raw.latitude);
+    const lon = optionalNumber("airport_ref_longitude" in raw ? raw.airport_ref_longitude : raw.lon ?? raw.longitude);
+    if (!Number.isFinite(lat) || Math.abs(lat) > 90 || !Number.isFinite(lon) || Math.abs(lon) > 180) return null;
+    return { ident, lat, lon };
   }
 
   function computeAlternateFuelAndTime(profile, aircraft) {
-    const altn = resolveAlternateAirportInfo();
-    const arrObj = state.arrivalAirport
-      || state.airports?.arrival
-      || state.airportPayloads?.arrival?.airport
-      || profile?.route?.points?.at?.(-1);
+    const altn = profile.alternate;
+    const arrObj = profile.arrival;
     const arrLat = optionalNumber(arrObj?.airport_ref_latitude ?? arrObj?.lat ?? arrObj?.latitude);
     const arrLon = optionalNumber(arrObj?.airport_ref_longitude ?? arrObj?.originalLon ?? arrObj?.lon ?? arrObj?.longitude);
     if (altn && Number.isFinite(arrLat) && Number.isFinite(arrLon)) {
@@ -494,7 +547,7 @@ export function createCalculatePage(context) {
     }
     return {
       hasAlternate: false,
-      code: altn?.ident || "ALTN",
+      code: "ALTN",
       distanceNm: 0,
       fuelKg: Math.max(500, aircraft.baseFuelKgH * 0.28),
       timeMinutes: 17,
@@ -593,17 +646,43 @@ export function createCalculatePage(context) {
     }
   }
 
+  function syncPlanActions() {
+    const readOnly = Boolean(state.planDirty);
+    for (const control of planInputs) {
+      if (control.disabled !== readOnly) control.disabled = readOnly;
+    }
+    if (fillButton) {
+      fillButton.disabled = readOnly;
+      fillNotice.hidden = !readOnly;
+      if (readOnly) {
+        const reason = t("calculate.fillNeedsPlan");
+        if (fillNotice.textContent !== reason) fillNotice.textContent = reason;
+        fillButton.setAttribute("aria-describedby", fillNotice.id);
+      } else {
+        fillButton.removeAttribute("aria-describedby");
+      }
+    }
+    if (readOnly) {
+      pendingPackRead = null;
+      document.querySelector('#globalToastHost [data-channel="calc-fuel"]')?.remove();
+      stepAltEditMode = false;
+      stepAltPointerActive = false;
+    }
+    syncStepAltButtons();
+  }
+
   function syncStepAltButtons() {
     const modeBtn = resolveEl("calcStepAltModeBtn", "calcStepAltModeBtn");
     const resetBtn = resolveEl("calcResetStepAltBtn", "calcResetStepAltBtn");
     const overrideCount = state.calculateAltitudeOverrides?.size || 0;
     const hasOverrides = overrideCount > 0;
     if (modeBtn) {
+      modeBtn.disabled = Boolean(state.planDirty);
       modeBtn.classList.toggle("active", stepAltEditMode);
       modeBtn.setAttribute("aria-pressed", String(stepAltEditMode));
     }
     if (resetBtn) {
-      resetBtn.disabled = !hasOverrides;
+      resetBtn.disabled = Boolean(state.planDirty) || !hasOverrides;
       resetBtn.classList.toggle("is-has-overrides", hasOverrides);
       resetBtn.classList.toggle("hidden", !hasOverrides);
     }
@@ -621,7 +700,13 @@ export function createCalculatePage(context) {
   }
 
   function fillMinimumTakeoffFuel() {
-    normalizeCalculateWeights();
+    // The draft can change before the debounced render disables the button.
+    // A reference profile may be viewed, but can never supply a plan write.
+    if (state.planDirty) {
+      syncPlanActions();
+      return null;
+    }
+    const payload = state.currentRoutePayload;
     const initialProfile = buildCalculateProfile();
     if (!initialProfile) {
       emitCalcToast(tr("calculate.statusNoRoute", "请先在计划页生成航路。", "Build a route in Plan first."), "warning");
@@ -637,11 +722,7 @@ export function createCalculatePage(context) {
     let bestFeasibleFuelKg = Infinity;
 
     for (let pass = 0; pass < MAX_ITERATIONS; pass += 1) {
-      state.calculateFuelKg = candidateFuelKg;
-      const iterProfile = buildCalculateProfile();
-      if (!iterProfile) {
-        break;
-      }
+      const iterProfile = integrateProfile({ ...initialProfile, blockFuelKg: candidateFuelKg });
       const iterBreakdown = computePlannedFuelBreakdown(iterProfile);
       const requiredKg = iterBreakdown.requiredBlockFuel;
       const shortfallKg = requiredKg - candidateFuelKg;
@@ -668,6 +749,8 @@ export function createCalculatePage(context) {
       candidateFuelKg = nextTargetKg;
     }
 
+    if (state.planDirty || initialProfile.planDirty || payload !== state.currentRoutePayload) return null;
+    pendingPackRead = null;
     state.calculateFuelKg = candidateFuelKg;
     const finalProfile = buildCalculateProfile();
     state.calculateProfileData = finalProfile;
@@ -686,11 +769,12 @@ export function createCalculatePage(context) {
           "Filled to max allowed fuel {fuel} (minimum required {req}, shortfall {shortfall}).",
           {
             fuel: formatWeight(candidateFuelKg),
-            req: formatWeight(finalRequiredKg),
-            shortfall: formatWeight(finalShortfallKg),
+            req: formatWeight(finalRequiredKg, { roundUp: true }),
+            shortfall: formatWeight(finalShortfallKg, { roundUp: true }),
           },
         ),
         "warning",
+        "calc-fuel",
       );
     } else {
       emitCalcToast(
@@ -701,6 +785,7 @@ export function createCalculatePage(context) {
           { fuel: formatWeight(candidateFuelKg) },
         ),
         "success",
+        "calc-fuel",
       );
     }
 
@@ -714,9 +799,11 @@ export function createCalculatePage(context) {
     };
   }
 
-  function exportPerformancePackJson() {
+  async function exportPerformancePackJson() {
     const toExportEntry = (item, manufacturerName) => ({
       manufacturer: manufacturerName,
+      ...(item.manufacturerKey && item.manufacturerKey !== manufacturerIdentity({ manufacturer: manufacturerName }).manufacturerKey
+        ? { manufacturerKey: item.manufacturerKey } : {}),
       type: item.code,
       label: item.label,
       emptyWeightKg: item.oewKg,
@@ -724,7 +811,7 @@ export function createCalculatePage(context) {
       maxTakeoffWeightKg: item.mtowKg,
       maxLandingWeightKg: item.mlwKg,
       maxFuelKg: item.maxFuelKg,
-      defaultCruiseFl: item.defaultCruiseFl || Math.round((Math.min(item.ceilingFt || 39000, 36000)) / 100),
+      defaultCruiseFl: item.isCustom ? item.defaultCruiseFl : Math.round(Math.min(item.ceilingFt || 39000, 36000) / 100),
       defaultCruiseMach: item.econMach,
       maxMach: item.maxMach,
       cruiseBurnKgHr: item.baseFuelKgH,
@@ -739,35 +826,11 @@ export function createCalculatePage(context) {
       : [toExportEntry(selectedCalculateAircraft(), state.calculateManufacturer || "custom")];
     const content = `${JSON.stringify(list, null, 2)}\n`;
     const filename = "simnav-aircraft-pack.json";
-    if (typeof window.SimNavRuntime?.exportTextFile === "function") {
-      window.SimNavRuntime.exportTextFile({
-        filename,
-        content,
-        mimeType: "application/json;charset=utf-8",
-      });
-    } else {
-      const blob = new Blob([content], { type: "application/json;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    }
-    emitCalcToast(
-      tr(
-        "calculate.perfPackExported",
-        "已导出机型性能包（{count} 个机型）。",
-        "Exported aircraft performance pack ({count} aircraft).",
-        { count: list.length },
-      ),
-      "success",
-    );
+    await context.exportTextFile({ filename, content, mimeType: "application/json;charset=utf-8" });
   }
 
   function applyImportedPerfPackText(rawText) {
+    if (state.planDirty) return false;
     let parsed;
     try {
       parsed = JSON.parse(String(rawText || ""));
@@ -791,13 +854,20 @@ export function createCalculatePage(context) {
       );
       return false;
     }
+    const entryKey = entry => JSON.stringify([entry.manufacturerKey, entry.code]);
     const mergedByKey = new Map();
-    customPerfPackEntries.forEach((entry) => mergedByKey.set(`${entry.manufacturerKey}:${entry.code}`, entry));
-    normalized.forEach((entry) => mergedByKey.set(`${entry.manufacturerKey}:${entry.code}`, entry));
-    customPerfPackEntries = Array.from(mergedByKey.values());
-    writeStorageJson(CALC_CUSTOM_PERF_STORAGE_KEY, customPerfPackEntries);
+    for (const entry of [...storedPerformanceEntries(), ...normalized]) {
+      mergedByKey.set(entryKey(entry), entry);
+    }
+    const aircraft = Array.from(mergedByKey.values());
+    if (!writeStorageJson(CALC_CUSTOM_PERF_STORAGE_KEY, { version: CALC_CUSTOM_PERF_VERSION, aircraft })) {
+      emitCalcToast(t("calculate.perfPackStorageFailed"), "error");
+      return false;
+    }
+    customPerfPackEntries = aircraft;
     rebuildAircraftCatalog();
-    const first = normalized[0];
+    lastProfile = null;
+    const first = mergedByKey.get(entryKey(normalized[0]));
     state.calculateManufacturer = first.manufacturerKey;
     state.calculateAircraft = first.code;
     state.calculateCruiseMach = first.econMach;
@@ -821,6 +891,11 @@ export function createCalculatePage(context) {
   }
 
   function triggerImportPerfPack() {
+    if (state.planDirty) return;
+    const payload = state.currentRoutePayload;
+    const request = Symbol();
+    pendingPackRead = request;
+    const isCurrent = () => pendingPackRead === request && payload === state.currentRoutePayload && !state.planDirty;
     const input = document.createElement("input");
     input.type = "file";
     input.accept = ".json,application/json";
@@ -829,11 +904,12 @@ export function createCalculatePage(context) {
     input.addEventListener("change", async () => {
       const file = input.files?.[0];
       input.remove();
-      if (!file) return;
+      if (!file || !isCurrent()) return;
       try {
         const text = await file.text();
-        applyImportedPerfPackText(text);
+        if (isCurrent()) applyImportedPerfPackText(text);
       } catch (_) {
+        if (!isCurrent()) return;
         emitCalcToast(
           tr("calculate.perfPackInvalid", "性能包 JSON 读取失败。", "Failed to read performance pack JSON."),
           "error",
@@ -842,21 +918,6 @@ export function createCalculatePage(context) {
     }, { once: true });
     input.addEventListener("cancel", () => input.remove(), { once: true });
     input.click();
-  }
-
-  function loadWeatherSnapshotForRoute(route) {
-    const store = weatherSnapshotStore();
-    const entries = Object.values(store.entries || {});
-    if (!entries.length) return null;
-    const dep = String(state.currentRouteAirports?.departure || route?.points?.[0]?.ident || "").trim().toUpperCase();
-    const arr = String(state.currentRouteAirports?.arrival || route?.points?.at?.(-1)?.ident || "").trim().toUpperCase();
-    const key = routeSnapshotKey(dep, arr, state.calculateRouteSignature);
-    const match = store.entries[key]
-      || entries.find((item) => state.calculateRouteSignature && item.routeSignature === state.calculateRouteSignature);
-    if (!match || !Array.isArray(match.points) || !match.points.length) {
-      return null;
-    }
-    return match;
   }
 
   function projectTelemetryOntoRoute(telemetry, profile) {
@@ -946,7 +1007,10 @@ export function createCalculatePage(context) {
   }
 
   function normalizeCalculateManufacturer(value) {
-    return CALC_AIRCRAFT_CATALOG[value] ? value : CALC_DEFAULT_MANUFACTURER;
+    if (CALC_AIRCRAFT_CATALOG[value]) return value;
+    // Restore old workspace keys only when they still identify a single fleet.
+    const candidates = calculateManufacturerKeys().filter(key => key.replace(/[^a-z0-9]+/g, "_") === value);
+    return candidates.length === 1 ? candidates[0] : CALC_DEFAULT_MANUFACTURER;
   }
 
   function calculateAircraftList(manufacturer = state.calculateManufacturer) {
@@ -968,21 +1032,19 @@ export function createCalculatePage(context) {
   }
 
   function displayWeightValue(kg) {
-    const value = Number(kg);
+    const value = optionalNumber(kg);
     if (!Number.isFinite(value)) {
       return NaN;
     }
     return currentWeightUnit() === "lb" ? value * KG_TO_LB : value;
   }
 
-  function formatWeight(kg, { compact = false } = {}) {
+  function formatWeight(kg, { roundUp = false } = {}) {
     const value = displayWeightValue(kg);
     if (!Number.isFinite(value)) {
       return "--";
     }
-    const rounded = compact
-      ? Math.round(value / 100) * 100
-      : Math.round(value);
+    const rounded = roundUp ? Math.ceil(value) : Math.round(value);
     return `${rounded.toLocaleString("en-US")} ${currentWeightUnit()}`;
   }
 
@@ -1005,8 +1067,7 @@ export function createCalculatePage(context) {
     if (!iso) {
       return "--";
     }
-    const normalized = String(iso).endsWith("Z") ? String(iso) : `${iso}Z`;
-    const date = new Date(normalized);
+    const date = weatherDate(iso);
     if (Number.isNaN(date.getTime())) {
       return String(iso).replace("T", " ");
     }
@@ -1111,9 +1172,10 @@ export function createCalculatePage(context) {
     return Object.keys(level).length ? level : null;
   }
 
-  function formatBriefWeight(kg) {
+  function formatBriefWeight(kg, width = 8, roundUp = false) {
     const value = displayWeightValue(kg);
-    return Number.isFinite(value) ? String(Math.round(value)).padStart(8, " ") : "      --";
+    const rounded = roundUp ? Math.ceil(value) : Math.round(value);
+    return (Number.isFinite(value) ? String(rounded) : "--").padStart(width, " ");
   }
 
   function formatMach(value) {
@@ -1271,19 +1333,21 @@ export function createCalculatePage(context) {
 
   function normalizeCalculateWeights({ reset = false } = {}) {
     const aircraft = selectedCalculateAircraft();
-    const zfwRaw = state.calculateZfwKg;
-    const zfw = Number(zfwRaw);
-    const hasZfw = zfwRaw !== null && zfwRaw !== undefined && zfwRaw !== "" && Number.isFinite(zfw);
-    state.calculateZfwKg = reset || !hasZfw
+    const weights = profileWeights(aircraft, reset ? null : state.calculateZfwKg, reset ? null : state.calculateFuelKg);
+    state.calculateZfwKg = weights.zfwKg;
+    state.calculateFuelKg = weights.blockFuelKg;
+  }
+
+  function profileWeights(aircraft, zfwInput, fuelInput) {
+    const zfw = optionalNumber(zfwInput);
+    const zfwKg = !Number.isFinite(zfw)
       ? defaultZfwKg(aircraft)
       : clampNumber(zfw, aircraft.oewKg, aircraft.zfwKg);
-    const maxFuel = fuelMaxForZfwKg(aircraft, state.calculateZfwKg);
-    const fuelRaw = state.calculateFuelKg;
-    const fuel = Number(fuelRaw);
-    const hasFuel = fuelRaw !== null && fuelRaw !== undefined && fuelRaw !== "" && Number.isFinite(fuel);
-    state.calculateFuelKg = reset || !hasFuel
-      ? defaultFuelKg(aircraft, state.calculateZfwKg)
-      : clampNumber(fuel, 0, maxFuel);
+    const fuel = optionalNumber(fuelInput);
+    const blockFuelKg = !Number.isFinite(fuel)
+      ? defaultFuelKg(aircraft, zfwKg)
+      : clampNumber(fuel, 0, fuelMaxForZfwKg(aircraft, zfwKg));
+    return { zfwKg, blockFuelKg };
   }
 
   function calculateTakeoffWeightKg(aircraft = selectedCalculateAircraft()) {
@@ -1313,8 +1377,8 @@ export function createCalculatePage(context) {
     const ldwKg = clampNumber(towKg - tripFuelKg, state.calculateZfwKg, towKg);
     const rangeNm = estimateRangeNm(aircraft);
     elements.calcWeightSummary.textContent = t("calculate.weightSummary", {
-      tow: formatWeight(towKg, { compact: true }),
-      ldw: profile ? formatWeight(ldwKg, { compact: true }) : "--",
+      tow: formatWeight(towKg),
+      ldw: profile ? formatWeight(ldwKg) : "--",
       range: Math.round(rangeNm).toLocaleString("en-US"),
     });
     const overLimit = towKg > aircraft.mtowKg
@@ -1327,11 +1391,11 @@ export function createCalculatePage(context) {
     const aircraft = selectedCalculateAircraft();
     if (elements.calcAircraftLimits) {
       elements.calcAircraftLimits.textContent = t("calculate.aircraftLimits", {
-        mtow: formatWeight(aircraft.mtowKg, { compact: true }),
-        mlw: formatWeight(aircraft.mlwKg, { compact: true }),
-        mzfw: formatWeight(aircraft.zfwKg, { compact: true }),
-        oew: formatWeight(aircraft.oewKg, { compact: true }),
-        fuel: formatWeight(aircraft.maxFuelKg, { compact: true }),
+        mtow: formatWeight(aircraft.mtowKg),
+        mlw: formatWeight(aircraft.mlwKg),
+        mzfw: formatWeight(aircraft.zfwKg),
+        oew: formatWeight(aircraft.oewKg),
+        fuel: formatWeight(aircraft.maxFuelKg),
         ceiling: formatFlightLevelFromFeet(aircraft.ceilingFt),
       });
     }
@@ -1381,53 +1445,73 @@ export function createCalculatePage(context) {
     updateCalculateSliderProgress(elements.calcCruiseMachInput);
   }
 
+  // Some accessibility trees read the native range, even if aria-valuetext
+  // is present. Expose the displayed unit, keeping stored weights in kg.
+  function syncSliderReadout(input, output, text, unit) {
+    if (output) output.textContent = text;
+    if (!input) return;
+    input.setAttribute("aria-label", `${t(input.dataset.i18nAriaLabel)} (${unit})`);
+    input.setAttribute("aria-valuetext", text);
+  }
+
+  function syncWeightSlider(input, output, kg, minKg, maxKg) {
+    if (input) {
+      input.min = String(Math.round(displayWeightValue(minKg)));
+      input.max = String(Math.round(displayWeightValue(maxKg)));
+      input.value = String(Math.round(displayWeightValue(kg)));
+    }
+    syncSliderReadout(input, output, formatWeight(kg), currentWeightUnit());
+  }
+
+  function weightFromSlider(input, minKg, maxKg) {
+    // Home and End select the true physical limits, not rounded conversions.
+    const value = input.valueAsNumber;
+    if (value === Number(input.min)) return minKg;
+    if (value === Number(input.max)) return maxKg;
+    const kg = currentWeightUnit() === "lb" ? value / KG_TO_LB : value;
+    return clampNumber(kg, minKg, maxKg);
+  }
+
+  function syncWeightReadouts(aircraft) {
+    syncWeightSlider(elements.calcZfwInput, elements.calcZfwValue,
+      state.calculateZfwKg, aircraft.oewKg, aircraft.zfwKg);
+    syncWeightSlider(elements.calcFuelInput, elements.calcFuelValue,
+      state.calculateFuelKg, 0, fuelMaxForZfwKg(aircraft, state.calculateZfwKg));
+  }
+
+  function syncAltitudeReadout() {
+    syncSliderReadout(elements.calcCruiseAltitudeInput, elements.calcCruiseAltitudeValue,
+      formatFlightLevelFromFeet(state.calculateCruiseAltitudeFt), "FL");
+  }
+
   function syncCalculateControls({ resetMach = false, resetWeights = false } = {}) {
     syncCalculateAircraftControls({ resetMach, resetWeights });
     if (!CALC_WEATHER_SOURCE_KEYS.has(state.calculateWeatherSource)) {
       state.calculateWeatherSource = CALCULATE_DEFAULTS.weatherSource;
     }
-    const altitudeValue = Number(state.calculateCruiseAltitudeFt);
-    const descentRateValue = Number(state.calculateDescentRateFpm);
+    const altitudeValue = optionalNumber(state.calculateCruiseAltitudeFt);
+    const descentRateValue = optionalNumber(state.calculateDescentRateFpm);
     const aircraft = selectedCalculateAircraft();
     const altitudeMax = cruiseAltitudeMaxFt(aircraft);
     state.calculateCruiseAltitudeFt = clampNumber(Number.isFinite(altitudeValue) ? altitudeValue : 30000, 10000, altitudeMax);
     state.calculateDescentRateFpm = clampNumber(Number.isFinite(descentRateValue) ? descentRateValue : 1500, 0, 4000);
-    const zoomValue = Number(state.calculateProfileZoom);
-    const panValue = Number(state.calculateProfilePanRatio);
+    const zoomValue = optionalNumber(state.calculateProfileZoom);
+    const panValue = optionalNumber(state.calculateProfilePanRatio);
     state.calculateProfileZoom = clampNumber(Number.isFinite(zoomValue) ? zoomValue : 1, 1, 4);
     state.calculateProfilePanRatio = clampNumber(Number.isFinite(panValue) ? panValue : 0.5, 0, 1);
     const fuelMax = fuelMaxForZfwKg(aircraft, state.calculateZfwKg);
-    if (elements.calcZfwInput) {
-      elements.calcZfwInput.min = String(Math.round(aircraft.oewKg));
-      elements.calcZfwInput.max = String(Math.round(aircraft.zfwKg));
-      elements.calcZfwInput.step = "1";
-      elements.calcZfwInput.value = String(Math.round(state.calculateZfwKg));
-    }
-    if (elements.calcZfwValue) {
-      elements.calcZfwValue.textContent = formatWeight(state.calculateZfwKg, { compact: true });
-    }
+    syncWeightReadouts(aircraft);
     if (elements.calcZfwTicks) {
-      elements.calcZfwTicks.innerHTML = calculateMinMaxTicksHtml(aircraft.oewKg, aircraft.zfwKg, (value) => formatWeight(value, { compact: true }));
-    }
-    if (elements.calcFuelInput) {
-      elements.calcFuelInput.min = "0";
-      elements.calcFuelInput.max = String(Math.round(fuelMax));
-      elements.calcFuelInput.step = "1";
-      elements.calcFuelInput.value = String(Math.round(state.calculateFuelKg));
-    }
-    if (elements.calcFuelValue) {
-      elements.calcFuelValue.textContent = formatWeight(state.calculateFuelKg, { compact: true });
+      elements.calcZfwTicks.innerHTML = calculateMinMaxTicksHtml(aircraft.oewKg, aircraft.zfwKg, formatWeight);
     }
     if (elements.calcFuelTicks) {
-      elements.calcFuelTicks.innerHTML = calculateMinMaxTicksHtml(0, fuelMax, (value) => formatWeight(value, { compact: true }));
+      elements.calcFuelTicks.innerHTML = calculateMinMaxTicksHtml(0, fuelMax, formatWeight);
     }
     if (elements.calcCruiseAltitudeInput) {
-      elements.calcCruiseAltitudeInput.max = String(altitudeMax);
-      elements.calcCruiseAltitudeInput.value = String(Math.round(state.calculateCruiseAltitudeFt));
+      elements.calcCruiseAltitudeInput.max = String(altitudeMax / 100);
+      elements.calcCruiseAltitudeInput.value = String(Math.round(state.calculateCruiseAltitudeFt / 100));
     }
-    if (elements.calcCruiseAltitudeValue) {
-      elements.calcCruiseAltitudeValue.textContent = formatFlightLevelFromFeet(state.calculateCruiseAltitudeFt);
-    }
+    syncAltitudeReadout();
     if (elements.calcCruiseAltitudeTicks) {
       elements.calcCruiseAltitudeTicks.innerHTML = calculateCruiseAltitudeTicksHtml(10000, altitudeMax, (value) => `FL${Math.round(value / 100)}`);
     }
@@ -1464,14 +1548,10 @@ export function createCalculatePage(context) {
     if (costIndexValue) {
       costIndexValue.textContent = `CI ${costIndex}`;
     }
-    syncStepAltButtons();
+    syncPlanActions();
     updateCalculateWeightSummary();
     scheduleCalculateSliderProgresses();
-    elements.calcWeatherSourceButtons.forEach((button) => {
-      const active = button.dataset.calcWeatherSource === state.calculateWeatherSource;
-      button.classList.toggle("active", active);
-      button.setAttribute("aria-pressed", String(active));
-    });
+    syncWeatherSourceButtons();
     elements.calcLayerButtons.forEach((button) => {
       const layer = button.dataset.calcLayer;
       const active = Boolean(state.calculateLayerVisibility[layer]);
@@ -1523,26 +1603,49 @@ export function createCalculatePage(context) {
     };
   }
 
-  function terrainSampleKey(point) {
-    const lon = Number.isFinite(point.originalLon) ? Number(point.originalLon) : Number(point.lon) || 0;
-    return `${terrainSourceKey()}:${(Number(point.lat) || 0).toFixed(4)},${lon.toFixed(4)}`;
-  }
-
-  function offlineTerrainResource() {
-    const offlineSelected = state.baseMap === "offline" || state.mapSourceMode === "offline";
-    if (!offlineSelected) return null;
+  function currentTerrainSource() {
+    if (state.baseMap !== "offline" && state.mapSourceMode !== "offline") {
+      return { key: `online:terrarium:${state.mapCacheTileVersion ?? 0}`, zoom: CALC_TERRAIN_TILE_ZOOM };
+    }
     const catalog = state.offlineMapStatus;
-    const resource = catalog?.resources?.find(item => item.id === catalog.active_id || item.active);
-    const zoom = Number(resource?.dem_zoom);
-    return resource?.storage_layout === "atlas_v2" && Number.isInteger(zoom) && zoom > 0
-      ? { id: resource.id, zoom }
-      : null;
+    const resources = Array.isArray(catalog?.resources) ? catalog.resources : [];
+    const resource = catalog?.active_id
+      ? resources.find(item => item.id === catalog.active_id)
+      : resources.find(item => item.active) || resources.find(item => catalog?.active && item.name === catalog.active);
+    const zoom = optionalNumber(resource?.dem_zoom);
+    const hasDEM = resource?.storage_layout === "atlas_v2" && resource.id && resource.ready !== false
+      && resource.dem_tiles !== 0 && Number.isInteger(zoom) && zoom > 0;
+    const identity = [resource?.id ?? catalog?.active_id, resource?.revision ?? state.offlineMapTileVersion, hasDEM ? zoom : 0];
+    return {
+      key: `offline:${JSON.stringify(identity)}`,
+      offline: true,
+      id: hasDEM ? resource.id : null,
+      zoom: hasDEM ? Math.min(CALC_TERRAIN_TILE_ZOOM, zoom) : 0,
+    };
   }
 
-  function terrainSourceKey() {
-    const offlineSelected = state.baseMap === "offline" || state.mapSourceMode === "offline";
-    if (!offlineSelected) return "online";
-    return `offline:${offlineTerrainResource()?.id || "no-dem"}`;
+  function syncTerrainSource() {
+    const next = currentTerrainSource();
+    if (next.key === terrainSource.key) return false;
+    terrainSource = next;
+    cancelCalculateTerrainGeneration();
+    state.calculateTerrainCache.clear();
+    state.calculateTerrainTileCache.clear();
+    terrainBytes = 0;
+    terrainRevision++;
+    lastProfile = null;
+    if (routeGeometry) routeGeometry.terrainKey = null;
+    discardProfile();
+    return true;
+  }
+
+  function refreshTerrainSource() {
+    if (syncTerrainSource() && state.currentRoutePayload) scheduleCalculateRender();
+  }
+
+  function terrainSampleKey(point) {
+    const lon = point.originalLon ?? point.lon;
+    return `${terrainSource.key}:${point.lat.toFixed(4)},${lon.toFixed(4)}`;
   }
 
   function explicitTerrainFt(point) {
@@ -1568,8 +1671,8 @@ export function createCalculatePage(context) {
     return Math.round(clampNumber(Math.max(tibetPlateau, andes, rockies, alps) + coastalBias, 0, CALC_TERRAIN_FALLBACK_MAX_FT));
   }
 
-  function terrainTileForPoint(point, zoom = CALC_TERRAIN_TILE_ZOOM) {
-    zoom = Math.min(zoom, offlineTerrainResource()?.zoom ?? zoom);
+  function terrainTileForPoint(point) {
+    const zoom = terrainSource.zoom;
     const lat = clampNumber(Number(point.lat) || 0, -85.0511, 85.0511);
     const lon = normalizeLongitude(Number.isFinite(point.originalLon) ? Number(point.originalLon) : Number(point.lon) || 0);
     const scale = 2 ** zoom;
@@ -1625,6 +1728,7 @@ export function createCalculatePage(context) {
         image.src = url;
       });
     try {
+      if (source.width !== 256 || source.height !== 256) throw new Error("terrain tile dimensions");
       if (!terrainDecodeCanvas) {
         terrainDecodeCanvas = document.createElement("canvas");
         terrainDecodeCanvas.width = 256;
@@ -1653,11 +1757,11 @@ export function createCalculatePage(context) {
   }
 
   function terrainRetryHeaderMilliseconds(response) {
-    const explicit = Number(response.headers.get("X-Map-Retry-After-Ms"));
+    const explicit = optionalNumber(response.headers.get("X-Map-Retry-After-Ms"));
     if (Number.isFinite(explicit) && explicit >= 0) {
       return explicit;
     }
-    const seconds = Number(response.headers.get("Retry-After"));
+    const seconds = optionalNumber(response.headers.get("Retry-After"));
     return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : 0;
   }
 
@@ -1733,25 +1837,17 @@ export function createCalculatePage(context) {
           job.controller?.abort();
         }, 15000);
         try {
-          const generationId = Math.max(1, Number(state.calculateTerrainGeneration) || 1);
-          const offlineSelected = job.sourceKey.startsWith("offline:");
-          const url = offlineSelected
-            ? job.offlineResourceID && apiResourceUrl
-              ? apiResourceUrl(`/api/offline-maps/elevation/${encodeURIComponent(job.offlineResourceID)}/${job.tile.zoom}/${job.tile.x}/${job.tile.y}.png`)
-              : null
-            : apiResourceUrl(`/api/terrain/terrarium/${job.tile.zoom}/${job.tile.x}/${job.tile.y}.png/demand/${generationId}/calc-dem`);
-          if (!url) {
-            const error = new Error("offline terrain unavailable");
-            error.terrainPermanent = true;
-            throw error;
-          }
-          const response = await fetch(url, { signal: job.controller.signal });
+          const { zoom, x, y } = job.tile;
+          const path = job.source.offline
+            ? `/api/offline-maps/elevation/${encodeURIComponent(job.source.id)}/${zoom}/${x}/${y}.png`
+            : `/api/terrain/terrarium/${zoom}/${x}/${y}.png/demand/${Math.max(1, job.generation)}/${terrainConsumer}`;
+          const response = await fetch(apiResourceUrl(path), { signal: job.controller.signal });
           if (!response.ok) {
             const error = new Error(`terrain ${response.status}`);
-            error.terrainPermanent = offlineSelected && response.status === 404;
+            error.terrainPermanent = job.source.offline && response.status === 404;
             throw error;
           }
-          const cacheState = String(response.headers.get("X-Map-Cache") || "HIT").toUpperCase();
+          const cacheState = String(response.headers.get("X-Map-Cache") || "").toUpperCase();
           if (cacheState !== "HIT") {
             const error = new Error(`terrain cache ${cacheState}`);
             error.terrainPending = cacheState === "QUEUED" || cacheState === "PENDING" || cacheState === "FALLBACK";
@@ -1764,7 +1860,7 @@ export function createCalculatePage(context) {
             error.terrainPending = true;
             throw error;
           }
-          if (job.generation !== state.calculateTerrainGeneration) {
+          if (job.generation !== state.calculateTerrainGeneration || job.source.key !== currentTerrainSource().key) {
             return;
           }
           cacheTerrainTile(job.key, data);
@@ -1806,6 +1902,7 @@ export function createCalculatePage(context) {
       if (calculateTerrainJobs.get(job.key) === job && !calculateTerrainRetryTimers.has(job.key)) {
         calculateTerrainJobs.delete(job.key);
         state.calculateTerrainPendingTiles.delete(job.key);
+        if (!calculateTerrainJobs.size) scheduleCalculateRender(40);
       }
       syncTerrainSchedulerMetrics();
       drainTerrainQueue();
@@ -1833,10 +1930,8 @@ export function createCalculatePage(context) {
   }
 
   function queueTerrainTile(tile, priority = 1) {
-    const sourceKey = terrainSourceKey();
-    const offline = offlineTerrainResource();
-    if (sourceKey.startsWith("offline:") && !offline) return;
-    const key = `${sourceKey}:${tile.zoom}/${tile.x}/${tile.y}`;
+    if (terrainSource.offline && !terrainSource.id) return;
+    const key = `${terrainSource.key}:${tile.zoom}/${tile.x}/${tile.y}`;
     const retryAfter = calculateTerrainRetryAfter.get(key) || 0;
     if (state.calculateTerrainTileCache.has(key)
       || Date.now() < retryAfter
@@ -1857,8 +1952,7 @@ export function createCalculatePage(context) {
       priority,
       sequence: calculateTerrainJobSequence,
       generation: state.calculateTerrainGeneration,
-      sourceKey,
-      offlineResourceID: offline?.id || null,
+      source: terrainSource,
       controller: null,
     };
     calculateTerrainJobs.set(key, job);
@@ -1875,7 +1969,7 @@ export function createCalculatePage(context) {
       return { elevationFt: cached, source: "dem" };
     }
     const tile = terrainTileForPoint(point);
-    const tileKey = `${terrainSourceKey()}:${tile.zoom}/${tile.x}/${tile.y}`;
+    const tileKey = `${terrainSource.key}:${tile.zoom}/${tile.x}/${tile.y}`;
     const tileData = state.calculateTerrainTileCache.get(tileKey);
     if (tileData) {
       const elevationFt = terrariumSampleFeet(tileData, tile.px, tile.py);
@@ -1887,13 +1981,17 @@ export function createCalculatePage(context) {
       return { elevationFt: normalized, source: "dem" };
     }
     const routeRatio = totalDistanceNm > 0 ? distanceNm / totalDistanceNm : 0;
-    const focusDistance = Number(state.calculateProfileFocusNm);
+    const focusDistance = optionalNumber(state.calculateProfileFocusNm);
     const priority = routeRatio <= 0.12
       || routeRatio >= 0.88
       || (Number.isFinite(focusDistance) && Math.abs(distanceNm - focusDistance) <= 80)
       ? 0
       : 1;
     queueTerrainTile(tile, priority);
+    return localTerrainForPoint(point, totalDistanceNm, distanceNm);
+  }
+
+  function localTerrainForPoint(point, totalDistanceNm, distanceNm) {
     const explicit = explicitTerrainFt(point);
     if (Number.isFinite(explicit)) {
       return { elevationFt: explicit, source: "navdata" };
@@ -1908,43 +2006,56 @@ export function createCalculatePage(context) {
     return JSON.stringify(Array.from(state.calculateAltitudeOverrides.entries()));
   }
 
-  function cancelRoute() {
-    clearTimeout(renderTimer);
-    renderTimer = 0;
-    cancelCalculateTerrainGeneration();
-    state.calculateOnlineWeatherController?.abort();
-    state.calculateOnlineWeatherController = null;
-    state.calculateOnlineWeather = null;
-    state.calculateOnlineWeatherSignature = "";
-    state.calculateOnlineWeatherPending = false;
-    state.calculateOnlineWeatherError = "";
-    state.calculateRouteSignature = "";
+  function discardProfile() {
+    if (!state.calculateProfileData) return;
     state.calculateProfileData = null;
     context.onProfileChange?.();
+  }
+
+  function cancelRoute() {
+    pendingPackRead = null;
+    clearTimeout(renderTimer);
+    renderTimer = 0;
+    if (state.calculateResizeFrame) window.cancelAnimationFrame(state.calculateResizeFrame);
+    state.calculateResizeFrame = null;
+    cancelCalculateTerrainGeneration();
+    resetWeather();
+    state.calculateRouteSignature = "";
+    discardProfile();
+    summary?.render(null, { aircraft: selectedCalculateAircraft() });
     lastAppliedOverrideSnapshot = "";
     lastTelemetryAlongNm = null;
     lastTelemetryRouteSignature = "";
     routeGeometry = lastProfile = lastConstraints = null;
   }
 
+  function normalizedRoutePoints(payload) {
+    if (!Array.isArray(payload?.points)) return [];
+    const validPoints = payload.points.filter(point => (
+      Math.abs(optionalNumber(point?.lat)) <= 90 && Math.abs(optionalNumber(point?.lon)) <= 540
+    ));
+    return withDisplayLongitudes(validPoints).map(point => ({
+      ...point,
+      lat: Number(point.lat),
+      lon: Number(point.lon),
+      originalLon: Number.isFinite(point.originalLon) ? point.originalLon : Number(point.lon),
+    }));
+  }
+
   function buildCalculateRouteSamples() {
+    syncTerrainSource();
     if (routeGeometry && routeGeometry.payload === state.currentRoutePayload) {
+      const sameSource = routeGeometry.terrainKey === terrainSource.key;
       for (const sample of routeGeometry.samples) {
-        if (sample.terrainSource === "dem") continue;
+        if (sameSource && sample.terrainSource === "dem") continue;
         const terrain = terrainSampleForPoint(sample, routeGeometry.totalDistanceNm, sample.distanceNm);
         sample.terrainFt = terrain.elevationFt;
         sample.terrainSource = terrain.source;
       }
+      routeGeometry.terrainKey = terrainSource.key;
       return routeGeometry;
     }
-    const routePoints = withDisplayLongitudes(state.currentRoutePayload?.points || [])
-      .map((point) => ({
-        ...point,
-        lat: Number(point.lat),
-        lon: Number(point.lon),
-        originalLon: Number.isFinite(point.originalLon) ? Number(point.originalLon) : Number(point.lon),
-      }))
-      .filter((point) => Number.isFinite(point.lat) && Number.isFinite(point.lon));
+    const routePoints = normalizedRoutePoints(state.currentRoutePayload);
     if (routePoints.length < 2) {
       if (state.calculateRouteSignature) cancelRoute();
       return null;
@@ -1969,8 +2080,24 @@ export function createCalculatePage(context) {
       state.calculateProfileFocusNm = null;
       lastTelemetryAlongNm = null;
       lastTelemetryRouteSignature = signature;
-      cancelCalculateTerrainGeneration();
     }
+    // Workspace restore may establish the public signature before the first
+    // render; cancel against the actual previous geometry, not that marker.
+    if (signature !== routeGeometry?.signature) {
+      cancelCalculateTerrainGeneration();
+      resetWeather();
+    }
+    routeGeometry = sampleRoute(state.currentRoutePayload, routePoints, terrainSampleForPoint);
+    if (!routeGeometry) {
+      cancelRoute();
+      return null;
+    }
+    routeGeometry.signature = signature;
+    routeGeometry.terrainKey = terrainSource.key;
+    return routeGeometry;
+  }
+
+  function sampleRoute(payload, routePoints, readTerrain) {
     const segments = [];
     const pointDistances = new Array(routePoints.length).fill(null);
     let totalDistanceNm = 0;
@@ -1988,9 +2115,7 @@ export function createCalculatePage(context) {
       totalDistanceNm += distanceNm;
       pointDistances[index] = totalDistanceNm;
     }
-    if (totalDistanceNm <= 0) {
-      return null;
-    }
+    if (!Number.isFinite(totalDistanceNm) || totalDistanceNm <= 0) return null;
     const sampleSpacingNm = totalDistanceNm < 48
       ? Math.max(1, totalDistanceNm / 12)
       : Math.max(CALC_PROFILE_SAMPLE_NM, totalDistanceNm / Math.max(1, CALC_MAX_PROFILE_POINTS - 1));
@@ -2007,7 +2132,7 @@ export function createCalculatePage(context) {
           ? { ...segment.start, ...interpolatedPoint }
           : (ratio === 1 ? { ...segment.end, ...interpolatedPoint } : interpolatedPoint);
         const distanceNm = segment.startDistanceNm + segment.distanceNm * ratio;
-        const terrain = terrainSampleForPoint(point, totalDistanceNm, distanceNm);
+        const terrain = readTerrain(point, totalDistanceNm, distanceNm);
         samples.push({
           ...point,
           ident: ratio === 0 ? segment.start.ident : ratio === 1 ? segment.end.ident : "",
@@ -2027,15 +2152,14 @@ export function createCalculatePage(context) {
         ? (initialBearingDeg(sample, next) || 0)
         : (previous ? (initialBearingDeg(previous, sample) || 0) : 0);
     });
-    const legAnnotations = buildCalculateLegAnnotations(routePoints, pointDistances);
+    const legAnnotations = buildCalculateLegAnnotations(payload, routePoints, pointDistances);
     const adjustablePoints = buildCalculateAdjustablePoints(routePoints, pointDistances, legAnnotations);
-    routeGeometry = { payload: state.currentRoutePayload, points: routePoints, samples, totalDistanceNm, pointDistances, legAnnotations, adjustablePoints };
-    return routeGeometry;
+    return { payload, points: routePoints, samples, totalDistanceNm, pointDistances, legAnnotations, adjustablePoints };
   }
 
-  function buildCalculateLegAnnotations(routePoints, pointDistances) {
-    const legs = (state.currentRoutePayload?.legs || [])
-      .filter((leg) => ["airway", "direct"].includes(leg.type));
+  function buildCalculateLegAnnotations(payload, routePoints, pointDistances) {
+    const legs = (Array.isArray(payload.legs) ? payload.legs : [])
+      .filter((leg) => ["airway", "direct"].includes(leg?.type));
     const usedRanges = [];
     const findIndexAfter = (ident, afterIndex = 0) => routePoints.findIndex((point, index) => index >= afterIndex && point.ident === ident);
     let searchCursor = 0;
@@ -2104,14 +2228,8 @@ export function createCalculatePage(context) {
 
   function weatherRequestSignature(route) {
     const source = CALC_WEATHER_SOURCE_KEYS.has(state.calculateWeatherSource)
-      ? state.calculateWeatherSource
-      : CALCULATE_DEFAULTS.weatherSource;
-    const model = CALC_WEATHER_MODELS[source] || CALC_WEATHER_MODELS[CALCULATE_DEFAULTS.weatherSource];
-    const hour = new Date().toISOString().slice(0, 13);
-    const points = selectWeatherRequestSamples(route).map(sample => [
-      Number(sample.lat).toFixed(4), Number(sample.originalLon ?? sample.lon).toFixed(4), sample.distanceNm,
-    ].join(",")).join("|");
-    return `${source}:${model}:${hour}:${points}`;
+      ? state.calculateWeatherSource : CALCULATE_DEFAULTS.weatherSource;
+    return routeSnapshotKey(route?.signature, source, new Date().toISOString().slice(0, 13));
   }
 
   function selectWeatherRequestSamples(route) {
@@ -2131,32 +2249,16 @@ export function createCalculatePage(context) {
     return selected;
   }
 
-  function nearestWeatherHourIndex(times = []) {
-    const now = Date.now();
-    let bestIndex = 0;
-    let bestDistance = Infinity;
-    times.forEach((time, index) => {
-      const date = new Date(`${time}${String(time).endsWith("Z") ? "" : "Z"}`);
-      const stamp = date.getTime();
-      if (!Number.isFinite(stamp)) {
-        return;
-      }
-      const distance = stamp <= now ? now - stamp : (stamp - now) + 3_600_000;
-      if (distance < bestDistance) {
-        bestDistance = distance;
-        bestIndex = index;
-      }
-    });
-    return bestIndex;
-  }
-
-  function normalizeWeatherPayload(payload, requestSamples, source, updatedHeader, cacheState, signature) {
+  function normalizeWeatherPayload(payload, requestSamples, source, updatedHeader, cacheState, signature, routeSignature) {
     const payloads = Array.isArray(payload) ? payload : [payload];
+    if (payloads.length !== requestSamples.length) throw new Error("weather: incomplete coverage");
+    const hour = new Date().toISOString().slice(0, 13);
     const points = payloads.map((item, index) => {
       const hourly = item?.hourly || {};
-      const times = hourly.time || [];
-      const timeIndex = nearestWeatherHourIndex(times);
-      const sourceSample = requestSamples[index] || requestSamples.at(-1) || {};
+      const times = Array.isArray(hourly.time) ? hourly.time : [];
+      const timeIndex = times.findIndex(time => weatherHour(time) === hour);
+      if (timeIndex < 0) throw new Error("weather: current hour unavailable");
+      const sourceSample = requestSamples[index];
       const levels = {};
       CALC_WEATHER_LEVELS.forEach((level) => {
         const speed = optionalNumber(hourly[`wind_speed_${level.pressure}hPa`]?.[timeIndex]);
@@ -2189,7 +2291,8 @@ export function createCalculatePage(context) {
       const cloudLowRaw = optionalNumber(hourly.cloud_cover_low?.[timeIndex]);
       const cloudMidRaw = optionalNumber(hourly.cloud_cover_mid?.[timeIndex]);
       const cloudHighRaw = optionalNumber(hourly.cloud_cover_high?.[timeIndex]);
-      const cloud = clampNumber(Number.isFinite(cloudRaw) ? cloudRaw : 0, 0, 100);
+      const cloud = Number.isFinite(cloudRaw) ? clampNumber(cloudRaw, 0, 100) : NaN;
+      const rainRate = Number.isFinite(precipitation) ? precipitation : rain;
       return {
         distanceNm: Number(sourceSample.distanceNm) || 0,
         lat: Number.isFinite(optionalNumber(item?.latitude)) ? Number(item.latitude) : sourceSample.lat,
@@ -2200,18 +2303,20 @@ export function createCalculatePage(context) {
         cloudLow: Number.isFinite(cloudLowRaw) ? clampNumber(cloudLowRaw, 0, 100) : clampNumber(cloud * 0.46, 0, 100),
         cloudMid: Number.isFinite(cloudMidRaw) ? clampNumber(cloudMidRaw, 0, 100) : clampNumber(cloud * 0.36, 0, 100),
         cloudHigh: Number.isFinite(cloudHighRaw) ? clampNumber(cloudHighRaw, 0, 100) : clampNumber(cloud * 0.28, 0, 100),
-        rainMmH: clampNumber(Number.isFinite(precipitation) ? precipitation : Number.isFinite(rain) ? rain : 0, 0, 80),
+        rainMmH: Number.isFinite(rainRate) ? clampNumber(rainRate, 0, 80) : NaN,
         convectiveRainMmH: clampNumber(Number.isFinite(showers) ? showers : 0, 0, 80),
         cape: Number.isFinite(cape) ? cape : 0,
         qnhHpa: Number.isFinite(pressureMsl) ? pressureMsl : NaN,
         levels,
       };
-    }).filter(point => Object.values(point.levels).some(level => Number.isFinite(level.speedKt) && Number.isFinite(level.directionDeg)))
-      .sort((left, right) => left.distanceNm - right.distanceNm);
+    });
     return {
       source,
+      routeSignature,
+      samplingVersion: CALC_WEATHER_SAMPLING_VERSION,
+      sampleCount: requestSamples.length,
       model: CALC_WEATHER_MODELS[source] || CALC_WEATHER_MODELS[CALCULATE_DEFAULTS.weatherSource],
-      updatedAt: updatedHeader || new Date().toUTCString(),
+      updatedAt: updatedHeader || "",
       cacheState: cacheState || "MISS",
       signature,
       weatherTime: points.find((point) => point.weatherTime)?.weatherTime || "",
@@ -2227,7 +2332,7 @@ export function createCalculatePage(context) {
     if (!requestSamples.length) {
       return;
     }
-      const hourly = [
+    const hourly = [
       ...CALC_WEATHER_LEVELS.flatMap((level) => [
         `wind_speed_${level.pressure}hPa`,
         `wind_direction_${level.pressure}hPa`,
@@ -2255,8 +2360,9 @@ export function createCalculatePage(context) {
       precipitation_unit: "mm",
       models: CALC_WEATHER_MODELS[source] || CALC_WEATHER_MODELS[CALCULATE_DEFAULTS.weatherSource],
     });
-    state.calculateOnlineWeatherPending = true;
-    state.calculateOnlineWeatherError = "";
+    const isCurrent = () => state.calculateOnlineWeatherController === controller
+      && state.calculateOnlineWeatherSignature === signature
+      && state.currentRoutePayload === route.payload && signature === weatherRequestSignature(route);
     try {
       const response = await fetch(apiResourceUrl(`/api/weather/open-meteo?${params.toString()}`), {
         signal: controller.signal,
@@ -2267,35 +2373,20 @@ export function createCalculatePage(context) {
         throw new Error(`weather ${response.status}`);
       }
       const payload = await response.json();
-      const normalized = normalizeWeatherPayload(payload, requestSamples, source, updatedHeader, cacheState, signature);
-      if (!normalized.points.length) throw new Error("weather: no usable levels");
-      if (state.calculateOnlineWeatherSignature === signature
-          && state.calculateOnlineWeatherController === controller) {
-        state.calculateOnlineWeather = normalized;
-        state.calculateOnlineWeatherError = "";
-      }
+      if (!isCurrent()) return;
+      const normalized = normalizeWeatherPayload(
+        payload, requestSamples, source, updatedHeader, cacheState, signature, route.signature,
+      );
+      if (!matchesWeatherIdentity(normalized, signature)) throw new Error("weather: missing samples");
+      state.calculateOnlineWeather = normalized;
+      state.calculateOnlineWeatherError = "";
     } catch (error) {
-      if (error?.name === "AbortError") {
-        return;
-      }
-      if (state.calculateOnlineWeatherSignature === signature
-          && state.calculateOnlineWeatherController === controller) {
-        const snapshot = loadWeatherSnapshotForRoute(route);
-        if (snapshot) {
-          state.calculateOnlineWeather = {
-            ...snapshot,
-            signature,
-            isOfflineSnapshot: true,
-          };
-          state.calculateOnlineWeatherError = "";
-        } else {
-          state.calculateOnlineWeatherError = error?.message || "weather request failed";
-        }
-        weatherRetryAfter = Date.now() + 30000;
-      }
+      if (error?.name === "AbortError" || !isCurrent()) return;
+      state.calculateOnlineWeather = loadWeatherSnapshot(signature);
+      state.calculateOnlineWeatherError = error?.message || "weather request failed";
+      weatherRetryAfter = Date.now() + 30000;
     } finally {
-      if (state.calculateOnlineWeatherSignature === signature
-          && state.calculateOnlineWeatherController === controller) {
+      if (state.calculateOnlineWeatherController === controller) {
         state.calculateOnlineWeatherPending = false;
         state.calculateOnlineWeatherController = null;
         scheduleCalculateRender(40);
@@ -2303,39 +2394,51 @@ export function createCalculatePage(context) {
     }
   }
 
+  function resetWeather() {
+    window.clearTimeout(weatherHourTimer);
+    weatherHourTimer = 0;
+    weatherRetryAfter = 0;
+    weatherRecoveryAttempted = false;
+    state.calculateOnlineWeatherController?.abort();
+    state.calculateOnlineWeatherController = null;
+    state.calculateOnlineWeatherPending = false;
+    state.calculateOnlineWeatherError = "";
+    state.calculateOnlineWeatherSignature = "";
+    state.calculateOnlineWeather = null;
+  }
+
   function ensureCalculateOnlineWeather(route) {
     const signature = weatherRequestSignature(route);
-    if (state.calculateOnlineWeatherSignature === signature
-        && (!state.calculateOnlineWeatherError || Date.now() < weatherRetryAfter)) return;
+    if (state.calculateOnlineWeatherSignature !== signature) {
+      resetWeather();
+      state.calculateOnlineWeatherSignature = signature;
+      // A stationary profile also expires at the next UTC forecast hour.
+      weatherHourTimer = window.setTimeout(() => scheduleCalculateRender(), 3600000 - Date.now() % 3600000 + 50);
+    }
     if (state.calculateOnlineWeather?.signature !== signature) state.calculateOnlineWeather = null;
     if (typeof navigator !== "undefined" && navigator.onLine === false) {
-      const snapshot = loadWeatherSnapshotForRoute(route);
-      if (snapshot) {
-        state.calculateOnlineWeatherController?.abort();
-        state.calculateOnlineWeatherController = null;
-        state.calculateOnlineWeatherSignature = signature;
-        state.calculateOnlineWeather = {
-          ...snapshot,
-          signature,
-          isOfflineSnapshot: true,
-        };
-        state.calculateOnlineWeatherPending = false;
-        state.calculateOnlineWeatherError = "";
-        weatherRetryAfter = Date.now() + 30000;
-        return;
-      }
+      weatherRecoveryAttempted = false;
+      if (state.calculateOnlineWeatherError === "offline") return;
+      state.calculateOnlineWeatherController?.abort();
+      state.calculateOnlineWeatherController = null;
+      state.calculateOnlineWeatherPending = false;
+      state.calculateOnlineWeather = loadWeatherSnapshot(signature);
+      state.calculateOnlineWeatherError = "offline";
+      weatherRetryAfter = 0;
+      return;
     }
-    state.calculateOnlineWeatherController?.abort();
+    if (state.calculateOnlineWeatherPending || Date.now() < weatherRetryAfter) return;
+    if (state.calculateOnlineWeather && !state.calculateOnlineWeather.isOfflineSnapshot) return;
+    if (state.calculateOnlineWeatherError === "offline") weatherRecoveryAttempted = true;
     const controller = new AbortController();
-    state.calculateOnlineWeatherSignature = signature;
     state.calculateOnlineWeatherController = controller;
     state.calculateOnlineWeatherPending = true;
     state.calculateOnlineWeatherError = "";
     requestCalculateOnlineWeather(route, signature, controller);
   }
 
-  function onlineWeatherPointForDistance(distanceNm) {
-    const points = state.calculateOnlineWeather?.points || [];
+  function onlineWeatherPointForDistance(distanceNm, weather) {
+    const points = weather?.points || [];
     if (!points.length) {
       return null;
     }
@@ -2367,11 +2470,11 @@ export function createCalculatePage(context) {
       lat: interpolateNumber(left.lat, right.lat, ratio),
       lon: interpolateNumber(left.lon, right.lon, ratio),
       elevationFt: interpolateNumber(left.elevationFt, right.elevationFt, ratio),
-      cloud: clampNumber(interpolateNumber(left.cloud, right.cloud, ratio) || 0, 0, 100),
+      cloud: interpolateNumber(left.cloud, right.cloud, ratio),
       cloudLow: clampNumber(interpolateNumber(left.cloudLow, right.cloudLow, ratio) || 0, 0, 100),
       cloudMid: clampNumber(interpolateNumber(left.cloudMid, right.cloudMid, ratio) || 0, 0, 100),
       cloudHigh: clampNumber(interpolateNumber(left.cloudHigh, right.cloudHigh, ratio) || 0, 0, 100),
-      rainMmH: clampNumber(interpolateNumber(left.rainMmH, right.rainMmH, ratio) || 0, 0, 80),
+      rainMmH: interpolateNumber(left.rainMmH, right.rainMmH, ratio),
       convectiveRainMmH: clampNumber(interpolateNumber(left.convectiveRainMmH, right.convectiveRainMmH, ratio) || 0, 0, 80),
       cape: clampNumber(interpolateNumber(left.cape, right.cape, ratio) || 0, 0, 8000),
       qnhHpa: interpolateNumber(left.qnhHpa, right.qnhHpa, ratio),
@@ -2380,8 +2483,8 @@ export function createCalculatePage(context) {
     };
   }
 
-  function onlineWindAt(sample, altitudeFt) {
-    const point = onlineWeatherPointForDistance(sample.distanceNm);
+  function onlineWindAt(sample, altitudeFt, weather) {
+    const point = onlineWeatherPointForDistance(sample.distanceNm, weather);
     if (!point) {
       return null;
     }
@@ -2418,12 +2521,12 @@ export function createCalculatePage(context) {
     return {
       ...components,
       oatC,
-      cloud: Number.isFinite(wind.cloud) ? wind.cloud : point.cloud,
+      cloud: Number.isFinite(wind.cloud) ? wind.cloud : optionalNumber(point.cloud),
       cloudLow: point.cloudLow,
       cloudMid: point.cloudMid,
       cloudHigh: point.cloudHigh,
       cloudLevels: point.levels,
-      rainMmH: point.rainMmH,
+      rainMmH: optionalNumber(point.rainMmH),
       convectiveRainMmH: point.convectiveRainMmH,
       cape: point.cape,
       qnhHpa: point.qnhHpa,
@@ -2440,9 +2543,12 @@ export function createCalculatePage(context) {
     return 38.967854 * Math.sqrt(Math.max(150, temperatureC + 273.15));
   }
 
-  function calculateAtmosphereAt(sample, altitudeFt, sourceKey = state.calculateWeatherSource) {
+  function calculateAtmosphereAt(sample, altitudeFt, sourceKey, weather) {
     const isaTempC = isaStandardTempCAtAltitude(altitudeFt);
-    const online = onlineWindAt(sample, altitudeFt);
+    if (sourceKey === "still-air") {
+      return { oatC: isaTempC, tailwindKt: 0, isaDeviationC: 0 };
+    }
+    const online = onlineWindAt(sample, altitudeFt, weather);
     if (online) {
       const hasMeasuredTemp = Number.isFinite(online.oatC);
       const isaDeviationC = hasMeasuredTemp
@@ -2476,20 +2582,17 @@ export function createCalculatePage(context) {
     return { ...wind, oatC, temperatureMeasured: false, cloud, cloudLow, cloudMid, cloudHigh, rainMmH, convectiveRainMmH, isaDeviationC };
   }
 
-  function calculateClimbRateFpm(aircraft, altitudeFt, weightKg = calculateTakeoffWeightKg(aircraft)) {
+  function calculateClimbRateFpm(aircraft, altitudeFt, weightKg) {
     const altitudeFactor = clampNumber(1.08 - (Number(altitudeFt) || 0) / Math.max(52000, aircraft.ceilingFt * 1.35), 0.44, 1.08);
     const weightRatio = clampNumber((weightKg - aircraft.oewKg) / Math.max(1, aircraft.mtowKg - aircraft.oewKg), 0, 1.2);
     const weightFactor = clampNumber(1.08 - weightRatio * 0.34, 0.62, 1.08);
     return clampNumber((aircraft.climbRateFpm || 2000) * altitudeFactor * weightFactor, 450, 3600);
   }
 
-  function calculateBaseAltitudeAtDistance(distanceNm, terrainFt, totalDistanceNm, aircraft) {
-    const cruise = state.calculateCruiseAltitudeFt;
-    const takeoffWeight = calculateTakeoffWeightKg(aircraft);
+  function altitudeEnvelope(totalDistanceNm, aircraft, cruise, takeoffWeight, mach, descentRate) {
     const avgClimbRate = calculateClimbRateFpm(aircraft, cruise * 0.52, takeoffWeight);
-    const climbSpeed = clampNumber(speedOfSoundKtAtAltitude(cruise * 0.45) * Math.min(state.calculateCruiseMach || aircraft.econMach, aircraft.econMach), 230, 340);
-    const descentRate = effectiveDescentRateFpm();
-    const descentSpeed = clampNumber(speedOfSoundKtAtAltitude(cruise * 0.55) * Math.min(state.calculateCruiseMach || aircraft.econMach, 0.80), 240, 340);
+    const climbSpeed = clampNumber(speedOfSoundKtAtAltitude(cruise * 0.45) * Math.min(mach, aircraft.econMach), 230, 340);
+    const descentSpeed = clampNumber(speedOfSoundKtAtAltitude(cruise * 0.55) * Math.min(mach, 0.80), 240, 340);
     const rawClimbNm = (cruise / Math.max(450, avgClimbRate)) * (climbSpeed / 60);
     const rawDescentNm = (cruise / descentRate) * (descentSpeed / 60);
     let climbDistanceNm;
@@ -2517,17 +2620,19 @@ export function createCalculatePage(context) {
       }
     }
     const todNm = Math.max(climbDistanceNm, totalDistanceNm - descentDistanceNm);
-    let altitudeFt = effectiveCruiseFt;
-    let phase = "cruise";
-    if (distanceNm < climbDistanceNm) {
-      altitudeFt = effectiveCruiseFt * (distanceNm / Math.max(0.5, climbDistanceNm));
-      phase = "climb";
-    } else if (distanceNm > todNm) {
-      altitudeFt = effectiveCruiseFt * ((totalDistanceNm - distanceNm) / Math.max(0.5, totalDistanceNm - todNm));
-      phase = "descent";
-    }
-    altitudeFt = Math.max(terrainFt + 1500, altitudeFt);
-    return { altitudeFt: clampNumber(altitudeFt, 0, 60000), phase, todNm, climbDistanceNm, descentDistanceNm };
+    return (distanceNm, terrainFt) => {
+      let altitudeFt = effectiveCruiseFt;
+      let phase = "cruise";
+      if (distanceNm < climbDistanceNm) {
+        altitudeFt = effectiveCruiseFt * (distanceNm / Math.max(0.5, climbDistanceNm));
+        phase = "climb";
+      } else if (distanceNm > todNm) {
+        altitudeFt = effectiveCruiseFt * ((totalDistanceNm - distanceNm) / Math.max(0.5, totalDistanceNm - todNm));
+        phase = "descent";
+      }
+      altitudeFt = Math.max(terrainFt + 1500, altitudeFt);
+      return { altitudeFt: clampNumber(altitudeFt, 0, 60000), phase, todNm, climbDistanceNm, descentDistanceNm };
+    };
   }
 
   function buildCalculateProcedureConstraints(samples) {
@@ -2619,6 +2724,77 @@ export function createCalculatePage(context) {
     return Array.from(deduplicated.values());
   }
 
+  function estimateAircraft(calc, aircraft) {
+    const manufacturer = aircraft?.manufacturer || calc?.manufacturer;
+    const code = String(aircraft?.code || aircraft?.icao || calc?.aircraft || calc?.aircraft_icao || "").trim().toUpperCase();
+    if (!manufacturer && !code) return selectedCalculateAircraft();
+    if (manufacturer) {
+      const key = manufacturerIdentity({ manufacturer }).manufacturerKey;
+      const list = CALC_AIRCRAFT_CATALOG[manufacturer]?.aircraft || CALC_AIRCRAFT_CATALOG[key]?.aircraft;
+      return list?.find(item => item.code === (code || state.calculateAircraft));
+    }
+    // An ICAO-only import may be ambiguous across custom fleets. Do not
+    // silently price an unknown model as the first aircraft in the catalog.
+    const matches = Object.values(CALC_AIRCRAFT_CATALOG).flatMap(group => (
+      group.aircraft.filter(item => item.code === code)
+    ));
+    return matches.length === 1 ? matches[0] : null;
+  }
+
+  function estimateOverrides(calc, points) {
+    const raw = calc?.altitudeOverrides ?? calc?.stepOverrides;
+    if (raw == null) {
+      // Leg keys are positional and must not migrate to an unrelated plan.
+      return calculateRouteSignature(points) === state.calculateRouteSignature
+        ? new Map(state.calculateAltitudeOverrides) : new Map();
+    }
+    const entries = Array.isArray(raw) || raw instanceof Map ? raw : Object.entries(raw);
+    const overrides = new Map();
+    for (const entry of entries) {
+      if (!Array.isArray(entry)) continue;
+      const key = String(entry[0] ?? "").trim();
+      const feet = optionalNumber(entry[1]);
+      if (key && feet > 0) overrides.set(key, feet);
+    }
+    return overrides;
+  }
+
+  // Synchronous plan-to-plan comparison: identical still air and ISA on
+  // both sides. Do not read live airport slots, procedures, DEM or weather.
+  function estimatePlan(payload, { alternateAirport = null, calc, aircraft } = {}) {
+    const points = normalizedRoutePoints(payload);
+    if (points.length < 2 || points.length !== payload.points.length) return null;
+    const model = estimateAircraft(calc, aircraft);
+    if (!model) return null;
+    const route = sampleRoute(payload, points, localTerrainForPoint);
+    if (!route) return null;
+
+    const setting = (key, current, fallback) => {
+      const value = optionalNumber(calc?.[key]);
+      if (Number.isFinite(value)) return value;
+      return Number.isFinite(current) ? current : fallback;
+    };
+    const zfw = optionalNumber(calc?.zfwKg);
+    const fuel = optionalNumber(calc?.fuelKg);
+    const profile = integrateProfile({
+      route,
+      aircraft: model,
+      constraints: [],
+      altitudeOverrides: estimateOverrides(calc, points),
+      arrival: points.at(-1),
+      alternate: alternateAirportInfo(alternateAirport),
+      costIndex: clampNumber(Math.round(setting("costIndex", state.calculateCostIndex, CALC_DEFAULT_COST_INDEX)), 0, 99),
+      cruiseAltitudeFt: clampNumber(setting("cruiseAltitudeFt", state.calculateCruiseAltitudeFt, 30000), 10000, cruiseAltitudeMaxFt(model)),
+      cruiseMach: clampNumber(setting("cruiseMach", state.calculateCruiseMach, model.econMach), 0.5, model.maxMach),
+      descentRateFpm: clampNumber(setting("descentRateFpm", state.calculateDescentRateFpm, 1500), 300, 4000),
+      ...profileWeights(model, zfw > 0 ? zfw : state.calculateZfwKg, fuel >= 0 ? fuel : state.calculateFuelKg),
+      weatherSource: "still-air",
+    });
+    const minutes = profile.totalTimeMinutes;
+    const fuelKg = computePlannedFuelBreakdown(profile).requiredBlockFuel;
+    return Number.isFinite(minutes) && Number.isFinite(fuelKg) ? { minutes, fuelKg } : null;
+  }
+
   function buildCalculateProfile() {
     const route = buildCalculateRouteSamples();
     if (!route) {
@@ -2627,26 +2803,56 @@ export function createCalculatePage(context) {
     ensureCalculateOnlineWeather(route);
     const aircraft = selectedCalculateAircraft();
     normalizeCalculateWeights();
-    const takeoffWeightKg = calculateTakeoffWeightKg(aircraft);
     const costIndex = currentCostIndex();
-    const ciFuelFactor = costIndexFuelFactor(costIndex);
-    const altnIdent = resolveAlternateAirportInfo()?.ident || "";
+    const alternate = resolveAlternateAirportInfo();
+    const planDirty = Boolean(state.planDirty);
+    const arrival = planDirty ? route.points.at(-1) : state.arrivalAirport || state.airports?.arrival
+      || state.airportPayloads?.arrival?.airport || route.points.at(-1);
     const options = JSON.stringify([state.calculateManufacturer, state.calculateAircraft, state.calculateZfwKg,
       state.calculateFuelKg, state.calculateCruiseMach, state.calculateCruiseAltitudeFt, state.calculateDescentRateFpm,
-      costIndex, altnIdent, state.calculateWeatherSource, [...state.calculateAltitudeOverrides], terrainRevision, currentLanguage()]);
-    const selected = ["sid", "star", "approach"].map(type => state.selectedProcedurePayloads[type]);
+      costIndex, alternate, planDirty, state.calculateWeatherSource, [...state.calculateAltitudeOverrides], terrainRevision, currentLanguage()]);
+    const selected = planDirty ? [] : ["sid", "star", "approach"].map(type => state.selectedProcedurePayloads[type]);
     const sameProcedures = lastConstraints?.route === route && lastConstraints.language === currentLanguage()
+      && lastConstraints.planDirty === planDirty
       && selected.every((value, index) => value === lastConstraints.selected[index]);
-    if (sameProcedures && lastProfile?.options === options && lastProfile.weather === state.calculateOnlineWeather) {
+    if (sameProcedures && lastProfile?.options === options && lastProfile.weather === state.calculateOnlineWeather
+        && lastProfile.profile.arrival === arrival) {
       return lastProfile.profile;
     }
-    const constraints = sameProcedures ? lastConstraints.constraints : buildCalculateProcedureConstraints(route.samples);
-    lastConstraints = { route, language: currentLanguage(), selected, constraints };
+    const constraints = sameProcedures ? lastConstraints.constraints
+      : planDirty ? [] : buildCalculateProcedureConstraints(route.samples);
+    lastConstraints = { route, language: currentLanguage(), selected, constraints, planDirty };
+    const profile = integrateProfile({
+      route, constraints, aircraft, costIndex, alternate, arrival, planDirty,
+      altitudeOverrides: new Map(state.calculateAltitudeOverrides),
+      cruiseAltitudeFt: state.calculateCruiseAltitudeFt,
+      cruiseMach: state.calculateCruiseMach || aircraft.econMach,
+      descentRateFpm: effectiveDescentRateFpm(),
+      zfwKg: state.calculateZfwKg,
+      blockFuelKg: state.calculateFuelKg,
+      weatherMeta: state.calculateOnlineWeather,
+      weatherSource: state.calculateWeatherSource,
+    });
+    lastAppliedOverrideSnapshot = serializeAltitudeOverrides();
+    lastProfile = { options, weather: state.calculateOnlineWeather, profile };
+    return profile;
+  }
 
+  // The active plan, minimum-fuel solver and what-if column all use this same
+  // integration. A trial cannot start a fetch, publish a profile or edit inputs.
+  function integrateProfile({
+    route, constraints, aircraft, costIndex, altitudeOverrides, cruiseAltitudeFt, cruiseMach,
+    descentRateFpm, zfwKg, blockFuelKg, weatherMeta, weatherSource, alternate, arrival, planDirty,
+  }) {
+    const takeoffWeightKg = zfwKg + Math.max(0, blockFuelKg - aircraft.taxiKg);
+    const ciFuelFactor = costIndexFuelFactor(costIndex);
+    const altitudeAt = altitudeEnvelope(
+      route.totalDistanceNm, aircraft, cruiseAltitudeFt, takeoffWeightKg, cruiseMach, descentRateFpm,
+    );
     let legIndex = 0;
     const orderedLegs = route.legAnnotations.every((leg, index, legs) => !index || leg.startNm >= legs[index - 1].startNm);
     const baseEntries = route.samples.map((sample) => {
-      const base = calculateBaseAltitudeAtDistance(sample.distanceNm, sample.terrainFt, route.totalDistanceNm, aircraft);
+      const base = altitudeAt(sample.distanceNm, sample.terrainFt);
       while (legIndex < route.legAnnotations.length && sample.distanceNm > route.legAnnotations[legIndex].endNm + 0.1) legIndex++;
       const leg = route.legAnnotations[legIndex];
       const profileLeg = orderedLegs
@@ -2663,10 +2869,10 @@ export function createCalculatePage(context) {
       }
     }
 
-    const hasActiveStepOverride = state.calculateAltitudeOverrides.size > 0
+    const hasActiveStepOverride = altitudeOverrides.size > 0
       && baseEntries.some((entry) => (
         cruiseEligibleLegKeys.has(entry.profileLegKey)
-        && Number.isFinite(state.calculateAltitudeOverrides.get(entry.profileLegKey))
+        && Number.isFinite(altitudeOverrides.get(entry.profileLegKey))
       ));
 
     const sampleCount = baseEntries.length;
@@ -2683,17 +2889,16 @@ export function createCalculatePage(context) {
       }
     } else {
       const ceilingMaxFt = Math.min(60000, aircraft.ceilingFt || 41000);
-      const descentRate = effectiveDescentRateFpm();
       const climbSlopeAtAlt = (altFt) => {
         const rateFpm = calculateClimbRateFpm(aircraft, altFt, takeoffWeightKg);
-        const climbMach = Math.min(state.calculateCruiseMach || aircraft.econMach, aircraft.econMach);
+        const climbMach = Math.min(cruiseMach, aircraft.econMach);
         const speedKt = clampNumber(speedOfSoundKtAtAltitude(altFt) * climbMach, 220, 450);
         return Math.max(85, (rateFpm * 60) / speedKt);
       };
       const descentSlopeAtAlt = (altFt) => {
-        const descentMach = Math.min(state.calculateCruiseMach || aircraft.econMach, 0.80);
+        const descentMach = Math.min(cruiseMach, 0.80);
         const speedKt = clampNumber(speedOfSoundKtAtAltitude(altFt) * descentMach, 220, 380);
-        return Math.max(120, (descentRate * 60) / speedKt);
+        return Math.max(120, (descentRateFpm * 60) / speedKt);
       };
 
       const targets = new Array(sampleCount);
@@ -2701,7 +2906,7 @@ export function createCalculatePage(context) {
         const { sample, base, profileLegKey } = baseEntries[i];
         const minTerrainFt = sample.terrainFt + 1500;
         const rawOverride = cruiseEligibleLegKeys.has(profileLegKey)
-          ? state.calculateAltitudeOverrides.get(profileLegKey)
+          ? altitudeOverrides.get(profileLegKey)
           : NaN;
 
         let procMinFt = -Infinity;
@@ -2811,7 +3016,7 @@ export function createCalculatePage(context) {
         sampleHasStepOverride[i] = Boolean(
           resolvedPhases[i] === "cruise"
           && cruiseEligibleLegKeys.has(key)
-          && Number.isFinite(state.calculateAltitudeOverrides.get(key)),
+          && Number.isFinite(altitudeOverrides.get(key)),
         );
       }
     }
@@ -2819,9 +3024,8 @@ export function createCalculatePage(context) {
     const samples = baseEntries.map(({ sample, base, profileLegKey }, index) => {
       const altitudeFt = resolvedAltitudes[index];
       const phase = resolvedPhases[index];
-      const atmosphere = calculateAtmosphereAt(sample, altitudeFt);
-      const mach = state.calculateCruiseMach || aircraft.econMach;
-      const cruiseTas = speedOfSoundKtAtAltitude(altitudeFt, atmosphere.oatC) * mach;
+      const atmosphere = calculateAtmosphereAt(sample, altitudeFt, weatherSource, weatherMeta);
+      const cruiseTas = speedOfSoundKtAtAltitude(altitudeFt, atmosphere.oatC) * cruiseMach;
       const phaseSpeedFactor = phase === "climb" ? 0.76 : phase === "descent" ? 0.68 : 1;
       const tasKt = clampNumber(cruiseTas * phaseSpeedFactor, phase === "cruise" ? 330 : 180, aircraft.maxMach * speedOfSoundKtAtAltitude(altitudeFt, atmosphere.oatC));
       const groundSpeedKt = clampNumber(tasKt + atmosphere.tailwindKt, 125, 610);
@@ -2839,7 +3043,7 @@ export function createCalculatePage(context) {
         groundSpeedKt,
         verticalSpeedFpm: phase === "climb"
           ? calculateClimbRateFpm(aircraft, altitudeFt, takeoffWeightKg)
-          : (phase === "descent" ? -effectiveDescentRateFpm() : 0),
+          : (phase === "descent" ? -descentRateFpm : 0),
         timeMinutes: 0,
         fuelKg: 0,
         ...atmosphere,
@@ -2849,6 +3053,8 @@ export function createCalculatePage(context) {
     let cumulativeTime = 0;
     let tripFuelKg = 0;
     let weightedWind = 0;
+    const speedDelta = (cruiseMach - aircraft.econMach) / 0.04;
+    const speedFactor = 1 + Math.max(0, speedDelta) ** 2 * 0.075;
     for (let index = 1; index < samples.length; index += 1) {
       const previous = samples[index - 1];
       const current = samples[index];
@@ -2859,9 +3065,7 @@ export function createCalculatePage(context) {
       const phase = current.phase;
       const phaseRate = phase === "climb" ? aircraft.climbFuelKgH : phase === "descent" ? aircraft.descentFuelKgH : aircraft.baseFuelKgH;
       const altitudeFactor = clampNumber(1.08 - altitudeFt / 140000, 0.72, 1.14);
-      const speedDelta = ((state.calculateCruiseMach || aircraft.econMach) - aircraft.econMach) / 0.04;
-      const speedFactor = 1 + Math.max(0, speedDelta) ** 2 * 0.075;
-      const weightRatio = clampNumber(((state.calculateZfwKg + Math.max(0, state.calculateFuelKg - previous.fuelKg)) - aircraft.oewKg) / Math.max(1, aircraft.mtowKg - aircraft.oewKg), 0, 1.15);
+      const weightRatio = clampNumber(((zfwKg + Math.max(0, blockFuelKg - previous.fuelKg)) - aircraft.oewKg) / Math.max(1, aircraft.mtowKg - aircraft.oewKg), 0, 1.15);
       const weightFactor = clampNumber(0.86 + weightRatio * 0.28, 0.9, 1.18);
       const fuelKg = phaseRate * altitudeFactor * speedFactor * weightFactor * ciFuelFactor * (minutes / 60);
       cumulativeTime += minutes;
@@ -2876,28 +3080,28 @@ export function createCalculatePage(context) {
 
     const avgWindComponentKt = weightedWind / Math.max(1, route.totalDistanceNm);
     const avgIsaDeviationC = samples.reduce((sum, sample) => sum + sample.isaDeviationC, 0) / Math.max(1, samples.length);
-    const profile = {
+    return {
       aircraft,
       route,
       samples,
       constraints,
+      alternate, arrival, planDirty,
+      costIndex, altitudeOverrides, cruiseAltitudeFt, cruiseMach, descentRateFpm,
       totalDistanceNm: route.totalDistanceNm,
       totalTimeMinutes: cumulativeTime,
       tripFuelKg,
       avgWindComponentKt,
       avgIsaDeviationC,
-      weatherMeta: state.calculateOnlineWeather,
-      weatherOnline: Boolean(state.calculateOnlineWeather?.points?.length),
+      weatherMeta,
+      weatherSource,
+      weatherOnline: Boolean(weatherMeta?.points?.length && !weatherMeta.isOfflineSnapshot),
       todNm: profileTodNm,
       tocNm: profileTocNm,
-      zfwKg: state.calculateZfwKg,
-      blockFuelKg: state.calculateFuelKg,
+      zfwKg,
+      blockFuelKg,
       takeoffWeightKg,
-      landingWeightKg: clampNumber(takeoffWeightKg - tripFuelKg, state.calculateZfwKg, takeoffWeightKg),
+      landingWeightKg: clampNumber(takeoffWeightKg - tripFuelKg, zfwKg, takeoffWeightKg),
     };
-    lastAppliedOverrideSnapshot = serializeAltitudeOverrides();
-    lastProfile = { options, weather: state.calculateOnlineWeather, profile };
-    return profile;
   }
 
   function calculateProfileViewport(totalDistanceNm) {
@@ -3018,17 +3222,42 @@ export function createCalculatePage(context) {
   }
 
   function calculateWeatherCycleLabel(profile) {
-    const source = CALC_WEATHER_SOURCE_LABELS[state.calculateWeatherSource] || "ECMWF";
-    const snapshotTag = profile?.weatherMeta?.isOfflineSnapshot
-      ? ` · ${tr("calculate.weatherSnapshotShort", "离线快照", "Offline Snapshot")}`
-      : "";
-    const time = profile?.weatherMeta?.weatherTime;
-    if (!time) {
-      return profile?.weatherOnline ? `${source}${snapshotTag}` : `${source} / ${t("calculate.source.localEstimate")}`;
+    const weather = profile?.weatherMeta;
+    if (!weather) return t("calculate.source.localEstimate");
+    const source = CALC_WEATHER_SOURCE_LABELS[weather.source];
+    const time = formatWeatherTime(weather.weatherTime).slice(-6);
+    const tag = weather.isOfflineSnapshot ? t("calculate.weatherSnapshotShort") : "";
+    return [source, time, tag].filter(Boolean).join(" · ");
+  }
+
+  function weatherOrigin(profile) {
+    const weather = profile?.weatherMeta;
+    const parts = [];
+    if (!weather) {
+      parts.push(state.calculateOnlineWeatherPending ? t("calculate.source.localEstimate") : t("calculate.weatherMissing"));
+    } else {
+      parts.push(t(weather.isOfflineSnapshot ? "calculate.weatherSaved" : "calculate.weatherForecast", {
+        model: CALC_WEATHER_SOURCE_LABELS[weather.source], time: formatWeatherTime(weather.weatherTime),
+      }));
+      if (weather.cacheState === "STALE") parts.push(t("calculate.weatherStale"));
+      if (profile.samples.some(sample => !sample.temperatureMeasured)) parts.push(t("calculate.weatherEstimatedTemp"));
     }
-    const formatted = formatWeatherTime(time);
-    const hour = formatted.match(/(\d{2}):00Z$/)?.[1];
-    return `${hour ? `${source} ${hour}Z` : `${source} ${formatted}`}${snapshotTag}`;
+    if (state.calculateOnlineWeatherPending) parts.push(t("calculate.weatherRefreshing"));
+    return parts.join(" · ");
+  }
+
+  function terrainOrigin(profile) {
+    if (!profile) return "";
+    const sources = new Set(profile.samples.map(sample => sample.terrainSource));
+    const parts = [];
+    if (sources.has("dem")) {
+      parts.push(t(terrainSource.offline ? "calculate.terrainPack" : "calculate.terrainDem"));
+    } else {
+      parts.push(t(calculateTerrainJobs.size ? "calculate.terrainLoading" : "calculate.terrainMissing"));
+    }
+    if (sources.has("navdata")) parts.push(t("calculate.terrainNavdata"));
+    if (sources.has("estimated")) parts.push(t("calculate.terrainEstimated"));
+    return t("calculate.terrain", { source: parts.join(" · ") });
   }
 
   function altitudeFeetForPressureHpa(pressureHpa) {
@@ -3473,9 +3702,9 @@ export function createCalculatePage(context) {
           const distance = viewport.start + slotRatio * (viewport.end - viewport.start);
           const nearest = nearestProfileSample(samples, distance);
           windLevels.forEach((level) => {
-            const met = profile.weatherOnline
-              ? onlineWindAt(nearest, level.altitudeFt)
-              : calculateAtmosphereAt(nearest, level.altitudeFt);
+            const met = profile.weatherMeta
+              ? onlineWindAt(nearest, level.altitudeFt, profile.weatherMeta)
+              : calculateAtmosphereAt(nearest, level.altitudeFt, profile.weatherSource);
             if (!met) {
               return;
             }
@@ -3888,12 +4117,15 @@ export function createCalculatePage(context) {
     speedCursorDot = svg.querySelector(".calculate-cursor-dot");
   }
 
-  function routeAirportCode(side) {
+  function routeAirportCode(side, profile) {
+    if (profile.planDirty) {
+      return profile.route.points.at(side === "departure" ? 0 : -1)?.ident || "----";
+    }
     const airport = side === "departure" ? state.departureAirport : state.arrivalAirport;
     return airport?.airport_iata_identifier || airport?.airport_identifier || elements[`${side}Input`]?.value?.trim()?.toUpperCase() || "----";
   }
 
-  function renderCalculateFuel(profile) {
+  function renderCalculateFuel(profile, breakdown) {
     if (!elements.calcFuelBrief || !elements.calcFuelSummary) {
       return;
     }
@@ -3913,17 +4145,17 @@ export function createCalculatePage(context) {
       taxiFuel,
       requiredOffFuel,
       requiredBlockFuel,
-    } = computePlannedFuelBreakdown(profile);
-    const altnArptCode = altnInfo.code || "ALTN";
-    const blockFuel = state.calculateFuelKg;
+    } = breakdown;
+    const altnArptCode = altnInfo.hasAlternate ? altnInfo.code : "EST";
+    const blockFuel = profile.blockFuelKg;
     const offFuel = Math.max(0, blockFuel - taxiFuel);
-    const zfw = state.calculateZfwKg;
+    const zfw = profile.zfwKg;
     const estimatedTow = zfw + offFuel;
     const estimatedLaw = zfw + Math.max(0, offFuel - tripFuel);
     const extraFuel = Math.max(0, blockFuel - requiredBlockFuel);
     const fuelShortfall = Math.max(0, requiredBlockFuel - blockFuel);
-    const dest = routeAirportCode("arrival");
-    const dep = routeAirportCode("departure");
+    const dest = routeAirportCode("arrival", profile);
+    const dep = routeAirportCode("departure", profile);
     const tripTime = profile.totalTimeMinutes;
     const contTime = 15;
     const finalReserveTime = 30;
@@ -3938,13 +4170,12 @@ export function createCalculatePage(context) {
       : (offFuel / Math.max(1, requiredOffFuel)) * minTakeoffTime;
     const windCode = `${profile.avgWindComponentKt >= 0 ? "P" : "M"}${String(Math.round(Math.abs(profile.avgWindComponentKt))).padStart(3, "0")}`;
     const isaCode = `${profile.avgIsaDeviationC >= 0 ? "P" : "M"}${String(Math.round(Math.abs(profile.avgIsaDeviationC))).padStart(3, "0")}`;
-    const line = (label, arpt, fuel, time) => `${label.padEnd(15, " ")}${String(arpt || "").padEnd(7, " ")}${formatBriefWeight(fuel)}  ${formatFuelTime(time)}`;
-    const compactWeight = (kg) => {
-      const value = displayWeightValue(kg);
-      return Number.isFinite(value) ? String(Math.round(value)).padStart(6, " ") : "    --";
-    };
-    const compactLine = (label, arpt, fuel, time) => (
-      `${label.padEnd(11, " ")}${String(arpt || "").padEnd(5, " ")}${compactWeight(fuel)} ${formatFuelTime(time)}`
+    const line = (label, arpt, fuel, time, roundUp = false) => (
+      `${label.padEnd(15, " ")}${String(arpt || "").padEnd(7, " ")}${formatBriefWeight(fuel, 8, roundUp)}  ${formatFuelTime(time)}`
+    );
+    const compactWeight = (kg, roundUp = false) => formatBriefWeight(kg, 6, roundUp);
+    const compactLine = (label, arpt, fuel, time, roundUp = false) => (
+      `${label.padEnd(11, " ")}${String(arpt || "").padEnd(5, " ")}${compactWeight(fuel, roundUp)} ${formatFuelTime(time)}`
     );
     const unitLabel = currentWeightUnit().toUpperCase();
     const leftLines = [
@@ -3957,7 +4188,7 @@ export function createCalculatePage(context) {
       line("ALTN", altnArptCode, alternateFuel, alternateTime),
       line("FINRES", "", finalReserveFuel, finalReserveTime),
       "------------------------------",
-      line("MINIMUM T/OFF", "", requiredOffFuel, minTakeoffTime),
+      line("MINIMUM T/OFF", "", requiredOffFuel, minTakeoffTime, true),
       "------------------------------",
       line("EXTRA", "", extraFuel, extraTime),
       "------------------------------",
@@ -3965,7 +4196,7 @@ export function createCalculatePage(context) {
       line("TAXI", dep, taxiFuel, 20),
       "------------------------------",
       line("BLOCK FUEL", dep, blockFuel, ""),
-      fuelShortfall > 0 ? `FUEL SHORT      ${formatBriefWeight(fuelShortfall)}  ${t("calculate.fuel.shortfall")}` : null,
+      fuelShortfall > 0 ? `FUEL SHORT      ${formatBriefWeight(fuelShortfall, 8, true)}  ${t("calculate.fuel.shortfall")}` : null,
       "PIC EXTRA       .....",
       "TOTAL FUEL      .....",
       "REASON FOR PIC EXTRA ..........",
@@ -3998,7 +4229,7 @@ export function createCalculatePage(context) {
       compactLine("ALTN", altnArptCode, alternateFuel, alternateTime),
       compactLine("FINRES", "", finalReserveFuel, finalReserveTime),
       "----------------------------",
-      compactLine("MIN T/OFF", "", requiredOffFuel, minTakeoffTime),
+      compactLine("MIN T/OFF", "", requiredOffFuel, minTakeoffTime, true),
       "----------------------------",
       compactLine("EXTRA", "", extraFuel, extraTime),
       "----------------------------",
@@ -4006,7 +4237,7 @@ export function createCalculatePage(context) {
       compactLine("TAXI", dep, taxiFuel, 20),
       "----------------------------",
       compactLine("BLOCK", dep, blockFuel, ""),
-      fuelShortfall > 0 ? `SHORT        ${compactWeight(fuelShortfall)} ${t("calculate.fuel.shortfall")}` : null,
+      fuelShortfall > 0 ? `SHORT        ${compactWeight(fuelShortfall, true)} ${t("calculate.fuel.shortfall")}` : null,
       "PIC EXTRA    .....",
       "TOTAL FUEL   .....",
       "PIC REASON   ..........",
@@ -4058,7 +4289,7 @@ export function createCalculatePage(context) {
     elements.calcFuelSummary.textContent = t("calculate.fuelSummary", {
       distance: Math.round(profile.totalDistanceNm),
       time: formatReadableDuration(profile.totalTimeMinutes),
-      fuel: formatWeight(requiredOffFuel, { compact: true }),
+      fuel: formatWeight(requiredOffFuel, { roundUp: true }),
     });
     updateCalculateWeightSummary(profile);
   }
@@ -4128,8 +4359,8 @@ export function createCalculatePage(context) {
           wind: Math.round(target.windSpeedKt),
           component: formatSignedWindComponent(target.tailwindKt),
           crosswind: Math.round(Math.abs(target.crosswindKt || 0)),
-          cloud: Math.round(target.cloud),
-          rain: target.rainMmH.toFixed(1),
+          cloud: Number.isFinite(target.cloud) ? Math.round(target.cloud) : "—",
+          rain: Number.isFinite(target.rainMmH) ? target.rainMmH.toFixed(1) : "—",
         });
         const oatVal = Number.isFinite(target.oatC)
           ? Math.round(target.oatC)
@@ -4142,7 +4373,8 @@ export function createCalculatePage(context) {
           "OAT {oat}°C (ISA {sign}{dev}°C)",
           { oat: oatVal, sign: isaSign, dev: Math.abs(isaDevRounded) },
         );
-        elements.calcWeatherReadout.textContent = `${baseReadout} · ${tempTag}`;
+        const estimate = target.temperatureMeasured ? "" : ` · ${t("calculate.source.localEstimate")}`;
+        elements.calcWeatherReadout.textContent = `${baseReadout} · ${tempTag}${estimate}`;
       }
     }
     if (elements.calcSpeedReadout) {
@@ -4167,8 +4399,9 @@ export function createCalculatePage(context) {
       return;
     }
     const points = profile.weatherMeta.points;
-    const departureIdent = state.currentRouteAirports?.departure || profile.route.points[0]?.ident || "DEP";
-    const arrivalIdent = state.currentRouteAirports?.arrival || profile.route.points.at(-1)?.ident || "ARR";
+    const airports = profile.planDirty ? null : state.currentRouteAirports;
+    const departureIdent = airports?.departure || profile.route.points[0]?.ident || "DEP";
+    const arrivalIdent = airports?.arrival || profile.route.points.at(-1)?.ident || "ARR";
     const departure = points[0];
     const arrival = points.at(-1);
     elements.calcWeatherPressure.textContent = t("calculate.weatherPressureSummary", {
@@ -4180,15 +4413,35 @@ export function createCalculatePage(context) {
   function renderCalculatePanel() {
     syncCalculateControls();
     if (!isCalculateSectionVisible()) {
+      // Plan and Settings can change the source or replace the route while
+      // Calc is closed. Discard invalid results without starting new requests.
+      syncTerrainSource();
+      const newRoute = routeGeometry && routeGeometry.payload !== state.currentRoutePayload;
+      const expired = state.calculateOnlineWeatherSignature
+        && state.calculateOnlineWeatherSignature !== weatherRequestSignature(routeGeometry);
+      if (newRoute || expired || navigator.onLine === false) {
+        resetWeather();
+        if (newRoute && calculateTerrainJobs.size) cancelCalculateTerrainGeneration();
+        discardProfile();
+      }
+      if (state.calculateProfileData?.planDirty !== Boolean(state.planDirty)) discardProfile();
       return;
     }
     const profile = buildCalculateProfile();
+    const breakdown = profile && computePlannedFuelBreakdown(profile);
     state.calculateProfileData = profile;
     context.onProfileChange?.();
+    summary?.render(profile, {
+      breakdown,
+      aircraft: selectedCalculateAircraft(),
+      weatherText: weatherOrigin(profile),
+      terrainText: terrainOrigin(profile),
+      planDirty: Boolean(state.planDirty),
+      alternateRequested: Boolean(alternateInputCode()),
+      unit: currentWeightUnit(),
+      unitFactor: currentWeightUnit() === "kg" ? 1 : KG_TO_LB,
+    });
     if (!profile) {
-      if (elements.calcStatusText) {
-        elements.calcStatusText.textContent = t("calculate.statusNoRoute");
-      }
       updateCalculatePressureSummary(null);
       updateStepClimbHint(null);
       syncStepAltButtons();
@@ -4198,34 +4451,12 @@ export function createCalculatePage(context) {
       updateCalculateReadouts(null);
       return;
     }
-    if (elements.calcStatusText) {
-      const weatherMode = state.calculateOnlineWeatherPending
-        ? t("calculate.weatherModePending")
-        : profile.weatherMeta?.isOfflineSnapshot
-        ? tr(
-          "calculate.weatherModeSnapshot",
-          "离线气象快照（{time}）",
-          "Offline weather snapshot ({time})",
-          { time: formatWeatherTime(profile.weatherMeta?.weatherTime || profile.weatherMeta?.savedAt) },
-        )
-        : profile.weatherOnline
-        ? t("calculate.weatherModeOnline", {
-          time: formatWeatherTime(profile.weatherMeta?.weatherTime),
-          updated: profile.weatherMeta?.updatedAt || "--",
-        })
-        : t("calculate.weatherModeFallback");
-      elements.calcStatusText.textContent = t("calculate.statusReady", {
-        count: profile.samples.length,
-        source: `${CALC_WEATHER_SOURCE_LABELS[state.calculateWeatherSource]} (${CALC_WEATHER_MODEL_LABELS[profile.weatherMeta?.model || CALC_WEATHER_MODELS[state.calculateWeatherSource]] || profile.weatherMeta?.model || CALC_WEATHER_MODELS[state.calculateWeatherSource]})`,
-        mode: weatherMode,
-      });
-    }
     updateCalculatePressureSummary(profile);
     updateStepClimbHint(profile);
     syncStepAltButtons();
     renderCalculateWeatherProfile(profile);
     renderCalculateSpeedProfile(profile);
-    renderCalculateFuel(profile);
+    renderCalculateFuel(profile, breakdown);
     const midpointNm = profile.totalDistanceNm * 0.5;
     const cruiseHeadwindSample = profile.samples
       .filter((sample) => sample.phase === "cruise" && Number(sample.tailwindKt) <= -1)
@@ -4234,6 +4465,7 @@ export function createCalculatePage(context) {
   }
 
   function scheduleCalculateRender(delay = 0) {
+    if (fillButton && fillButton.disabled !== Boolean(state.planDirty)) syncPlanActions();
     if (delay > 0) {
       if (!renderTimer) renderTimer = window.setTimeout(() => scheduleCalculateRender(), delay);
       return;
@@ -4283,7 +4515,7 @@ export function createCalculatePage(context) {
     }
     updateCalculateReadouts(sample);
     updateCalculateCursorOverlay(sample);
-    if (commit) {
+    if (commit && !state.planDirty && !profile.planDirty && profile.route.payload === state.currentRoutePayload) {
       const targetLegKey = sample.profileLegKey || `leg:${sample.legIndex}`;
       const legHasCruise = Boolean(
         profile?.samples?.some((item) => item.profileLegKey === targetLegKey && item.phase === "cruise"),
@@ -4317,8 +4549,10 @@ export function createCalculatePage(context) {
   }
 
   function resetCalculateProfileAdjustments() {
-    state.calculateAltitudeOverrides.clear();
-    lastAppliedOverrideSnapshot = "";
+    if (!state.planDirty) {
+      state.calculateAltitudeOverrides.clear();
+      lastAppliedOverrideSnapshot = "";
+    }
     state.calculateProfileFocusNm = null;
     state.calculateProfileZoom = 1;
     state.calculateProfilePanRatio = 0.5;
@@ -4328,16 +4562,62 @@ export function createCalculatePage(context) {
   }
 
   function retryWeather() {
-    if (!state.calculateOnlineWeatherError) return;
+    if (state.calculateOnlineWeatherPending
+        || (!state.calculateOnlineWeatherError && !state.calculateOnlineWeather?.isOfflineSnapshot)) return;
     weatherRetryAfter = 0;
     scheduleCalculateRender();
   }
 
+  function syncWeatherSourceButtons() {
+    elements.calcWeatherSourceButtons.forEach(button => {
+      const active = button.dataset.calcWeatherSource === state.calculateWeatherSource;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-checked", String(active));
+      button.tabIndex = active ? 0 : -1;
+    });
+  }
+
   function registerEvents() {
-    window.addEventListener("online", retryWeather);
+    fillButton = resolveEl("calcFillMinFuelBtn", "calcFillMinFuelBtn");
+    if (fillButton) {
+      fillNotice = document.createElement("div");
+      fillNotice.id = "calcFillMinFuelNotice";
+      fillNotice.setAttribute("role", "status");
+      fillButton.after(fillNotice);
+      fillButton.addEventListener("click", fillMinimumTakeoffFuel);
+    }
+    summary = createCalcSummary({
+      elements, t, formatWeight, integrateProfile,
+      formatDuration: minutes => formatFuelTime(minutes).replace(/(\d{2})$/, ":$1"),
+      fuelBreakdown: computePlannedFuelBreakdown,
+      fuelLimit: fuelMaxForZfwKg,
+      levelLimit: cruiseAltitudeMaxFt,
+    });
+    window.addEventListener("online", () => {
+      if (weatherRecoveryAttempted) return;
+      weatherRecoveryAttempted = true;
+      retryWeather();
+    });
+    window.addEventListener("offline", () => {
+      weatherRecoveryAttempted = false;
+      scheduleCalculateRender();
+    });
+    window.addEventListener("pagehide", cancelRoute);
+    window.addEventListener("pageshow", event => {
+      if (event.persisted) scheduleCalculateRender();
+    });
     syncCalculateControls({ resetMach: true });
     ensureCalculateResizeObserver();
-    elements.calcManufacturerSelect?.addEventListener("change", (event) => {
+    // A queued input event can still fire after a plan edit or while a pack
+    // is being read. Only the current editable plan owns the input values.
+    function bindPlanInput(control, type, apply) {
+      control?.addEventListener(type, event => {
+        if (state.planDirty) return;
+        pendingPackRead = null;
+        apply(event);
+      });
+    }
+    bindPlanInput(elements.calcManufacturerSelect, "change", (event) => {
       state.calculateManufacturer = normalizeCalculateManufacturer(event.target.value);
       state.calculateAircraft = normalizeCalculateAircraft("", state.calculateManufacturer);
       state.calculateCruiseMach = null;
@@ -4345,39 +4625,42 @@ export function createCalculatePage(context) {
       state.calculateFuelKg = null;
       scheduleCalculateRender();
     });
-    elements.calcAircraftSelect?.addEventListener("change", (event) => {
+    bindPlanInput(elements.calcAircraftSelect, "change", (event) => {
       state.calculateAircraft = normalizeCalculateAircraft(event.target.value, state.calculateManufacturer);
       state.calculateCruiseMach = null;
       state.calculateZfwKg = null;
       state.calculateFuelKg = null;
       scheduleCalculateRender();
     });
-    elements.calcZfwInput?.addEventListener("input", (event) => {
+    bindPlanInput(elements.calcZfwInput, "input", (event) => {
       const aircraft = selectedCalculateAircraft();
-      state.calculateZfwKg = clampNumber(Number(event.target.value), aircraft.oewKg, aircraft.zfwKg);
+      state.calculateZfwKg = weightFromSlider(event.target, aircraft.oewKg, aircraft.zfwKg);
       state.calculateFuelKg = clampNumber(Number(state.calculateFuelKg), 0, fuelMaxForZfwKg(aircraft, state.calculateZfwKg));
+      syncWeightReadouts(aircraft);
       updateCalculateSliderProgress(event.target);
       scheduleCalculateRender();
     });
-    elements.calcFuelInput?.addEventListener("input", (event) => {
+    bindPlanInput(elements.calcFuelInput, "input", (event) => {
       const aircraft = selectedCalculateAircraft();
-      state.calculateFuelKg = clampNumber(Number(event.target.value), 0, fuelMaxForZfwKg(aircraft, state.calculateZfwKg));
+      state.calculateFuelKg = weightFromSlider(event.target, 0, fuelMaxForZfwKg(aircraft, state.calculateZfwKg));
+      syncWeightReadouts(aircraft);
       updateCalculateSliderProgress(event.target);
       scheduleCalculateRender();
     });
-    elements.calcCruiseAltitudeInput?.addEventListener("input", (event) => {
-      state.calculateCruiseAltitudeFt = clampNumber(Number(event.target.value), 10000, 60000);
+    bindPlanInput(elements.calcCruiseAltitudeInput, "input", (event) => {
+      state.calculateCruiseAltitudeFt = event.target.valueAsNumber * 100;
       state.calculateProfileFocusNm = null;
+      syncAltitudeReadout();
       updateCalculateSliderProgress(event.target);
       scheduleCalculateRender();
     });
-    elements.calcCruiseMachInput?.addEventListener("input", (event) => {
+    bindPlanInput(elements.calcCruiseMachInput, "input", (event) => {
       const aircraft = selectedCalculateAircraft();
       state.calculateCruiseMach = clampNumber(Number(event.target.value), 0.5, aircraft.maxMach);
       updateCalculateSliderProgress(event.target);
       scheduleCalculateRender();
     });
-    elements.calcDescentRateInput?.addEventListener("input", (event) => {
+    bindPlanInput(elements.calcDescentRateInput, "input", (event) => {
       state.calculateDescentRateFpm = clampNumber(Number(event.target.value), 0, 4000);
       updateCalculateSliderProgress(event.target);
       scheduleCalculateRender();
@@ -4396,10 +4679,10 @@ export function createCalculatePage(context) {
       scheduleCalculateRender();
     });
     elements.calcResetProfileButton?.addEventListener("click", resetCalculateProfileAdjustments);
-    resolveEl("calcFillMinFuelBtn", "calcFillMinFuelBtn")?.addEventListener("click", fillMinimumTakeoffFuel);
     const costIndexInput = resolveEl("calcCostIndexInput", "calcCostIndexInput");
     lastCommittedCi = currentCostIndex();
     const commitCostIndexValue = (rawValue, { normalizeInput = false } = {}) => {
+      if (state.planDirty) return;
       const committedCi = currentCostIndex();
       const trimmed = String(rawValue ?? "").trim();
       if (!trimmed) {
@@ -4427,6 +4710,7 @@ export function createCalculatePage(context) {
       if (ci === committedCi && ci === lastCommittedCi) {
         return;
       }
+      pendingPackRead = null;
       state.calculateCostIndex = ci;
       lastCommittedCi = ci;
       const aircraft = selectedCalculateAircraft();
@@ -4457,6 +4741,7 @@ export function createCalculatePage(context) {
     resolveEl("calcImportPerfPackBtn", "calcImportPerfPackBtn")?.addEventListener("click", triggerImportPerfPack);
     resolveEl("calcExportPerfPackBtn", "calcExportPerfPackBtn")?.addEventListener("click", exportPerformancePackJson);
     resolveEl("calcStepAltModeBtn", "calcStepAltModeBtn")?.addEventListener("click", () => {
+      if (state.planDirty) return;
       stepAltEditMode = !stepAltEditMode;
       syncStepAltButtons();
       if (stepAltEditMode) {
@@ -4471,7 +4756,7 @@ export function createCalculatePage(context) {
       }
     });
     resolveEl("calcResetStepAltBtn", "calcResetStepAltBtn")?.addEventListener("click", () => {
-      if (!state.calculateAltitudeOverrides.size) return;
+      if (state.planDirty || !state.calculateAltitudeOverrides.size) return;
       state.calculateAltitudeOverrides.clear();
       lastAppliedOverrideSnapshot = "";
       syncStepAltButtons();
@@ -4481,12 +4766,24 @@ export function createCalculatePage(context) {
         "info",
       );
     });
-    elements.calcWeatherSourceButtons.forEach((button) => {
+    const weatherButtons = Array.from(elements.calcWeatherSourceButtons);
+    weatherButtons.forEach((button, index) => {
       button.addEventListener("click", () => {
         const source = button.dataset.calcWeatherSource;
-        retryWeather();
-        state.calculateWeatherSource = CALC_WEATHER_SOURCE_KEYS.has(source) ? source : "ecmwf";
+        if (!CALC_WEATHER_SOURCE_KEYS.has(source)) return;
+        if (state.calculateWeatherSource === source) return retryWeather();
+        resetWeather();
+        state.calculateWeatherSource = source;
+        syncWeatherSourceButtons();
         scheduleCalculateRender();
+      });
+      button.addEventListener("keydown", event => {
+        const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+        if (!step) return;
+        event.preventDefault();
+        const next = weatherButtons[(index + step + weatherButtons.length) % weatherButtons.length];
+        next.click();
+        next.focus();
       });
     });
     elements.calcLayerButtons.forEach((button) => {
@@ -4555,17 +4852,19 @@ export function createCalculatePage(context) {
     renderCalculateWeatherProfile(state.calculateProfileData);
   }
 
-  activeCalculateInstance = {
+  const instance = {
     getOnlineWeather: () => state.calculateOnlineWeather,
     getRouteSnapshotMeta: () => ({
-      departure: state.currentRouteAirports?.departure || state.departureAirport?.airport_identifier || "",
-      arrival: state.currentRouteAirports?.arrival || state.arrivalAirport?.airport_identifier || "",
-      routeSignature: state.calculateRouteSignature || "",
+      departure: routeGeometry?.points[0]?.ident || "",
+      arrival: routeGeometry?.points.at(-1)?.ident || "",
+      signature: routeGeometry?.payload === state.currentRoutePayload ? weatherRequestSignature(routeGeometry) : "",
     }),
   };
+  activeCalculateInstance = instance;
 
   return {
     cancelRoute,
+    refreshTerrainSource,
     retryWeather,
     registerEvents,
     syncControls: syncCalculateControls,
@@ -4579,9 +4878,11 @@ export function createCalculatePage(context) {
     fillMinimumTakeoffFuel,
     exportPerformancePackJson,
     applyImportedPerfPackText,
-    saveWeatherSnapshot: saveCalculateWeatherSnapshot,
-    getWeatherSnapshotStatus: getCalculateWeatherSnapshotStatus,
+    saveWeatherSnapshot: options => saveWeatherSnapshot(instance, options),
+    getWeatherSnapshotStatus: () => weatherSnapshotStatus(instance),
     refreshTelemetryOverlay,
+    estimatePlan,
+    formatWeight,
     buildProfile: buildCalculateProfile,
     projectTelemetryOntoRoute,
     preserveAltitudeOverridesForNextRoute: () => {

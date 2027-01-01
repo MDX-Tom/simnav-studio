@@ -128,6 +128,10 @@ CHAPTER = {
                     "标准 Leaflet 默认以离散步进缩放并在 <code>viewprereset</code> 时清空画布，导致高频触控板/双指缩放闪烁露白。SimNav 通过 <code>map/camera.js</code> 接管连续浮点投影原点，并由 <code>map/raster.js</code> 在同一瓦片槽位内依次完成 <strong>cover（同源概览/父图兜底）→ detail（标准清晰度）→ refine（高分细化）</strong> 的无缝像素替换。",
                     "Stock Leaflet snaps zoom levels and wipes canvases on <code>viewprereset</code>, causing flicker during smooth trackpad or pinch gestures. <code>map/camera.js</code> unifies continuous floating-point zooming around one world-pixel origin while <code>map/raster.js</code> upgrades each slot smoothly across <strong>cover → detail → refine</strong> without blanking decoded pixels.",
                 ),
+                p_bi(
+                    "同名重导产生新的资源身份。页面把 <code>tile_id</code> 与修订号写入瓦片地址，旧请求不改读另一窗口的当前包。用户指定的离线来源优先于暗色偏好：无暗色栅格时保留原包，不在线补图。任务进度按 <code>transfer_id</code> 读取，回前台核对终态，避免反复枚举全部图包。",
+                    "Reimporting a name creates a new resource identity. Requests carry a <code>tile_id</code> and revision rather than following another window’s active package. Explicit offline selection takes precedence over dark styling: a raster without a dark variant stays offline. Progress reads by <code>transfer_id</code> and reconciles on return to the foreground without continuously listing every package.",
+                ),
                 diagram(
                     "fig-04",
                     "连续浮点相机与混合叠加层渲染管线：camera.js 统一世界原点驱动 MapLibre（GL z = Leaflet z − 1）与渐进栅格底图，上方承载 Canvas 航路/跑道 + sprites.js SVG 符号 + 设备自适应文字（SVG / Direct Canvas / CanvasInk LRU）+ label-layout.js z6–z12 避让及 SNM1 解码。",
@@ -184,8 +188,14 @@ CHAPTER = {
                         (
                             "真实基础瓦片就绪与严格离线恢复",
                             "Genuine Tile Readiness &amp; Strict Offline Recovery",
-                            "前端使用 MapLibre 的公开 <code>isSourceLoaded()</code> 与 <code>queryRenderedFeatures()</code> 共同确认可见基础矢量图层确实有内容，才允许移除旧栅格兜底；不再读取 5.11 已重构的内部 SourceCache / TileManager 结构。选择<strong>离线地图</strong>时，若无可用地图包，立即卸载原在线底图，保留本地导航叠加层并提示管理离线资源。离线矢量故障、DEM 未下载或 WebGL 上下文持续丢失时都不回退联网。",
-                            "The app combines MapLibre's public <code>isSourceLoaded()</code> and <code>queryRenderedFeatures()</code> to confirm visible base-vector content before retiring the fallback raster; it does not inspect the SourceCache / TileManager internals refactored in 5.11. Choosing <strong>Offline</strong> without a usable package detaches the previous online basemap and keeps local navigation overlays. Vector failures, missing local DEM and persistent WebGL context loss never enable online fallback.",
+                            "当前版本优先检查 MapLibre 的 <code>style.tileManagers</code>，兼容旧版 <code>style.sourceCaches</code>，仅在两者均无法检查基础矢量源时回退到 <code>queryRenderedFeatures()</code>。地形和等高线不计入就绪判据。升级 MapLibre 时须重测这两处内部接口。选择<strong>离线地图</strong>但无可用包时，卸载原在线底图并保留本地导航叠加层。离线矢量故障、缺少本地 DEM 或 WebGL 上下文持续丢失时不启用在线回退。",
+                            "The current version checks MapLibre’s <code>style.tileManagers</code> first, then legacy <code>style.sourceCaches</code>. It falls back to <code>queryRenderedFeatures()</code> only if neither exposes a base-vector source. Terrain and contours do not count. Retest these private interfaces on MapLibre upgrades. Choosing <strong>Offline</strong> without a usable package removes the previous online map but preserves local navigation overlays. Offline vector failures, missing local DEM and persistent WebGL context loss do not trigger online fallback.",
+                        ),
+                        (
+                            "署名、控件与定位读数",
+                            "Credits, Controls &amp; Fix Readouts",
+                            "Leaflet 署名独占左下角。图幅宽度 ≤880 px 或高度 ≤440 px 时，以 <strong>ⓘ</strong> 展开来源；点击外部或按 Esc 关闭。跟飞、放大与缩小保持在右下角。定位精度读数按图幅收窄，极窄且低矮时优先保留水平和垂直精度。",
+                            "Leaflet credits use the lower-left corner. At map widths ≤880 px or heights ≤440 px, use <strong>ⓘ</strong> to view sources and tap outside or press Escape to close. The Moving Map and zoom controls stay at lower right. Fix readouts prioritise horizontal and vertical accuracy on very narrow, short maps.",
                         ),
                         (
                             "共享地形源",
@@ -345,6 +355,10 @@ CHAPTER = {
                 p_bi(
                     "<code>MapStore.swift</code> 同时管理既有的 PMTiles v3、MBTiles、SQLite / Legacy 目录导入资源，以及新的本机 <code>atlas_v2</code> 瓦片库。导入资源继续只读，校验魔数与元数据后严格区分 raster / MVT；Atlas 下载包则用 UUID、包成员关系与共享瓦片内容分开管理，不改写用户导入包。",
                     "<code>MapStore.swift</code> retains imported PMTiles v3, MBTiles, SQLite and legacy directory resources while adding the local <code>atlas_v2</code> tile library. Imports stay read-only and are classified from file magic and metadata; downloaded packages use UUID membership records over shared tile content without rewriting imported packages.",
+                ),
+                p_bi(
+                    "从地图管理器打开<strong>离线出发检查</strong>，按生效计划核对主航路、端点和备降航段。有待计算的修改时，需先重算，才可检查或下载航路走廊；不会自动切为当前视野估算。Aero 矢量与可选地形分别列出缺口、可复用瓦片、预计新增网络用量和落盘需求。检查仅读取本机 Atlas 索引，不检查外部导入包，也不自动下载。版次或报价变化须重新核对。实际网络流量与缓存提升、复用和预留预算分开统计。",
+                    "Open <strong>Offline preflight</strong> in the map manager to check the applied route, endpoints and alternate leg. Pending edits require recalculation before checking or downloading a corridor. The viewport is not automatically substituted. Aero vector tiles and optional terrain show separate gaps, reuse, estimated network transfer and disk requirements. The check reads the local Atlas index only; it does not inspect external imports or start downloads. Review a changed edition or quote before resuming. Network bytes exclude local cache promotion, reuse and reservations.",
                 ),
                 table(
                     [

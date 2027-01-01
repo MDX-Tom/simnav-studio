@@ -128,6 +128,7 @@ required_files=(
   app/NavPlanner/Resources/Web/map/vector-runtime.js
   app/NavPlanner/Resources/Web/pages/airport.js
   app/NavPlanner/Resources/Web/pages/calculate.js
+  app/NavPlanner/Resources/Web/pages/calc-summary.js
   app/NavPlanner/Resources/Web/pages/plan.js
   app/NavPlanner/Resources/Web/pages/query.js
   app/NavPlanner/Resources/Web/pages/settings.js
@@ -143,10 +144,13 @@ required_files=(
   app/NavPlanner/Resources/Web/styles/log-library.css
   app/NavPlanner/Resources/Web/styles/log-profile.css
   app/NavPlanner/Resources/Web/shared/route-exchange.js
+  app/NavPlanner/Resources/Web/shared/track-data.js
+  app/NavPlanner/Resources/Web/shared/choice-dialog.js
   app/NavPlanner/Resources/Web/shared/translations.js
   app/NavPlanner/Resources/Web/diagnostics/probes.js
   app/NavPlanner/Resources/Web/diagnostics/rendering.js
   app/NavPlanner/Resources/Web/styles/map.css
+  app/NavPlanner/Resources/Web/styles/calculate.css
   app/NavPlanner/Resources/Web/styles/pages.css
   app/NavPlanner/Resources/Web/styles/responsive.css
   app/NavPlanner/Core/FR24/FR24BrowserScripts.swift
@@ -450,6 +454,8 @@ with socket.socket() as listener:
 PY
 )"
   docker build --target tester --tag "${test_image_name}" "${package_dir}" >/dev/null
+  docker run --rm --entrypoint /bin/cat "${test_image_name}" /source/.build/simnav-test-list.txt \
+    | python3 "${project_root}/Tools/Docs/chapters/validation_counts.py" linux
   docker run --rm --init --env "SIMNAV_TEST_REVISION=${database_revision}" --entrypoint /bin/sh "${test_image_name}" -lc '
     if [ "$SIMNAV_TEST_REVISION" = "synthetic" ]; then
       mv /source/NavPlanner/Resources/Database/navdata.sqlite /tmp/ci-fixture.sqlite
@@ -463,11 +469,11 @@ PY
     "${test_binary}" -l \
       | sed -n "/^[A-Za-z0-9_][A-Za-z0-9_.]*\/[A-Za-z0-9_]/p" \
       > "${test_list}"
-    test_count="$(wc -l < "${test_list}" | tr -d "[:space:]")"
-    if [ "${test_count}" -lt 24 ]; then
-      echo "Expected at least 24 packaged Swift tests, found ${test_count}." >&2
-      exit 1
-    fi
+    # Run the exact tests counted by SwiftPM, even when the XCTest
+    # executable has different discovery output or ordering.
+    sed -n "/^[A-Za-z0-9_][A-Za-z0-9_.]*\/[A-Za-z0-9_]/p" \
+      /source/.build/simnav-test-list.txt | sort > /tmp/expected-tests.txt
+    sort "${test_list}" | diff -u /tmp/expected-tests.txt -
     while IFS= read -r test_name; do
       test_output=/tmp/simnav-packaged-swift-test.txt
       set +e

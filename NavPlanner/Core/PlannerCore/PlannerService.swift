@@ -157,8 +157,10 @@ final class PlannerService: @unchecked Sendable {
         return payload
     }
 
-    func importDatabasePayload(from source: URL) throws -> [String: Any] {
-        let payload = try dataStore.importDatabase(from: source)
+    func importDatabasePayload(
+        from source: URL, progress: ((LocalDataStore.ImportPhase) -> Void)? = nil
+    ) throws -> [String: Any] {
+        let payload = try dataStore.importDatabase(from: source, progress: progress)
         invalidatePlanningCaches()
         return payload
     }
@@ -205,8 +207,15 @@ final class PlannerService: @unchecked Sendable {
 
         let rows = dataStore.read(fallback: [[String: Any]]()) { database in
             let airports = try database.readSource(.airports)
+            // An exact IATA code may also name a distant fix. Offer the same
+            // airport that route planning would resolve before ranking fixes.
+            var identifiers = aliasIdentifiers
+            if (3...4).contains(token.utf8.count),
+               let airport = try resolveAirportIdentifier(token, database: database) {
+                identifiers.insert(airport, at: 0)
+            }
             var combinedRows: [[String: Any]] = []
-            for identifier in aliasIdentifiers {
+            for identifier in identifiers {
                 if let row = try database.first(
                     sql: """
                     select airport_identifier as ident,
@@ -849,6 +858,7 @@ final class PlannerService: @unchecked Sendable {
         departureRunway: String = "ALL",
         arrivalRunway: String = "ALL",
         avoidFixes: [String] = [],
+        terminalProcedures: [String: (name: String, transition: String)] = [:],
         shouldCancel: @escaping () -> Bool = { false }
     ) -> [String: Any] {
         let signpostID = beginPerformanceSignpost("RouteResolvePayload")
@@ -906,6 +916,20 @@ final class PlannerService: @unchecked Sendable {
                 return enriched
             }
 
+            if routeText.uppercased() == "DCT" {
+                let points = [departurePoint, arrivalPoint]
+                return attachAvoidMetadata(to: [
+                    "departure": departurePoint,
+                    "arrival": arrivalPoint,
+                    "legs": [directLeg(from: departurePoint, to: arrivalPoint)],
+                    "points": points,
+                    "segments": buildBasicSegments(points),
+                    "generated": false,
+                    "route_display": "DCT",
+                    "distance_nm": routeDistanceNM(departurePoint, arrivalPoint),
+                    "selected_procedures": [:]
+                ])
+            }
             if routeText.isEmpty {
                 var guidedWarnings = warnings
                 if let guidedRoute = (try? procedureGuidedRoutePayload(
@@ -914,6 +938,7 @@ final class PlannerService: @unchecked Sendable {
                     departureRunway: normalizedDepartureRunway,
                     arrivalRunway: normalizedArrivalRunway,
                     avoidFixes: effectiveAvoidFixes,
+                    terminalProcedures: terminalProcedures,
                     warnings: &guidedWarnings,
                     database: database
                 )) ?? nil {
@@ -965,6 +990,14 @@ final class PlannerService: @unchecked Sendable {
             var index = 0
             var hasExpandedRouteContext = false
 
+            func manualFix(at fixIndex: Int) throws -> [String: Any]? {
+                guard let point = try lookupPoint(routeTokens[fixIndex], near: points.last, database: database) else {
+                    return nil
+                }
+                guard fixIndex + 2 < routeTokens.count, navString(point["kind"]) == "vor" else { return point }
+                return publishedNDBEntry(for: point, airway: routeTokens[fixIndex + 1], database: database) ?? point
+            }
+
             while index < routeTokens.count {
                 let token = routeTokens[index]
                 if token == "DCT" {
@@ -975,7 +1008,7 @@ final class PlannerService: @unchecked Sendable {
                         return routeErrorPayload("DCT is missing the target fix.")
                     }
                     let targetToken = routeTokens[index + 1]
-                    guard let target = try lookupPoint(targetToken, near: points.last, database: database) else {
+                    guard let target = try manualFix(at: index + 1) else {
                         return routeErrorPayload("DCT target \(targetToken) not found.")
                     }
                     appendRoutePoint(target, to: &points, legs: &legs, preferredType: "direct")
@@ -1052,6 +1085,9 @@ final class PlannerService: @unchecked Sendable {
                         token,
                         entry: navString(entry["ident"]),
                         exit: navString(exitPoint["ident"]),
+                        entryPoint: entry,
+                        onwardPoint: index + 2 == routeTokens.count ? arrivalPoint : nil,
+                        following: index + 3 < routeTokens.count ? (routeTokens[index + 2], routeTokens[index + 3]) : nil,
                         database: database
                     ), let first = airway.points.first else {
                         return routeErrorPayload("Airway \(token) does not connect \(navString(entry["ident"])) to \(navString(exitPoint["ident"])).")
@@ -1059,9 +1095,9 @@ final class PlannerService: @unchecked Sendable {
                     if navString(first["ident"]) == navString(entry["ident"]) {
                         points[points.count - 1] = first
                     }
-                    for point in airway.points.dropFirst() {
-                        appendRoutePoint(point, to: &points, legs: &legs, preferredType: nil)
-                    }
+                    // Adjacent fixes may share a name but not a position.
+                    // The final coordinate-aware deduplication handles exact repeats.
+                    points.append(contentsOf: airway.points.dropFirst())
                     var airwayLeg: [String: Any] = [
                         "type": "airway",
                         "name": token,
@@ -1078,7 +1114,7 @@ final class PlannerService: @unchecked Sendable {
                     index += 2
                     continue
                 }
-                guard let point = try lookupPoint(token, near: points.last, database: database) else {
+                guard let point = try manualFix(at: index) else {
                     return routeErrorPayload("Waypoint \(token) not found.")
                 }
                 appendRoutePoint(point, to: &points, legs: &legs, preferredType: "fix")
@@ -1087,6 +1123,38 @@ final class PlannerService: @unchecked Sendable {
             }
 
             points.append(arrivalPoint)
+            let routeDisplay = routeDisplayFromExpandedLegs(legs)
+            // Imported plans may carry just the enroute fixes plus SID/STAR
+            // names. Rejoin a branch only at its matching geographic fix.
+            var joined: [String: Any] = [:]
+            for type in ["sid", "star"] {
+                guard let selection = terminalProcedures[type], !selection.name.isEmpty,
+                      points.count > 2, let table = procedureTable(for: type) else { continue }
+                let departureSide = type == "sid"
+                let airport = departureSide ? departureIdent : arrivalIdent
+                let runway = departureSide ? normalizedDepartureRunway : normalizedArrivalRunway
+                let name = selection.name.uppercased()
+                let transition = normalizedProcedureTransition(selection.transition)
+                let required = inferProcedureRunway(mode: type, procedure: name, transition: transition)
+                guard required == "ALL" || runwayMatches(candidate: required, selected: runway),
+                      let rows = try? procedureDetails(
+                          airport: airport, table: table, procedure: name, transition: transition, database: database
+                      ) else { continue }
+                let branch = rows.compactMap { procedureRoutePoint(from: $0, kind: type) }
+                let boundary = departureSide ? points[1] : points[points.count - 2]
+                guard let end = departureSide ? branch.last : branch.first,
+                      navString(end["ident"]) == navString(boundary["ident"]),
+                      routeDistanceNM(end, boundary) <= 0.5 else { continue }
+                let leg = ["type": type, "name": name, "transition": transition]
+                if departureSide {
+                    points.insert(contentsOf: branch.dropLast(), at: 1)
+                    legs.insert(leg, at: 0)
+                } else {
+                    points.insert(contentsOf: branch.dropFirst(), at: points.count - 1)
+                    legs.append(leg)
+                }
+                joined[type] = ["airport": airport, "procedure": name, "transition": transition]
+            }
             let deduped = dedupeRoutePoints(points)
             if !effectiveAvoidFixes.isEmpty {
                 var encountered: [String] = []
@@ -1101,9 +1169,7 @@ final class PlannerService: @unchecked Sendable {
                 }
             }
             let distance = pathLengthNM(deduped)
-            let routeDisplay = routeDisplayFromExpandedLegs(legs)
-
-            return attachAvoidMetadata(to: [
+            var result: [String: Any] = [
                 "departure": departurePoint,
                 "arrival": arrivalPoint,
                 "legs": legs,
@@ -1112,7 +1178,9 @@ final class PlannerService: @unchecked Sendable {
                 "generated": routeText.isEmpty,
                 "route_display": routeDisplay,
                 "distance_nm": distance
-            ])
+            ]
+            if !joined.isEmpty { result["selected_procedures"] = joined }
+            return attachAvoidMetadata(to: result)
         }
         if shouldCancel() {
             return ["cancelled": true, "error": "Request cancelled."]
@@ -1310,7 +1378,15 @@ final class PlannerService: @unchecked Sendable {
                 let response: [String: Any] = [
                     "departure": departurePoint,
                     "arrival": arrivalPoint,
-                    "legs": matchedRoute.legs,
+                    // Snapped anchors disambiguate namesakes during reconstruction,
+                    // but only direct legs expose coordinates in the public schema.
+                    "legs": matchedRoute.legs.map { leg -> [String: Any] in
+                        guard navString(leg["type"]) == "airway" else { return leg }
+                        var result = leg
+                        result["entry_point"] = nil
+                        result["exit_point"] = nil
+                        return result
+                    },
                     "points": points,
                     "segments": buildBasicSegments(points),
                     "generated": true,
@@ -1600,26 +1676,30 @@ final class PlannerService: @unchecked Sendable {
         arrivalPoint: [String: Any],
         departureRunway: String,
         arrivalRunway: String,
-        avoidFixes: Set<String> = [],
+        avoidFixes: Set<String>,
+        terminalProcedures: [String: (name: String, transition: String)],
         warnings: inout [String],
         database: SQLiteDatabase
     ) throws -> [String: Any]? {
         let departureIdent = navString(departurePoint["ident"]).uppercased()
         let arrivalIdent = navString(arrivalPoint["ident"]).uppercased()
-        var sidCandidates = try procedureRouteCandidates(
-            table: "tbl_sids",
-            airport: departureIdent,
-            mode: "sid",
-            runway: departureRunway,
-            database: database
-        )
-        var starCandidates = try procedureRouteCandidates(
-            table: "tbl_stars",
-            airport: arrivalIdent,
-            mode: "star",
-            runway: arrivalRunway,
-            database: database
-        )
+        func candidates(_ mode: String, airport: String, runway: String) throws -> [ProcedureRouteCandidate] {
+            let table = mode == "sid" ? "tbl_sids" : "tbl_stars"
+            guard let picked = terminalProcedures[mode], !picked.name.isEmpty else {
+                return try procedureRouteCandidates(
+                    table: table, airport: airport, mode: mode, runway: runway, database: database
+                )
+            }
+            // A hand-picked transition is a constraint, not just an overlay.
+            // Join its common leg before choosing the enroute boundary.
+            let name = picked.name.uppercased()
+            let transition = normalizedProcedureTransition(picked.transition)
+            return try trackProcedureRouteCandidates(
+                table: table, airport: airport, mode: mode, runway: runway, database: database
+            ).filter { $0.procedure == name && $0.transition == transition }
+        }
+        var sidCandidates = try candidates("sid", airport: departureIdent, runway: departureRunway)
+        var starCandidates = try candidates("star", airport: arrivalIdent, runway: arrivalRunway)
         guard !sidCandidates.isEmpty, !starCandidates.isEmpty else {
             return nil
         }
@@ -2778,6 +2858,8 @@ final class PlannerService: @unchecked Sendable {
                    navString(leg["name"]),
                    entry: navString(leg["entry"]),
                    exit: navString(leg["exit"]),
+                   entryPoint: leg["entry_point"] as? [String: Any],
+                   exitPoint: leg["exit_point"] as? [String: Any],
                    database: database
                ),
                let endpointIndex = indexOfMatchingPoint(segment.points, target: endpoint) {
@@ -2786,11 +2868,14 @@ final class PlannerService: @unchecked Sendable {
                     legs.removeFirst()
                 } else {
                     legs[0]["entry"] = endpointIdent
+                    legs[0]["entry_point"] = endpoint
                     legs[0]["distance_nm"] = pathLengthNM(Array(segment.points[endpointIndex...]))
                     if let trimmedSegment = try expandAirway(
                         navString(legs[0]["name"]),
                         entry: endpointIdent,
                         exit: navString(legs[0]["exit"]),
+                        entryPoint: endpoint,
+                        exitPoint: legs[0]["exit_point"] as? [String: Any],
                         database: database
                     ) {
                         legs[0]["direction"] = trimmedSegment.direction
@@ -2850,6 +2935,19 @@ final class PlannerService: @unchecked Sendable {
         )) ?? []
         guard !rows.isEmpty else { return "ALL" }
         let edgeCount = max(2, min(trackPoints.count, max(32, trackPoints.count / 3)))
+        var arc = [Double](repeating: 0, count: trackPoints.count)
+        for i in 1..<trackPoints.count {
+            let a = trackPoints[i - 1], b = trackPoints[i]
+            arc[i] = arc[i - 1] + greatCircleNM(lat1: a.lat, lon1: a.lon, lat2: b.lat, lon2: b.lon)
+        }
+        // One candidate fix can be scored against many parallel runways.
+        var courses = [Int: Double]()
+        func course(at index: Int) -> Double? {
+            if let cached = courses[index] { return cached.isFinite ? cached : nil }
+            let value = trackCourseNearRunway(closestIndex: index, mode: mode, trackPoints: trackPoints, arc: arc)
+            courses[index] = value ?? .nan
+            return value
+        }
         let searchIndices: Range<Int> = mode == "arrival"
             ? (trackPoints.count - edgeCount)..<trackPoints.count
             : 0..<edgeCount
@@ -2885,6 +2983,7 @@ final class PlannerService: @unchecked Sendable {
             var bestAlignmentScore = Double.greatestFiniteMagnitude
 
             for index in searchIndices {
+                if index % 512 == 0 { try database.checkCancellation() }
                 let point = trackPoints[index]
                 let referenceLat = (point.lat + runwayLat) / 2
                 let wrappedLon = wrapLongitude(point.lon, near: runwayLon)
@@ -2898,12 +2997,8 @@ final class PlannerService: @unchecked Sendable {
                 let crossTrackNM = abs(eastNM * cos(bearingRadians) - northNM * sin(bearingRadians))
                 guard crossTrackNM <= 4.0 else { continue }
                 let thresholdDistanceNM = hypot(eastNM, northNM)
-                let course = trackCourseNearRunway(
-                    closestIndex: index,
-                    mode: mode,
-                    trackPoints: trackPoints
-                )
-                let headingPenalty = course.map {
+                guard crossTrackNM * 6.0 + thresholdDistanceNM * 0.25 < bestAlignmentScore else { continue }
+                let headingPenalty = course(at: index).map {
                     angularDifferenceDegrees($0, runwayBearing) / 12.0
                 } ?? 15.0
                 let alignmentScore = crossTrackNM * 6.0
@@ -2935,12 +3030,7 @@ final class PlannerService: @unchecked Sendable {
                     lat2: runwayLat,
                     lon2: runwayLon
                 )
-                let course = trackCourseNearRunway(
-                    closestIndex: closestIndex,
-                    mode: mode,
-                    trackPoints: trackPoints
-                )
-                let headingPenalty = course.map {
+                let headingPenalty = course(at: closestIndex).map {
                     angularDifferenceDegrees($0, runwayBearing) / 12.0
                 } ?? 15.0
                 score = thresholdDistance * 3.0 + headingPenalty
@@ -2954,32 +3044,39 @@ final class PlannerService: @unchecked Sendable {
     }
 
     private func trackCourseNearRunway(
-        closestIndex: Int,
-        mode: String,
-        trackPoints: [TrackPoint]
+        closestIndex: Int, mode: String, trackPoints: [TrackPoint], arc: [Double]
     ) -> Double? {
-        let minimumSeparationNM = 1.5
-        if mode == "arrival" {
-            for index in stride(from: closestIndex - 1, through: 0, by: -1) {
-                if greatCircleNM(
-                    lat1: trackPoints[index].lat,
-                    lon1: trackPoints[index].lon,
-                    lat2: trackPoints[closestIndex].lat,
-                    lon2: trackPoints[closestIndex].lon
-                ) >= minimumSeparationNM {
-                    return initialBearingDegrees(from: trackPoints[index], to: trackPoints[closestIndex])
+        // Search by path length, not by the non-monotone distance from
+        // the threshold. A turn, hold or return to the runway must still
+        // choose exactly the first fix at least 1.5 NM away.
+        let anchor = trackPoints[closestIndex]
+        let direction = mode == "arrival" ? -1 : 1
+        let last = direction < 0 ? closestIndex : trackPoints.count - 1 - closestIndex
+        let minimum = 1.5
+        var offset = 0
+        var distance = 0.0
+        while offset < last {
+            let index = closestIndex + direction * offset
+            let remaining = minimum - distance - 1e-7
+            // Straight-line distance cannot increase by more than the
+            // intervening arc. Binary search skips only provably near fixes.
+            var low = offset + 1
+            var high = last + 1
+            while low < high {
+                let mid = (low + high) / 2
+                if abs(arc[closestIndex + direction * mid] - arc[index]) < remaining {
+                    low = mid + 1
+                } else {
+                    high = mid
                 }
             }
-        } else if closestIndex + 1 < trackPoints.count {
-            for index in (closestIndex + 1)..<trackPoints.count {
-                if greatCircleNM(
-                    lat1: trackPoints[closestIndex].lat,
-                    lon1: trackPoints[closestIndex].lon,
-                    lat2: trackPoints[index].lat,
-                    lon2: trackPoints[index].lon
-                ) >= minimumSeparationNM {
-                    return initialBearingDegrees(from: trackPoints[closestIndex], to: trackPoints[index])
-                }
+            if low > last { return nil }
+            offset = low
+            let candidate = trackPoints[closestIndex + direction * offset]
+            distance = greatCircleNM(lat1: anchor.lat, lon1: anchor.lon, lat2: candidate.lat, lon2: candidate.lon)
+            if distance >= minimum {
+                return direction < 0 ? initialBearingDegrees(from: candidate, to: anchor)
+                                     : initialBearingDegrees(from: anchor, to: candidate)
             }
         }
         return nil
@@ -3026,11 +3123,15 @@ final class PlannerService: @unchecked Sendable {
             let endpointIdent = navString(candidate.endpoint["ident"])
             var extraDistance: Double?
             if endpointIdent == entryIdent {
+                if let anchor = firstAirway["entry_point"] as? [String: Any],
+                   routeDistanceNM(anchor, candidate.endpoint) > 0.5 { continue }
                 extraDistance = 0
             } else if let airway = try expandAirway(
                 airwayName,
                 entry: endpointIdent,
                 exit: exitIdent,
+                entryPoint: candidate.endpoint,
+                exitPoint: firstAirway["exit_point"] as? [String: Any],
                 database: database
             ) {
                 let idents = airway.points.map { navString($0["ident"]) }
@@ -3087,11 +3188,15 @@ final class PlannerService: @unchecked Sendable {
                 let endpointIdent = navString(candidate.endpoint["ident"])
                 var extraDistance: Double?
                 if endpointIdent == exitIdent {
+                    if let anchor = leg["exit_point"] as? [String: Any],
+                       routeDistanceNM(anchor, candidate.endpoint) > 0.5 { continue }
                     extraDistance = 0
                 } else if let currentAirway = try expandAirway(
                     airwayName,
                     entry: entryIdent,
                     exit: exitIdent,
+                    entryPoint: leg["entry_point"] as? [String: Any],
+                    exitPoint: leg["exit_point"] as? [String: Any],
                     database: database
                 ), indexOfMatchingPoint(currentAirway.points, target: candidate.endpoint) != nil {
                     extraDistance = 0
@@ -3099,6 +3204,8 @@ final class PlannerService: @unchecked Sendable {
                     airwayName,
                     entry: entryIdent,
                     exit: endpointIdent,
+                    entryPoint: leg["entry_point"] as? [String: Any],
+                    exitPoint: candidate.endpoint,
                     database: database
                 ) {
                     let idents = airway.points.map { navString($0["ident"]) }
@@ -3145,6 +3252,8 @@ final class PlannerService: @unchecked Sendable {
                 guard let candidate = singleAirwayLegForIdents(
                     entry: navString(start["ident"]),
                     exit: navString(star.endpoint["ident"]),
+                    entryPoint: start,
+                    exitPoint: star.endpoint,
                     graph: graph
                 ) else {
                     continue
@@ -3200,12 +3309,15 @@ final class PlannerService: @unchecked Sendable {
                     navString(leg["name"]),
                     entry: endpointIdent,
                     exit: navString(leg["exit"]),
+                    entryPoint: endpoint,
+                    exitPoint: leg["exit_point"] as? [String: Any],
                     database: database
                   ) else {
                 continue
             }
             var replacement = leg
             replacement["entry"] = endpointIdent
+            replacement["entry_point"] = endpoint
             replacement["distance_nm"] = pathLengthNM(airway.points)
             replacement["direction"] = airway.direction
             legs = Array(legs[index...])
@@ -3261,6 +3373,8 @@ final class PlannerService: @unchecked Sendable {
                     navString(originalLeg["name"]),
                     entry: navString(originalLeg["entry"]),
                     exit: navString(originalLeg["exit"]),
+                    entryPoint: originalLeg["entry_point"] as? [String: Any],
+                    exitPoint: originalLeg["exit_point"] as? [String: Any],
                     database: database
                 ) else {
                     trimmedLegs.append(originalLeg)
@@ -3284,6 +3398,8 @@ final class PlannerService: @unchecked Sendable {
                     navString(originalLeg["name"]),
                     entry: navString(originalLeg["entry"]),
                     exit: endpointIdent,
+                    entryPoint: originalLeg["entry_point"] as? [String: Any],
+                    exitPoint: endpoint,
                     database: database
                 ) else {
                     trimmedLegs.append(originalLeg)
@@ -3332,6 +3448,7 @@ final class PlannerService: @unchecked Sendable {
         let endpointIdent = navString(endpoint["ident"])
         var aligned = leg
         aligned["exit"] = endpointIdent
+        aligned["exit_point"] = endpoint
         aligned["direction"] = nil
         guard !priorLegs.isEmpty,
               navString(leg["type"]) == "airway",
@@ -3340,6 +3457,8 @@ final class PlannerService: @unchecked Sendable {
                 navString(priorLegs[priorLegs.count - 1]["name"]),
                 entry: navString(priorLegs[priorLegs.count - 1]["entry"]),
                 exit: navString(priorLegs[priorLegs.count - 1]["exit"]),
+                entryPoint: priorLegs.last?["entry_point"] as? [String: Any],
+                exitPoint: priorLegs.last?["exit_point"] as? [String: Any],
                 database: database
               ) else {
             return aligned
@@ -3355,6 +3474,8 @@ final class PlannerService: @unchecked Sendable {
                 navString(leg["name"]),
                 entry: pointIdent,
                 exit: endpointIdent,
+                entryPoint: point,
+                exitPoint: endpoint,
                 database: database
             ) else {
                 continue
@@ -3364,9 +3485,11 @@ final class PlannerService: @unchecked Sendable {
             }
             var previous = priorLegs[priorLegs.count - 1]
             previous["exit"] = pointIdent
+            previous["exit_point"] = point
             previous["direction"] = nil
             priorLegs[priorLegs.count - 1] = previous
             aligned["entry"] = pointIdent
+            aligned["entry_point"] = point
             aligned["exit"] = endpointIdent
             aligned["direction"] = nil
             return aligned
@@ -3392,13 +3515,9 @@ final class PlannerService: @unchecked Sendable {
         target: [String: Any],
         maxDistanceNM: Double = 0.5
     ) -> Int? {
-        let targetIdent = navString(target["ident"])
-        for (index, point) in points.enumerated() {
-            if navString(point["ident"]) == targetIdent || routeDistanceNM(point, target) <= maxDistanceNM {
-                return index
-            }
-        }
-        return nil
+        // Both procedure and airway rows carry coordinates. Identifiers may
+        // repeat on the same airway or even refer to a different continent.
+        points.firstIndex { routeDistanceNM($0, target) <= maxDistanceNM }
     }
 
     private func approachSortKey(_ item: [String: Any], selectedRunway: String) -> String {
@@ -3537,7 +3656,8 @@ final class PlannerService: @unchecked Sendable {
         trackMatchCache[key] = payload
         trackMatchCacheOrder.removeAll { $0 == key }
         trackMatchCacheOrder.append(key)
-        while trackMatchCacheOrder.count > 8 {
+        while trackMatchCacheOrder.count > 8
+                || (trackMatchCacheOrder.count > 1 && trackMatchCacheOrder.reduce(0, { $0 + $1.coordinates.count }) > 240_000) {
             trackMatchCache.removeValue(forKey: trackMatchCacheOrder.removeFirst())
         }
     }
@@ -4071,7 +4191,8 @@ final class PlannerService: @unchecked Sendable {
             where waypoint_identifier is not null
               and waypoint_latitude is not null
               and waypoint_longitude is not null
-            order by route_identifier, cast(seqno as integer)
+            order by route_identifier, cast(seqno as integer), waypoint_latitude, waypoint_longitude,
+                     waypoint_identifier, direction_restriction, area_code
             """
         )
         var grouped: [(airway: String, rows: [[String: Any]])] = []
@@ -4095,10 +4216,7 @@ final class PlannerService: @unchecked Sendable {
         for group in grouped {
             try database.checkCancellation()
             let airwayKey = group.airway.uppercased()
-            let ordered = group.rows.sorted {
-                (navInt($0["seqno"]) ?? 0) < (navInt($1["seqno"]) ?? 0)
-            }
-            for chunk in partitionAirwayRows(ordered) {
+            for chunk in partitionAirwayRows(group.rows) {
                 var chain: [AirwayChainFix] = []
                 chain.reserveCapacity(chunk.count)
                 var previousRow: [String: Any]?
@@ -4205,6 +4323,11 @@ final class PlannerService: @unchecked Sendable {
 
     private func partitionAirwayRows(_ rows: [[String: Any]]) -> [[[String: Any]]] {
         guard let first = rows.first else { return [] }
+        // Independent sections sometimes restart at the same seqno. Never
+        // create a leg between peers or use their SQLite insertion order.
+        if zip(rows, rows.dropFirst()).contains(where: { navInt($0["seqno"]) == navInt($1["seqno"]) }) {
+            return partitionParallelAirwayRows(rows)
+        }
         var chunks: [[[String: Any]]] = []
         var currentChunk = [first]
         for row in rows.dropFirst() {
@@ -4235,6 +4358,40 @@ final class PlannerService: @unchecked Sendable {
             }
         }
         chunks.append(currentChunk)
+        return chunks
+    }
+
+    private func partitionParallelAirwayRows(_ rows: [[String: Any]]) -> [[[String: Any]]] {
+        var chunks: [[[String: Any]]] = []
+        var previous: [Int] = []
+        var current: [Int] = []
+        var sequence: Int?
+        for row in rows {
+            let next = navInt(row["seqno"]) ?? 0
+            if sequence != next {
+                let gap = next.subtractingReportingOverflow(sequence ?? next)
+                previous = gap.overflow || gap.partialValue > 500 ? [] : current
+                current = []
+                sequence = next
+            }
+            let point = airwayPoint(from: row)
+            var best: (index: Int, distance: Double)?
+            for index in previous {
+                guard let last = chunks[index].last else { continue }
+                let distance = routeDistanceNM(airwayPoint(from: last), point)
+                if distance < (best?.distance ?? .infinity), isContinuousAirwayLeg(distance, from: last, to: row) {
+                    best = (index, distance)
+                }
+            }
+            if let best {
+                chunks[best.index].append(row)
+                current.append(best.index)
+                previous.removeAll { $0 == best.index }
+            } else {
+                current.append(chunks.count)
+                chunks.append([row])
+            }
+        }
         return chunks
     }
 
@@ -4419,7 +4576,8 @@ final class PlannerService: @unchecked Sendable {
     private func compressAutoLegs(
         nodePath: [String],
         edgeAirways: [String],
-        graph: AirwayGraph
+        graph: AirwayGraph,
+        retainAnchors: Bool = false
     ) -> [[String: Any]] {
         guard nodePath.count >= 2, !edgeAirways.isEmpty else {
             return []
@@ -4442,6 +4600,10 @@ final class PlannerService: @unchecked Sendable {
                         "entry": entryIdent,
                         "exit": exitIdent
                     ]
+                    if retainAnchors {
+                        leg["entry_point"] = graph.nodes[entryKey]
+                        leg["exit_point"] = graph.nodes[exitKey]
+                    }
                     if clampedExitIndex > entryIndex,
                        let direction = airwayDirectionForNodePath(
                         Array(nodePath[entryIndex...clampedExitIndex]),
@@ -4467,6 +4629,10 @@ final class PlannerService: @unchecked Sendable {
                 "entry": entryIdent,
                 "exit": exitIdent
             ]
+            if retainAnchors {
+                leg["entry_point"] = graph.nodes[entryKey]
+                leg["exit_point"] = graph.nodes[nodePath[lastIndex]]
+            }
             if lastIndex > entryIndex,
                let direction = airwayDirectionForNodePath(
                 Array(nodePath[entryIndex...lastIndex]),
@@ -4491,12 +4657,15 @@ final class PlannerService: @unchecked Sendable {
                airwayCanContinueThrough(previous: previous, current: current, graph: graph) {
                 let combinedExit = navString(current["exit"])
                 previous["exit"] = combinedExit
+                previous["exit_point"] = current["exit_point"]
                 previous["count"] = nil
                 previous["distance_nm"] = nil
                 previous["direction"] = resolveAirwayLegDirection(
                     airway: navString(previous["name"]),
                     entry: navString(previous["entry"]),
                     exit: combinedExit,
+                    entryPoint: previous["entry_point"] as? [String: Any],
+                    exitPoint: previous["exit_point"] as? [String: Any],
                     graph: graph
                 )
                 merged[merged.count - 1] = previous
@@ -4533,18 +4702,24 @@ final class PlannerService: @unchecked Sendable {
             airway: previousAirway,
             entry: previousEntry,
             exit: currentExit,
+            entryPoint: previous["entry_point"] as? [String: Any],
+            exitPoint: current["exit_point"] as? [String: Any],
             graph: graph
         ),
               let previousSegment = airwayPathPoints(
                 airway: previousAirway,
                 entry: previousEntry,
                 exit: previousExit,
+                entryPoint: previous["entry_point"] as? [String: Any],
+                exitPoint: previous["exit_point"] as? [String: Any],
                 graph: graph
               ),
               let currentSegment = airwayPathPoints(
                 airway: currentAirway,
                 entry: currentEntry,
                 exit: currentExit,
+                entryPoint: current["entry_point"] as? [String: Any],
+                exitPoint: current["exit_point"] as? [String: Any],
                 graph: graph
               ) else {
             return false
@@ -4562,6 +4737,8 @@ final class PlannerService: @unchecked Sendable {
         airway: String,
         entry: String,
         exit: String,
+        entryPoint: [String: Any]?,
+        exitPoint: [String: Any]?,
         graph: AirwayGraph
     ) -> [[String: Any]]? {
         let airwayName = airway.uppercased()
@@ -4569,8 +4746,8 @@ final class PlannerService: @unchecked Sendable {
         let exitIdent = exit.uppercased()
         guard entryIdent != exitIdent else { return nil }
 
-        let entryKeys = graph.nodesByIdent[entryIdent] ?? []
-        let exitKeys = graph.nodesByIdent[exitIdent] ?? []
+        let entryKeys = anchoredKeys(entryIdent, near: entryPoint, graph: graph)
+        let exitKeys = anchoredKeys(exitIdent, near: exitPoint, graph: graph)
         guard !entryKeys.isEmpty, !exitKeys.isEmpty else { return nil }
 
         var best: (points: [[String: Any]], distanceNM: Double)?
@@ -4617,6 +4794,7 @@ final class PlannerService: @unchecked Sendable {
                   navString(legs[lookahead]["name"]) == navString(current["name"]),
                   navString(legs[lookahead]["entry"]) == navString(current["exit"]) {
                 current["exit"] = navString(legs[lookahead]["exit"])
+                current["exit_point"] = legs[lookahead]["exit_point"]
                 current["count"] = nil
                 current["distance_nm"] = nil
                 combinedDirections.append(legs[lookahead]["direction"] as? String)
@@ -4629,6 +4807,7 @@ final class PlannerService: @unchecked Sendable {
                   navString(legs[lookahead + 1]["name"]) == navString(current["name"]),
                   navString(legs[lookahead + 1]["entry"]) == navString(legs[lookahead]["exit"]) {
                 current["exit"] = navString(legs[lookahead + 1]["exit"])
+                current["exit_point"] = legs[lookahead + 1]["exit_point"]
                 current["count"] = nil
                 current["distance_nm"] = nil
                 wasMerged = true
@@ -4641,6 +4820,8 @@ final class PlannerService: @unchecked Sendable {
                         airway: navString(current["name"]),
                         entry: navString(current["entry"]),
                         exit: navString(current["exit"]),
+                        entryPoint: current["entry_point"] as? [String: Any],
+                        exitPoint: current["exit_point"] as? [String: Any],
                         graph: graph
                     )
                 } else if bridgedOtherAirway {
@@ -4701,8 +4882,17 @@ final class PlannerService: @unchecked Sendable {
         var snappedKeys: [String] = []
 
         let snapStartedAt = DispatchTime.now().uptimeNanoseconds
+        var anchor: (point: TrackPoint, key: String, radius: Double)?
         for trackPoint in trackPoints {
             try database.checkCancellation()
+            if let anchor, greatCircleNM(
+                lat1: anchor.point.lat, lon1: anchor.point.lon, lat2: trackPoint.lat, lon2: trackPoint.lon
+            ) < anchor.radius {
+                context.increment("nearest_node_proven_hit")
+                if snappedKeys.last != anchor.key { snappedKeys.append(anchor.key) }
+                continue
+            }
+
             let coordinateKey = TrackCoordinateKey(lat: trackPoint.lat, lon: trackPoint.lon)
             let candidates: [(key: String, distanceNM: Double)]
             if let cached = context.nearestNodes[coordinateKey] {
@@ -4711,21 +4901,17 @@ final class PlannerService: @unchecked Sendable {
             } else {
                 context.increment("nearest_node_memo_miss")
                 candidates = nearestGraphNodes(
-                    lat: trackPoint.lat,
-                    lon: trackPoint.lon,
-                    allowedNodes: allNodes,
-                    graph: graph,
-                    limit: 1,
-                    maximumDistanceNM: maxSnapNM
+                    lat: trackPoint.lat, lon: trackPoint.lon, allowedNodes: allNodes,
+                    graph: graph, limit: 2, maximumDistanceNM: maxSnapNM
                 )
-                context.nearestNodes[coordinateKey] = candidates
+                if context.nearestNodes.count < 4096 { context.nearestNodes[coordinateKey] = candidates }
             }
-            guard let candidate = candidates.first, candidate.distanceNM <= maxSnapNM else {
-                continue
-            }
-            if snappedKeys.last != candidate.key {
-                snappedKeys.append(candidate.key)
-            }
+            guard let candidate = candidates.first else { continue }
+            // Triangle inequality: until the fix moves half the gap to the
+            // runner-up, neither the winner nor the 80 NM cutoff can change.
+            let runnerUp = candidates.count > 1 ? candidates[1].distanceNM : maxSnapNM
+            anchor = (trackPoint, candidate.key, (runnerUp - candidate.distanceNM) * 0.5 - 1e-7)
+            if snappedKeys.last != candidate.key { snappedKeys.append(candidate.key) }
         }
         context.record("snap", startedAt: snapStartedAt)
 
@@ -4787,7 +4973,8 @@ final class PlannerService: @unchecked Sendable {
                     let segmentLegs = compressAutoLegs(
                         nodePath: segment.nodes,
                         edgeAirways: segment.airways,
-                        graph: graph
+                        graph: graph,
+                        retainAnchors: true
                     )
                     for leg in segmentLegs {
                         appendMatchedLeg(leg, to: &legs)
@@ -4872,6 +5059,8 @@ final class PlannerService: @unchecked Sendable {
                               let candidate = singleAirwayLegForIdents(
                                 entry: startIdent,
                                 exit: endIdent,
+                                entryPoint: simplified[index]["entry_point"] as? [String: Any],
+                                exitPoint: simplified[endIndex]["exit_point"] as? [String: Any],
                                 graph: graph
                               ) else {
                             continue
@@ -5124,10 +5313,12 @@ final class PlannerService: @unchecked Sendable {
     private func singleAirwayLegForIdents(
         entry: String,
         exit: String,
+        entryPoint: [String: Any]?,
+        exitPoint: [String: Any]?,
         graph: AirwayGraph
     ) -> [String: Any]? {
-        let entryKeys = graph.nodesByIdent[entry.uppercased()] ?? []
-        let exitKeys = graph.nodesByIdent[exit.uppercased()] ?? []
+        let entryKeys = anchoredKeys(entry, near: entryPoint, graph: graph)
+        let exitKeys = anchoredKeys(exit, near: exitPoint, graph: graph)
         var best: (distanceNM: Double, leg: [String: Any])?
 
         for entryKey in entryKeys {
@@ -5154,6 +5345,8 @@ final class PlannerService: @unchecked Sendable {
                         "exit": exit,
                         "distance_nm": distance
                     ]
+                    leg["entry_point"] = points.first
+                    leg["exit_point"] = points.last
                     if let direction = airwayDirectionForNodePath(nodePath, airway: airway, graph: graph) {
                         leg["direction"] = direction
                     }
@@ -5165,6 +5358,15 @@ final class PlannerService: @unchecked Sendable {
         }
 
         return best?.leg
+    }
+
+    private func anchoredKeys(_ ident: String, near point: [String: Any]?, graph: AirwayGraph) -> [String] {
+        let keys = graph.nodesByIdent[ident.uppercased()] ?? []
+        guard let point else { return keys }
+        return keys.filter { key in
+            guard let node = graph.nodes[key] else { return false }
+            return routeDistanceNM(node, point) <= 0.5
+        }
     }
 
     private func shortestGraphPath(
@@ -5267,6 +5469,7 @@ final class PlannerService: @unchecked Sendable {
                navString(previous["name"]) == navString(leg["name"]),
                navString(previous["exit"]) == navString(leg["entry"]) {
                 previous["exit"] = navString(leg["exit"])
+                previous["exit_point"] = leg["exit_point"]
                 previous["direction"] = Self.combineAirwayLegDirections([
                     previous["direction"] as? String,
                     leg["direction"] as? String
@@ -5314,6 +5517,8 @@ final class PlannerService: @unchecked Sendable {
                     navString(leg["name"]),
                     entry: navString(leg["entry"]),
                     exit: navString(leg["exit"]),
+                    entryPoint: leg["entry_point"] as? [String: Any],
+                    exitPoint: leg["exit_point"] as? [String: Any],
                     database: database
                 ) else {
                     continue
@@ -5375,6 +5580,39 @@ final class PlannerService: @unchecked Sendable {
             factors.append(2.0)
         }
         return factors
+    }
+
+    // Generic lookup prefers VOR over NDB. A published airway may instead
+    // reference the paired NDB, whose antenna is not at the VOR coordinates.
+    // Only rebind a free manual token, never a prior airway or snapped anchor.
+    private func publishedNDBEntry(
+        for vor: [String: Any], airway: String, database: SQLiteDatabase
+    ) -> [String: Any]? {
+        guard airway != "DCT", airway != "***",
+              let lat = navDouble(vor["lat"]), let lon = navDouble(vor["lon"]) else { return nil }
+        // The PMDG identity columns are optional in custom databases. If
+        // absent or ambiguous, retain the original strict coordinate match.
+        guard let rows = try? database.rows(sql: """
+            select distinct a.waypoint_identifier as ident, 'ndb' as kind,
+                   a.waypoint_latitude as lat, a.waypoint_longitude as lon
+            from tbl_vhfnavaids v
+            join tbl_enroute_ndbnavaids n on n.id = v.id and n.ndb_identifier = v.vor_identifier
+                and n.icao_code = v.icao_code and n.area_code = v.area_code
+                and n.ndb_name = v.vor_name collate nocase and trim(v.vor_name) <> ''
+            join tbl_enroute_airways a on a.waypoint_identifier = n.ndb_identifier
+                and a.id = 'tbl_enroute_ndbnavaids|' || n.id
+                and a.icao_code = n.icao_code and a.area_code = n.area_code
+                and a.waypoint_latitude = n.ndb_latitude and a.waypoint_longitude = n.ndb_longitude
+            where v.vor_identifier = ? and v.vor_latitude = ? and v.vor_longitude = ?
+                and v.id <> '' and v.icao_code <> '' and v.area_code <> '' and a.route_identifier = ?
+                and not exists (
+                    select 1 from tbl_enroute_airways b where b.route_identifier = a.route_identifier
+                      and b.waypoint_identifier = v.vor_identifier and b.id = 'tbl_vhfnavaids|' || v.id
+                )
+            limit 2
+            """, arguments: [.text(navString(vor["ident"])), .double(lat), .double(lon), .text(airway)]),
+              rows.count == 1 else { return nil }
+        return rows.first
     }
 
     private func resolveRouteBoundaryPoint(
@@ -5829,46 +6067,20 @@ final class PlannerService: @unchecked Sendable {
         airway: String,
         entry: String,
         exit: String,
+        entryPoint: [String: Any]?,
+        exitPoint: [String: Any]?,
         graph: AirwayGraph
     ) -> String? {
         let airwayKey = airway.uppercased()
         let entryKey = entry.uppercased()
         let exitKey = exit.uppercased()
         guard entryKey != exitKey else { return nil }
-        if let chains = graph.airwayChains[airwayKey] {
-            for chain in chains {
-                let entryIndices = chain.indices.filter { chain[$0].ident == entryKey }
-                let exitIndices = chain.indices.filter { chain[$0].ident == exitKey }
-                guard !entryIndices.isEmpty, !exitIndices.isEmpty else { continue }
-                for start in entryIndices {
-                    for end in exitIndices where start != end {
-                        if start < end {
-                            let allowed = ((start + 1)...end).allSatisfy { chain[$0].directionRestriction != "B" }
-                            guard allowed else { continue }
-                            let dirs = ((start + 1)...end).map {
-                                Self.legRelativeAirwayDirection(
-                                    dbRestriction: chain[$0].normalizedDirection,
-                                    traversingForwardInChain: true
-                                )
-                            }
-                            return Self.combineAirwayLegDirections(dirs)
-                        } else {
-                            let allowed = ((end + 1)...start).allSatisfy { chain[$0].directionRestriction != "F" }
-                            guard allowed else { continue }
-                            let dirs = ((end + 1)...start).map {
-                                Self.legRelativeAirwayDirection(
-                                    dbRestriction: chain[$0].normalizedDirection,
-                                    traversingForwardInChain: false
-                                )
-                            }
-                            return Self.combineAirwayLegDirections(dirs)
-                        }
-                    }
-                }
-            }
+        if let segment = bestAirwayExpansion(airwayKey, entry: entryKey, exit: exitKey,
+                                             entryPoint: entryPoint, exitPoint: exitPoint, graph: graph) {
+            return segment.direction
         }
-        let entryKeys = graph.nodesByIdent[entryKey] ?? []
-        let exitKeys = graph.nodesByIdent[exitKey] ?? []
+        let entryKeys = anchoredKeys(entryKey, near: entryPoint, graph: graph)
+        let exitKeys = anchoredKeys(exitKey, near: exitPoint, graph: graph)
         for startKey in entryKeys where graph.nodeAirways[startKey]?.contains(airwayKey) == true {
             for endKey in exitKeys where graph.nodeAirways[endKey]?.contains(airwayKey) == true {
                 if let nodePath = singleAirwayNodePath(
@@ -5901,6 +6113,8 @@ final class PlannerService: @unchecked Sendable {
                 airway: navString(leg["name"]),
                 entry: navString(leg["entry"]),
                 exit: navString(leg["exit"]),
+                entryPoint: leg["entry_point"] as? [String: Any],
+                exitPoint: leg["exit_point"] as? [String: Any],
                 graph: graph
             ) {
                 updated["direction"] = direction
@@ -5937,71 +6151,72 @@ final class PlannerService: @unchecked Sendable {
         _ airway: String,
         entry: String,
         exit: String,
+        entryPoint: [String: Any]? = nil,
+        exitPoint: [String: Any]? = nil,
+        onwardPoint: [String: Any]? = nil,
+        following: (airway: String, exit: String)? = nil,
         database: SQLiteDatabase
     ) throws -> AirwayExpansion? {
-        let airwayKey = airway.uppercased()
-        let entryKey = entry.uppercased()
-        let exitKey = exit.uppercased()
-        guard entryKey != exitKey else { return nil }
+        bestAirwayExpansion(
+            airway.uppercased(), entry: entry.uppercased(), exit: exit.uppercased(),
+            entryPoint: entryPoint, exitPoint: exitPoint, onwardPoint: onwardPoint,
+            following: following, graph: try buildAirwayGraph(database: database)
+        )
+    }
 
-        let graph = try buildAirwayGraph(database: database)
-        guard let chains = graph.airwayChains[airwayKey], !chains.isEmpty else {
-            return nil
-        }
+    // A fix name identifies neither a geographic node nor a section. Compare
+    // legal slices of a single section, including repeated fixes within it.
+    private func bestAirwayExpansion(
+        _ airway: String,
+        entry: String,
+        exit: String,
+        entryPoint: [String: Any]? = nil,
+        exitPoint: [String: Any]? = nil,
+        onwardPoint: [String: Any]? = nil,
+        following: (airway: String, exit: String)? = nil,
+        graph: AirwayGraph
+    ) -> AirwayExpansion? {
+        guard entry != exit, let chains = graph.airwayChains[airway] else { return nil }
+        let next = following.flatMap { graph.airwayChains[$0.airway] == nil ? nil : $0 }
+        typealias Score = (disconnected: Int, anchorError: Double, distance: Double,
+                           connector: Double, latitude: Double, longitude: Double)
+        var best: (score: Score, expansion: AirwayExpansion)?
+        for chain in chains {
+            let exits = chain.indices.filter { chain[$0].ident == exit }
+            guard !exits.isEmpty else { continue }
+            for start in chain.indices where chain[start].ident == entry {
+                let first = chain[start].point
+                let offset = entryPoint.map { routeDistanceNM(first, $0) } ?? 0
+                // Use the graph's existing fix-equivalence tolerance. A legal
+                // section elsewhere must not override a local one-way restriction.
+                guard offset <= 0.5 else { continue }
+                for end in exits {
+                    let last = chain[end].point
+                    let exitOffset = exitPoint.map { routeDistanceNM(last, $0) } ?? 0
+                    guard exitOffset <= 0.5 else { continue }
+                    let forward = start < end
+                    let edges = (min(start, end) + 1)...max(start, end)
+                    let prohibited = forward ? "B" : "F"
+                    guard !edges.contains(where: { chain[$0].directionRestriction == prohibited }) else { continue }
 
-        func expand(in chain: [AirwayChainFix], enforceDirection: Bool) -> (points: [[String: Any]], direction: String?)? {
-            let entryIndices = chain.indices.filter { chain[$0].ident == entryKey }
-            let exitIndices = chain.indices.filter { chain[$0].ident == exitKey }
-            guard !entryIndices.isEmpty, !exitIndices.isEmpty else { return nil }
-            for start in entryIndices {
-                for end in exitIndices where start != end {
-                    if enforceDirection {
-                        if start < end {
-                            let allowed = ((start + 1)...end).allSatisfy { chain[$0].directionRestriction != "B" }
-                            guard allowed else { continue }
-                        } else {
-                            let allowed = ((end + 1)...start).allSatisfy { chain[$0].directionRestriction != "F" }
-                            guard allowed else { continue }
-                        }
+                    let points = forward ? chain[start...end].map(\.point) : chain[end...start].reversed().map(\.point)
+                    let canContinue = next.map {
+                        bestAirwayExpansion($0.airway, entry: exit, exit: $0.exit, entryPoint: last, graph: graph) != nil
+                    } ?? true
+                    let connector = onwardPoint.map { routeDistanceNM(last, $0) } ?? 0
+                    let score: Score = (canContinue ? 0 : 1, offset + exitOffset, pathLengthNM(points) + connector, connector,
+                                        navDouble(last["lat"]) ?? 0, navDouble(last["lon"]) ?? 0)
+                    if let best, best.score <= score { continue }
+                    let directions = edges.map {
+                        Self.legRelativeAirwayDirection(dbRestriction: chain[$0].normalizedDirection,
+                                                       traversingForwardInChain: forward)
                     }
-                    let slice = start < end
-                        ? chain[start...end].map(\.point)
-                        : chain[end...start].reversed().map(\.point)
-                    if !slice.isEmpty {
-                        let segmentDirections: [String?]
-                        if start < end {
-                            segmentDirections = ((start + 1)...end).map {
-                                Self.legRelativeAirwayDirection(
-                                    dbRestriction: chain[$0].normalizedDirection,
-                                    traversingForwardInChain: true
-                                )
-                            }
-                        } else {
-                            segmentDirections = ((end + 1)...start).map {
-                                Self.legRelativeAirwayDirection(
-                                    dbRestriction: chain[$0].normalizedDirection,
-                                    traversingForwardInChain: false
-                                )
-                            }
-                        }
-                        return (slice, Self.combineAirwayLegDirections(segmentDirections))
-                    }
+                    best = (score, AirwayExpansion(entry: entry, exit: exit, points: points,
+                                                   direction: Self.combineAirwayLegDirections(directions)))
                 }
             }
-            return nil
         }
-
-        for chain in chains {
-            if let segment = expand(in: chain, enforceDirection: true) {
-                return AirwayExpansion(
-                    entry: entryKey,
-                    exit: exitKey,
-                    points: segment.points,
-                    direction: segment.direction
-                )
-            }
-        }
-        return nil
+        return best?.expansion
     }
 
     private func airwayPoint(from row: [String: Any]) -> [String: Any] {
@@ -6021,7 +6236,7 @@ final class PlannerService: @unchecked Sendable {
         _ point: [String: Any],
         to points: inout [[String: Any]],
         legs: inout [[String: Any]],
-        preferredType: String?
+        preferredType: String
     ) {
         guard let previous = points.last else {
             points.append(point)
@@ -6031,22 +6246,15 @@ final class PlannerService: @unchecked Sendable {
             points[points.count - 1] = point
             return
         }
-        if let preferredType {
-            if preferredType == "fix" {
-                legs.append(["type": "fix", "name": navString(point["ident"])])
-            } else {
-                legs.append([
-                    "type": preferredType,
-                    "entry": navString(previous["ident"]),
-                    "exit": navString(point["ident"]),
-                    "distance_nm": greatCircleNM(
-                        lat1: navDouble(previous["lat"]) ?? 0,
-                        lon1: navDouble(previous["lon"]) ?? 0,
-                        lat2: navDouble(point["lat"]) ?? 0,
-                        lon2: navDouble(point["lon"]) ?? 0
-                    )
-                ])
-            }
+        if preferredType == "fix" {
+            legs.append(["type": "fix", "name": navString(point["ident"])])
+        } else {
+            legs.append([
+                "type": preferredType,
+                "entry": navString(previous["ident"]),
+                "exit": navString(point["ident"]),
+                "distance_nm": routeDistanceNM(previous, point)
+            ])
         }
         points.append(point)
     }
@@ -6813,8 +7021,10 @@ final class PlannerService: @unchecked Sendable {
         commonRows: [[String: Any]],
         transitionRows: [[String: Any]]
     ) -> [[String: Any]] {
+        // Both callers request a named transition here. Only an explicit
+        // ALL selection may use the common leg without that branch.
+        guard !transitionRows.isEmpty else { return [] }
         guard !commonRows.isEmpty else { return transitionRows }
-        guard !transitionRows.isEmpty else { return commonRows }
         let routeType = transitionRows
             .map { navString($0["route_type"]).trimmingCharacters(in: .whitespacesAndNewlines).uppercased() }
             .first(where: { !$0.isEmpty }) ?? ""

@@ -360,6 +360,10 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
                 departureRunway: routeParam("departure_runway", default: "ALL"),
                 arrivalRunway: routeParam("arrival_runway", default: "ALL"),
                 avoidFixes: avoidFixes,
+                terminalProcedures: [
+                    "sid": (routeParam("sid"), routeParam("sid_transition")),
+                    "star": (routeParam("star"), routeParam("star_transition"))
+                ],
                 shouldCancel: shouldCancel
             )
             if shouldCancel() || (payload["cancelled"] as? Bool) == true {
@@ -375,11 +379,13 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
                 return cancelledJSONResponse()
             }
             let body = jsonBody(request.body)
-            let rawTrackPoints = body["track_points"] as? [Any] ?? []
+            guard let trackPoints = Self.trackCoordinates(body) else {
+                return jsonResponse(["error": "Invalid track coordinates."], status: 400)
+            }
             let payload = plannerService.trackMatchPayload(
                 departure: body["departure"] as? String ?? "",
                 arrival: body["arrival"] as? String ?? "",
-                trackPoints: rawTrackPoints.compactMap { $0 as? [String: Any] },
+                trackPoints: trackPoints,
                 shouldCancel: shouldCancel
             )
             if shouldCancel() || (payload["cancelled"] as? Bool) == true {
@@ -1287,6 +1293,32 @@ public final class SimNavRuntimeRouter: @unchecked Sendable {
 
     private func encodedPathComponent(_ value: String) -> String {
         value.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? value
+    }
+
+    // The compact representation is an alternative to the original object
+    // array. Reject partial buffers before constructing a route from them.
+    static func trackCoordinates(_ body: [String: Any]) -> [[String: Any]]? {
+        if body["track_f64le"] == nil {
+            return body["track_points"] as? [[String: Any]]
+        }
+        guard body["track_points"] == nil,
+              let count = body["track_count"] as? Int, (2...180_000).contains(count),
+              let encoded = body["track_f64le"] as? String,
+              encoded.utf8.count == ((count * 16 + 2) / 3) * 4,
+              let data = Data(base64Encoded: encoded), data.count == count * 16 else { return nil }
+        return data.withUnsafeBytes { data in
+            var points: [[String: Any]] = []
+            points.reserveCapacity(count)
+            for offset in stride(from: 0, to: data.count, by: 16) {
+                let latitude = data.loadUnaligned(fromByteOffset: offset, as: UInt64.self)
+                let longitude = data.loadUnaligned(fromByteOffset: offset + 8, as: UInt64.self)
+                let lat = Double(bitPattern: UInt64(littleEndian: latitude))
+                let lon = Double(bitPattern: UInt64(littleEndian: longitude))
+                guard (-90...90).contains(lat), (-180...180).contains(lon) else { return nil }
+                points.append(["lat": lat, "lon": lon])
+            }
+            return points
+        }
     }
 
     private func jsonBody(_ data: Data) -> [String: Any] {

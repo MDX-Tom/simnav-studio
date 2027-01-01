@@ -4,9 +4,9 @@
 
 Docker 兜底方式需要运行中的容器引擎与 Compose v2；缺少桌面或兼容浏览器仅影响可选的 FR24 验证页，不影响本地规划、离线地图、计算与跟飞核心。启动器不会强制重启已运行的服务。
 
-Local Web is the third formal **SimNav Studio** platform alongside iOS/iPadOS and macOS. It serves the single canonical `app/NavPlanner/Resources/Web` workspace (source: `20261228-offline-atlas-v145`) and compiles the same Swift core (`SimNavCore`) used by the Apple apps—there is no second frontend or backend implementation.
+Local Web is the third formal **SimNav Studio** platform alongside iOS/iPadOS and macOS. It serves the single canonical `app/NavPlanner/Resources/Web` workspace (source: `20261229-workbench-v150`) and compiles the same Swift core (`SimNavCore`) used by the Apple apps—there is no second frontend or backend implementation.
 
-Local Web 与 iOS/iPadOS、Mac Catalyst 共用唯一的 `app/NavPlanner/Resources/Web` 界面与 `SimNavCore`。本说明对应 v145 源码，不表示 v1.0.0 已包含飞行记录本。
+Local Web 与 iOS/iPadOS、Mac Catalyst 共用唯一的 `app/NavPlanner/Resources/Web` 界面与 `SimNavCore`。本说明对应 v150 源码，不表示 v1.0.0 已包含飞行记录本。
 
 ## Start / 启动
 
@@ -20,7 +20,11 @@ macOS 双击 `run-macos.command`；Windows 用 PowerShell 运行 `run-windows.ps
 
 ## Highlights / 核心特性
 
-- **Log → Flight Log / 记录 → 飞行记录本** (v145 source, not the v1.0.0 ZIP / v145 源码，非 v1.0.0 压缩包): Import `.gpx`, `.kml` or `.csv` **tracks** (≤512 MiB) into the local library, explore Global Footprints, auto-detect airports & match to Sim Route, review estimated OOOI phases, ISA cabin altitude and quantified XTE/ΔAlt/ΔDist comparisons, and export GPX, 3D KML, CSV, GeoJSON or local PNG Souvenir Card. Use Plan for GPX **routes**. Local Web does not record browser location or sync with the app. 将 `.gpx/.kml/.csv` **航迹**（≤512 MiB）导入本地记录簿，浏览全球足迹、自动识别起降并反推模拟航路、复盘 OOOI 阶段/独立 ISA 客舱高度/量化偏航对照，并导出 GPX、3D KML、CSV、GeoJSON 或本地 PNG 纪念卡。GPX **航路**请在「计划」页导入。Local Web 不采集浏览器位置，也不与 App 自动同步。
+- **Plan / 计划**: Leave the route blank for auto-planning or type `DCT` for direct. Recalculate edited drafts and review changes before exporting geometry. 留空自动规划，整栏输入 `DCT` 直飞。草稿改动后先重算并核对变化，再导出航路几何。
+- **Query / 查询**: Choose one GPX or KML track, check its segments, then fit up to 180,000 points. A plan preview is not an actual track. 可选择 GPX 或 KML 中的独立航迹，核对分段后拟合，最多 180,000 点。计划预览不是实飞轨迹。
+- **Offline preflight / 离线出发检查**: Check the route and alternate against the local Atlas index. Review vector and terrain gaps, new transfers, reuse and disk space. No automatic downloads. 按本机 Atlas 索引检查航路和备降区，分列矢量与地形缺口、新增流量、复用和落盘空间；不会自动下载。
+
+- **Log → Flight Log / 记录 → 飞行记录本** (v150 source, not the v1.0.0 ZIP / v150 源码，非 v1.0.0 压缩包): Import `.gpx`, `.kml` or `.csv` **tracks** (≤512 MiB) into the local library, explore Global Footprints, auto-detect airports & match to Sim Route, review estimated OOOI phases, ISA cabin altitude and quantified XTE/ΔAlt/ΔDist comparisons, and export GPX, 3D KML, CSV, GeoJSON or local PNG Souvenir Card. Use Plan for GPX **routes**. Local Web does not record browser location or sync with the app. 将 `.gpx/.kml/.csv` **航迹**（≤512 MiB）导入本地记录簿，浏览全球足迹、自动识别起降并反推模拟航路、复盘 OOOI 阶段/独立 ISA 客舱高度/量化偏航对照，并导出 GPX、3D KML、CSV、GeoJSON 或本地 PNG 纪念卡。GPX **航路**请在「计划」页导入。Local Web 不采集浏览器位置，也不与 App 自动同步。
 - **Local transfer / 本地迁移**: Choose **Sort & manage** beside search to filter by year, sort, select finished flights, delete in bulk or export a `.simnavlog` ZIP (≤512 MiB). Import on another device to restore untrimmed tracks, marks, notes, pressure, favorites and saved plans. Existing UUIDs are skipped; possible duplicates with other IDs are retained and flagged. 在搜索框旁的**排序与管理**中按年份筛选、排序、多选已结束的记录、批量删除，或导出 `.simnavlog` ZIP（≤512 MiB）。在另一端导入可恢复完整未裁剪的航迹、事件、备注、舱压、收藏和计划快照。已有 UUID 跳过，不同 UUID 的疑似重复项保留并提示。
 - **Aero / 航空图**: the default vector map on first launch. Existing map preferences are preserved. Choose overlay density from −2 to +2 on the map or in Settings. 首次启动默认使用航空矢量图，升级保留已有图源；在地图或设置中选择五档叠加层密度，默认 0。
 - **Local-first route & procedure core**: automatic and `***` segment planning, custom lat/lon fixes (`5030N/02000W`), `avoid_fixes` visual exclusion, ETOPS 60/120/180 rings, ARINC 424 RF/AF procedures, and Procedure-First track matching.

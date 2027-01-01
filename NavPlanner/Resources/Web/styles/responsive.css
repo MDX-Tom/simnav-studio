@@ -645,7 +645,7 @@
 
   html[data-mobile-layout="true"] .field-label {
     margin: 5px 0 2px;
-    font-size: calc(8px - var(--device-font-size-reduction));
+    font-size: calc(11px - var(--device-font-size-reduction));
   }
 
   html[data-mobile-layout="true"] input:not([type="range"], [type="checkbox"], [type="radio"]),
@@ -695,33 +695,8 @@
     line-height: 1.32;
   }
 
-  html[data-mobile-layout="true"] .search-wrap,
-  html[data-mobile-layout="true"] .route-input-wrap {
-    position: relative;
-  }
-
-  html[data-mobile-layout="true"] .search-wrap {
-    height: 25px;
-  }
-
-  html[data-mobile-layout="true"] .route-input-wrap {
-    height: 42px;
-  }
-
-  html[data-mobile-layout="true"] .search-wrap > input,
-  html[data-mobile-layout="true"] .route-input-wrap > textarea,
-  html[data-platform="ios"][data-mobile-layout="true"] .search-wrap > input,
-  html[data-platform="ios"][data-mobile-layout="true"] .route-input-wrap > textarea {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 168.421%;
-    padding: 6.2px 9.2px;
-    border-radius: 13.5px;
-    font-size: max(16px, calc(16px / var(--ui-zoom-scale, 1)));
-    line-height: 1.2;
-    transform: scale(0.59375);
-    transform-origin: left top;
+  html[data-mobile-layout="true"] .route-input-wrap > textarea {
+    resize: none;
   }
 
   html[data-mobile-layout="true"] .search-wrap > input:focus,
@@ -733,19 +708,6 @@
   html[data-theme="day"][data-mobile-layout="true"] .search-wrap > input:focus,
   html[data-theme="day"][data-mobile-layout="true"] .route-input-wrap > textarea:focus {
     box-shadow: 0 0 0 3px rgba(12, 98, 169, 0.24);
-  }
-
-  html[data-mobile-layout="true"] .search-wrap > input,
-  html[data-platform="ios"][data-mobile-layout="true"] .search-wrap > input {
-    height: 42.1px;
-    min-height: 42.1px;
-  }
-
-  html[data-mobile-layout="true"] .route-input-wrap > textarea,
-  html[data-platform="ios"][data-mobile-layout="true"] .route-input-wrap > textarea {
-    height: 70.7px;
-    min-height: 70.7px;
-    resize: none;
   }
 
   html[data-mobile-layout="true"] .button-row {
@@ -848,12 +810,8 @@
   }
 
   html[data-mobile-layout="true"] .airport-head .ghost-button {
-    min-width: 28px;
-    min-height: 17px;
-    height: 17px;
-    padding: 0 3.5px;
-    border-radius: 6px;
-    font-size: calc(6.8px - var(--device-font-size-reduction));
+    height: 44px;
+    border-radius: 10px;
   }
 
   html[data-mobile-layout="true"] .airport-name,
@@ -865,24 +823,24 @@
 
   html[data-mobile-layout="true"] .settings-row span,
   html[data-mobile-layout="true"] .copyright-card p {
-    font-size: calc(9px - var(--device-font-size-reduction));
+    font-size: calc(11px - var(--device-font-size-reduction));
     line-height: 1.28;
   }
 
   html[data-mobile-layout="true"] .subheading,
   html[data-mobile-layout="true"] .procedure-heading {
     margin-bottom: 4px;
-    font-size: calc(7.4px - var(--device-font-size-reduction));
-    letter-spacing: 0.05em;
+    font-size: calc(11px - var(--device-font-size-reduction));
+    letter-spacing: 0.03em;
   }
 
   html[data-mobile-layout="true"] .procedure-heading {
-    font-size: calc(7px - var(--device-font-size-reduction));
+    font-size: calc(10px - var(--device-font-size-reduction));
   }
 
   html[data-mobile-layout="true"] .procedure-heading-button {
-    min-height: 20px;
-    padding: 2px 4px;
+    min-height: 32px;
+    padding: 3px 4px;
     border-radius: 6px;
   }
 
@@ -1059,7 +1017,6 @@
   }
 
   html[data-mobile-layout="true"] .query-history-list {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 5px;
   }
 
@@ -1075,7 +1032,6 @@
     font-size: calc(8.6px - var(--device-font-size-reduction));
   }
 
-  html[data-mobile-layout="true"] .query-flight-route,
   html[data-mobile-layout="true"] .query-flight-meta,
   html[data-mobile-layout="true"] .query-empty {
     font-size: calc(7.4px - var(--device-font-size-reduction));
@@ -1083,8 +1039,7 @@
   }
 
   html[data-mobile-layout="true"] .query-flight-badge {
-    padding: 2.5px 5px;
-    font-size: calc(6.8px - var(--device-font-size-reduction));
+    padding: 3px 6px;
   }
 
   html[data-mobile-layout="true"] .query-flight-badges {
@@ -1109,12 +1064,6 @@
     border-radius: 8px;
   }
 
-  html[data-mobile-layout="true"] .query-flight-planned-hint {
-    padding-left: 6px;
-    font-size: calc(7.2px - var(--device-font-size-reduction));
-    line-height: 1.2;
-  }
-
   html[data-mobile-layout="true"] .query-flight-actions,
   html[data-mobile-layout="true"] .query-control-row {
     gap: 4px;
@@ -1124,10 +1073,6 @@
     gap: 5px;
     margin-top: 6px;
     padding-top: 5px;
-  }
-
-  html[data-mobile-layout="true"] .query-cache-actions {
-    grid-template-columns: minmax(0, 1fr);
   }
 
   html[data-mobile-layout="true"] .query-cache-card .query-control-row {
@@ -1143,17 +1088,6 @@
   html[data-mobile-layout="true"] .query-manual-flight-grid {
     grid-template-columns: minmax(0, 1fr) minmax(58px, auto);
     gap: 8px;
-  }
-
-  html[data-mobile-layout="true"] .query-manual-flight-grid .compact-button {
-    min-height: 36px;
-    height: 36px;
-    padding: 0 9px;
-  }
-
-  html[data-platform="ios"][data-mobile-layout="true"] .query-manual-flight-grid .compact-button {
-    min-height: 30px;
-    height: 30px;
   }
 
   html[data-mobile-layout="true"] .query-access-grid {
@@ -1183,18 +1117,6 @@
   html[data-mobile-layout="true"] .query-manual-access {
     margin-top: 6px;
     padding-top: 5px;
-  }
-
-  html[data-mobile-layout="true"] .query-manual-access summary {
-    font-size: calc(7.2px - var(--device-font-size-reduction));
-  }
-
-  html[data-mobile-layout="true"] .query-history {
-    padding-top: 5px;
-  }
-
-  html[data-mobile-layout="true"] .query-history summary {
-    font-size: calc(7.2px - var(--device-font-size-reduction));
   }
 
   html[data-mobile-layout="true"] .settings-card + .settings-card {
@@ -1337,9 +1259,9 @@
   }
 
   html[data-mobile-layout="true"] .nav-point-popup .leaflet-popup-content {
-    width: min(180px, calc(100vw - 28px)) !important;
-    min-width: min(142px, calc(100vw - 28px)) !important;
-    max-width: min(180px, calc(100vw - 28px)) !important;
+    width: min(180px, calc(100cqw - 24px)) !important;
+    min-width: min(142px, calc(100cqw - 24px)) !important;
+    max-width: min(180px, calc(100cqw - 24px)) !important;
     font-size: calc(8px - var(--device-font-size-reduction));
     line-height: 1.24;
   }
@@ -1377,18 +1299,16 @@
   }
 
   html[data-mobile-layout="true"] .nav-point-popup a.leaflet-popup-close-button {
-    top: 9px;
-    right: 9px;
-    width: 19px;
-    height: 19px;
+    top: 7px;
+    right: 7px;
     border-radius: 7px;
-    font-size: calc(13px - var(--device-font-size-reduction));
+    font-size: 17px;
     line-height: 17px;
   }
 
   html[data-mobile-layout="true"] .nav-popup-head {
     margin: 5px 5px 0;
-    padding: 6px 28px 6px 7px;
+    padding: 6px 34px 6px 7px;
     border-radius: 7px;
     background:
       radial-gradient(circle at top left, rgba(84, 189, 255, 0.2), transparent 50%),
@@ -1416,12 +1336,12 @@
   }
 
   html[data-mobile-layout="true"] .nav-popup-body {
-    max-height: min(36vh, 270px);
+    max-height: 270px;
     padding: 6px 7px 7px;
   }
 
   html[data-mobile-layout="true"] .nav-point-popup.airport-popup .nav-popup-body {
-    max-height: min(32vh, 238px);
+    max-height: 238px;
   }
 
   html[data-mobile-layout="true"] .nav-popup-row {
@@ -1980,7 +1900,6 @@
   }
 
   html[data-device="phone"][data-landscape-notch-side="right"] .planner-panel > section:first-child > .field-label,
-  html[data-device="phone"][data-landscape-notch-side="right"] .planner-panel > section:first-child .plan-airport-swap-row .field-label,
   html[data-device="phone"][data-landscape-notch-side="right"] .planner-panel > section:first-child .plan-altn-row .field-label,
   html[data-device="phone"][data-landscape-notch-side="right"] .planner-panel > section:first-child .plan-runway-grid .field-label,
   html[data-device="phone"][data-landscape-notch-side="right"] .planner-panel > section:first-child > .helper-text,
@@ -2237,16 +2156,6 @@ html[data-device="pad"][data-platform="mac"] {
    ========================================================================== */
 
 @media (max-width: 1024px), (orientation: portrait) {
-  html[data-mobile-layout="true"] .plan-airport-swap-row {
-    margin: 5px 0 2px;
-  }
-
-  html[data-mobile-layout="true"] .plan-airport-swap-btn {
-    height: 22px;
-    min-height: 22px;
-    padding: 0 8px;
-  }
-
   html[data-mobile-layout="true"] .plan-altn-row {
     display: block;
     margin-top: 0;
@@ -2487,4 +2396,288 @@ html:not([data-platform="ios"])[data-mobile-layout="true"] select {
   body.left-panel-expanded .plan-exchange-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+}
+
+/* Touch panels: preserve the splitter and the map; shorten the workflow
+   instead of increasing the drawer's minimum height. */
+html:is([data-mobile-layout="true"], [data-platform="ios"]) {
+  /* UI zoom changes text size, but the principal hit areas still need
+     a useful physical minimum. Fixed-size icons retain their 4px halo. */
+  --touch-min: max(44px, 44px / var(--ui-zoom-scale, 1));
+  --touch-tool: clamp(36px, var(--touch-min) - 8px, 43px);
+}
+html:is([data-mobile-layout="true"], [data-platform="ios"]) .plan-form :is(.plan-endpoints,.plan-route-caption) .field-label {
+  margin: 0 0 3px;
+  font-size: 11px;
+  line-height: 1.18;
+}
+html:is([data-mobile-layout="true"], [data-platform="ios"]) .plan-form #swapAirportsBtn,
+html:is([data-mobile-layout="true"], [data-platform="ios"]) #airportDetailSection .airport-head .ghost-button {
+  min-width: var(--touch-min);
+  min-height: var(--touch-min);
+  padding-inline: 5px;
+  font-size: 12px;
+}
+html:is([data-mobile-layout="true"], [data-platform="ios"]) .plan-form #swapAirportsBtn { font-size: 18px; }
+html:is([data-mobile-layout="true"], [data-platform="ios"]) .plan-form .plan-endpoints input {
+  height: var(--touch-min);
+  min-height: var(--touch-min);
+  padding: 6px 9px;
+  font-size: 16px;
+}
+html:is([data-mobile-layout="true"], [data-platform="ios"]) .plan-endpoints input::placeholder { font-size: 12px; }
+html:is([data-mobile-layout="true"], [data-platform="ios"]) .plan-form #routeInput {
+  height: 52px;
+  min-height: var(--touch-min);
+  padding: 6px 9px;
+  line-height: 1.18;
+  font-size: 15px;
+}
+html:is([data-mobile-layout="true"], [data-platform="ios"]) .plan-form .plan-route-caption { margin-top: 7px; }
+html:is([data-mobile-layout="true"], [data-platform="ios"]) .plan-form .button-row {
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: 7px;
+}
+html:is([data-mobile-layout="true"], [data-platform="ios"]) .plan-form .button-row :is(#planButton, #stopRequestButton) {
+  height: var(--touch-min);
+  min-height: var(--touch-min);
+  padding: 0 8px;
+  font-size: 14px;
+}
+html:is([data-mobile-layout="true"], [data-platform="ios"]) .plan-utility-details > summary { min-height: var(--touch-min); font-size: 12px; }
+/* Enlarging disclosed controls must not displace the primary plan action. */
+html:is([data-mobile-layout="true"], [data-platform="ios"]) .plan-form .plan-utility-body :is(.ghost-button, input) {
+  min-height: var(--touch-min);
+  height: auto;
+  padding-block: 5px;
+  font-size: max(12px, 11px / var(--ui-zoom-scale));
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+html:is([data-mobile-layout="true"], [data-platform="ios"]) :is(.plan-form, #airportDetailSection) .button-choice-group {
+  gap: 5px;
+}
+html:is([data-mobile-layout="true"], [data-platform="ios"]) :is(.plan-form, #airportDetailSection) .choice-button,
+html:is([data-mobile-layout="true"], [data-platform="ios"]) .plan-form .waypoint-avoid-list button {
+  min-height: max(36px, 36px / var(--ui-zoom-scale));
+  padding-inline: 7px;
+  font-size: max(11px, 10.5px / var(--ui-zoom-scale));
+}
+html:is([data-mobile-layout="true"], [data-platform="ios"]) .plan-form .waypoint-chip {
+  min-width: 0;
+  border-radius: 13px;
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+html:is([data-mobile-layout="true"], [data-platform="ios"]) .plan-form .waypoint-chip button {
+  width: max(32px, 32px / var(--ui-zoom-scale));
+  height: max(32px, 32px / var(--ui-zoom-scale));
+  font-size: 15px;
+}
+html:is([data-mobile-layout="true"], [data-platform="ios"]) .plan-form .plan-exchange-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 104px), 1fr));
+}
+html:is([data-mobile-layout="true"], [data-platform="ios"]) .plan-form .search-results button {
+  min-height: var(--touch-min);
+}
+html:is([data-mobile-layout="true"], [data-platform="ios"]) .search-item-title { font-size: 13px; }
+html:is([data-mobile-layout="true"], [data-platform="ios"]) .search-item-subtitle { font-size: 12px; }
+html:is([data-mobile-layout="true"], [data-platform="ios"]) #querySection .query-primary-actions button,
+html:is([data-mobile-layout="true"], [data-platform="ios"]) #querySection .query-manual-flight-grid button,
+html:is([data-mobile-layout="true"], [data-platform="ios"]) #airportDetailSection .airport-slot-tab,
+html:is([data-mobile-layout="true"], [data-platform="ios"]) #airportDetailSection .runway-pick,
+html:is([data-mobile-layout="true"], [data-platform="ios"]) #settingsSection :is(#selectDatabaseButton,#manageOfflineMapsButton) {
+  min-height: var(--touch-min);
+  height: auto;
+}
+html:is([data-mobile-layout="true"], [data-platform="ios"]) #airportDetailSection .airport-slot-tab strong { font-size: 13px; }
+html:is([data-mobile-layout="true"], [data-platform="ios"]) #airportDetailSection .airport-slot-tab span { font-size: 10px; }
+html:is([data-mobile-layout="true"], [data-platform="ios"]) #airportDetailSection .airport-ident { font-size: 17px; }
+html:is([data-mobile-layout="true"], [data-platform="ios"]) #airportDetailSection :is(.airport-name,.airport-meta,.list-meta) {
+  font-size: 11px;
+  line-height: 1.4;
+}
+html:is([data-mobile-layout="true"], [data-platform="ios"]) #airportDetailSection .runway-pick { font-size: 12px; }
+html:is([data-mobile-layout="true"], [data-platform="ios"]) #querySection .query-manual-flight-grid input,
+html:is([data-mobile-layout="true"], [data-platform="ios"]) #queryPickTrack select { min-height: var(--touch-min); }
+html:is([data-mobile-layout="true"], [data-platform="ios"]) #querySection .query-primary-actions {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 96px), 1fr));
+}
+html[data-mobile-layout="true"] .mobile-bottom-tab {
+  min-height: calc(var(--touch-min) - 8px);
+  height: calc(var(--touch-min) - 8px);
+  font-size: 11px;
+}
+html[data-mobile-layout="true"] .mobile-bottom-tab::after { inset: -5px -2px; }
+html[data-mobile-layout="true"] .mobile-tab-icon { width: 13px; height: 13px; }
+html[data-mobile-layout="true"] .mobile-bottom-tab:not(.active) { color: var(--muted); }
+html[data-mobile-layout="true"] #mobilePanelDragHandle:focus-visible { outline-offset: -3px; }
+html[data-mobile-layout="true"] #mobilePanelDragHandle:focus-visible span { background: var(--accent); }
+html[data-mobile-layout="true"] body:not([data-mobile-keyboard="open"]) #planStatus:not(.is-busy)[data-status-kind="info"] {
+  margin-top: 5px;
+}
+@media (max-height: 680px) {
+  html[data-mobile-layout="true"] .plan-form #routeInput {
+    min-height: var(--touch-min);
+    height: var(--touch-min);
+    padding: 5px 8px;
+    line-height: 1.12;
+    font-size: 14px;
+  }
+}
+@container bottom-tabs (max-width: 366px) {
+  html[lang="en"][data-mobile-layout="true"] .mobile-bottom-tab { font-size: 10px; }
+}
+@container bottom-tabs (max-width: 315px) {
+  html[lang="en"][data-mobile-layout="true"] .mobile-bottom-tab { font-size: 9px; }
+}
+
+/* One compact, labelled layer picker replaces seven small stacked
+   targets. Keep density and ETOPS one gesture away on the map. */
+html:is([data-mobile-layout="true"], [data-platform="ios"]) #map .map-overlay-control .map-layer-choices { display: none; }
+html:is([data-mobile-layout="true"], [data-platform="ios"]) #map #mapLayersToggle { display: grid; }
+html:is([data-mobile-layout="true"], [data-platform="ios"]) body:not([data-mobile-keyboard="open"]) #map[data-map-height-band="normal"] :is(.map-overlay-control, .track-history-control, .leaflet-control-zoom) {
+  gap: 8px;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  overflow: visible;
+  display: grid;
+}
+html:is([data-mobile-layout="true"], [data-platform="ios"]) body:not([data-mobile-keyboard="open"]) #map[data-map-height-band="normal"] :is(.map-overlay-toggle, .track-history-button, .leaflet-control-zoom a, #telemetryToggleBtn) {
+  position: relative;
+  min-width: var(--touch-tool);
+  min-height: var(--touch-tool);
+  width: var(--touch-tool);
+  height: var(--touch-tool);
+  border: 1px solid var(--map-ctrl-border);
+  border-radius: 11px;
+  margin: 0;
+  box-shadow: var(--map-ctrl-shadow);
+  touch-action: manipulation;
+}
+html:is([data-mobile-layout="true"], [data-platform="ios"]) body:not([data-mobile-keyboard="open"]) #map[data-map-height-band="normal"] :is(.map-overlay-toggle, .track-history-button, .leaflet-control-zoom a, #telemetryToggleBtn)::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+}
+html:is([data-mobile-layout="true"], [data-platform="ios"]) body:not([data-mobile-keyboard="open"]) #map[data-map-height-band="normal"] .map-overlay-toggle svg { width: 19px; height: 19px; }
+html:is([data-mobile-layout="true"], [data-platform="ios"]) body:not([data-mobile-keyboard="open"]) #map[data-map-height-band="normal"] .leaflet-bottom.leaflet-right {
+  gap: 8px;
+}
+html:is([data-mobile-layout="true"], [data-platform="ios"]) #map[data-map-height-band="compact"] .map-overlay-control {
+  grid-template-columns: auto;
+  grid-template-rows: repeat(3, auto);
+}
+
+/* A short map has a horizontal history row. Reserve its full width
+   above the fix readout; the keyboard still uses the tighter band. */
+html[data-mobile-layout="true"] body:not([data-mobile-keyboard="open"]) #map[data-map-height-band="compact"] :is(.map-overlay-control, .track-history-control, .leaflet-control-zoom, .leaflet-bottom.leaflet-right) {
+  gap: 8px;
+}
+html[data-mobile-layout="true"] body:not([data-mobile-keyboard="open"]) #map[data-map-height-band="compact"] :is(.map-overlay-toggle, .track-history-button) {
+  width: 30px;
+  height: 30px;
+  position: relative;
+}
+html[data-mobile-layout="true"] body:not([data-mobile-keyboard="open"]) #map[data-map-height-band="compact"] :is(.map-overlay-toggle, .track-history-button, .leaflet-control-zoom a, #telemetryToggleBtn)::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+}
+
+/* The landscape preference changes a physical layout only on request.
+   In single-panel mode every tab occupies the very same grid cell. */
+@media (max-width: 1024px) and (orientation: landscape) {
+  html[data-device="phone"] .plan-form .plan-endpoints { gap: 3px; }
+  html[data-device="phone"] .plan-form #routeInput {
+    min-height: 62px;
+    height: 62px;
+    line-height: 1.24;
+    font-size: 13px;
+  }
+  html[data-device="phone"] .detail-panel .detail-mode-tabs .detail-mode-tab {
+    min-height: 36px;
+    font-size: 10px;
+  }
+  @container detail-drawer (max-width: 185px) {
+    html[data-device="phone"]:lang(en) .detail-panel .detail-mode-tab[data-detail-tab] {
+      font-size: 9.5px;
+      letter-spacing: -0.2px;
+      font-weight: 650;
+      padding-inline: 0;
+    }
+  }
+  html[data-device="phone"] .plan-form .plan-endpoints input { padding: 4px; font-size: 14px; }
+  html[data-device="phone"] .plan-form .plan-endpoints input::placeholder { font-size: 9px; }
+  html[data-device="phone"] .plan-form #swapAirportsBtn { border-radius: 10px; }
+  html[data-device="phone"] .plan-form :is(.plan-endpoints,.plan-route-caption) .field-label { font-size: 10px; }
+  html[data-device="phone"][data-landscape-notch-side="right"] .plan-form .plan-endpoints { margin-left: var(--phone-landscape-text-offset); }
+  html[data-device="phone"][data-phone-panels="single"] body[data-mobile-tab] .shell {
+    grid-template-columns: minmax(0, 1fr) clamp(225px, 36vw, 332px) max(53px, 47px / var(--ui-zoom-scale)) !important;
+    grid-template-rows: minmax(0, 1fr) !important;
+    grid-template-areas: "map workbench tabs" !important;
+    gap: 5px;
+  }
+  html[data-device="phone"][data-phone-panels="single"] body[data-mobile-tab] .layout-rail-button { display: none; }
+  html[data-device="phone"][data-phone-panels="single"] body[data-mobile-tab] :is(.planner-panel,.detail-panel) {
+    grid-area: workbench;
+    padding: 7px;
+    border-radius: 12px !important;
+    min-width: 0;
+    display: flex !important;
+  }
+  html[data-device="phone"][data-phone-panels="single"] body[data-mobile-tab="plan"] .detail-panel,
+  html[data-device="phone"][data-phone-panels="single"] body[data-mobile-tab]:not([data-mobile-tab="plan"]) .planner-panel,
+  html[data-device="phone"][data-phone-panels="single"] body[data-mobile-tab] .detail-mode-tabs { display: none !important; }
+  html[data-device="phone"][data-phone-panels="single"] body[data-mobile-tab] .mobile-bottom-tabs {
+    grid-area: tabs;
+    display: grid !important;
+    grid-template-columns: 1fr;
+    grid-template-rows: repeat(6, minmax(0, 1fr));
+    margin: 0;
+    padding: min(12px, 3vh) 2px;
+    height: 100%;
+    opacity: 1;
+    gap: 3px;
+    border-radius: 12px;
+    pointer-events: auto;
+  }
+  html[data-device="phone"][data-phone-panels="single"] body[data-mobile-tab] .mobile-bottom-tab {
+    flex-direction: column;
+    height: 100%;
+    max-height: 54px;
+    min-height: 0;
+    gap: 2px;
+    padding: 1px 0;
+    font-size: max(10px, 10px / var(--ui-zoom-scale));
+    align-self: center;
+  }
+  html[data-device="phone"][data-phone-panels="single"] .mobile-bottom-tab::after { inset: 0; }
+  html[data-device="phone"][data-phone-panels="single"] .mobile-bottom-tab .mobile-tab-icon { display: block; }
+  html[data-device="phone"][data-phone-panels="single"] .map-wrap { border-radius: 12px; }
+}
+
+@media (orientation: portrait) {
+  html[data-mobile-layout="true"] .planner-panel { container: planner-drawer / size; }
+}
+
+@container planner-drawer (max-height: 186px) {
+  html[data-mobile-layout="true"] .plan-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(86px, 32%);
+    column-gap: 6px;
+    align-content: start;
+  }
+  .plan-form > * { grid-column: 1 / -1; }
+  html[data-mobile-layout="true"] .plan-form .route-input-wrap { grid-column: 1; }
+  html[data-mobile-layout="true"] .plan-form .button-row { grid-column: 2; margin: 0; }
+  html[data-mobile-layout="true"] .plan-form :is(#routeInput, .button-row :is(#planButton, #stopRequestButton)) {
+    height: var(--touch-min);
+    min-height: var(--touch-min);
+    padding-inline: 5px;
+    font-size: 12px;
+  }
+  html[data-mobile-layout="true"] .plan-form .button-row :is(#planButton, #stopRequestButton) { padding-inline: 3px; font-size: 12px; }
+  html[data-mobile-layout="true"] .plan-form .plan-route-caption { margin-top: 4px; }
 }

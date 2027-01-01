@@ -17,11 +17,11 @@ API_ROUTES = [
     ("GET", "/api/nav-overlay", "OverlayIndex + PlannerService", "core", "GET/HEAD", "GET/HEAD", "按视口 bounds/zoom/generation 返回导航叠加层；z<6 支持 airways=packed-v1（SNM1 52B 二进制）与 rows-v1", "Viewport nav overlay; below z6 supports airways=packed-v1 (SNM1 52B binary) & rows-v1"),
     # Route & Track Matching
     ("GET", "/api/route/resolve", "PlannerService", "core", "也接受 POST + X-SimNav-Token", "Also accepts POST + X-SimNav-Token", "解析起降/跑道/航路串（留空自动规划、*** 分段、5 种经纬度自定义点、avoid/avoid_fixes 绕飞）", "Resolves route (blank auto-plan, *** bridge, 5 lat/lon custom fixes, avoid/avoid_fixes)"),
-    ("POST", "/api/route/track-match", "PlannerService", "core", "POST + X-SimNav-Token", "POST + X-SimNav-Token", "对任意轨迹点列执行 Procedure-First 拟合与 A* 航路匹配", "Runs Procedure-First terminal matching and enroute A* bridging on track points"),
+    ("POST", "/api/route/track-match", "PlannerService", "core", "POST + X-SimNav-Token", "POST + X-SimNav-Token", "经纬度数组或 track_f64le + track_count（最多 180,000 点）拟合程序与航路", "Matches a coordinate array or track_f64le + track_count (up to 180,000 packed fixes)"),
     ("GET", "/api/route/fr24-match", "FR24Service + PlannerService", "apple", "Local Web 返回 405，请用 POST", "Local Web returns 405; use POST", "核心保留按查询参数拟合 FR24 轨迹的入口", "Core variant accepting FR24 matching parameters in the query string"),
     ("POST", "/api/route/fr24-match", "FR24Service + PlannerService", "core", "强制 POST + Token（Local Web 禁 GET）", "POST-only + Token (GET rejected on Local Web)", "对指定 FR24 缓存或下载航班执行实际机场同步与航路拟合", "Matches a downloaded/cached FR24 track after syncing actual airports"),
     # Database Management
-    ("GET", "/api/databases/list", "LocalDataStore", "core", "GET/HEAD（脱敏路径）", "GET/HEAD (sanitized paths)", "列出可用导航数据库列表、文件大小与活动状态", "Lists available nav databases, sizes, and active selection"),
+    ("GET", "/api/databases/list", "LocalDataStore", "core", "GET/HEAD（脱敏路径）", "GET/HEAD (sanitized paths)", "列出可用导航库、大小及活动连接标识 database_revision", "Lists databases, sizes and the active connection identity (database_revision)"),
     ("POST", "/api/databases/import", "LocalDataStore", "security", "POST + Token · 流式上限 8 GiB", "POST + Token · Streaming cap 8 GiB", "校验 PRAGMA quick_check 与必需 PMDG 核心表后导入并激活新导航库", "Validates PRAGMA quick_check & required PMDG tables, then imports & activates DB"),
     ("POST", "/api/databases/select", "LocalDataStore", "core", "POST + X-SimNav-Token", "POST + X-SimNav-Token", "切换当前活动导航库并刷新连接 UUID 身份使旧缓存失效", "Switches active DB and rotates connection UUID to invalidate stale caches"),
     ("POST", "/api/databases/delete", "LocalDataStore", "core", "POST + X-SimNav-Token", "POST + X-SimNav-Token", "删除未使用的用户数据库（禁止删除当前活跃库与内置基准库）", "Deletes an inactive user database (protects active and bundled copies)"),
@@ -32,7 +32,7 @@ API_ROUTES = [
     ("POST", "/api/offline-maps/select", "MapStore", "core", "POST + X-SimNav-Token", "POST + X-SimNav-Token", "切换当前激活的离线地图资源", "Selects active offline map resource"),
     ("POST", "/api/offline-maps/delete", "MapStore", "core", "POST + X-SimNav-Token", "POST + X-SimNav-Token", "删除指定离线地图资源", "Deletes an offline map resource"),
     ("POST", "/api/offline-maps/compact", "MapStore", "core", "POST + X-SimNav-Token", "POST + X-SimNav-Token", "兼容旧客户端的保留入口；Atlas 删除时自动回收无引用瓦片", "Legacy-compatible endpoint; Atlas deletion reclaims unreferenced tiles"),
-    ("POST", "/api/offline-maps/estimate", "OfflineCoverage + OfflineAtlas", "core", "POST + X-SimNav-Token", "POST + X-SimNav-Token", "按当前视野/矩形/球面采样航路走廊估算去重瓦片、服务限制与剩余存储", "Estimates deduplicated viewport/rectangle/spherical route-corridor tiles, provider caps and storage"),
+    ("POST", "/api/offline-maps/estimate", "OfflineCoverage + OfflineAtlas", "core", "POST + X-SimNav-Token", "POST + X-SimNav-Token", "视野/矩形/走廊估算、离线出发检查或按 progress_id 获取轻量进度", "Viewport, rectangle and corridor estimates, offline preflight or lightweight progress by progress_id"),
     ("POST", "/api/offline-maps/download", "MapStore + OfflineTransfer", "core", "POST + X-SimNav-Token", "POST + X-SimNav-Token", "按固定地图版本执行用户发起下载；OpenFreeMap 最多 3,000 张 / 50 MB / 4 并发，DEM 另有本机预算", "User-started, edition-pinned transfer; OpenFreeMap caps 3,000 tiles / 50 MB / four workers, DEM has a separate local budget"),
     ("POST", "/api/offline-maps/cancel", "MapStore", "core", "POST + X-SimNav-Token", "POST + X-SimNav-Token", "取消进行中的离线地图下载任务", "Cancels an in-progress offline download job"),
     ("GET", "/api/offline-maps/tile/{z}/{x}/{y}", "MapStore", "core", "GET/HEAD", "GET/HEAD", "从当前激活离线包读取瓦片（缺块返回透明占位）", "Reads a tile from the active offline resource (transparent fallback on miss)"),
@@ -86,10 +86,10 @@ SOURCE_MODULES = [
     ("NavPlanner/App/FlightLogActivity.swift", "apple", "本机发起、合并更新与结束飞行记录本实时活动", "Starts, coalesces updates to and ends the local Flight Log Live Activity"),
     ("NavPlanner/FlightActivity/FlightLogAttributes.swift", "apple", "主应用与小组件共享的实时活动状态、过期时间与记录链接", "Shared Live Activity state, freshness rules and link to the log entry"),
     ("NavPlanner/FlightActivity/FlightLogWidget.swift", "apple", "FlightLog 扩展：锁屏与灵动岛显示，不采集定位", "FlightLog WidgetKit extension: Lock Screen and Dynamic Island display, not a location source"),
-    ("NavPlanner/App/AppRootView.swift", "apple", "主窗口壳层、文件导入/分享弹窗与 FR24 验证 Sheet", "Root window shell, file pickers, share sheets, and FR24 verification sheet"),
+    ("NavPlanner/App/AppRootView.swift", "apple", "主窗口、背景与外观同步", "Root window, background and appearance sync"),
     ("NavPlanner/App/SimNavShortcuts.swift", "v122", "Apple Shortcuts（AppIntents）：PlanFlightRouteIntent 与冷启动路由投递", "Apple Shortcuts (AppIntents): PlanFlightRouteIntent & cold-launch route handoff"),
     ("NavPlanner/Features/Map/MapContainerView.swift", "apple", "SwiftUI 地图容器与系统主题同步", "SwiftUI map host container and system appearance sync"),
-    ("NavPlanner/Features/Map/MapWebView.swift", "apple", "唯一活跃 WKWebView 封装、fileURL 加载、快捷键回调与模拟器调试注入", "Active WKWebView wrapper, fileURL loader, shortcut callback & simulator debug hook"),
+    ("NavPlanner/Features/Map/MapWebView.swift", "apple", "工作台 WKWebView、文件选择与分享、FR24 验证、快捷指令回调及地图署名链接", "Workspace WKWebView, file pickers, sharing, FR24 verification, shortcuts and map credit links"),
     ("NavPlanner/Support/en.lproj/Localizable.strings", "apple", "主应用 App Intents 标题与参数英文资源", "English host App Intents titles and parameters"),
     ("NavPlanner/Support/zh-Hans.lproj/Localizable.strings", "apple", "主应用 App Intents 标题与参数简体中文资源", "Simplified Chinese host App Intents titles and parameters"),
     ("NavPlanner/FlightActivity/en.lproj/InfoPlist.strings", "apple", "扩展英文显示名称", "English widget display name"),
@@ -135,9 +135,10 @@ SOURCE_MODULES = [
     ("NavPlanner/Resources/Web/map/sprites.js", "core", "marker-mid SVG 符号路径、VectorInk 批量文字与 32 MiB CanvasInk 分页图集 LRU", "marker-mid SVG sprites, batched VectorInk & 32 MiB CanvasInk paged glyph LRU"),
     ("NavPlanner/Resources/Web/map/label-layout.js", "core", "五档叠加层密度、z6–z12 单调要素分层、锚点/字框避让与程序卡片最小代价排布", "Five overlay densities, z6–z12 monotonic staging, anchor/label avoidance & minimum-cost procedure cards"),
     ("NavPlanner/Resources/Web/map/airways.js", "core", "SNM1 52B 二进制航路零拷贝解码、单向飞镖箭头与实放徽标空间避让（AirwayLines.setBadges）、单世界离屏复用与 64 px 命中网格", "SNM1 52B zero-copy decoder, viewport-clipped projected-segment labels, placed-badge dart clearance, coordinate-aligned popup hits, single-world tiling & 64 px grid"),
-    ("NavPlanner/Resources/Web/pages/plan.js", "core", "Plan 页：起降互换、ALTN、自动/手动航路、航路点编辑器与导入导出面板", "Plan tab: swap, ALTN, auto/manual routing, waypoint editor & exchange drawer"),
+    ("NavPlanner/Resources/Web/pages/plan.js", "core", "计划草稿和生效版本、程序候选、差异预览、航路点编辑与宿主快照", "Plan drafts and applied versions, candidate procedures, comparison, waypoint editing and host checkpoints"),
     ("NavPlanner/Resources/Web/pages/airport.js", "core", "Airport 页：起降/手动/ALTN 槽位、实时 METAR/TAF 卡片、跑道风标签与多程序总览", "Airport tab: 4 slots, live METAR/TAF card, runway wind tags & multi-procedure overview"),
     ("NavPlanner/Resources/Web/pages/calculate.js", "core", "Calc 页：三段式 OFP SVG、自洽最低起飞油求解、爬升/下降包线阶梯覆盖、未改动 CI 保留手调 Mach、ALTN 备降油、自定义性能包与共享 projectTelemetryOntoRoute TOD", "Calc tab: 3-band OFP SVG, self-consistent Fill Min Fuel, climb/descent-preserving step overrides, unchanged-CI Mach preservation, ALTN fuel, custom packs & shared projectTelemetryOntoRoute TOD"),
+    ("NavPlanner/Resources/Web/pages/calc-summary.js", "core", "计算首屏、来源提示与独立情景比较", "Calculation summary, source labels and independent scenario comparison"),
     ("NavPlanner/Resources/Web/pages/query.js", "online", "Query 页：FR24 航线/航班号检索、隔离验证触发、计划态虚线预览、本地缓存管理与拟合", "Query tab: FR24 search, isolated auth trigger, scheduled preview, cache & matching"),
     ("NavPlanner/Resources/Web/pages/log.js", "core", "记录页（记录本/实录驾驶舱/复盘三态）：生涯统计、一键开录、快捷标记、自动回放、机场自动识别与模拟航路反推、OOOI 阶段及量化对照（XTE/ΔAlt/ΔDist）", "Log tab (Logbook/Live/Debrief): career stats, one-tap start, quick marks, auto-playback, airport auto-detect & Real-to-Sim route match, OOOI phases & quantified XTE/ΔAlt/ΔDist comparison"),
     ("NavPlanner/Resources/Web/pages/log-map.js", "core", "实录分段绘制、多模式航迹着色（青绿/高度/地速/质量）、TOC/TOD 标记、裁剪预览、跨页保留与交互式全球足迹地图", "Flight Log map: segmented tracks, multi-mode coloring (teal/altitude/speed/quality), TOC/TOD pins, trim preview, cross-tab pin & interactive global footprints map"),
@@ -148,9 +149,12 @@ SOURCE_MODULES = [
     ("NavPlanner/Resources/Web/vendor/natural-earth/README.md", "core", "随包 1:110m 公有领域预览几何的来源与用途边界", "Source and scope of the bundled public-domain 1:110m preview geometry"),
     ("NavPlanner/Resources/Web/styles/log.css", "core", "飞行记录本布局、仪表与操作按钮样式", "Flight Log layout, readings and controls"),
     ("NavPlanner/Resources/Web/styles/log-profile.css", "core", "实录剖面曲线、图例与游标样式", "Flight Log profile curves, legend and cursor styles"),
+    ("NavPlanner/Resources/Web/styles/calculate.css", "core", "计算摘要和情景对比响应式样式", "Responsive summary and scenario comparison styles"),
     ("NavPlanner/Resources/Web/styles/log-library.css", "core", "本地记录库与导出控件样式", "Flight Log library and export controls"),
     ("NavPlanner/Resources/Web/pages/settings.js", "core", "Settings 页：默认航空矢量图、UI 缩放、栅格清晰度、叠加层密度、Offline Atlas、导库、回环 UDP 遥测与 .simnav 备份", "Settings tab: default Aero, UI zoom, raster clarity, overlay density, Offline Atlas, nav DBs, UDP telemetry & .simnav backup"),
     ("NavPlanner/Resources/Web/shared/route-exchange.js", "v122", "零依赖 ES 模块：6 格式双向导入导出与无损 .simnav 规范化、标准航路串、computeRunwayWind 与跨日界线/极区保护 ±50 NM 走廊框选", "Zero-dep ES module: 6-format exchange & normalized .simnav, standard route copy, computeRunwayWind & antimeridian/polar-guarded ±50 NM corridors"),
+    ("NavPlanner/Resources/Web/shared/choice-dialog.js", "core", "计划对照、草稿和多轨选择的独立确认与取消", "Isolated confirmation and cancellation for plan review, drafts and track selection"),
+    ("NavPlanner/Resources/Web/shared/track-data.js", "core", "地理航迹、分段摘要、航迹选择与有界双精度请求", "Canonical track data, segment summaries, track selection and bounded binary64 requests"),
     ("NavPlanner/Resources/Web/shared/translations.js", "core", "中英文全站 UI 双语字典（CI 强制键对齐）", "Synchronized Chinese/English UI translation dictionary"),
     ("NavPlanner/Core/Models/NavModels.swift", "core", "导航数据、机场与查询的共享模型", "Shared navigation, airport and query models"),
     ("NavPlanner/Core/FR24/FR24BrowserScripts.swift", "online", "FR24 专用浏览器适配脚本", "Browser adapter scripts for FR24"),
@@ -171,12 +175,16 @@ SOURCE_MODULES = [
     ("NavPlanner/Resources/Web/diagnostics/rendering.js", "core", "渲染性能采样", "Render timing instrumentation"),
     ("NavPlanner/Resources/Web/diagnostics/probes.js", "core", "交互与布局诊断", "Interaction and layout probes"),
     ("Tools/Parity/flight_log.mjs", "core", "记录本、桥接替身、实录/复盘、归档与布局回归", "Logbook, bridge doubles, live/debrief, archive and layout regressions"),
-    ("Tools/Parity/workbench.mjs", "core", "工作台状态、航迹预览、底图与重置回归", "Workbench state, track previews, basemap and reset checks"),
+    ("Tools/Parity/workbench.mjs", "core", "工作台状态、数据库选择回调、航迹预览、底图与重置回归", "Workbench state, database picker callbacks, track previews, basemap and reset checks"),
+    ("Tools/Parity/workflow_checks.mjs", "core", "计划、交换、工作区恢复、离线与键盘回归", "Plan, exchange, checkpoint, offline and keyboard regressions"),
+    ("Tools/Parity/calculate_checks.mjs", "core", "气象、地形、机型存储与算量回归", "Weather, terrain, aircraft persistence and calculation checks"),
+    ("Tools/Parity/offline_atlas.mjs", "core", "离线地图管理器、跨日界线选区、预算、进度及 DEM 启用条件", "Offline manager, date-line bounds, estimates, progress and DEM availability"),
     ("Tools/Parity/map_interaction.mjs", "core", "按住与松手的形状及锚点一致性", "Held/idle shape and anchor checks"),
     ("Tools/Parity/map_rendering.mjs", "core", "叠加层密度、标签命中和渲染采样", "Density, label hits and render samples"),
     ("Tools/Parity/run_all_parity.py", "core", "航路、航迹、程序的固定夹具比较", "Frozen route, track and procedure comparisons"),
     ("Tools/Docs/build_docs.py", "core", "由章节、参考表和 SVG 生成离线手册", "Build the offline manual from chapters, reference tables and SVGs"),
     ("Tools/Docs/audit_docs.py", "core", "检查页面、资源引用、链接和 SVG", "Audit pages, assets, links and SVGs"),
+    ("Tools/Docs/chapters/validation_counts.py", "core", "多平台 SwiftPM 套件发现量与文档合计单源", "Cross-platform SwiftPM suite inventory and documentation totals"),
     ("Tools/Docs/render_architecture_webp.mjs", "core", "导出中英日夜架构图并按需检测图文布局", "Render four architecture WebPs and optionally check diagram layouts"),
 ]
 
@@ -210,7 +218,7 @@ ENV_VARS = [
     ("SIMNAV_FR24_RELAY_PORT", "Linux", "19223", "Linux 宿主验证中继端口", "Linux host verification relay port"),
     ("SIMNAV_FR24_BRIDGE_BIND_ADDRESS", "Windows", "auto", "Windows 容器验证中继的绑定地址", "Bind addresses of the Windows container verification relay"),
     ("SIMNAV_TIMINGS_ONLY", "Playwright", "—", "非空时只做渲染计时，不作为全量门禁", "Nonempty runs rendering timings only, not a full gate"),
-    ("SIMNAV_QA_SCREENSHOTS", "Playwright", "—", "可选：flight_log.mjs 关键断点截屏输出目录", "Optional existing directory for flight_log.mjs screenshots"),
+    ("SIMNAV_QA_SCREENSHOTS", "Playwright", "—", "可选：flight_log.mjs 和 offline_atlas.mjs 关键断点截屏输出目录", "Optional existing directory for flight_log.mjs and offline_atlas.mjs screenshots"),
     ("SIMNAV_TEST_REVISION", "Docker audit", "auto", "审计脚本区分合成或完整数据库", "Audit script marker for synthetic or full data"),
     ("NAVPLANNER_DATABASE_DIR", "Xcode", "database/", "构建时覆盖导航库暂存目录", "Build setting to point Xcode at a staged database"),
     ("NAVPLANNER_XCODE_DEVELOPER_PATH", "Screenshots", "DEVELOPER_DIR", "选择截图使用的 Xcode 工具链", "Select the screenshot toolchain"),
@@ -264,13 +272,14 @@ NAVPLANNER_PARITY_DATABASE=/abs/path/navdata.sqlite python3 Tools/RouteParity/ro
     (
         "Local Web 启动与隔离 Playwright 回归",
         "Local Web Launch & Isolated Playwright Suites",
-        "local web playwright map interaction rendering workbench flight_log vector",
+        "local web playwright map interaction rendering workbench offline_atlas flight_log vector",
         """swift build -c release --product simnav-local-web --force-resolved-versions
 .build/release/simnav-local-web --web-root "$PWD/NavPlanner/Resources/Web" \\
   --database "$PWD/database/e_dfd_PMDG_release.s3db" --data-dir "$(mktemp -d)" --port 8010
 SIMNAV_ORIGIN=http://127.0.0.1:8010 node Tools/Parity/map_interaction.mjs
 SIMNAV_ORIGIN=http://127.0.0.1:8010 node Tools/Parity/map_rendering.mjs
 SIMNAV_ORIGIN=http://127.0.0.1:8010 node Tools/Parity/workbench.mjs
+SIMNAV_ORIGIN=http://127.0.0.1:8010 node Tools/Parity/offline_atlas.mjs
 SIMNAV_ORIGIN=http://127.0.0.1:8010 node Tools/Parity/flight_log.mjs""",
     ),
     (

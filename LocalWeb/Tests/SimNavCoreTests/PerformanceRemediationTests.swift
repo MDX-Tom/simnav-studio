@@ -347,6 +347,90 @@ final class PerformanceRemediationTests: XCTestCase {
         XCTAssertEqual(fixture.cache.statusPayload()["cancelled_stale_count"] as? Int, 0)
     }
 
+    func testCalculateTerrainLeaseDoesNotSuppressFirstFrameOfAnotherPage() throws {
+        PerformanceTileURLProtocol.reset(delay: 0.01)
+        let fixture = makeTileRouterFixture()
+        defer {
+            _ = fixture.cache.clearPayload()
+            try? FileManager.default.removeItem(at: fixture.root)
+        }
+        func request(_ x: Int, _ generation: Int, _ consumer: String) -> RuntimeRequest {
+            RuntimeRequest(
+                method: "GET",
+                path: "/terrain/terrarium/10/\(x)/1.png/demand/\(generation)/calc-dem-\(consumer)"
+            )
+        }
+
+        let oldPage = request(1, 9, "old")
+        _ = try waitForTileHit(router: fixture.router, request: oldPage, timeout: 2)
+        // A stale request on the *same* lease must not enqueue an uncached tile.
+        for _ in 0..<2 {
+            let stale = fixture.router.handle(request(2, 1, "old"))
+            XCTAssertEqual(stale.headers["X-Map-Cache"], "PENDING")
+        }
+        XCTAssertEqual(PerformanceTileURLProtocol.requestCount, 1)
+        for (index, consumer) in ["reload", "second-window", "rebuilt"].enumerated() {
+            let firstFrame = request(index + 2, 1, consumer)
+            _ = try waitForTileHit(router: fixture.router, request: firstFrame, timeout: 2)
+        }
+        XCTAssertEqual(PerformanceTileURLProtocol.requestCount, 4)
+    }
+
+    func testCalculatorLeaseExpiresBelowCapacityAndRenewsOnSameGeneration() throws {
+        PerformanceTileURLProtocol.reset(delay: 0.01)
+        let clock = PerformanceMutableClock(Date())
+        let fixture = makeTileRouterFixture(leaseNow: { clock.value })
+        defer {
+            _ = fixture.cache.clearPayload()
+            try? FileManager.default.removeItem(at: fixture.root)
+        }
+        func request(_ x: Int, _ generation: Int, _ consumer: String) -> RuntimeRequest {
+            RuntimeRequest(
+                method: "GET",
+                path: "/terrain/terrarium/10/\(x)/1.png/demand/\(generation)/\(consumer)"
+            )
+        }
+        for (index, consumer) in ["calc-dem", "calc-dem-old", "calc-dem-live", "map"].enumerated() {
+            _ = try waitForTileHit(router: fixture.router, request: request(index, 9, consumer), timeout: 2)
+        }
+        clock.advance(by: 60)
+        _ = try waitForTileHit(router: fixture.router, request: request(4, 9, "calc-dem-live"), timeout: 2)
+        clock.advance(by: 31)
+        for consumer in ["calc-dem-live", "map"] {
+            XCTAssertEqual(fixture.router.handle(request(5, 1, consumer)).headers["X-Map-Cache"], "PENDING")
+        }
+        for (index, consumer) in ["calc-dem", "calc-dem-old"].enumerated() {
+            let reused = request(index + 6, 1, consumer)
+            XCTAssertEqual(fixture.router.handle(reused).headers["X-Map-Cache"], "QUEUED")
+            _ = try waitForTileHit(router: fixture.router, request: reused, timeout: 2)
+        }
+        XCTAssertEqual(PerformanceTileURLProtocol.requestCount, 7)
+    }
+
+    func testExpiredCalculatorLeaseOnlyCancelsUnownedJobs() throws {
+        PerformanceTileURLProtocol.reset(delay: 0.2)
+        let clock = PerformanceMutableClock(Date())
+        let fixture = makeTileRouterFixture(leaseNow: { clock.value })
+        defer {
+            _ = fixture.cache.clearPayload()
+            try? FileManager.default.removeItem(at: fixture.root)
+        }
+        func request(_ x: Int, _ consumer: String) -> RuntimeRequest {
+            RuntimeRequest(method: "GET", path: "/terrain/terrarium/10/\(x)/2.png/demand/1/\(consumer)")
+        }
+        for x in 1...3 { _ = fixture.router.handle(request(x, "calc-dem-old")) }
+        _ = fixture.router.handle(request(2, "map"))
+        clock.advance(by: 91)
+        // Tile 1 is adopted by the new calculator, 2 is owned by the map,
+        // and 3 has no remaining consumer.
+        let renewed = request(1, "calc-dem-new")
+        XCTAssertEqual(fixture.router.handle(renewed).headers["X-Map-Cache"], "PENDING")
+        XCTAssertEqual(fixture.cache.statusPayload()["cancelled_stale_count"] as? Int, 1)
+        _ = try waitForTileHit(router: fixture.router, request: renewed, timeout: 2)
+        _ = try waitForTileHit(router: fixture.router, request: request(2, "map"), timeout: 2)
+        XCTAssertEqual(fixture.cache.statusPayload()["successful_download_count"] as? Int, 2)
+    }
+
     func testTerrainSchedulerIsGenerationAwareDeduplicatedAndBounded() throws {
         let source = try String(
             contentsOf: workspaceRoot().appendingPathComponent(
@@ -355,6 +439,7 @@ final class PerformanceRemediationTests: XCTestCase {
             encoding: .utf8
         )
         XCTAssertTrue(source.contains("const CALC_TERRAIN_MAX_CONCURRENT = 4"))
+        XCTAssertFalse(source.contains(#"/demand/${generationId}/calc-dem`"#))
         XCTAssertTrue(source.contains("calculateTerrainJobs.get(key)"))
         XCTAssertTrue(source.contains("job.controller.abort()"))
         XCTAssertTrue(source.contains("job.generation !== state.calculateTerrainGeneration"))
@@ -375,7 +460,8 @@ final class PerformanceRemediationTests: XCTestCase {
         XCTAssertTrue(source.contains("pendingOverlay !== request"))
         XCTAssertTrue(source.contains("await drawNavOverlay"))
         XCTAssertTrue(source.contains("navigation.commit(scene)"))
-        XCTAssertTrue(source.contains("navigation.setVisibility(state.mapOverlayVisibility)"))
+        XCTAssertTrue(source.contains("navigation.setVisibility(logOverlayOverrides ?"))
+        XCTAssertTrue(source.contains("{ ...state.mapOverlayVisibility, ...logOverlayOverrides } : state.mapOverlayVisibility"))
         XCTAssertTrue(source.contains("state.navOverlayBuildMetrics = metrics"))
         XCTAssertTrue(navigation.contains("scene.airways.nearest("))
         XCTAssertTrue(airways.contains("stroke(this.selected)"))
@@ -407,11 +493,16 @@ final class PerformanceRemediationTests: XCTestCase {
         let html = try String(contentsOf: root.appendingPathComponent("map.html"), encoding: .utf8)
 
         XCTAssertTrue(source.contains("getPropertyValue(\"--airway-badge-height\")"))
-        XCTAssertTrue(probes.contains("sprite.shape !== \"box\""))
+        XCTAssertTrue(probes.contains(#"type === "waypoint" ? "box" : "triangle""#))
+        XCTAssertTrue(probes.contains("sprite.shape !== shape"))
         XCTAssertTrue(probes.contains("spriteErrors(navigation.symbols"))
         XCTAssertTrue(probes.contains("airwayAnchors: simulatorDebugAlignmentSummary(airwayAnchorErrors)"))
-        XCTAssertTrue(probes.contains("held.airwayAnchors.maxPx <= 1"))
-        XCTAssertTrue(probes.contains("held.waypointSnapshotShapeMismatches === 0"))
+        XCTAssertTrue(probes.contains("sample.airwayAnchors, sample.pathAnchors"))
+        XCTAssertTrue(probes.contains("metric.maxPx < 1 && !metric.invalid"))
+        XCTAssertTrue(probes.contains("sample.waypointSnapshotShapeMismatches === 0"))
+        XCTAssertTrue(probes.contains("aligned(held) && aligned(released)"))
+        XCTAssertTrue(probes.contains("pair.maxAnchorErrorPx < 1"))
+        XCTAssertTrue(probes.contains("!pair.shapeMismatches && !pair.geometryMismatches"))
         XCTAssertTrue(source.contains("runHeldMapInteraction: (options = {})"))
         XCTAssertTrue(source.contains("navigation.mode = \"zoom\""))
         XCTAssertTrue(source.contains("navigation.mode = \"pan\""))
@@ -656,7 +747,7 @@ final class PerformanceRemediationTests: XCTestCase {
         )
     }
 
-    private func makeTileRouterFixture() -> (
+    private func makeTileRouterFixture(leaseNow: @escaping @Sendable () -> Date = { Date() }) -> (
         root: URL,
         cache: SimNavOnlineTileCache,
         router: SimNavRuntimeRouter
@@ -669,7 +760,8 @@ final class PerformanceRemediationTests: XCTestCase {
         configuration.protocolClasses = [PerformanceTileURLProtocol.self]
         let cache = SimNavOnlineTileCache(
             rootDirectory: root.appendingPathComponent("MapCacheV3", isDirectory: true),
-            sessionConfiguration: configuration
+            sessionConfiguration: configuration,
+            leaseNow: leaseNow
         )
         let unavailableDatabase = root.appendingPathComponent("unavailable.sqlite")
         let router = SimNavRuntimeRouter(

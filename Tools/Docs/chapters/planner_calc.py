@@ -38,6 +38,14 @@ CHAPTER = {
                     "<code>PlannerCore/PlannerService.swift</code> 的 <code>routeResolvePayload</code> 在纯本地完成全部航路语法解析、跑道/程序自动衔接与航路图搜索。用户既可留空一键自动规划整条航线，也可用 <code>***</code> 只自动补全局部航段、声明 <code>avoid_fixes</code> 强制绕飞特定点位，或在跨洋航段直接键入五种标准经纬度坐标航点。",
                     "<code>PlannerService.routeResolvePayload</code> resolves every route locally—handling blank full auto-planning, <code>***</code> segment bridging, <code>avoid_fixes</code> exclusions, and five custom latitude/longitude waypoint notations for oceanic tracks without external servers.",
                 ),
+                p_bi(
+                    "整栏输入 <code>DCT</code> 表示两端点直飞；留空表示自动规划。改动后上次绘制只供参照。复制读取草稿，.simnav 不附旧航线的阶梯高度；几何导出需先重算。对照框只列变化，时间和最低轮挡油量按统一无风条件估算。取消、失败或被后续编辑取代都不覆盖上次有效计划；撤销同时还原机场、程序和算量。导入前若已有未计算的输入，会提示替换。撤销与重做分别还原编辑内容和生效几何。计算时可以在同一个按钮位置停止请求。",
+                    "Use <code>DCT</code> alone for a direct flight or leave the field blank for automatic routing. Edits leave the previous drawing for reference. Copy uses the draft; .simnav omits stale step overrides. Recalculate before exporting geometry. Review shows only changes and compares time and minimum block fuel in still air. Cancellation, failure or supersession preserves the applied plan. Undo restores airports, procedures and calculation settings together. Replacing an uncalculated draft requires confirmation. Undo and Redo preserve edits separately from the applied geometry. While calculating, the main button becomes Stop.",
+                ),
+                p_bi(
+                    "空机场槽位可直达搜索。精确 IATA / ICAO 与航路解析使用同一机场映射。用 ↑ / ↓ 选择，Enter 确认，Esc 关闭。起降场选择跑道同步更新计划约束和程序筛选；手动机场、备降场的跑道选择仅筛选预览。",
+                    "An empty airport slot opens search. Exact IATA and ICAO matches use the route planner’s airport mapping. Use ↑ / ↓ to navigate, Enter to select and Esc to close. Departure and arrival runways update the plan and filter procedures. Manual and alternate runway choices only filter the preview.",
+                ),
                 diagram(
                     "fig-05",
                     "本地航路规划 A* 与 Procedure-First 轨迹拟合原理：左侧展示航路词法解析、机场代码内存映射、绕飞/自定义坐标、A* 航路图搜索与跨 ±180° 解缠绕；右侧展示 FR24 稠密轨迹经实际机场回填、平行跑道中心线推断与完整 SID/STAR/APPROACH RF/AF 弧线优先拟合，再以 A* 桥接巡航段。",
@@ -66,8 +74,8 @@ CHAPTER = {
                         (
                             "错误语义固化",
                             "Strict Error Semantics",
-                            "起始 <code>DCT</code>、缺少 <code>DCT</code> 目标、航路缺退出点（exit fix）、<code>***</code> 缺终点以及绕飞后无解均返回结构化 400 错误或降级提示，绝不静默丢弃用户输入。",
-                            "Leading <code>DCT</code>, dangling <code>DCT</code>, missing airway exit fix, dangling <code>***</code>, and unsolvable avoid constraints all return explicit structured errors rather than silently dropping tokens.",
+                            "多词航路中以 <code>DCT</code> 开头、缺少 <code>DCT</code> 目标、航路缺退出点或 <code>***</code> 缺终点时，检查结构化错误。自动规划绕飞后没有连续航路时，可能返回带 <code>warnings</code> 的直飞结果；不能只按 HTTP 状态判断是否已找到连续航路。",
+                            "Check for structured errors on a leading or dangling <code>DCT</code> in a multi-token route, a missing airway exit or a dangling <code>***</code>. If avoidance leaves no connected route, automatic planning can return a direct leg with <code>warnings</code>. HTTP status alone does not establish route continuity.",
                         ),
                     ],
                     "航路词法与交互契约",
@@ -102,6 +110,10 @@ CHAPTER = {
                     "SimNav 在首次规划时从 <code>tbl_enroute_airways</code> 构建带 <code>nodesByIdent</code> 与 <strong>1° 空间分桶</strong> 的内存航路图，并将底层最短路搜索从朴素 Dijkstra 升级为保持最优性的 <strong>A* 算法</strong>（球面大圆距离作可采纳启发式函数）——真实 480 点样本的 Swift 匹配耗时由 <strong>77.45 s 骤降至 3.18 s</strong>。",
                     "On first resolution, SimNav builds an in-memory airway graph with <code>nodesByIdent</code> and <strong>1° spatial buckets</strong> from <code>tbl_enroute_airways</code>, replacing plain Dijkstra with admissible great-circle <strong>A* search</strong>—cutting real 480-point Swift matching latency from <strong>77.45 s down to 3.18 s</strong> while preserving optimality.",
                 ),
+                p_bi(
+                    "同名航路按入口、出口坐标、发布分段、方向和后续连接判别，不使用首条同名记录。跨日界线沿短弧计算距离。遇同台 VOR / NDB 时，须有库内台站、地区和坐标依据才能选用航路发布的锚点，不放宽普通同名点的 0.5 NM 匹配距离。",
+                    "Namesake airways are resolved by entry and exit coordinates, published section, direction and onward connectivity, not database order. Distances use the short arc across the date line. Paired VOR/NDB anchors require station, region and position evidence; the normal 0.5 NM identity tolerance is unchanged.",
+                ),
                 method_pair([
                     (
                         "单向与同分确定性",
@@ -129,12 +141,16 @@ CHAPTER = {
             "num": "03",
             "kicker_zh": "03 · ARINC 424 程序几何与 Procedure-First 轨迹拟合",
             "kicker_en": "03 · ARINC 424 Procedure Geometry & Procedure-First Track Matching",
-            "title_zh": "RF/AF 弧线、复飞等待几何与永不截断的真实航迹拟合",
+            "title_zh": "RF/AF 弧线、复飞等待几何与实际航迹与程序分支匹配",
             "title_en": "RF/AF Arcs, Missed-Approach Holding & Complete Procedure-First Matching",
             "body": "\n".join([
                 abstract(
                     "终端区程序并非简单折线：它包含 <code>route_type</code> 分支拼接、<strong>RF / AF 恒定半径弧线</strong>、到达跑道后的 <strong>MAP 复飞切换</strong> 以及复飞末端 <strong>HA/HF/HM 等待航线</strong>。在拟合真实 FR24 轨迹时，SimNav 坚持 <strong>Procedure-First</strong> 原则——哪怕雷达采样在起飞后或进近前有缺失，系统仍完整还原整套合法程序而非截断成残缺折线。",
                     "Terminal procedures are far more than straight polylines: they combine <code>route_type</code> transitions, <strong>RF / AF constant-radius arcs</strong>, runway-triggered <strong>MAP missed-approach splits</strong>, and terminal <strong>HA/HF/HM holding racetracks</strong>. When matching real FR24 tracks, SimNav enforces <strong>Procedure-First</strong> semantics—preserving complete legal procedures even when ADS-B samples are sparse near the runway.",
+                ),
+                p_bi(
+                    "手选 SID 或 STAR 限制自动规划。导入手工航路时，程序边界必须与航路点同名且位置相符。指定过渡不存在时，不把公共段冒充指定分支。查询页最多拟合 180,000 点，40,000 点起通过 <code>track_f64le</code> 发送交错小端双精度纬经度与 <code>track_count</code>，仍受普通 4 MiB 请求上限约束。地理经度保持 ±180° 内，只有绘制坐标解缠绕。",
+                    "A selected SID or STAR constrains automatic routing. An imported manual route rejoins a terminal branch only at a matching name and position. A missing named transition never falls back to a falsely labeled common leg. Query accepts up to 180,000 fixes for matching. At 40,000 or more, <code>track_f64le</code> carries interleaved little-endian binary64 latitude/longitude pairs with <code>track_count</code> under the normal 4 MiB request cap. Only drawing coordinates unwrap beyond ±180°.",
                 ),
                 interpret(
                     [
@@ -179,6 +195,10 @@ CHAPTER = {
                 abstract(
                     "<code>pages/calculate.js</code> 构建了一套完全本地优先的性能与剖面计算引擎：读取 Plan 页航路与已选程序高度约束，按两级机型参数（或用户导入的自定义 JSON 性能包）积分计算爬升/巡航/下降剖面、地速/垂直速度、大圆 <code>ALTN</code> 备降油量与 <code>PLANNED FUEL</code> 简报；在线气象与 DEM 仅以虚线方式叠加增强。",
                     "<code>pages/calculate.js</code> delivers a local-first profile and fuel calculator consuming the active route, procedure altitude limits, and built-in or user-imported JSON aircraft performance packs—integrating climb/cruise/descent legs, GS/VS curves, great-circle <code>ALTN</code> trip fuel, and a SimBrief-style <code>PLANNED FUEL</code> sheet while keeping weather and DEM strictly optional.",
+                ),
+                p_bi(
+                    "先核对航程、时间、燃油缺口和来源，再调整参数。情景对比在同一航路上试算巡航高度和轮挡油，不改原输入。修改待计算时，上次剖面只读，不能补油或写入机型参数。重量滑块、对照和辅助功能树使用相同的 kg 或 lb 单位，巡航滑块以 FL 为单位。切换显示单位不会改写内部的 kg 或 ft。未解析的备降场按估算显示，不沿用上一次选择。自定义机型用厂商键与机型代码共同标识，同名型号可分属不同厂商。",
+                    "Check distance, time, fuel margin and sources before editing parameters. Compare cruise altitude and block fuel on the same route without changing the original inputs. While edits are pending the previous profile is read-only. Fuel and aircraft changes require recalculation. Weight sliders, comparisons and accessible values share the selected kg or lb unit. The cruise slider uses FL. Unit changes leave internal kg and ft unchanged. Unresolved alternates use a labelled estimate, never the last airport. Custom aircraft are keyed by manufacturer and type so identically named types can coexist.",
                 ),
                 diagram(
                     "fig-06",
@@ -230,6 +250,10 @@ CHAPTER = {
             "title_zh": "Single-Flight 气象缓存、球面 DEM 采样与离线气象快照",
             "title_en": "Single-Flight Weather Caching, Spherical DEM & Offline Snapshots",
             "body": "\n".join([
+                p_bi(
+                    "离线天气要求航路几何、模型、时次及采样版本相符。恢复联网只触发一次刷新。地形样本另按图源、离线包版本及 DEM 身份隔离，切图立即失效。每个窗口独立持有地形请求代次；闲置 90 秒的消费者在后续请求时回收，不取消其他窗口仍需要的任务。",
+                    "Offline weather must match route geometry, model, forecast time and sampling version. Reconnection triggers one refresh. Terrain samples are keyed separately by source, package revision and DEM identity. Switching source invalidates old terrain immediately. Each window owns its request generation; consumers idle for 90 seconds are reclaimed on demand without cancelling work still needed elsewhere.",
+                ),
                 method_pair([
                     (
                         "Open-Meteo 代理",

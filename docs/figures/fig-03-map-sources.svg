@@ -20,7 +20,7 @@
 <text class="t-title zh" x="225" y="34">地图多源加载、在线缓存域与离线格式管线</text><text class="t-title en" x="225" y="34">Multi-Source Map Loading, Online Cache &amp; Offline Format Pipeline</text>
 <text class="t-sub zh" x="28" y="62">新偏好默认航空矢量图；保留已有选择与离线模式。实时定位与底图加载相互独立。</text><text class="t-sub en" x="28" y="62">Aero is the default for new profiles. Saved choices and offline mode take precedence. Map loading is independent of location capture.</text>
 <rect x="1068" y="17" width="184" height="24" rx="12" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1"/>
-<text class="t-badge" x="1160" y="32.8" text-anchor="middle">v145 · Aero default</text>
+<text class="t-badge" x="1160" y="32.8" text-anchor="middle">v150 · Aero default</text>
 <g class="pb-zone">
 <rect x="28" y="96" width="376" height="290" rx="14" fill="var(--pb-violet-fill)" stroke="var(--pb-violet-stroke)" stroke-width="1.35" stroke-dasharray="6 4"/>
 <rect x="42" y="107" width="28" height="20" rx="6" fill="var(--pb-violet-badge)" stroke="var(--pb-violet-stroke)" stroke-width="0.9"/>

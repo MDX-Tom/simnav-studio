@@ -1,12 +1,63 @@
 // UI regression against a disposable 2608/1 Local Web instance. All online
 // dependencies are replaced; database search, overlays and planning stay real.
 import assert from 'node:assert/strict';
+import { checkPlanFlow, checkRouteExchange, checkOfflineLifecycle, checkPlanRebuild, checkMobileWorkflows, checkQueryWorkflow, checkWorkspaceRecovery } from './workflow_checks.mjs';
+import { checkCalculate } from './calculate_checks.mjs';
 import { createRequire } from 'node:module';
+
+checkRouteExchange();
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright');
 const origin = process.env.SIMNAV_ORIGIN || 'http://127.0.0.1:8010';
 assert.equal(new URL(origin).hostname, '127.0.0.1');
 const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH, headless: true });
+
+async function checkDatabasePicker(page) {
+  const result = await page.evaluate(async () => {
+    const { state, elements } = await import('/app.js');
+    // Opening Settings loads the compact database list. Its status must not
+    // erase the header identity needed for native workspace persistence.
+    const header = await (await fetch('/api/header')).json();
+    const sameHeader = Boolean(header.database_revision)
+      && state.databaseStatus?.database_revision === header.database_revision
+      && state.databaseStatus?.current_airac === header.current_airac;
+    const original = state.databaseStatus;
+    const generation = state.databaseGeneration;
+    const button = elements.selectDatabaseButton;
+    let requests = 0;
+    // Match the no-reply WebKit bridge: presenting Files is not an import result.
+    window.webkit = { messageHandlers: { navplanner: { postMessage({ type }) {
+      if (type === 'selectDatabase') requests++;
+    } } } };
+    try {
+      button.click();
+      button.click();
+      await Promise.resolve();
+      const whileOpen = { requests, disabled: button.disabled };
+      const complete = window.navplannerNativeDatabaseSelected;
+      await complete({ local_status: 'cancelled' });
+      const cancelled = !button.disabled && state.databaseStatus === original;
+      button.click();
+      await complete({ local_status: 'picker_unavailable', error: true });
+      const unavailable = !button.disabled && state.databaseStatus === original;
+      button.click();
+      await complete({ local_status: 'import_failed', error: true });
+      const failed = !button.disabled && state.databaseStatus === original && generation === state.databaseGeneration;
+      button.click();
+      await complete({ local_status: 'ready', database_name: 'selected.sqlite' });
+      const imported = !button.disabled && state.databaseStatus?.local_status === 'ready'
+        && state.databaseGeneration === generation + 1;
+      return { sameHeader, whileOpen, cancelled, unavailable, failed, imported, requests };
+    } finally {
+      delete window.webkit;
+    }
+  });
+  assert.deepEqual(result, {
+    sameHeader: true, whileOpen: { requests: 1, disabled: true }, cancelled: true, unavailable: true,
+    failed: true, imported: true, requests: 4,
+  });
+}
+
 try {
   const page = await browser.newPage({ viewport: { width: 1800, height: 1100 } });
   const errors = [];
@@ -281,15 +332,23 @@ try {
     return { latitude, base: state.baseMap, online: map.hasLayer(baseLayers.terrain), maxZoom: map.getMaxZoom() };
   });
   assert.deepEqual(recovery, { latitude: 28, base: 'offline', online: false, maxZoom: 20 });
+  await checkOfflineLifecycle(page);
   const inks = await page.evaluate(async () => {
     const app = await import('/app.js');
-    app.applyThemeMode('night', { persist: false, preserveOffline: true });
+    app.applyThemeMode('day', { persist: false });
     app.applyDarkMapEnabled(false, { persist: false });
     app.drawFR24TrackPoints([{ lat: 0, lon: 0 }, { lat: 1, lon: 1 }], { fitBounds: false, recordHistory: false });
     const mainColor = () => app.fr24TrackLayerGroup.getLayers().at(-1).options.color;
     const bright = mainColor();
+    app.applyThemeMode('night', { persist: false });
+    const blank = mainColor();
+    const emptyCanvas = getComputedStyle(app.map.getContainer()).backgroundColor;
     app.applyDarkMapEnabled(true, { persist: false });
     const dark = mainColor();
+    if (getComputedStyle(app.map.getContainer()).backgroundColor !== emptyCanvas || emptyCanvas !== 'rgb(11, 20, 32)') {
+      throw Error('No offline tiles: the canvas itself must stay dark in Night mode');
+    }
+    if (dark !== blank) throw new Error('Night blank basemap ink must not depend on the tile preference');
     document.documentElement.dataset.platform = 'ios';
     const filters = ['.offline-map-dialog', '.offline-map-backdrop'].map(
       selector => getComputedStyle(document.querySelector(selector)).backdropFilter);
@@ -308,6 +367,11 @@ try {
     window.confirm = () => true;
     probe.resetFails = true;
     elements.resetAllSettingsButton.click();
+    const dialog = document.getElementById('resetReview');
+    const submit = dialog.querySelector('.primary-button');
+    if (!submit.disabled || dialog.querySelector(':checked')) throw Error('Reset requires explicit choices');
+    for (const choice of dialog.querySelectorAll('input:enabled')) choice.click();
+    submit.click();
   });
   await page.waitForFunction(() => !document.querySelector('#resetAllSettingsButton').disabled);
   assert.equal(await page.evaluate(() => localStorage.getItem('navplannerOnlineMapProvider')), 'openstreetmap');
@@ -315,13 +379,26 @@ try {
     localStorage.setItem('simnavLogKeepOnMap', 'true');
     localStorage.setItem('simnavLogColorMode', 'speed');
     probe.resetFails = false;
-    document.querySelector('#resetAllSettingsButton').click();
+    const dialog = document.querySelector('#resetReview');
+    if (!dialog.open || !dialog.querySelector('input[value="map"]').checked) throw Error("Failed domain not restartable");
+    if (dialog.querySelector('input[value="log"]').checked) throw Error("Completed log was reselected");
+    dialog.querySelector('input[value="log"]').checked = true;
+    dialog.querySelector('.primary-button').click();
   });
   await checkAeroStart();
+  await page.waitForFunction(() => !document.querySelector('#resetAllSettingsButton').disabled);
+  await page.locator('#resetReview .ghost-button').click();
   assert.equal(await page.evaluate(() => localStorage.getItem('navplannerOnlineMapProvider')), null);
   assert.deepEqual(await page.evaluate(() => [
     localStorage.getItem('simnavLogKeepOnMap'), localStorage.getItem('simnavLogColorMode'),
   ]), [null, null]);
+  await checkDatabasePicker(page);
+  await checkPlanFlow(page);
+  await checkWorkspaceRecovery(browser, origin);
+  await checkPlanRebuild(page);
+  await checkCalculate(browser);
+  await checkQueryWorkflow(browser, origin);
+  await checkMobileWorkflows(browser, origin);
   assert.deepEqual(errors, []);
   console.log({ races, results, previews, recovery });
 } finally {

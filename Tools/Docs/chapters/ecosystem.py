@@ -41,6 +41,10 @@ CHAPTER = {
                     "<code>Runtime/TelemetryService.swift</code> 为 SimNav Studio 引入安全、零外部驱动依赖的实时跟飞（Moving Map）能力。系统同时支持<strong>本机回环 UDP 监听</strong>、<strong>鉴权 HTTP JSON 推流</strong>与 <strong>100% 离线沿航路演示飞行</strong>，在地图实时绘制飞机朝向与 1,200 点尾迹的同时，将飞机当前里程与距 TOD 剩余距离实时同步至 Calc 剖面图。",
                     "<code>Runtime/TelemetryService.swift</code> brings safe, driver-free Moving Map telemetry to SimNav Studio across three input modes—<strong>loopback-only UDP</strong>, <strong>authenticated HTTP JSON push</strong>, and <strong>100% offline route Demo Flight</strong>—projecting aircraft heading, a 1,200-point trail, and live distance-to-TOD onto both the map and Calc profile.",
                 ),
+                p_bi(
+                    "位置、高度、地速与航向各自计时，按来源和会话隔离，使用单调时间判断过期。只收到新航向不表示位置恢复；缺 MSL 或地速时不以 AGL、IAS 或 TAS 代替。离线演示与计算剖面共用球面航段插值，换计划时停止旧演示。",
+                    "Position, altitude, ground speed and heading age independently on a monotonic clock, scoped to the source and session. Heading alone does not refresh position. AGL, IAS and TAS never fill in missing MSL or ground speed. The offline demo shares spherical leg interpolation with Calc and stops when the plan is replaced.",
+                ),
                 diagram(
                     "fig-07",
                     "模拟器 UDP / HTTP 通过 TelemetryService 提供最多 1,200 点的去重尾迹。离线演示在前端沿计划飞行。两者都能驱动地图和计算剖面，但不会写入个人记录本。",
@@ -94,6 +98,10 @@ CHAPTER = {
                     "Apple App 与 Local Web 共用同一套 Swift <code>FR24/FR24Service.swift</code>。所有航线查询、航班号历史、轨迹下载、缓存与拟合均在后台通过共享 Swift 后端直接执行，<strong>不要求官方 API 凭据、不打开浏览器数据页，也绝不读取用户日常浏览器的 Cookie 或配置</strong>。",
                     "Apple Apps and Local Web share one Swift <code>FR24/FR24Service.swift</code>. Route schedules, flight histories, playback downloads, caching, and track matching execute directly inside the Swift backend—requiring no official API key, opening no browser data tabs, and never touching user browser profiles.",
                 ),
+                p_bi(
+                    "查询先区分真实航迹和计划预览。结果与历史查询沿用发起请求时的起降点。多条 GPX 航迹按编号选择，Local Web 也支持 KML 和 CSV。断段不连线。摘要标出点数、时间跨度、分段与跨日界线。清除或替换航迹会使旧拟合失效。FR24 的 JSON、GPX 和元信息按代写入，完成后才切换索引，未完成的写入不会替换可用旧版本。",
+                    "Query distinguishes actual tracks from plan previews. Results and history stay bound to the original endpoints. Choose a numbered GPX track; Local Web also supports KML and CSV. Explicit breaks remain unconnected. The summary shows point count, time span, segments and date-line crossing. Clearing or replacing a track invalidates pending fits. FR24 stages JSON, GPX and metadata together and switches the index only after the complete generation has been written.",
+                ),
                 method_pair([
                     (
                         "韧性查询与计划态隔离",
@@ -134,6 +142,10 @@ CHAPTER = {
                 p_bi(
                     f"{role('v122', 'v122 核心新增', 'v122 New')} <code>NavPlanner/Resources/Web/shared/route-exchange.js</code> 是纯 ES 模块（零第三方依赖，可由浏览器直接加载并在 Node 环境下独立单测），承接主流飞行模拟器航路格式、地理矢量格式与完整工作空间快照的双向导出与导入，并经 <code>runtime.js</code> 自动桥接浏览器下载或 Apple 原生分享/文件选择器（<code>exportTextFile</code> / <code>pickFlightPlanFile</code>）。",
                     f"{role('v122', 'v122 New', 'v122 New')} <code>NavPlanner/Resources/Web/shared/route-exchange.js</code> is a zero-dependency ES module (runnable directly in browsers and Node tests) implementing bidirectional import/export across major flight simulators, GIS formats, and full workspace snapshots—bridged through <code>runtime.js</code> to browser downloads or Apple native share/pickers (<code>exportTextFile</code> / <code>pickFlightPlanFile</code>).",
+                ),
+                p_bi(
+                    "几何导出只读取同一份已应用计划，包含实际 AIRAC、跑道和适用的程序过渡。不同格式的表达力不同：FMS 使用程序字段，PLN、GPX、GeoJSON 可携带 SimNav 往返提示；RTE 侧重航路点几何，不保证保留全部程序元数据。修改航点后不再依赖不匹配的提示。内部往返测试不等于外部模拟器已验收。",
+                    "Geometry exporters read one applied plan with its actual AIRAC, runways and applicable transitions. FMS uses procedure fields; PLN, GPX and GeoJSON can include SimNav round-trip hints. RTE focuses on waypoint geometry and may lose procedure metadata. Inconsistent hints are ignored after waypoint edits. Internal round trips do not certify external simulator compatibility.",
                 ),
                 table(
                     [
@@ -216,14 +228,18 @@ curl -X POST http://127.0.0.1:8010/api/telemetry/update \\
         {
             "id": "sec-06",
             "num": "06",
-            "kicker_zh": "06 · 记录 · v145 源码",
-            "kicker_en": "06 · Log · Source v145",
+            "kicker_zh": "06 · 记录 · v150 源码",
+            "kicker_en": "06 · Log · Source v150",
             "title_zh": "飞行记录本：实录、复盘分析与多格式导出",
             "title_en": "Flight Log: Recording, Debrief Analytics & Multi-Format Export",
             "body": "\n".join([
                 inbrief(
                     "在<strong>记录</strong>页打开重新设计的三态<strong>飞行记录本</strong>（记录本 / 实录驾驶舱 / 复盘分析），支持个人生涯统计与交互式<strong>全球足迹地图</strong>。iPhone 和具备定位来源的 iPad 可离线实录，支持一键请求定位权限并开始记录，不要求航班号、计划、导航库或模拟器。Mac Catalyst 和 Local Web 只用本地记录簿，可导入 <code>.gpx</code> / <code>.kml</code> / <code>.csv</code> 航迹复盘，不采集桌面或浏览器位置。各端不自动同步。",
                     "Open <strong>Log</strong> for the redesigned three-view <strong>Flight Log</strong> (Logbook, Live Cockpit, Debrief), complete with career stats and an interactive <strong>Global Footprints Map</strong>. iPhone and capable iPads record offline with one-tap permission-and-start, requiring no flight number, plan, database or simulator. Mac Catalyst and Local Web use the local library only (importing <code>.gpx</code>, <code>.kml</code>, or <code>.csv</code>) without collecting desktop or browser location. Libraries never sync automatically.",
+                ),
+                p_bi(
+                    "监看只在实录准备页续租；进入记录本会停止预览，但不会停止已开始的记录。标记补注按持久 ID 写入，重名或同刻不会改变目标。定位覆盖率时间轴可跳转到质量变化、失锁和暂停。足迹中的独立单点不跨段连线。年份与卡片使用同一本地日历；批量操作会列出被筛选隐藏的已选项。",
+                    "Preview renews only on the ready screen. Entering the logbook stops preview, not an active recording. Notes address persistent mark IDs even at identical times. The fix-coverage timeline links quality changes, outages and pauses. Footprints show isolated fixes without bridging breaks. Years and cards share the local calendar; bulk actions disclose selected flights outside the filter.",
                 ),
                 h3_bi("在 iPhone 或 iPad 上开始记录", "Start a recording on iPhone or iPad"),
                 ol_bi([
@@ -232,8 +248,8 @@ curl -X POST http://127.0.0.1:8010/api/telemetry/update \\
                         "Tap <strong>Start recording</strong> for seamless one-tap permission and auto-start once precise access is granted, or tap <strong>Check location</strong> first to inspect source, fix age and horizontal/vertical accuracy estimates (foreground preview stops automatically after 30 s and writes nothing). If access is approximate, choose <strong>Allow precise location</strong>; expand <strong>Background access (optional)</strong> to request Always; Always is not required to start. Leaving Log, entering the background or reaching 45 seconds cancels a pending start and retains your entries. A Wi-Fi-only iPad requires a compatible accessory delivering system fixes.",
                     ),
                     (
-                        "可在<strong>航班信息（可选）</strong>中借助本地导航库自动补全填写机场、航班号和备注，或勾选<strong>关联当前计划快照</strong>。需要时勾选<strong>仅本次记录使用离线底图</strong>，不会更改日常底图偏好。若正在模拟器跟飞，先确认停止跟飞，计划会保留。计时立即开始，首个有效点才开启第一段。切页后可点地图上的记录 HUD 返回。",
-                        "Under <strong>Flight details (optional)</strong>, enter airports (with local-DB autocomplete), flight number and notes or select <strong>Attach current plan snapshot</strong>. Use <strong>Offline basemap for this flight only</strong> to preserve your usual basemap preference. If simulator tracking is active, confirm stopping it; the plan stays intact. The clock starts immediately, and the first valid fix begins segment 1. Tap the on-map recording HUD to return after switching tabs.",
+                        "可在<strong>航班信息（可选）</strong>中借助本地导航库自动补全填写机场、航班号和备注，或勾选<strong>关联当前计划快照</strong>。勾选时同时保留起降场和航路坐标，手动填写的机场优先。若要改用后续新计划，请取消勾选后重新关联。需要时勾选<strong>仅本次记录使用离线底图</strong>，不会更改日常底图偏好。若正在模拟器跟飞，先确认停止跟飞，计划会保留。计时立即开始，首个有效点才开启第一段。切页后可点地图上的记录 HUD 返回。",
+                        "Under <strong>Flight details (optional)</strong>, enter airports (with local-DB autocomplete), flight number and notes or select <strong>Attach current plan snapshot</strong>. This freezes endpoints and route geometry together; hand-entered airports take precedence. Uncheck and reselect to use a newer plan. Use <strong>Offline basemap for this flight only</strong> to preserve your usual basemap preference. If simulator tracking is active, confirm stopping it; the plan stays intact. The clock starts immediately, and the first valid fix begins segment 1. Tap the on-map recording HUD to return after switching tabs.",
                     ),
                     (
                         "点<strong>标记</strong>后选预设，事件立即保存；可在下方补一句说明。<strong>自定义</strong>只有在点保存时才写入，取消不留记录。缺少新鲜定位时只记时间。拖动地图解除跟随；<strong>暂停</strong>停止采样和计时，在前台<strong>继续</strong>另起一段。",
@@ -320,6 +336,10 @@ curl -X POST http://127.0.0.1:8010/api/telemetry/update \\
                     "Unlike a <code>.simnav</code> plan bundle, a log archive is checked for directory consistency, chunk validity and CRC before one local transaction. Existing UUIDs are skipped, never overwritten. Different IDs with similar start times, point counts and distances are retained and flagged. There is no automatic sync.",
                 ),
                 h3_bi("复盘与偏差", "Review and deviations"),
+                p_bi(
+                    "最近点在参考航段范围外时，单独显示端点距离，不归入左右偏、峰值或 RMS；高度差按卡片注明的时间或进度对齐。反推计划在 180,000 点以内使用全部有效点，超出时仅为拟合抽取样本并保留首尾高密度段，不改变原始记录。导出时核对预览版本，记录若已在其他窗口变更，先刷新再导出。",
+                    "An out-of-segment projection shows endpoint distance separately and does not enter signed, maximum or RMS XTE. The card identifies the time or progress alignment for altitude differences. Plan matching uses all valid fixes through 180,000; longer logs disclose a fitting-only sample preserving both terminal windows. The stored track is unchanged. Export checks the preview revision: refresh if another window has edited the record.",
+                ),
                 p_bi(
                     "复盘可用 1× / 5× / 20× / 60× 回放。剖面按可见时段绘制，局部缩放不改变全程纵轴。选定时刻后点读数旁的<strong>＋ 标记</strong>即可补标，包括导入的航迹。青绿为默认着色；切换高度、地速或质量才出现色标，缺高时用中性虚线。客舱副带中的浅色区为 6,000–8,000 ft 的 ISA 参考范围，不用于校准定位高度；点最大变化率可回看对应时刻。",
                     "Debrief supports 1× / 5× / 20× / 60× playback. Zoom redraws the visible time window without rescaling the vertical axes. Select a time and choose <strong>+ Mark</strong> to annotate even an imported flight. Teal is the default; altitude, speed and quality show contextual legends. Missing altitude uses a neutral dashed line. The cabin strip shows the 6,000–8,000 ft ISA reference band where visible, not a location-height correction. Select peak pressure-altitude rate to inspect its time.",

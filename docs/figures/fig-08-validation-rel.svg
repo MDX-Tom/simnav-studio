@@ -20,14 +20,14 @@
 <text class="t-title zh" x="216" y="34">九层验证矩阵与三端同库公开发布流水线</text><text class="t-title en" x="216" y="34">9-Layer Validation Matrix &amp; Single-DB Public Release Pipeline</text>
 <text class="t-sub zh" x="28" y="62">从静态检查到应用构建与工件审计 · 全库测试和模拟数据不能替代真机与实网验收</text><text class="t-sub en" x="28" y="62">From static checks to app builds and package audits. Database and synthetic tests are not a substitute for hardware and network acceptance.</text>
 <rect x="1068" y="17" width="184" height="24" rx="12" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1"/>
-<text class="t-badge" x="1160" y="32.8" text-anchor="middle">v145 · QA gates</text>
+<text class="t-badge" x="1160" y="32.8" text-anchor="middle">v150 · QA gates</text>
 <g class="pb-zone">
 <rect x="28" y="96" width="548" height="608" rx="14" fill="var(--pb-teal-fill)" stroke="var(--pb-teal-stroke)" stroke-width="1.35"/>
 <rect x="42" y="107" width="28" height="20" rx="6" fill="var(--pb-teal-badge)" stroke="var(--pb-teal-stroke)" stroke-width="0.9"/>
 <text class="t-num" x="56" y="121" text-anchor="middle" fill="var(--pb-teal-ink)">01</text>
 <text class="t-zone zh" x="78" y="121.5" fill="var(--pb-teal-ink)">九层递进验证矩阵（放行前全链路门禁）</text><text class="t-zone en" x="78" y="121.5" fill="var(--pb-teal-ink)">9-Layer Validation Matrix (Pre-Release Gate)</text>
 </g>
-<g class="pb-card" data-node="val-t1" data-label-zh="L1–L3 · 静态、合成与完整数据库" data-label-en="L1–L3 · Static checks, fixtures and full database" data-source="LocalWeb/Tests/SimNavCoreTests/PackageBoundaryTests.swift" data-desc-zh="L1  JS / MJS、双语键、plist · build_docs.py + audit_docs.py · L2  SwiftPM · 合成数据库、记录本、Hummingbird / NIO · L3  2608/1 全库：133 Core + 45 Local Web = 178 项" data-desc-en="L1  JS / MJS, translations, plist · build_docs.py + audit_docs.py · L2  SwiftPM · synthetic DB, Flight Log, Hummingbird and NIO · L3  Full 2608/1 database: 133 Core + 45 Local Web = 178 tests">
+<g class="pb-card" data-node="val-t1" data-label-zh="L1–L3 · 静态、合成与完整数据库" data-label-en="L1–L3 · Static checks, fixtures and full database" data-source="LocalWeb/Tests/SimNavCoreTests/PackageBoundaryTests.swift" data-desc-zh="L1  JS / MJS、双语键、plist · build_docs.py + audit_docs.py · L2  SwiftPM · 合成数据库、记录本、Hummingbird / NIO · L3  2608/1 全库：191 Core + 45 Local Web = 236 项" data-desc-en="L1  JS / MJS, translations, plist · build_docs.py + audit_docs.py · L2  SwiftPM · synthetic DB, Flight Log, Hummingbird and NIO · L3  Full 2608/1 database: 191 Core + 45 Local Web = 236 tests">
 <path class="pb-sh" d="M56 140.5h492a10 10 0 0 1 10 10v138a10 10 0 0 1 -10 10h-492a10 10 0 0 1 -10 -10v-138a10 10 0 0 1 10 -10z"/><rect x="46" y="138" width="512" height="158" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="46" y="148" width="4" height="138" rx="2" fill="var(--pb-teal-stroke)"/>
 <rect x="60" y="150" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
@@ -36,9 +36,9 @@
 <line x1="60" y1="180" x2="544" y2="180" stroke="var(--pb-card-border)" stroke-width="0.7" opacity="0.55"/>
 <text class="t-detail zh" x="61" y="196">L1  JS / MJS、双语键、plist · build_docs.py + audit_docs.py</text><text class="t-detail en" x="61" y="196">L1  JS / MJS, translations, plist · build_docs.py + audit_docs.py</text>
 <text class="t-detail zh" x="61" y="213.5">L2  SwiftPM · 合成数据库、记录本、Hummingbird / NIO</text><text class="t-detail en" x="61" y="213.5">L2  SwiftPM · synthetic DB, Flight Log, Hummingbird and NIO</text>
-<text class="t-detail zh" x="61" y="231">L3  2608/1 全库：133 Core + 45 Local Web = 178 项</text><text class="t-detail en" x="61" y="231">L3  Full 2608/1 database: 133 Core + 45 Local Web = 178 tests</text>
+<text class="t-detail zh" x="61" y="231">L3  2608/1 全库：191 Core + 45 Local Web = 236 项</text><text class="t-detail en" x="61" y="231">L3  Full 2608/1 database: 191 Core + 45 Local Web = 236 tests</text>
 </g>
-<g class="pb-card" data-node="val-t2" data-label-zh="L4–L7 · 算法与无头交互回归" data-label-en="L4–L7 · Parity and headless interaction" data-source="Tools/Parity/run_all_parity.py" data-desc-zh="L4  2603/n3 · 22 航路 + 10 航迹 + 6 程序 = 38 项 · L5  map_interaction.mjs · 形状零错配，锚点误差 &lt; 1 px · L6  map_rendering.mjs · 多倍缩放、标签密度与命中 · L7  workbench.mjs · 工作台状态 / flight_log.mjs · 记录与迁移" data-desc-en="L4  2603/n3 · 22 routes + 10 tracks + 6 procedures = 38 cases · L5  map_interaction.mjs · zero shape changes, anchor error &lt; 1 px · L6  map_rendering.mjs · zoom, label density and hit tests · L7  workbench.mjs · state / flight_log.mjs · logbook and migration">
+<g class="pb-card" data-node="val-t2" data-label-zh="L4–L7 · 算法与无头交互回归" data-label-en="L4–L7 · Parity and headless interaction" data-source="Tools/Parity/run_all_parity.py" data-desc-zh="L4  2603/n3 · 22 航路 + 10 航迹 + 6 程序 = 38 项 · L5  map_interaction.mjs · 形状零错配，锚点误差 &lt; 1 px · L6  map_rendering.mjs · 多倍缩放、标签密度与命中 · L7  workbench.mjs · flight_log.mjs · offline_atlas.mjs" data-desc-en="L4  2603/n3 · 22 routes + 10 tracks + 6 procedures = 38 cases · L5  map_interaction.mjs · zero shape changes, anchor error &lt; 1 px · L6  map_rendering.mjs · zoom, label density and hit tests · L7  workbench.mjs · flight_log.mjs · offline_atlas.mjs">
 <path class="pb-sh" d="M56 324.5h492a10 10 0 0 1 10 10v154a10 10 0 0 1 -10 10h-492a10 10 0 0 1 -10 -10v-154a10 10 0 0 1 10 -10z"/><rect x="46" y="322" width="512" height="174" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>
 <rect x="46" y="332" width="4" height="154" rx="2" fill="var(--pb-teal-stroke)"/>
 <rect x="60" y="334" width="24" height="24" rx="6" fill="var(--pb-teal-badge)"/>
@@ -48,7 +48,7 @@
 <text class="t-detail zh" x="61" y="380">L4  2603/n3 · 22 航路 + 10 航迹 + 6 程序 = 38 项</text><text class="t-detail en" x="61" y="380">L4  2603/n3 · 22 routes + 10 tracks + 6 procedures = 38 cases</text>
 <text class="t-detail zh" x="61" y="397.5">L5  map_interaction.mjs · 形状零错配，锚点误差 &lt; 1 px</text><text class="t-detail en" x="61" y="397.5">L5  map_interaction.mjs · zero shape changes, anchor error &lt; 1 px</text>
 <text class="t-detail zh" x="61" y="415">L6  map_rendering.mjs · 多倍缩放、标签密度与命中</text><text class="t-detail en" x="61" y="415">L6  map_rendering.mjs · zoom, label density and hit tests</text>
-<text class="t-detail zh" x="61" y="432.5">L7  workbench.mjs · 工作台状态 / flight_log.mjs · 记录与迁移</text><text class="t-detail en" x="61" y="432.5">L7  workbench.mjs · state / flight_log.mjs · logbook and migration</text>
+<text class="t-detail zh" x="61" y="432.5">L7  workbench.mjs · flight_log.mjs · offline_atlas.mjs</text><text class="t-detail en" x="61" y="432.5">L7  workbench.mjs · flight_log.mjs · offline_atlas.mjs</text>
 </g>
 <g class="pb-card" data-node="val-t3" data-label-zh="L8–L9 · 平台构建与归档检查" data-label-en="L8–L9 · Platform builds and archives" data-source="Tools/Release/verify_archive.py" data-desc-zh="L8  iOS 模拟器 / 设备与 Catalyst 构建；Web 分平台验收 · L9  verify_archive.py · 清单、ZIP 内容树与体积 · 独立实测：锁屏、GNSS、功耗、系统分享与外部服务" data-desc-en="L8  iOS Simulator, device and Catalyst builds; Web checks by OS · L9  verify_archive.py · manifest, ZIP tree and size · Separate checks: lock screen, GNSS, power, sharing and live services">
 <path class="pb-sh" d="M56 524.5h492a10 10 0 0 1 10 10v144a10 10 0 0 1 -10 10h-492a10 10 0 0 1 -10 -10v-144a10 10 0 0 1 10 -10z"/><rect x="46" y="522" width="512" height="164" rx="10" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1.15"/>

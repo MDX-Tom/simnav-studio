@@ -26,7 +26,7 @@
 <text class="t-title zh" x="250" y="34">SimNav Studio 系统全景与核心工作流架构</text><text class="t-title en" x="250" y="34">SimNav Studio — System Panorama &amp; Core Workflows</text>
 <text class="t-sub zh" x="28" y="62">三端共用一个工作台与 Swift 核心 · 六个工作流 · 六个独立数据域 · 虚线表示可选在线服务</text><text class="t-sub en" x="28" y="62">One interface and Swift core for three platforms · Six workflows · Six data domains · Dashed lines identify optional network services</text>
 <rect x="1388" y="17" width="184" height="24" rx="12" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1"/>
-<text class="t-badge" x="1480" y="32.8" text-anchor="middle">SimNav Studio · v145</text>
+<text class="t-badge" x="1480" y="32.8" text-anchor="middle">SimNav Studio · v150</text>
 <g class="pb-zone">
 <rect x="28" y="94" width="1544" height="178" rx="14" fill="var(--pb-blue-fill)" stroke="var(--pb-blue-stroke)" stroke-width="1.35"/>
 <rect x="42" y="105" width="28" height="20" rx="6" fill="var(--pb-blue-badge)" stroke="var(--pb-blue-stroke)" stroke-width="0.9"/>

@@ -32,6 +32,44 @@ function svg(tag, attributes) {
   return node;
 }
 
+// Hundreds of wrapped fixes can overlap at world zoom. A CSS drop-shadow
+// creates a blur pass for every one of them. Share a soft radial halo per
+// radius instead, behind the original Leaflet circle, stroke and pulse.
+export function attachWaypointHalo({ target }) {
+  const path = target.getElement();
+  const root = path?.ownerSVGElement;
+  if (!root) return;
+  const radius = Math.max(1, Math.round(target.getRadius()));
+  const id = `route-glow-${L.stamp(root)}-${radius}`;
+  if (!root.querySelector(`#${id}`)) {
+    const defs = svg('defs', {});
+    const gradient = svg('radialGradient', { id: `${id}-color` });
+    // Approximate the existing 4px Gaussian falloff, including the
+    // half-stroke around the disk. Only the glow is shared, not the pin.
+    const variance = 16 + (radius + 0.75) ** 2 / 4;
+    const alpha = 0.62 * (1 - Math.exp(-((radius + 0.75) ** 2) / 32));
+    const extent = Math.ceil(3 * Math.sqrt(variance));
+    for (let i = 0; i <= 8; i++) {
+      const t = i / 8;
+      gradient.append(svg('stop', {
+        offset: t, 'stop-color': '#fff4b5', 'stop-opacity': i === 8 ? 0 : alpha * Math.exp(-4.5 * t * t),
+      }));
+    }
+    // Leaflet's two arcs meet at the rightmost point. Clipped circles
+    // have only a move command and must not emit a glow at (0, 0).
+    const marker = svg('marker', {
+      id, markerUnits: 'userSpaceOnUse', refX: extent + radius, refY: extent,
+      markerWidth: 2 * extent, markerHeight: 2 * extent,
+    });
+    marker.append(svg('circle', { cx: extent, cy: extent, r: extent, fill: `url(#${id}-color)` }));
+    defs.append(gradient, marker);
+    root.prepend(defs);
+  }
+  path.style.filter = 'none';
+  path.setAttribute('paint-order', 'markers fill stroke');
+  path.setAttribute('marker-mid', `url(#${id})`);
+}
+
 function effectiveUIZoomScale() {
   const raw = Number.parseFloat(
     document.documentElement.style.getPropertyValue('--ui-zoom-scale'),
@@ -318,7 +356,9 @@ class CanvasInk {
     return item.airway ? `${s.key}:${item.active}` : s.key;
   }
 
-  prepare(item, frameTick) {
+  // Prewarming runs between draws. Keep the current frame's pages pinned
+  // instead of replacing their LRU timestamps with undefined.
+  prepare(item, frameTick = this.useTick) {
     const { sprite: s } = item;
     const w = s.width + padding * 2;
     const h = s.height + padding * 2;

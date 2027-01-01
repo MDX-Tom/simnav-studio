@@ -6,6 +6,30 @@ import XCTest
 @testable import SimNavCore
 
 final class PackageBoundaryTests: XCTestCase {
+    func testCompactFullPrecisionTracksShareTheOrdinaryRequestBudget() throws {
+        let sample = [34.12345678912345, 179.99999991234, 34.12, -179.987654321]
+        for count in [43_200, 86_400, 100_000, 180_000] {
+            var bytes = Data(capacity: count * 16)
+            for i in 0..<(count * 2) {
+                var bits = sample[i % 4].bitPattern.littleEndian
+                withUnsafeBytes(of: &bits) { bytes.append(contentsOf: $0) }
+            }
+            let body: [String: Any] = ["track_count": count, "track_f64le": bytes.base64EncodedString()]
+            XCTAssertLessThan(try JSONSerialization.data(withJSONObject: body, options: .withoutEscapingSlashes).count, 4 * 1024 * 1024)
+            let points = try XCTUnwrap(SimNavRuntimeRouter.trackCoordinates(body))
+            XCTAssertEqual(points.count, count)
+            XCTAssertEqual(points[0]["lat"] as? Double, sample[0])
+            XCTAssertEqual(points[count - 1]["lon"] as? Double, sample[3])
+        }
+        for bad: Double in [181, .infinity, .nan] {
+            let words = [0.0, bad, 1, 1].map { $0.bitPattern.littleEndian }
+            let value = words.withUnsafeBytes { Data($0).base64EncodedString() }
+            XCTAssertNil(SimNavRuntimeRouter.trackCoordinates(["track_count": 2, "track_f64le": value]))
+        }
+        XCTAssertNil(SimNavRuntimeRouter.trackCoordinates(["track_count": 2, "track_f64le": "AAAA"]))
+        XCTAssertNil(SimNavRuntimeRouter.trackCoordinates(["track_count": Int.max, "track_f64le": ""]))
+    }
+
     func testSharedCoreCompilesWithoutWebKit() {
         XCTAssertNotNil(PlannerService.self)
         XCTAssertNotNil(LocalDataStore.self)

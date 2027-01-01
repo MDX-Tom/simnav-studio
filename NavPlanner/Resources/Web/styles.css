@@ -173,9 +173,16 @@ html[data-theme="night"][data-dark-map-enabled="false"] {
   --map-loading-background: #dde4ea;
 }
 
+/* A preference for a light basemap applies to imagery, not an empty
+   workspace. Keep the canvas consistent with the dark navigation ink. */
+html[data-theme="night"][data-empty-offline-map="true"] #map,
+html[data-theme="night"] #map[data-overlay-base-map="hidden"] {
+  --map-loading-background: #0b1420;
+}
+
 /* UI controls use the same active blue as the mobile tab bar. These scoped
    variables stop the map renderer from inheriting the product control color. */
-html[data-theme="day"] :is(.planner-panel, .detail-panel, .mobile-bottom-tabs, #overlayDensityPopover) {
+html[data-theme="day"] :is(.planner-panel, .detail-panel, .mobile-bottom-tabs, .workbench-dialog, #overlayDensityPopover) {
   --action-active-border: rgba(10, 88, 136, 0.72);
   --action-active-background:
     linear-gradient(180deg, rgba(26, 116, 164, 0.98), rgba(8, 76, 121, 0.96));
@@ -587,7 +594,7 @@ html[data-dark-map-active="true"] #map {
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  width: min(440px, max(100% - 100px, 70%));
+  width: min(440px, max(108px, 100% - 108px));
   max-width: calc(100% - 12px);
   max-height: calc(100% - 60px);
   overflow-wrap: anywhere;

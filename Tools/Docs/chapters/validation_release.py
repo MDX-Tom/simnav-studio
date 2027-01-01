@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .validation_counts import BREAKDOWN
+
 from . import (
     abstract,
     callout,
@@ -42,8 +44,8 @@ CHAPTER = {
                 ),
                 diagram(
                     "fig-08",
-                    "左侧列出静态检查、全库 SwiftPM 测试、38 项历史 Parity、四套无头交互回归与平台验收。右侧展示使用同一份导航库构建 IPA、DMG 和 Web ZIP，并在发布前审计各工件。",
-                    "The left side covers static checks, full-database SwiftPM tests, 38 parity fixtures, four headless suites and platform acceptance. The right side shows how one staged navigation database feeds the IPA, DMG and Web ZIP and how artifacts are audited before publication.",
+                    "左侧列出静态检查、全库 SwiftPM 测试、38 项历史 Parity、五套无头交互回归与平台验收。右侧展示使用同一份导航库构建 IPA、DMG 和 Web ZIP，并在发布前审计各工件。",
+                    "The left side covers static checks, full-database SwiftPM tests, 38 parity fixtures, five headless suites and platform acceptance. The right side shows how one staged navigation database feeds the IPA, DMG and Web ZIP and how artifacts are audited before publication.",
                     [
                         ("blue", "自动化测试与回归", "Automated Tests &amp; Parity"),
                         ("teal", "三端同库构建引擎", "Tri-Platform Build Engine"),
@@ -61,7 +63,7 @@ CHAPTER = {
                         [
                             ("<strong>L1 静态门禁</strong><br>（自动化）", "<strong>L1 Static Gates</strong><br>(Automated)"),
                             ("<code>node --check</code> (Web / Parity / Docs)<br><code>plutil -lint</code> · <code>audit_docs.py</code> · <code>git diff --check</code>", "<code>node --check</code> (Web / Parity / Docs)<br><code>plutil -lint</code> · <code>audit_docs.py</code> · <code>git diff --check</code>"),
-                            ("全量第一方 JS/MJS 语法、<code>translations.js</code> 中英键对齐、<code>map.html</code> 资源版本标记（<code>20261228-offline-atlas-v145</code>）、HTML 文档站 10 页 / 8 图零断链审计（CI 同步门禁）、Xcode <code>pbxproj</code> 与 <code>PrivacyInfo.xcprivacy</code> 合法性、零 <code>DEVELOPMENT_TEAM</code> 泄漏", "All first-party JS/MJS syntax, bilingual key parity, <code>map.html</code> resource version (<code>20261228-offline-atlas-v145</code>), 10-page / 8-figure HTML docs zero-broken-link audit (CI-enforced), <code>pbxproj</code>/<code>PrivacyInfo.xcprivacy</code> lint, zero leaked <code>DEVELOPMENT_TEAM</code>"),
+                            ("全量第一方 JS/MJS 语法、<code>translations.js</code> 中英键对齐、<code>map.html</code> 资源版本标记（<code>20261229-workbench-v150</code>）、HTML 文档站 10 页 / 8 图零断链审计（CI 同步门禁）、Xcode <code>pbxproj</code> 与 <code>PrivacyInfo.xcprivacy</code> 合法性、零 <code>DEVELOPMENT_TEAM</code> 泄漏", "All first-party JS/MJS syntax, bilingual key parity, <code>map.html</code> resource version (<code>20261229-workbench-v150</code>), 10-page / 8-figure HTML docs zero-broken-link audit (CI-enforced), <code>pbxproj</code>/<code>PrivacyInfo.xcprivacy</code> lint, zero leaked <code>DEVELOPMENT_TEAM</code>"),
                         ],
                         [
                             ("<strong>L2 公开 SwiftPM</strong><br>（自动化）", "<strong>L2 Public SwiftPM</strong><br>(Automated)"),
@@ -71,7 +73,7 @@ CHAPTER = {
                         [
                             ("<strong>L3 2608/1 全库轨迹</strong><br>（自动化）", "<strong>L3 2608/1 Full DB</strong><br>(Automated)"),
                             ("<code>SIMNAV_REQUIRE_FULL_DATABASE=1 swift test --force-resolved-versions</code>", "<code>SIMNAV_REQUIRE_FULL_DATABASE=1 swift test --force-resolved-versions</code>"),
-                            ("v145：<strong>137 Core + 45 Local Web = 182 项</strong>。绑定 2608/1，包含 4 份完整轨迹冷热拟合对照，缺库即失败。", "v145: <strong>137 Core + 45 Local Web = 182 tests</strong>. Requires 2608/1, including four full cold/warm track matches. Missing data fails the gate."),
+                            (f"v150 macOS：<strong>{BREAKDOWN} 项</strong>。绑定 2608/1，包含 4 份完整轨迹冷热拟合对照，缺库即失败。", f"v150 macOS: <strong>{BREAKDOWN} tests</strong>. Requires 2608/1, including four full cold/warm track matches. Missing data fails the gate."),
                         ],
                         [
                             ("<strong>L4 2603/n3 Core Parity</strong><br>（自动化）", "<strong>L4 2603/n3 Parity</strong><br>(Automated)"),
@@ -86,12 +88,12 @@ CHAPTER = {
                         [
                             ("<strong>L6 叠加层与矢量实拖</strong><br>（无头 Playwright）", "<strong>L6 Rendering &amp; Vector</strong><br>(Headless Playwright)"),
                             ("<code>node Tools/Parity/map_rendering.mjs</code><br>（可选 <code>SIMNAV_VECTOR=1</code>）", "<code>node Tools/Parity/map_rendering.mjs</code><br>(optional <code>SIMNAV_VECTOR=1</code>)"),
-                            ("2608/1 下测密集区拖动反向接滚轮、5,000 点轨迹、440×956 DPR 3 手机 SVG 首字 <code>getStartPositionOfChar</code> 核验、EDDF z7–12 分级及 z9 五档密度切换（核对标注数量、点击命中、比例尺与数据复用）、EDDM RW08R 10 张 STAR 卡片零重叠；<code>SIMNAV_VECTOR=1</code> 另验慕尼黑 z9 离线矢量 <code>GL z = Leaflet z − 1</code> 与原生暗色矢量", "Dense drag+wheel, 5k-point track, 440×956 DPR 3 SVG char placement, EDDF z7–12 staging and all five z9 density levels (label counts, hit testing, fixed camera, payload reuse), EDDM RW08R 10 STAR cards zero-overlap; <code>SIMNAV_VECTOR=1</code> verifies Munich z9 offline GL &amp; dark vector"),
+                            ("2608/1 下测密集区拖动反向接滚轮、5,000 点轨迹、440×956 DPR 3 手机 SVG 首字 <code>getStartPositionOfChar</code> 核验、EDDF z7–12 分级及 z9 五档密度切换（核对标注数量、点击命中、比例尺与数据复用）、EDDM RW08R 10 张 STAR 卡片避让、窄幅 ZSPD→ZBAA 五个航路标签及起降点不互遮；<code>SIMNAV_VECTOR=1</code> 另验慕尼黑 z9 离线矢量 <code>GL z = Leaflet z − 1</code> 与原生暗色矢量", "Dense drag+wheel, 5k-point track, 440×956 DPR 3 SVG char placement, EDDF z7–12 staging and all five z9 density levels (label counts, hit testing, fixed camera, payload reuse), EDDM RW08R 10 STAR cards and narrow ZSPD→ZBAA endpoint and airway label separation; <code>SIMNAV_VECTOR=1</code> verifies Munich z9 offline GL &amp; dark vector"),
                         ],
                         [
                             ("<strong>L7 工作台与记录本</strong><br>无头 Playwright", "<strong>L7 Workbench and Flight Log</strong><br>Headless Playwright"),
-                            ("<code>workbench.mjs</code> + <code>flight_log.mjs</code>", "<code>workbench.mjs</code> + <code>flight_log.mjs</code>"),
-                            ("工作台脚本检查默认图源与回退、查询竞态、航迹导入解析、计划预览隔离、天气与地形、离线恢复、主题和重置。记录本脚本另测设备桥替身、剖面局部缩放、时钟回拨后的选点、航迹对照、归档和多端布局。二者都不连接真实模拟器或第三方航班服务。", "Workbench checks map defaults/fallback, search races, track parsing, scheduled previews, weather, terrain, offline recovery, themes and reset. Flight Log separately covers the device bridge double, windowed profile zoom, selection after clock rollback, comparisons, archives and responsive layouts. Neither exercises a real simulator feed or live flight provider."),
+                            ("<code>workbench.mjs</code> + <code>flight_log.mjs</code> + <code>offline_atlas.mjs</code>", "<code>workbench.mjs</code> + <code>flight_log.mjs</code> + <code>offline_atlas.mjs</code>"),
+                            ("工作台检查计划提交与取消、草稿恢复、键盘与弹窗隔离、六格式往返、手选程序、工作区恢复、底图回退、查询竞态、航迹与计划预览、算量写入与单位、天气地形、主题重置和数据库选择回调（取消、失败、重试、成功）。记录本检查定位桥替身、剖面、回拨、对照、归档、署名和地图角落的按钮避让。离线地图脚本检查选区、预算、DEM 开关和删除确认。无头测试不替代真机「文件」、真实定位或上游下载验收。", "Workbench checks apply/cancel, draft recovery, dialog shortcut isolation, six-format round trips, hand-selected procedures, workspace recovery, map fallback, search races, track and plan previews, fuel writes and units, weather and terrain, theme/reset and database picker callbacks (cancel, fail, retry, succeed). Flight Log checks the location bridge double, profiles, clock rollback, comparisons, archives and map corner controls. Offline Atlas checks selection, estimates, DEM controls and deletion confirmation. Headless tests do not verify real Files providers, positioning or upstream downloads."),
                         ],
                         [
                             ("<strong>L8 平台编译、真机与容器</strong><br>（无头构建 + 待真机验收）", "<strong>L8 Platforms, Hardware &amp; Docker</strong><br>(Headless Build + Pending Hardware)"),
@@ -134,6 +136,10 @@ CHAPTER = {
                 p_bi(
                     "<code>Tools/Parity/run_all_parity.py</code> 依次调用三组独立 Swift 探针（直接编译 <code>PlannerService</code>、<code>LocalDataStore</code> 与 <code>SQLiteDatabase</code>，输出放入自动清理的 <code>/private/tmp/SimNav*</code>），将当前完整摘要的 canonical SHA-256 与关键可读字段同 <code>Fixtures/expected.json</code> 比对。仅允许检查其他周期时，可对单项脚本传入 <code>--dump</code>（只读打印，绝不修改 fixture）。",
                     "<code>Tools/Parity/run_all_parity.py</code> runs three compiled Swift probes directly against <code>PlannerService</code>, <code>LocalDataStore</code>, and <code>SQLiteDatabase</code> (staging binaries in ephemeral <code>/private/tmp/SimNav*</code>), comparing canonical SHA-256 digests and readable fields against <code>Fixtures/expected.json</code>. Passing <code>--dump</code> inspects other cycles read-only without mutating fixtures.",
+                ),
+                p_bi(
+                    "套件发现量以 <code>chapters/validation_counts.py</code> 为单一清单，生成章节与图 8 的合计。Apple CI 以 <code>swift test --force-resolved-versions list</code> 逐套件比对；Linux 容器与 Windows 原生 CI 按条件编译范围核对同一清单。发现量不能替代执行结果。地图探针按相同相机逐项配对按住与释放后的几何、标注、投影和模式，形状错配必须为 0，锚点误差须小于 1 CSS px。",
+                    "The suite inventory in <code>chapters/validation_counts.py</code> feeds the chapter and Fig. 8 totals. Apple CI compares each suite against <code>swift test --force-resolved-versions list</code>; the Linux container and native Windows gates adjust that inventory for platform-specific tests. Discovery is not execution. Map probes pair held and released geometry, labels, projection and rendering mode at the same camera and require zero shape mismatches and anchor errors below one CSS pixel.",
                 ),
                 table(
                     [
@@ -184,10 +190,11 @@ swift build -c release --product simnav-local-web --force-resolved-versions
 SIMNAV_ORIGIN=http://127.0.0.1:8010 node Tools/Parity/map_interaction.mjs
 SIMNAV_ORIGIN=http://127.0.0.1:8010 node Tools/Parity/map_rendering.mjs
 SIMNAV_ORIGIN=http://127.0.0.1:8010 node Tools/Parity/workbench.mjs
+SIMNAV_ORIGIN=http://127.0.0.1:8010 node Tools/Parity/offline_atlas.mjs
 SIMNAV_ORIGIN=http://127.0.0.1:8010 node Tools/Parity/flight_log.mjs
 """,
                     lang="bash",
-                    caption=("隔离 Local Web 与四套 Playwright 回归", "Isolated Local Web and four Playwright suites"),
+                    caption=("隔离 Local Web 与五套 Playwright 回归", "Isolated Local Web and five Playwright suites"),
                 ),
                 h3_bi("README 5 场景 × 双设备 × 中英 × 日夜 = 40 张 WebP 截图规程", "README 5 Scenes × 2 Devices × 2 Languages × 2 Themes = 40 WebP Spec"),
                 p_bi(

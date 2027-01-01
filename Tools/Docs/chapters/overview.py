@@ -27,8 +27,8 @@ CHAPTER = {
     "short_en": "Overview",
     "title_zh": "第 1 册 · 产品全景与核心工作流",
     "title_en": "Vol. 1 · Product Overview & Core Workflows",
-    "summary_zh": "本地优先设计、三端平台差异、五个模拟飞行工作流实景、v145 源码中的飞行记录本与离线地图架构及其和 v1.0.0 发行版的区别。",
-    "summary_en": "Local-first design, three platforms, five illustrated simulator workflows, and how Flight Log plus the Offline Atlas in v145 source differ from v1.0.0.",
+    "summary_zh": "本地优先设计、三端平台差异、五个模拟飞行工作流实景、v150 源码中的飞行记录本与离线地图架构及其和 v1.0.0 发行版的区别。",
+    "summary_en": "Local-first design, three platforms, five illustrated simulator workflows, and how Flight Log plus the Offline Atlas in v150 source differ from v1.0.0.",
     "sections": [
         {
             "id": "sec-01",
@@ -63,8 +63,8 @@ CHAPTER = {
                         (
                             "设计原则",
                             "Core Principle",
-                            "在<strong>计划</strong>中规划航路或导入 SimBrief 计划，结合<strong>机场</strong>的程序选择查看<strong>计算</strong>剖面。<strong>查询</strong>可将 FR24 实际航迹拟合成计划。<strong>记录</strong>独立保存个人航迹，也可将拟合结果发送到计划。<strong>设置</strong>管理数据源、地图和记录偏好。",
-                            "<strong>Plan</strong> builds a route or imports one from SimBrief. Procedures from <strong>Airport</strong> inform the <strong>Calc</strong> profile. <strong>Query</strong> matches FR24 tracks to a plan. <strong>Log</strong> independently stores personal tracks and can send a match to Plan. <strong>Settings</strong> manages data sources, maps and recording preferences.",
+                            "在<strong>计划</strong>中规划航路或导入 SimBrief 计划，结合<strong>机场</strong>的程序选择查看<strong>计算</strong>剖面。<strong>查询</strong>可将 FR24 实际航迹拟合成计划。<strong>记录</strong>独立保存个人航迹，也可将拟合结果发送到计划。<strong>设置</strong>管理数据源、地图和记录偏好。较短的手机横屏默认在地图旁显示一个工作面板，可在设置中选择三栏。重置与清理只作用于明确勾选的项目。",
+                            "<strong>Plan</strong> builds a route or imports one from SimBrief. Procedures from <strong>Airport</strong> inform the <strong>Calc</strong> profile. <strong>Query</strong> matches FR24 tracks to a plan. <strong>Log</strong> independently stores personal tracks and can send a match to Plan. <strong>Settings</strong> manages data sources, maps and recording preferences. Compact landscape phones default to a map and one side panel; Settings also offers three columns. Reset affects only explicitly selected items.",
                         ),
                         (
                             "单源同构",
@@ -231,12 +231,12 @@ CHAPTER = {
             "num": "04",
             "kicker_zh": "04 · 当前源码树 vs 历史归档边界",
             "kicker_en": "04 · Active Source Tree vs. Historical Archive",
-            "title_zh": "v145 源码、v1.0.0（构建 4）与历史归档",
-            "title_en": "Source v145, Version 1.0.0 (Build 4) and Archives",
+            "title_zh": "v150 源码、v1.0.0（构建 4）与历史归档",
+            "title_en": "Source v150, Version 1.0.0 (Build 4) and Archives",
             "body": "\n".join([
                 p_bi(
-                    "当前离线工作区的 Web 资源版本为 <code>20261228-offline-atlas-v145</code>，新增 Offline Atlas、可选地图 / 锁屏读数与版本固定续传；这不是新的发行版。下表所列 v1.0.0（构建 4）的 IPA、DMG 与 Web ZIP 均使用 v132，不含「记录」页签或 Offline Atlas。历史包的校验结果不适用于新源码。",
-                    "The current offline workspace uses Web resource <code>20261228-offline-atlas-v145</code>, including Offline Atlas, optional map / Lock Screen readings, and pinned-edition resume; this is not a new release. The v1.0.0 (build 4) IPA, DMG and Web ZIP below use v132 and include neither Log nor Offline Atlas. Archive checks do not validate later source changes.",
+                    "当前源码 <code>20261229-workbench-v150</code> 支持计划变更对照、离线出发检查和实飞定位质量时间轴，保留紧凑图幅工具栏避让和 Apple 文件选择时序修复。下表的 v1.0.0（构建 4）IPA、DMG 与 Web ZIP 仍为 v132，不含「记录」或 Offline Atlas。历史发行包的验收不能替代本版测试。",
+                    "Source <code>20261229-workbench-v150</code> adds plan comparison, offline preflight and a fix-quality timeline. It retains the compact toolbar and Apple picker fixes. The v1.0.0 (build 4) IPA, DMG and Web ZIP below still use v132, without Log or Offline Atlas. Release checks for those files do not validate the current source.",
                 ),
                 table(
                     [

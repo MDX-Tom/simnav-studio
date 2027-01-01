@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - NavPlanner/**
+      - LocalWeb/**
+      - Package.swift
+      - Package.resolved
       - NavPlanner.xcodeproj/**
       - Config/**
       - Tools/Parity/**
@@ -32,7 +35,10 @@ jobs:
             node --check "$mjs_file"
           done < <(find Tools -type f -name '*.mjs' -print0)
           node --check docs/assets/docs.js
-          python3 Tools/Docs/audit_docs.py
+      - name: Check documentation against macOS SwiftPM discovery
+        run: |
+          swift test --force-resolved-versions list > "$RUNNER_TEMP/swift-tests.txt"
+          python3 Tools/Docs/audit_docs.py --swift-list "$RUNNER_TEMP/swift-tests.txt"
       - name: Build both Apple targets
         run: |
           for destination in 'generic/platform=iOS Simulator' 'generic/platform=macOS,variant=Mac Catalyst'; do

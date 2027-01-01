@@ -20,7 +20,7 @@
 <text class="t-title zh" x="216" y="34">三端同源运行时与 Local Web 回环安全传输架构</text><text class="t-title en" x="216" y="34">Tri-Platform Shared Runtime &amp; Localhost Security Transport</text>
 <text class="t-sub zh" x="28" y="62">Apple 宿主进程内调用 · Local Web 仅提供本地记录库 · 设备定位从不经过 HTTP</text><text class="t-sub en" x="28" y="62">Apple hosts call in process. Local Web exposes the library only. Device acquisition never goes through HTTP.</text>
 <rect x="1062" y="17" width="190" height="24" rx="12" fill="var(--pb-card)" stroke="var(--pb-card-border)" stroke-width="1"/>
-<text class="t-badge" x="1157" y="32.8" text-anchor="middle">v145 · 60 + health</text>
+<text class="t-badge" x="1157" y="32.8" text-anchor="middle">v150 · 60 + health</text>
 <g class="pb-zone">
 <rect x="28" y="96" width="312" height="594" rx="14" fill="var(--pb-blue-fill)" stroke="var(--pb-blue-stroke)" stroke-width="1.35"/>
 <rect x="42" y="107" width="28" height="20" rx="6" fill="var(--pb-blue-badge)" stroke="var(--pb-blue-stroke)" stroke-width="0.9"/>

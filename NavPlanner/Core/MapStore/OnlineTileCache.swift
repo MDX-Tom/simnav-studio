@@ -127,6 +127,7 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
     // Overflow cancellation always prefers older/lower-priority work while the
     // current visible generation remains the shared cache's first concern.
     private static let maxPendingDownloads = 384
+    private static let calcLeaseLifetime: TimeInterval = 90
     private static let maxDownloadTasksPerSession = 48
     static let defaultDiskQuotaBytes: Int64 = 512 * 1024 * 1024
 
@@ -145,6 +146,7 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
     private var failedAtByKey: [String: Date] = [:]
     private var latestDemandGeneration: UInt64 = 0
     private var generations: [String: (value: UInt64, lastUsed: Date)] = [:]
+    private let leaseNow: @Sendable () -> Date
     private let diskLock = NSLock()
     private var clearing = false
     private var diskRevision: UInt64 = 0
@@ -235,9 +237,11 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
         fileManager: FileManager = .default,
         rootDirectory: URL? = nil,
         sessionConfiguration: URLSessionConfiguration? = nil,
-        diskQuotaBytes: Int64 = SimNavOnlineTileCache.defaultDiskQuotaBytes
+        diskQuotaBytes: Int64 = SimNavOnlineTileCache.defaultDiskQuotaBytes,
+        leaseNow: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.fileManager = fileManager
+        self.leaseNow = leaseNow
         self.diskQuotaBytes = max(16 * 1024 * 1024, diskQuotaBytes)
         if let rootDirectory {
             self.rootDirectory = rootDirectory.standardizedFileURL
@@ -306,26 +310,36 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
 
         let key = cacheKey(provider: provider, z: z, x: x, y: y)
         var evictedJob: TileDownloadJob?
+        var expiredJobs: [TileDownloadJob] = []
         var firstJob: TileDownloadJob?
         let immediateState = lock.simNavWithLock { () -> TileState? in
             if clearing { return .pending }
             if demandGeneration > 0 {
+                let now = leaseNow()
+                let isCalculator = Self.isCalcConsumer(consumer)
+                let lastUsed = generations[consumer]?.lastUsed ?? .distantPast
+                // Avoid scanning the shared table for every tile of one profile.
+                if isCalculator && now.timeIntervalSince(lastUsed) >= Self.calcLeaseLifetime {
+                    expiredJobs = expireCalcLeases(now: now, renewing: key)
+                }
                 let latest = generations[consumer]?.value ?? 0
                 guard demandGeneration >= latest else { return .pending }
                 if demandGeneration > latest {
                     latestDemandGeneration = max(latestDemandGeneration, demandGeneration)
                     if generations.count >= 256 {
-                        generations = generations.filter { Date().timeIntervalSince($0.value.lastUsed) < 90 }
+                        generations = generations.filter { now.timeIntervalSince($0.value.lastUsed) < 90 }
                         if generations.count >= 256, let oldest = generations.min(by: { $0.value.lastUsed < $1.value.lastUsed }) {
                             generations.removeValue(forKey: oldest.key)
                         }
                     }
-                    generations[consumer] = (demandGeneration, Date())
+                    generations[consumer] = (demandGeneration, now)
                     // Allow the rest of the new viewport's overlapping keys to
                     // renew their leases before retiring the old difference.
                     DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.18) { [weak self] in
                         self?.retireDemands(consumer: consumer, before: demandGeneration)
                     }
+                } else if isCalculator {
+                    generations[consumer]?.lastUsed = now
                 }
             }
             if let pending = pendingJobs[key] {
@@ -364,6 +378,7 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
             }
             return nil
         }
+        expiredJobs.forEach { $0.cancel() }
         evictedJob?.cancel()
 
         if let immediateState {
@@ -391,6 +406,29 @@ final class SimNavOnlineTileCache: @unchecked Sendable {
             return .hit(data: payload.data, contentType: payload.contentType)
         }
         return .queued
+    }
+
+    private static func isCalcConsumer(_ name: String) -> Bool {
+        name == "calc-dem" || name.hasPrefix("calc-dem-")
+    }
+
+    // Called under lock on calculator misses. A closed page may never send
+    // another generation. Keep shared downloads and let a new page adopt a
+    // pending tile before dropping its last owner. Cancel outside the lock.
+    private func expireCalcLeases(now: Date, renewing key: String) -> [TileDownloadJob] {
+        let expired = generations.compactMap { name, lease in
+            Self.isCalcConsumer(name) && now.timeIntervalSince(lease.lastUsed) >= Self.calcLeaseLifetime ? name : nil
+        }
+        guard !expired.isEmpty else { return [] }
+        for name in expired { generations.removeValue(forKey: name) }
+        var stale: [TileDownloadJob] = []
+        for job in pendingJobs.values {
+            for name in expired { job.owners.removeValue(forKey: name) }
+            if job.owners.isEmpty && job.key != key { stale.append(job) }
+        }
+        for job in stale { pendingJobs.removeValue(forKey: job.key) }
+        cancelledStaleCount += stale.count
+        return stale
     }
 
     private func retireDemands(consumer: String, before generation: UInt64) {

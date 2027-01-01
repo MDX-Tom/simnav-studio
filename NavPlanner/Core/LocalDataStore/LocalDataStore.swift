@@ -6,6 +6,7 @@ final class LocalDataStore: @unchecked Sendable {
     private let bundle: Bundle
     private let rootDirectory: URL?
     private let explicitBundledDatabaseURL: URL?
+    private let writeMarker: (Data, URL) throws -> Void
     // Publish the selected connection and invalidate its bounded read lanes as
     // a unit. In-flight readers own their old handle until their closure returns.
     private var database: SQLiteDatabase? {
@@ -27,12 +28,14 @@ final class LocalDataStore: @unchecked Sendable {
         bundle: Bundle = .main,
         fileManager: FileManager = .default,
         rootDirectory: URL? = nil,
-        bundledDatabaseURL: URL? = nil
+        bundledDatabaseURL: URL? = nil,
+        writeMarker: @escaping (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
     ) {
         self.bundle = bundle
         self.fileManager = fileManager
         self.rootDirectory = rootDirectory
         self.explicitBundledDatabaseURL = bundledDatabaseURL
+        self.writeMarker = writeMarker
 
         do {
             try prepareDatabase()
@@ -46,6 +49,7 @@ final class LocalDataStore: @unchecked Sendable {
         self.fileManager = fileManager
         self.rootDirectory = nil
         self.explicitBundledDatabaseURL = nil
+        self.writeMarker = { try $0.write(to: $1, options: .atomic) }
 
         do {
             self.selectedURL = databaseURL
@@ -113,17 +117,12 @@ final class LocalDataStore: @unchecked Sendable {
     }
 
     func statusPayload() -> [String: Any] {
-        queue.sync {
-            [
-                "local_status": database == nil ? "missing_database" : "ready",
-                "database_path": selectedURL?.path ?? "",
-                "database_name": selectedURL?.lastPathComponent ?? "",
-                "message": startupError ?? "本地导航数据库已就绪"
-            ]
-        }
+        queue.sync { statusPayloadLocked() }
     }
 
-    func importDatabase(from source: URL) throws -> [String: Any] {
+    enum ImportPhase: String, Sendable { case copying, validating, switching }
+
+    func importDatabase(from source: URL, progress: ((ImportPhase) -> Void)? = nil) throws -> [String: Any] {
         let databaseDirectory = try queue.sync { try databaseDirectoryLocked() }
         try validateDatabaseSourceMetadata(source)
         let staging = databaseDirectory.appendingPathComponent(
@@ -134,8 +133,11 @@ final class LocalDataStore: @unchecked Sendable {
                 try? fileManager.removeItem(at: staging)
             }
         }
+        progress?(.copying)
         try fileManager.copyItem(at: source, to: staging)
+        progress?(.validating)
         try validateDatabaseFile(staging)
+        progress?(.switching)
 
         let cleanName = source.deletingPathExtension().lastPathComponent
             .components(separatedBy: CharacterSet.alphanumerics.inverted)
@@ -244,15 +246,7 @@ final class LocalDataStore: @unchecked Sendable {
         }
         let destination = databaseDirectory.appendingPathComponent(bundledDatabaseName).standardizedFileURL
         let stage = databaseDirectory.appendingPathComponent(".restore-\(UUID().uuidString).sqlite")
-        let backup = databaseDirectory.appendingPathComponent(".previous-\(UUID().uuidString).sqlite")
-        defer {
-            if fileManager.fileExists(atPath: stage.path) {
-                try? fileManager.removeItem(at: stage)
-            }
-            if fileManager.fileExists(atPath: backup.path) {
-                try? fileManager.removeItem(at: backup)
-            }
-        }
+        defer { try? fileManager.removeItem(at: stage) }
         try fileManager.copyItem(at: source, to: stage)
         try validateDatabaseFile(stage)
 
@@ -261,52 +255,75 @@ final class LocalDataStore: @unchecked Sendable {
         return try planningQueue.sync {
             try overlayQueue.sync {
                 try queue.sync {
-                    let previousDatabase = database
-                    let previousSelectedURL = selectedURL
-                    let wasUsingBundled = selectedURL?.standardizedFileURL == destination
-                    readers.removeAll()
-                    if wasUsingBundled {
-                        database = nil
-                    }
-
-                    let hadCopy = fileManager.fileExists(atPath: destination.path)
-                    var movedToBackup = false
-                    do {
-                        if hadCopy {
-                            try fileManager.moveItem(at: destination, to: backup)
-                            movedToBackup = true
-                        }
-                        try fileManager.moveItem(at: stage, to: destination)
-                        let nextDatabase = try SQLiteDatabase(path: destination)
-                        try persistActiveDatabaseLocked(destination, directory: databaseDirectory)
-                        if movedToBackup {
-                            try? fileManager.removeItem(at: backup)
-                        }
-                        fileHeaders.removeValue(forKey: destination)
-                        database = nextDatabase
-                        selectedURL = destination
-                        startupError = nil
-                        var payload = statusPayloadLocked(message: "已恢复并启用内置导航数据库：\(bundledDatabaseName)")
-                        payload["databases"] = refreshedListLocked()
-                        return payload
-                    } catch {
-                        if fileManager.fileExists(atPath: destination.path) {
-                            try? fileManager.removeItem(at: destination)
-                        }
-                        if movedToBackup, fileManager.fileExists(atPath: backup.path) {
-                            try? fileManager.moveItem(at: backup, to: destination)
-                        }
-                        if wasUsingBundled {
-                            database = try? SQLiteDatabase(path: destination)
-                        } else {
-                            database = previousDatabase
-                        }
-                        selectedURL = previousSelectedURL
-                        throw error
-                    }
+                    try installBundledDatabaseLocked(stage: stage, destination: destination, directory: databaseDirectory)
                 }
             }
         }
+    }
+
+    private func installBundledDatabaseLocked(stage: URL, destination: URL, directory: URL) throws -> [String: Any] {
+        let backup = directory.appendingPathComponent(".previous-\(UUID().uuidString).sqlite")
+        let wasUsingBundled = selectedURL?.standardizedFileURL == destination
+        let previousIdentity = database?.identity
+        // Do not retain the old handle across the move (mandatory locks on Windows).
+        readers.removeAll()
+        if wasUsingBundled { database = nil }
+
+        var backedUp = false
+        var installed = false
+        do {
+            if fileManager.fileExists(atPath: destination.path) {
+                try fileManager.moveItem(at: destination, to: backup)
+                backedUp = true
+            }
+            try fileManager.moveItem(at: stage, to: destination)
+            installed = true
+            let candidate = try SQLiteDatabase(path: destination)
+            try validateBasicSchema(candidate)
+            // The atomic marker write is the commit point. Publish only after it succeeds.
+            try persistActiveDatabaseLocked(destination, directory: directory)
+            database = candidate
+            selectedURL = destination
+            startupError = nil
+        } catch let failure {
+            do {
+                if installed && fileManager.fileExists(atPath: destination.path) {
+                    try fileManager.removeItem(at: destination)
+                }
+                if backedUp {
+                    try fileManager.moveItem(at: backup, to: destination)
+                }
+                if wasUsingBundled, let previousIdentity {
+                    database = try SQLiteDatabase(path: destination, identity: previousIdentity)
+                }
+            } catch {
+                // Never unlink the last good copy on a secondary failure.
+                let retained = backedUp && fileManager.fileExists(atPath: backup.path)
+                if retained && !fileManager.fileExists(atPath: destination.path) {
+                    // Restore the original name without consuming the recovery copy
+                    // or requiring another database's worth of free space.
+                    try? fileManager.linkItem(at: backup, to: destination)
+                }
+                let message = "\(failure.localizedDescription)；回滚失败：\(error.localizedDescription)"
+                    + (retained ? "；已保留备份：\(backup.lastPathComponent)" : "")
+                if wasUsingBundled {
+                    if retained, let previousIdentity {
+                        database = try? SQLiteDatabase(path: backup, identity: previousIdentity)
+                    }
+                    startupError = message
+                }
+                throw CocoaError(.fileWriteUnknown, userInfo: [
+                    NSLocalizedDescriptionKey: message, NSUnderlyingErrorKey: failure, "rollbackError": error
+                ])
+            }
+            throw failure
+        }
+
+        if backedUp { try? fileManager.removeItem(at: backup) }
+        fileHeaders.removeValue(forKey: destination)
+        var payload = statusPayloadLocked(message: "已恢复并启用内置导航数据库：\(bundledDatabaseName)")
+        payload["databases"] = refreshedListLocked()
+        return payload
     }
 
     private func prepareDatabase() throws {
@@ -345,6 +362,7 @@ final class LocalDataStore: @unchecked Sendable {
     private func statusPayloadLocked(message: String? = nil) -> [String: Any] {
         [
             "local_status": database == nil ? "missing_database" : "ready",
+            "database_revision": database?.identity ?? "",
             "database_path": selectedURL?.path ?? "",
             "database_name": selectedURL?.lastPathComponent ?? "",
             "message": message ?? startupError ?? "本地导航数据库已就绪"
@@ -436,7 +454,7 @@ final class LocalDataStore: @unchecked Sendable {
             ])
         }
         let marker = directory.appendingPathComponent(activeDatabaseMarkerName)
-        try Data("\(target.lastPathComponent)\n".utf8).write(to: marker, options: [.atomic])
+        try writeMarker(Data("\(target.lastPathComponent)\n".utf8), marker)
 #if !os(Windows)
         try? fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: marker.path)
 #endif

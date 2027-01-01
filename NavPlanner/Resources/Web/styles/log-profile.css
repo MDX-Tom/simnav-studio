@@ -96,6 +96,16 @@
   stroke-opacity: 0.72;
 }
 
+.flight-log-isolated {
+  stroke: var(--log-ink);
+  stroke-width: 6;
+}
+
+.flight-log-isolated.is-selected {
+  stroke: #d6a348;
+  stroke-width: 8;
+}
+
 .flight-log-footprint.is-selected {
   stroke: #d6a348;
   stroke-width: 3.4;
@@ -176,8 +186,10 @@
   white-space: pre-line;
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
-  max-height: 32vh;
+  max-height: min(32vh, var(--popup-card-height) - 20px);
   overflow: auto;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
   font-size: 12px;
   line-height: 1.4;
 }

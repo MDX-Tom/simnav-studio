@@ -289,6 +289,32 @@ function buildAirwayLookup(points, legs) {
   return byIndex;
 }
 
+function runwayIdent(value) {
+  const match = /^(?:RW)?(0?[1-9]|[12]\d|3[0-6])([LRCWAB]?)$/.exec(normalizeIdent(value));
+  return match ? "RW" + match[1].padStart(2, "0") + match[2] : "";
+}
+
+// Keep the display string separate from enroute tokens and terminal procedures.
+function exchangeDetails(data, departure, arrival) {
+  const runways = {};
+  const selectedProcedures = {};
+  for (const slot of ["departure", "arrival"]) {
+    const runway = runwayIdent(data?.runways?.[slot]);
+    if (runway) runways[slot] = runway;
+  }
+  for (const type of ["sid", "star", "approach"]) {
+    const item = data?.selectedProcedures?.[type];
+    const procedure = normalizeIdent(item?.procedure);
+    if (!procedure) continue;
+    const airport = type === "sid" ? departure : arrival;
+    if (item.airport && normalizeIdent(item.airport) !== airport) continue;
+    const via = normalizeIdent(item.transition);
+    selectedProcedures[type] = { airport, procedure, transition: ["-", "ALL"].includes(via) ? "" : via };
+  }
+  const cycle = normalizeIdent(data?.airacCycle);
+  return { runways, selectedProcedures, airacCycle: /^\d{4}$/.test(cycle) ? cycle : "" };
+}
+
 function extractRouteContext(payload, meta = {}) {
   const rawPoints = Array.isArray(payload?.points)
     ? payload.points
@@ -336,9 +362,9 @@ function extractRouteContext(payload, meta = {}) {
   const airwayByIndex = buildAirwayLookup(points, legs);
   const enrichedPoints = points.map((pt, idx) => ({
     ...pt,
-    kind: (idx === 0 && pt.ident === departure) || (idx === points.length - 1 && pt.ident === arrival)
-      ? "airport"
-      : pt.kind,
+    kind: (idx === 0 && pt.ident === departure && (!depAirport?.kind || depAirport.kind === "airport"))
+      || (idx === points.length - 1 && pt.ident === arrival && (!arrAirport?.kind || arrAirport.kind === "airport"))
+      ? "airport" : pt.kind,
     airway: pt.airway || airwayByIndex.get(idx) || "",
   }));
 
@@ -352,47 +378,39 @@ function extractRouteContext(payload, meta = {}) {
     ? Math.round(clamp(cruiseRaw, 1000, 60000))
     : 34000;
 
-  const sid = normalizeIdent(
-    meta.sid
-      ?? meta.selectedProcedures?.sid?.procedure
-      ?? payload?.selectedProcedures?.sid?.procedure,
-  );
-  const star = normalizeIdent(
-    meta.star
-      ?? meta.selectedProcedures?.star?.procedure
-      ?? payload?.selectedProcedures?.star?.procedure,
-  );
-  const departureRunway = normalizeIdent(
-    meta.departureRunway
-      ?? meta.runways?.departure
-      ?? payload?.runways?.departure,
-  );
-  const arrivalRunway = normalizeIdent(
-    meta.arrivalRunway
-      ?? meta.runways?.arrival
-      ?? payload?.runways?.arrival,
-  );
-  const airacCycle = String(meta.airacCycle || meta.cycle || "2401").replace(/[^0-9]/g, "").slice(0, 4) || "2401";
-
+  const procedures = meta.selectedProcedures || payload?.selectedProcedures || {};
+  const details = exchangeDetails({
+    runways: {
+      departure: meta.departureRunway ?? meta.selectedRunways?.departure ?? meta.runways?.departure ?? payload?.selected_runways?.departure ?? payload?.runways?.departure,
+      arrival: meta.arrivalRunway ?? meta.selectedRunways?.arrival ?? meta.runways?.arrival ?? payload?.selected_runways?.arrival ?? payload?.runways?.arrival,
+    },
+    selectedProcedures: {
+      ...procedures,
+      sid: meta.sid ? { procedure: meta.sid } : procedures.sid,
+      star: meta.star ? { procedure: meta.star } : procedures.star,
+    },
+    airacCycle: meta.airacCycle || meta.current_airac || meta.cycle || payload?.current_airac,
+  }, departure, arrival);
   return {
     departure,
     arrival,
     alternate,
     departureName: String(meta.departureName || airportNameFrom(depAirport) || enrichedPoints[0]?.name || departure),
     arrivalName: String(meta.arrivalName || airportNameFrom(arrAirport) || enrichedPoints.at(-1)?.name || arrival),
-    departureRunway,
-    arrivalRunway,
-    sid,
-    star,
+    ...details,
+    departureRunway: details.runways.departure,
+    arrivalRunway: details.runways.arrival,
+    sid: details.selectedProcedures.sid?.procedure,
+    star: details.selectedProcedures.star?.procedure,
     cruiseAltitudeFt,
-    airacCycle,
     points: enrichedPoints,
+    enroute: String(payload?.route_display || meta.routeString || "").trim(),
     legs,
   };
 }
 
-function classifyWaypointType(point, index, total) {
-  if (index === 0 || index === total - 1 || point.kind === "airport") {
+function classifyWaypointType(point) {
+  if (point.kind === "airport") {
     return { msfs: "Airport", xplane: 1, pmdg: 1 };
   }
   if (point.kind === "vor" || point.kind === "vordme" || point.kind === "dme" || point.kind === "tacan") {
@@ -413,6 +431,7 @@ export function formatStandardRouteString(payload, meta = {}) {
 
   const rawBody = String(
     meta.route
+      ?? meta.routeString
       ?? payload?.route_display
       ?? payload?.route_string
       ?? payload?.route
@@ -426,6 +445,8 @@ export function formatStandardRouteString(payload, meta = {}) {
       .split(/\s+/)
       .map((tok) => tok.trim())
       .filter(Boolean);
+  } else if (meta.route !== undefined || meta.routeString !== undefined) {
+    middleTokens = [];
   } else if (ctx.legs.length) {
     for (const leg of ctx.legs) {
       if (!leg) continue;
@@ -483,6 +504,53 @@ export function formatStandardRouteString(payload, meta = {}) {
   return tokens.join(" ");
 }
 
+function planFields({ departure, arrival, selectedProcedures, runways, alternate, airacCycle, cruiseAltitudeFt, enroute, points }) {
+  return {
+    departure, arrival, selectedProcedures, runways, alternate, airacCycle, cruiseAltitudeFt,
+    enroute, pointIds: points.map(point => point.ident),
+  };
+}
+
+// If a third party has edited the waypoints, its edits take precedence
+// over optional SimNav round-trip hints in GPX, GeoJSON and PLN.
+function matchesPlanHints(fields, points, departure, arrival) {
+  return fields?.departure === departure && fields?.arrival === arrival
+    && fields.pointIds?.length === points.length && points.every((p, i) => fields.pointIds[i] === p.ident);
+}
+
+function routeWithHints(fields, waypoints, departure, arrival) {
+  if (matchesPlanHints(fields, waypoints, departure, arrival) && typeof fields.enroute === "string" && fields.enroute) {
+    return fields.enroute;
+  }
+  return buildRouteStringFromImportedWaypoints(waypoints, departure, arrival);
+}
+
+function fmsEnroutePoints(ctx) {
+  // With a named branch, retain its boundary, but not its internal fixes
+  // in NUMENR. With no destination runway, preserve the explicit arrival
+  // geometry instead of fabricating a DESRWY/APP.
+  const { points, selectedProcedures, enroute } = ctx;
+  const tokens = enroute.toUpperCase().split(/\s+/);
+  let first = 1;
+  let last = points.length - 2;
+  if (selectedProcedures.sid) {
+    while (first < last && points[first].kind === "sid" && points[first].ident !== tokens[0]) first++;
+  }
+  if (ctx.arrivalRunway && selectedProcedures.star) {
+    while (last > first && points[last].kind === "star" && points[last].ident !== tokens.at(-1)) last--;
+  }
+  return points.filter((_, i) => i === 0 || i === points.length - 1 || (i >= first && i <= last));
+}
+
+// Keep optional round-trip hints in an XML comment. Older PLN readers ignore
+// it, and the standard fields/waypoints still work if another app strips it.
+function plnFields(text) {
+  const comment = /<!--simnav-plan:(.*?)-->/.exec(text);
+  if (!comment) return {};
+  try { return JSON.parse(decodeURIComponent(comment[1])); }
+  catch { return {}; }
+}
+
 export function exportMSFSPln(payload, meta = {}) {
   const ctx = extractRouteContext(payload, meta);
   const points = ctx.points;
@@ -490,12 +558,12 @@ export function exportMSFSPln(payload, meta = {}) {
   const arrPt = points.at(-1) || depPt;
   const dep = ctx.departure || depPt.ident;
   const arr = ctx.arrival || arrPt.ident;
-  const routeType = ctx.cruiseAltitudeFt >= 18000 ? "HighAlt" : "LowAlt";
+  const routeType = points.length === 2 ? "Direct" : ctx.cruiseAltitudeFt >= 18000 ? "HighAlt" : "LowAlt";
   const title = `${dep} to ${arr}`;
   const descr = formatStandardRouteString(payload, meta) || title;
 
   const waypointsXml = points.map((pt, idx) => {
-    const types = classifyWaypointType(pt, idx, points.length);
+    const types = classifyWaypointType(pt);
     const isEndpoint = idx === 0 || idx === points.length - 1;
     const altFt = isEndpoint ? pt.elevationFt : ctx.cruiseAltitudeFt;
     const worldPos = formatMsfsWorldPosition(pt.lat, pt.lon, altFt);
@@ -540,6 +608,7 @@ export function exportMSFSPln(payload, meta = {}) {
     `      <AppVersionMajor>11</AppVersionMajor>`,
     `      <AppVersionBuild>282174</AppVersionBuild>`,
     `    </AppVersion>`,
+    "    <!--simnav-plan:" + encodeURIComponent(JSON.stringify(planFields(ctx))).replace(/-/g, "%2D") + "-->",
     waypointsXml,
     `  </FlightPlan.FlightPlan>`,
     `</SimBase.Document>`,
@@ -549,24 +618,35 @@ export function exportMSFSPln(payload, meta = {}) {
 
 export function exportXPlaneFms(payload, meta = {}) {
   const ctx = extractRouteContext(payload, meta);
-  const points = ctx.points;
+  const points = fmsEnroutePoints(ctx);
+  if (!ctx.airacCycle) throw new Error("FMS requires the active four-digit AIRAC cycle.");
   const lines = [
     "I",
     "1100 Version",
     `CYCLE ${ctx.airacCycle}`,
   ];
-  if (ctx.departure) lines.push(`ADEP ${ctx.departure}`);
-  if (ctx.departureRunway) lines.push(`DEPRWY ${ctx.departureRunway.startsWith("RW") ? ctx.departureRunway : `RW${ctx.departureRunway}`}`);
-  if (ctx.sid) lines.push(`SID ${ctx.sid}`);
-  if (ctx.arrival) lines.push(`ADES ${ctx.arrival}`);
-  if (ctx.arrivalRunway) lines.push(`DESRWY ${ctx.arrivalRunway.startsWith("RW") ? ctx.arrivalRunway : `RW${ctx.arrivalRunway}`}`);
-  if (ctx.star) lines.push(`STAR ${ctx.star}`);
+  function addProcedure(key, item) {
+    if (!item) return;
+    lines.push(key + " " + item.procedure);
+    if (item.transition) lines.push(key + "TRANS " + item.transition);
+  }
+  const fromAirport = points[0]?.kind === "airport";
+  const toAirport = points.at(-1)?.kind === "airport";
+  if (ctx.departure) lines.push((fromAirport ? "ADEP " : "DEP ") + ctx.departure);
+  if (fromAirport && ctx.departureRunway) lines.push("DEPRWY " + ctx.departureRunway);
+  if (fromAirport) addProcedure("SID", ctx.selectedProcedures.sid);
+  if (ctx.arrival) lines.push((toAirport ? "ADES " : "DES ") + ctx.arrival);
+  if (toAirport && ctx.arrivalRunway) {
+    lines.push("DESRWY " + ctx.arrivalRunway);
+    addProcedure("STAR", ctx.selectedProcedures.star);
+    addProcedure("APP", ctx.selectedProcedures.approach);
+  }
   lines.push(`NUMENR ${points.length}`);
 
   points.forEach((pt, idx) => {
-    const types = classifyWaypointType(pt, idx, points.length);
-    const isDep = idx === 0 && pt.ident === ctx.departure;
-    const isArr = idx === points.length - 1 && pt.ident === ctx.arrival;
+    const types = classifyWaypointType(pt);
+    const isDep = fromAirport && idx === 0 && pt.ident === ctx.departure;
+    const isArr = toAirport && idx === points.length - 1 && pt.ident === ctx.arrival;
     const via = isDep ? "ADEP" : isArr ? "ADES" : (pt.airway || "DRCT");
     const altFt = isDep || isArr ? Math.round(pt.elevationFt) : ctx.cruiseAltitudeFt;
     lines.push(`${types.xplane} ${pt.ident} ${via} ${altFt.toFixed(6)} ${pt.lat.toFixed(6)} ${pt.lon.toFixed(6)}`);
@@ -638,19 +718,20 @@ export function exportRouteGpx(payload, meta = {}) {
     const isEndpoint = idx === 0 || idx === ctx.points.length - 1;
     const altFt = isEndpoint ? pt.elevationFt : ctx.cruiseAltitudeFt;
     const eleMeters = (altFt * METERS_PER_FOOT).toFixed(1);
-    const cmt = pt.airway ? `\n      <cmt>${xmlEscape(pt.airway)}</cmt>` : "";
+    const cmt = pt.airway ? `      <cmt>${xmlEscape(pt.airway)}</cmt>` : "";
     return [
       `    <rtept lat="${pt.lat.toFixed(6)}" lon="${pt.lon.toFixed(6)}">`,
       `      <ele>${eleMeters}</ele>`,
       `      <name>${xmlEscape(pt.ident)}</name>`,
-      `      <type>${xmlEscape(pt.kind)}</type>${cmt}`,
+      cmt,
+      `      <type>${xmlEscape(pt.kind)}</type>`,
       `    </rtept>`,
-    ].join("\n");
+    ].filter(Boolean).join("\n");
   }).join("\n");
 
   return [
     `<?xml version="1.0" encoding="UTF-8"?>`,
-    `<gpx version="1.1" creator="SimNav Studio" xmlns="http://www.topografix.com/GPX/1/1">`,
+    `<gpx version="1.1" creator="SimNav Studio" xmlns="http://www.topografix.com/GPX/1/1" xmlns:simnav="urn:simnav:route:1">`,
     `  <metadata>`,
     `    <name>${xmlEscape(name)}</name>`,
     `    <desc>${xmlEscape(routeText)}</desc>`,
@@ -659,6 +740,7 @@ export function exportRouteGpx(payload, meta = {}) {
     `  <rte>`,
     `    <name>${xmlEscape(name)}</name>`,
     `    <desc>${xmlEscape(routeText)}</desc>`,
+    `    <extensions><simnav:plan>${xmlEscape(JSON.stringify(planFields(ctx)))}</simnav:plan></extensions>`,
     rtepts,
     `  </rte>`,
     `</gpx>`,
@@ -680,6 +762,7 @@ export function exportRouteGeoJson(payload, meta = {}) {
         arrival: ctx.arrival || null,
         alternate: ctx.alternate || null,
         route: routeText,
+        ...planFields(ctx),
         cruise_altitude_ft: ctx.cruiseAltitudeFt,
       },
       geometry: {
@@ -795,6 +878,7 @@ export function exportSimNavWorkspace(snapshot = {}) {
   const etops = toFiniteNumber(data.etopsMinutes);
   const workspace = {
     schema: "simnav-workspace-v1",
+    airacCycle: normalizeIdent(data.airacCycle || data.current_airac),
     exported_at: data.exported_at || new Date().toISOString(),
     departure: normalizeIdent(data.departure || ""),
     arrival: normalizeIdent(data.arrival || ""),
@@ -838,26 +922,27 @@ function emptyImportResult(format = "unknown", error = null) {
 
 function buildRouteStringFromImportedWaypoints(waypoints, departure, arrival) {
   const tokens = [];
-  let prevAirway = "";
-  for (let idx = 0; idx < waypoints.length; idx += 1) {
-    const wp = waypoints[idx];
-    const ident = normalizeIdent(wp.ident);
-    if (!ident) continue;
-    if (idx === 0 && ident === departure) continue;
-    if (idx === waypoints.length - 1 && ident === arrival) continue;
-    const via = normalizeIdent(wp.airway);
-    if (via && !["DIRECT", "DRCT", "ADEP", "ADES", "SID", "STAR", "-"].includes(via)) {
-      if (via !== prevAirway && tokens.length > 0 && tokens.at(-1) !== via) {
-        tokens.push(via);
-      }
-      prevAirway = via;
-    } else {
-      prevAirway = "";
-    }
-    if (tokens.at(-1) !== ident) {
-      tokens.push(ident);
-    }
+  // An expanded airway has one VIA per point. Retain the entry and final
+  // exit, not intermediate direct legs. Preserve repeats on different legs.
+  const fixes = waypoints.slice(waypoints[0]?.ident === departure ? 1 : 0,
+    waypoints.at(-1)?.ident === arrival ? -1 : undefined);
+  function via(point) {
+    const value = normalizeIdent(point?.airway);
+    return ["DIRECT", "DCT", "DRCT", "ADEP", "ADES", "SID", "STAR", "-"].includes(value) ? "" : value;
   }
+  for (let i = 0; i < fixes.length; i++) {
+    const airway = via(fixes[i]);
+    if (airway && tokens.length) {
+      tokens.push(airway);
+      while (via(fixes[i + 1]) === airway) i++;
+    }
+    const point = fixes[i];
+    const coordinate = ["custom_fix", "user"].includes(point.kind) && !parseCoordinateWaypoint(point.ident)
+      && Number.isFinite(point.lat) && Number.isFinite(point.lon);
+    const ident = coordinate ? formatCoordinateWaypoint(point.lat, point.lon) : normalizeIdent(point.ident);
+    if (ident && ident !== tokens.at(-1)) tokens.push(ident);
+  }
+  if (!tokens.length && departure && arrival && waypoints.length === 2) return "DCT";
   return tokens.join(" ");
 }
 
@@ -890,7 +975,19 @@ function parseSimNavOrGeoJson(text) {
     const departure = normalizeIdent(props.departure || (points[0]?.kind === "airport" ? points[0].ident : ""));
     const arrival = normalizeIdent(props.arrival || (points.at(-1)?.kind === "airport" ? points.at(-1).ident : ""));
     const alternate = normalizeIdent(props.alternate || "");
-    const route = String(props.route || buildRouteStringFromImportedWaypoints(points, departure, arrival)).trim();
+    if (!points.length && Array.isArray(lineFeature?.geometry?.coordinates)) {
+      for (const pair of lineFeature.geometry.coordinates) {
+        if (!Array.isArray(pair)) continue;
+        const point = normalizePoint([pair[1], pair[0]]);
+        if (point) points.push(point);
+      }
+      if (departure && points.length) points[0].ident = departure;
+      if (arrival && points.length >= 2) points.at(-1).ident = arrival;
+    }
+    const hints = props.pointIds && !matchesPlanHints(props, points, departure, arrival) ? {} : props;
+    const route = points.length
+      ? routeWithHints(hints, points, departure, arrival)
+      : formatStandardRouteString(null, { ...props, includeAirports: false });
     const cruiseAltitudeFt = toFiniteNumber(props.cruise_altitude_ft);
     return {
       ok: Boolean(departure || arrival || route || points.length),
@@ -900,7 +997,7 @@ function parseSimNavOrGeoJson(text) {
       alternate,
       route,
       avoidFixes: [],
-      selectedProcedures: null,
+      ...exchangeDetails(hints, departure, arrival),
       aircraft: null,
       calc: Number.isFinite(cruiseAltitudeFt) ? { cruiseAltitudeFt } : null,
       workspace: null,
@@ -929,6 +1026,7 @@ function parseSimNavOrGeoJson(text) {
   return {
     ok,
     format: "simnav",
+    airacCycle: normalizeIdent(parsed.airacCycle),
     departure,
     arrival,
     alternate,
@@ -978,17 +1076,21 @@ function parsePln(text) {
 
   const finalDep = departure || (waypoints[0]?.kind === "airport" ? waypoints[0].ident : "");
   const finalArr = arrival || (waypoints.length > 1 && waypoints.at(-1)?.kind === "airport" ? waypoints.at(-1).ident : "");
-  const route = buildRouteStringFromImportedWaypoints(waypoints, finalDep, finalArr);
+  const hints = plnFields(text);
+  const fields = !hints?.pointIds || matchesPlanHints(hints, waypoints, finalDep, finalArr) ? hints : {};
+  const route = routeWithHints(fields, waypoints, finalDep, finalArr);
+  const details = exchangeDetails(fields, finalDep, finalArr);
+  if (runwayIdent(depPos)) details.runways.departure = runwayIdent(depPos);
   const ok = Boolean(finalDep || finalArr || waypoints.length);
   return {
     ok,
     format: "pln",
     departure: finalDep,
     arrival: finalArr,
-    alternate: "",
+    alternate: normalizeIdent(fields?.alternate),
     route,
     avoidFixes: [],
-    selectedProcedures: depPos ? { departureRunway: depPos } : null,
+    ...details,
     aircraft: null,
     calc: Number.isFinite(cruiseAlt) && cruiseAlt > 0 ? { cruiseAltitudeFt: Math.round(cruiseAlt) } : null,
     workspace: null,
@@ -1003,26 +1105,23 @@ function parseFms(text) {
   let arrival = "";
   let depRwy = "";
   let arrRwy = "";
-  let sid = "";
-  let star = "";
+  const fields = {};
   let maxCruiseAlt = 0;
   const waypoints = [];
 
   for (const line of lines) {
     const parts = line.split(/\s+/);
     const head = parts[0].toUpperCase();
-    if (head === "ADEP" && parts[1]) {
+    if ((head === "ADEP" || head === "DEP") && parts[1]) {
       departure = normalizeIdent(parts[1]);
-    } else if (head === "ADES" && parts[1]) {
+    } else if ((head === "ADES" || head === "DES") && parts[1]) {
       arrival = normalizeIdent(parts[1]);
     } else if (head === "DEPRWY" && parts[1]) {
       depRwy = normalizeIdent(parts[1]);
     } else if (head === "DESRWY" && parts[1]) {
       arrRwy = normalizeIdent(parts[1]);
-    } else if (head === "SID" && parts[1]) {
-      sid = normalizeIdent(parts[1]);
-    } else if (head === "STAR" && parts[1]) {
-      star = normalizeIdent(parts[1]);
+    } else if (["CYCLE", "SID", "STAR", "APP", "SIDTRANS", "STARTRANS", "APPTRANS"].includes(head)) {
+      fields[head] = normalizeIdent(parts[1]);
     } else if (/^(1|2|3|11|28)$/.test(head) && parts.length >= 5) {
       const code = Number(head);
       let ident = normalizeIdent(parts[1]);
@@ -1064,11 +1163,6 @@ function parseFms(text) {
     arrival = waypoints.at(-1).ident;
   }
   const route = buildRouteStringFromImportedWaypoints(waypoints, departure, arrival);
-  const selectedProcedures = {};
-  if (sid) selectedProcedures.sid = { procedure: sid, airport: departure };
-  if (star) selectedProcedures.star = { procedure: star, airport: arrival };
-  if (depRwy) selectedProcedures.departureRunway = depRwy;
-  if (arrRwy) selectedProcedures.arrivalRunway = arrRwy;
   const ok = Boolean(departure || arrival || waypoints.length);
 
   return {
@@ -1079,7 +1173,15 @@ function parseFms(text) {
     alternate: "",
     route,
     avoidFixes: [],
-    selectedProcedures: Object.keys(selectedProcedures).length ? selectedProcedures : null,
+    ...exchangeDetails({
+      runways: { departure: depRwy, arrival: arrRwy },
+      airacCycle: fields.CYCLE,
+      selectedProcedures: {
+        sid: { procedure: fields.SID, transition: fields.SIDTRANS },
+        star: { procedure: fields.STAR, transition: fields.STARTRANS },
+        approach: { procedure: fields.APP, transition: fields.APPTRANS },
+      },
+    }, departure, arrival),
     aircraft: null,
     calc: maxCruiseAlt >= 1000 ? { cruiseAltitudeFt: Math.round(maxCruiseAlt) } : null,
     workspace: null,
@@ -1179,28 +1281,26 @@ function parseGpxRoute(text) {
     arrival = waypoints.at(-1).ident;
   }
 
-  let route = "";
-  if (rteDesc && rteDesc.split(/\s+/).length >= 2) {
-    const descTokens = rteDesc.toUpperCase().split(/\s+/).filter(Boolean);
-    if (departure && descTokens[0] === departure) descTokens.shift();
-    if (arrival && descTokens.at(-1) === arrival) descTokens.pop();
-    route = descTokens.join(" ");
-  } else {
-    route = buildRouteStringFromImportedWaypoints(waypoints, departure, arrival);
+  let fields = null;
+  const encoded = extractXmlTagText(rteBlocks[0]?.inner, "simnav:plan");
+  if (encoded) {
+    try { fields = JSON.parse(encoded); } catch { /* Ordinary GPX points remain usable. */ }
   }
-
+  if (fields?.pointIds && !matchesPlanHints(fields, waypoints, departure, arrival)) fields = null;
+  const route = waypoints.length ? routeWithHints(fields, waypoints, departure, arrival)
+    : formatStandardRouteString(null, { departure, arrival, route: rteDesc, includeAirports: false });
   const ok = Boolean(waypoints.length || (departure && arrival));
   return {
     ok,
     format: "gpx",
     departure,
     arrival,
-    alternate: "",
+    alternate: normalizeIdent(fields?.alternate),
     route,
     avoidFixes: [],
-    selectedProcedures: null,
+    ...exchangeDetails(fields, departure, arrival),
     aircraft: null,
-    calc: null,
+    calc: Number.isFinite(fields?.cruiseAltitudeFt) ? { cruiseAltitudeFt: fields.cruiseAltitudeFt } : null,
     workspace: null,
     points: waypoints,
     error: ok ? null : "GPX file contains no route waypoints.",
@@ -1556,13 +1656,19 @@ export function prepareTrackReference(points, startsRun) {
       bestIndex = i;
       const t = inside ? clamp(Math.atan2(along, da) / angle, 0, 1) : (da >= db ? 0 : 1);
       const error = inside ? Math.asin(clamp(Math.abs(height), 0, 1)) : angularDistanceRad(p, t === 0 ? a : b);
-      const absM = error * radius;
+      // Rank by distance to the finite leg. An overshoot along its great
+      // circle is not a deviation to the right.
+      const distanceM = error * radius;
+      const absM = Math.asin(clamp(Math.abs(height), 0, 1)) * radius;
       const from = points[i - 1].altitudeM, to = points[i].altitudeM;
       let altM = null;
       if (Number.isFinite(from) && Number.isFinite(to)) altM = from + t * (to - from);
       else if (t === 0 && Number.isFinite(from)) altM = from;
       else if (t === 1 && Number.isFinite(to)) altM = to;
-      best = { absM, signedM: height > 0 ? -absM : absM, altM };
+      best = {
+        distanceM, absM, signedM: height > 0 ? -absM : absM, altM,
+        outside: !inside, endpointM: inside ? null : distanceM,
+      };
     }
     function visit(node, upper) {
       if (upper < maxDot) return;
@@ -1613,17 +1719,13 @@ function invalidRouteProgress() {
   };
 }
 
-export function resolveAlongRouteProgress(
-  routePoints,
-  aircraftPos,
-  { demoProgressNm = null, headingDeg = null, prevDistanceNm = null } = {},
-) {
+export function prepareRouteProgress(routePoints) {
   if (!Array.isArray(routePoints) || routePoints.length < 2) {
-    return invalidRouteProgress();
+    return null;
   }
   const pts = routePoints.map(normalizeRouteProgressPoint).filter(Boolean);
   if (pts.length < 2) {
-    return invalidRouteProgress();
+    return null;
   }
 
   let useExplicitDistances = Number.isFinite(pts[0].distanceNm) && pts[0].distanceNm >= 0;
@@ -1653,34 +1755,40 @@ export function resolveAlongRouteProgress(
 
   const totalNm = cumulativeNm[pts.length - 1];
   if (!Number.isFinite(totalNm) || totalNm <= 0) {
-    return invalidRouteProgress();
+    return null;
   }
 
+  const unitVecs = pts.map(point => latLonToUnitVector(point.lat, point.lon));
+  return { points: pts, cumulativeNm, totalNm, unitVecs };
+}
+
+export function resolveAlongRouteProgress(
+  routePoints,
+  aircraftPos,
+  { demoProgressNm = null, headingDeg = null, prevDistanceNm = null } = {},
+) {
+  const track = Array.isArray(routePoints) ? prepareRouteProgress(routePoints) : routePoints;
+  if (!track?.points || !track.cumulativeNm || !track.unitVecs) return invalidRouteProgress();
+  const { points: pts, cumulativeNm, totalNm, unitVecs } = track;
   const pos = normalizeRouteProgressPoint(aircraftPos);
   const demoNm = toFiniteNumber(demoProgressNm);
   if (Number.isFinite(demoNm)) {
     const alongNm = clamp(demoNm, 0, totalNm);
     const remainingNm = Math.max(0, totalNm - alongNm);
-    let legIndex = -1;
-    let lastNonZeroLeg = pts.length - 2;
-    for (let i = 0; i < pts.length - 1; i += 1) {
-      const segSpan = cumulativeNm[i + 1] - cumulativeNm[i];
-      if (segSpan > 1e-9) {
-        lastNonZeroLeg = i;
-        if (alongNm <= cumulativeNm[i + 1] + 1e-6) {
-          legIndex = i;
-          break;
-        }
-      }
+    let low = 1;
+    let high = cumulativeNm.length - 1;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (cumulativeNm[middle] < alongNm) low = middle + 1;
+      else high = middle;
     }
-    if (legIndex < 0) {
-      legIndex = lastNonZeroLeg;
-    }
+    let legIndex = low - 1;
+    while (legIndex < pts.length - 2 && cumulativeNm[legIndex + 1] === cumulativeNm[legIndex]) legIndex++;
     const segStart = cumulativeNm[legIndex];
     const segSpan = cumulativeNm[legIndex + 1] - segStart;
     const ratio = segSpan > 1e-9 ? clamp((alongNm - segStart) / segSpan, 0, 1) : 0;
-    const aVec = latLonToUnitVector(pts[legIndex].lat, pts[legIndex].lon);
-    const bVec = latLonToUnitVector(pts[legIndex + 1].lat, pts[legIndex + 1].lon);
+    const aVec = unitVecs[legIndex];
+    const bVec = unitVecs[legIndex + 1];
     const interpPt = slerpLatLon(aVec, bVec, ratio);
     const segmentBearingDeg = bearingOnGreatCircleSegment(pts[legIndex], pts[legIndex + 1], interpPt, ratio);
     let crossTrackNm = 0;
@@ -1696,6 +1804,7 @@ export function resolveAlongRouteProgress(
       legIndex,
       crossTrackNm,
       segmentBearingDeg,
+      position: interpPt,
     };
   }
 
@@ -1706,7 +1815,6 @@ export function resolveAlongRouteProgress(
   const pVec = latLonToUnitVector(pos.lat, pos.lon);
   const hdg = toFiniteNumber(headingDeg);
   const prevDist = toFiniteNumber(prevDistanceNm);
-  const unitVecs = pts.map((pt) => latLonToUnitVector(pt.lat, pt.lon));
 
   let best = null;
   for (let i = 0; i < pts.length - 1; i += 1) {

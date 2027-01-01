@@ -32,9 +32,20 @@ async function createPage(width, height, options = {}) {
   const page = await browser.newPage({ viewport: { width, height }, ...options });
   page.setDefaultTimeout(12000);
   page.on('pageerror', error => errors.push(error.message));
+  // Substitute only the public runtime method, not a native message handler.
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'SimNavRuntime', {
+      configurable: true,
+      set(runtime) {
+        const value = window.logBridge ? Object.freeze({ ...runtime, flightLog: window.logBridge }) : runtime;
+        Object.defineProperty(window, 'SimNavRuntime', { configurable: true, value });
+      },
+    });
+  });
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
-    if (url.origin !== origin || url.pathname.includes('/access/probe')) return route.abort();
+    if (url.origin !== origin || url.pathname.includes('/access/probe')
+      || /^\/api\/(map-cache\/[^/]+\/|terrain\/|weather\/|fr24\/)/.test(url.pathname)) return route.abort();
     return route.continue();
   });
   return page;
@@ -139,6 +150,8 @@ async function checkLibrary() {
     assert.ok((await page.locator('#fl-detect-airports').textContent()).includes('RJTT'));
     // Estimated OOOI phases card populated
     assert.equal(await page.locator('#fl-phases-card').isVisible(), true);
+    await page.locator('#fl-phases-card > summary').click();
+    await page.locator('#fl-ph-cruise').waitFor();
     assert.notEqual(await page.locator('#fl-ph-cruise').textContent(), '—');
     // Sparse playback selects real observations, without interpolating gaps.
     await action('play').click();
@@ -249,15 +262,20 @@ async function checkLibrary() {
     releaseMatch();
     await page.waitForFunction(() => !document.querySelector('[data-log=matchPlan]').disabled);
     assert.equal(await page.evaluate(async () => (await import('/app.js')).elements.routeInput.value), 'MY DRAFT');
+    assert.equal(await page.locator('#globalToastHost [data-channel="log-match"].is-warning').count(), 1);
     await page.unroute(endpoint);
     const matchResponse = page.waitForResponse(endpoint, { timeout: 30000 });
     await action('matchPlan').click();
     const matched = await matchResponse;
     assert.ok(matched.ok() && (await matched.json()).points.length >= 2);
+    await page.locator('#draftConfirmation').waitFor();
+    assert.equal(await page.locator('#routeInput').inputValue(), 'MY DRAFT');
+    await page.locator('#draftConfirmation [value=apply]').click();
     await page.waitForFunction(() => !document.querySelector('[data-log=matchPlan]').disabled);
     assert.deepEqual(await page.evaluate(async () => (await import('/app.js')).state.currentRouteAirports),
       { departure: 'ZSPD', arrival: 'RJTT' });
     await action('enablePlan').click();
+    assert.equal(await page.locator('#globalToastHost [data-channel="log-match"].is-warning').count(), 0);
     await page.locator('#fl-xte-summary').waitFor();
     assert.match(await page.locator('#fl-rms').innerText(), /km/);
     await snapshot(page, 'compare-night');
@@ -277,6 +295,7 @@ async function checkLibrary() {
     for (const longitude of [130.79315 - 360, 130.79315, 130.79315 + 360]) {
       await page.evaluate(async lon => {
         const { map } = await import('/app.js');
+        map.setView([33, lon], 0, { animate: false });
         const latlng = L.latLng(33.34835, lon);
         map.fire('click', { latlng, containerPoint: map.latLngToContainerPoint(latlng) });
       }, longitude);
@@ -287,7 +306,8 @@ async function checkLibrary() {
     await action('footprints').click();
     // A completed favorite request must not destroy another row's draft.
     const cards = page.locator('.log-flight-card');
-    await cards.nth(1).locator('.log-flight-actions button').nth(2).click();
+    await cards.nth(1).locator('.log-flight-more').click();
+    await cards.nth(1).locator('[data-library=rename]').click();
     await cards.nth(1).locator('input').fill('Temporary name');
     const ownFlight = cards.filter({ hasText: 'PVG-HND' });
     await ownFlight.locator('.log-star-btn').click();
@@ -323,7 +343,8 @@ async function checkMigration(page, id) {
   await menu.locator('select').last().selectOption('2026');
   const first = page.locator('.log-flight-card').first();
   assert.match(await first.innerText(), /PVG-HND/);
-  await first.locator('.log-open-again + button').click();
+  await first.locator('.log-flight-more').click();
+  await first.locator('[data-library=rename]').click();
   await first.locator('.log-flight-actions input').fill('Not part of the archive');
   await menu.locator('[data-library=multi]').click();
   await first.locator('.log-flight-open').click();
@@ -412,6 +433,70 @@ async function checkSouvenir(page) {
   for (const data of result.slice(1)) assert.ok(data.values.every(t => !/UTC|PRIVATE-123/.test(t)));
 }
 
+async function checkExportRevision() {
+  const page = await createPage(1500, 970);
+  await page.addInitScript(() => localStorage.setItem('navplannerMapSourceMode', 'offline'));
+  await page.goto(origin);
+  const id = await page.evaluate(async () => {
+    const response = await fetch('/api/log/import', window.SimNavRuntime.authorizeFetchOptions({
+      method: 'POST', headers: { 'X-SimNav-Filename': 'revision.csv' },
+      body: 'lat,lon,time,msl_m\n1,1,100,1000\n1,1.01,110,1100',
+    }));
+    return (await response.json()).id;
+  });
+  assert.ok(id);
+  try {
+    await page.locator('#detailLogTab').click();
+    await page.locator('[data-flight-id="' + id + '"] .log-flight-open').click();
+    await page.locator('#logMain [data-log=export]').click();
+    const submit = page.locator('#logLibrary .primary-button').first();
+    await page.locator('#logLibrary [name=details]').evaluate(el => el.click());
+    const revision = await page.evaluate(async id => {
+      const response = await fetch('/api/log', window.SimNavRuntime.authorizeFetchOptions({
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'edit', id, name: 'Revised preview' }),
+      }));
+      return (await response.json()).revision;
+    }, id);
+    assert.ok(revision && revision !== id);
+    const response = () => page.waitForResponse(r => r.url().endsWith('/api/log') && r.request().postDataJSON().action === 'export');
+    const first = response();
+    await submit.click();
+    const stale = await first;
+    assert.equal(stale.request().postDataJSON().revision, id);
+    assert.equal(stale.status(), 400);
+    await page.locator('.log-lib-preview').getByText(/Revised preview/).waitFor();
+    assert.ok(!await page.locator('#logLibrary [name=details]').isChecked());
+    const preview = page.locator('.log-lib-preview');
+    await page.locator('#logLibrary [value=csv]').evaluate(el => el.click());
+    await page.locator('#logLibrary [name=raw]').evaluate(el => el.click());
+    assert.match(await preview.innerText(), /CSV.*(原始定位|Raw locations)/);
+    await page.locator('#logLibrary [value=custom]').evaluate(el => el.click());
+    await page.locator('#logLibrary [name=from]').evaluate(el => {
+      el.value = '1';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    assert.match(await preview.innerText(), /(已裁去|Removed) 1/);
+    assert.match(await preview.innerText(), /00:01:50Z/);
+    await page.locator('#logLibrary [value=gpx]').evaluate(el => el.click());
+    assert.doesNotMatch(await preview.innerText(), /原始定位|Raw locations/);
+    const next = response();
+    const download = page.waitForEvent('download');
+    await submit.click();
+    const exported = (await next).request().postDataJSON();
+    assert.equal(exported.revision, revision);
+    assert.equal(exported.options.from, 110);
+    assert.ok(!exported.options.raw && !exported.options.details);
+    await download;
+  } finally {
+    await page.evaluate(id => fetch('/api/log', window.SimNavRuntime.authorizeFetchOptions({
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'delete', id }),
+    })).then(() => {}), id);
+    await page.close();
+  }
+}
+
 async function checkReviewBoundaries() {
   const page = await createPage(1500, 970);
   await page.addInitScript(() => localStorage.setItem('navplannerMapSourceMode', 'offline'));
@@ -463,7 +548,9 @@ async function checkReviewBoundaries() {
       altitude.click();
       verify(altitude.ariaPressed === 'true', 'hidden cabin and missing speed must not allow a blank profile');
       const xte = document.querySelector('#fl-cmp-xte');
-      verify(parseFloat(xte.textContent.replace(/[LR,\s]/g, '')) > 10000, 'false shortcut across the dateline: ' + xte.textContent);
+      const endpoint = document.querySelector('#fl-cmp-endpoint');
+      verify(endpoint?.textContent.replace(/,/g, '').match(/\d{5}/) && xte.textContent === '—',
+        'endpoint distance reported as XTE across the date line: ' + xte.textContent);
       action('summaryReset').click();
       await new Promise(resolve => requestAnimationFrame(resolve));
       app.setDetailTab('query');
@@ -476,7 +563,18 @@ async function checkReviewBoundaries() {
         {lat:0, lon:0.2, timestamp:3000}, {lat:0, lon:0.21, timestamp:3001},
       ] };
       app.setDetailTab('log');
-      verify(xte.textContent.includes('11.') && !document.querySelector('#fl-cmp-dist').textContent.includes('-25.'), 'reference gap bridged: ' + xte.textContent);
+      verify(xte.textContent === '—' && document.querySelector('#fl-xte-summary').hidden
+        && document.querySelector('#fl-outside-scope')?.textContent.includes('3')
+        && !document.querySelector('#fl-cmp-dist').textContent.includes('-25.'), 'reference gap bridged: ' + xte.textContent);
+      app.setDetailTab('query');
+      app.state.fr24TrackPayload = { track_points: [{lat:0, lon:0}, {lat:0, lon:0.01}] };
+      app.setDetailTab('log');
+      const seek = document.querySelector('.flight-log-profile input');
+      seek.value = 2;
+      seek.dispatchEvent(new Event('input'));
+      verify(xte.textContent === '—' && endpoint?.textContent.includes('0.6') &&
+        document.querySelector('#fl-rms').textContent.includes('0.0') &&
+        document.querySelector('[data-log=rightPeak]').disabled, 'collinear overrun counted as right peak or RMS');
       await new Promise(resolve => requestAnimationFrame(resolve));
       action('new').click();
       await until(() => document.querySelector('.log-flight-open')?.offsetWidth && !document.querySelector('#logMain[aria-busy]'));
@@ -495,12 +593,15 @@ async function checkReviewBoundaries() {
       const route = Array.from({ length: 100 }, (_, i) => ({
         lat: 89 * Math.sin(i / 9), lon: ((155 + i * 11) % 360) - 180,
       }));
+      const beyond = prepareTrackReference([{lat:0, lon:0}, {lat:0, lon:1}], () => false).nearest({lat:0, lon:2});
+      verify(beyond.outside && beyond.absM < 0.01 && Math.abs(beyond.endpointM - 111195) < 5, 'XTE outside segment');
       const index = prepareTrackReference(route, () => false);
       const arcs = route.slice(1).map((point, i) => prepareTrackReference([route[i], point], () => false));
+      const distance = n => n.distanceM ?? n.absM;
       for (let i = 0; i < 90; i++) {
         const query = { lat: 89.5 - 2 * i, lon: ((17.8 * i) % 360) - 180 };
-        const nearest = Math.min(...arcs.map(arc => arc.nearest(query).absM));
-        verify(Math.abs(index.nearest(query).absM - nearest) < 1e-6, 'XTE index dropped closest leg: ' + i);
+        const nearest = Math.min(...arcs.map(arc => distance(arc.nearest(query))));
+        verify(Math.abs(distance(index.nearest(query)) - nearest) < 1e-6, 'XTE index dropped closest leg: ' + i);
       }
       const { attachAirportAutocomplete } = await import('/pages/log-library.js');
       const input = document.createElement('input');
@@ -536,7 +637,7 @@ async function checkReviewBoundaries() {
       wrap.remove();
       app.applyThemeMode('night', { preserveOffline: true });
       app.applyDarkMapEnabled(false);
-      verify(app.map.getPane('flightLogPane').dataset.dark === 'false', 'offline blank map ink');
+      verify(app.map.getPane('flightLogPane').dataset.dark === 'true', 'night ink on blank offline canvas');
       action('edit').click();
       const marks = document.querySelectorAll('#logLibrary [name=mark]');
       verify(marks[1]?.value === 'B\nsecond line', 'multiline mark truncated in editor');
@@ -578,6 +679,7 @@ async function checkReviewBoundaries() {
       await until(drawn);
       const remove = () => [...document.querySelectorAll('.log-flight-card')]
         .find(el => el.innerText.includes(id))?.querySelector('.danger-button');
+      remove().closest('.log-flight-actions').querySelector('.log-flight-more').click();
       remove().click();
       remove().click();
       await until(() => !remove());
@@ -591,21 +693,100 @@ async function checkReviewBoundaries() {
   assert.deepEqual(issues, []);
 }
 
+async function checkQualityAndIsolatedFixes() {
+  const page = await createPage(1450, 900);
+  await page.addInitScript(() => {
+    localStorage.setItem('navplannerMapSourceMode', 'offline');
+    localStorage.setItem('navplannerLanguageMode', 'en');
+    const summary = { id: 'timeline', name: 'QA', state: 'finished', count: 7, started: 100, ended: 150,
+      segments: 4, duration: 40, covered: 12, altitudeCovered: 8, plan: [] };
+    const points = [100, 104, 114, 118, 120, 146, 150].map((time, i) => ({
+      time, lat: 10, lon: 80 + i, segment: [1, 1, 2, 2, 3, 4, 4][i],
+      source: i < 4 ? 'system' : 'accessory', altitudeM: 100 + i, quality: i === 3 ? 'weak' : 'good',
+    }));
+    const events = [{ kind: 'pause', time: 104 }, { kind: 'resume', time: 114 },
+      { kind: 'source', time: 120, text: 'accessory' }, { kind: 'mark', time: 132, text: 'Outage note' }];
+    const timing = { gaps: [{ start: 120, end: 146 }] };
+    window.logBridge = async body => {
+      const { action } = JSON.parse(body);
+      if (action === 'list') return JSON.stringify({ records: [summary] });
+      if (action === 'footprints') return JSON.stringify({
+        tracks: [{ ...summary, segments: points.map(p => [p]), departure: 'TEST' }],
+      });
+      if (action === 'open') return JSON.stringify({ revision: summary.id, record: { summary, points, events, pressure: [] }, timing });
+      return '{}';
+    };
+  });
+  try {
+    await page.goto(origin);
+    await page.locator('#detailLogTab').click();
+    await page.locator('[data-log=footprints]').click();
+    await page.waitForFunction(() => document.querySelector('[data-log=footprints]').ariaPressed === 'true');
+    await page.evaluate(async () => (await import('/app.js')).map.setView([10, 83], 0, { animate: false }));
+    const isolated = page.locator('path.flight-log-isolated').first();
+    assert.equal(await isolated.count(), 1, 'single-fix segments must have visible point geometry');
+    const dots = await isolated.getAttribute('d');
+    assert.equal(dots.match(/M/g)?.length, 7, 'duplicated world copies or missing singletons');
+    assert.ok(!dots.includes('L'), 'joined isolated observations');
+    assert.equal(await page.locator('.flight-log-visit').count(), 1);
+    await page.evaluate(async () => {
+      const { map } = await import('/app.js');
+      map.setView([10, 83], 6, { animate: false });
+      const latlng = L.latLng(10, 83);
+      map.fire('click', { latlng, containerPoint: map.latLngToContainerPoint(latlng) });
+    });
+    await page.locator('.flight-log-popup-btn').click();
+    await page.locator('#fl-review-actions').waitFor();
+    assert.match(await page.locator('#fl-qualitySummary').innerText(), /30%.*20%/);
+    await page.locator('#fl-markers summary').click();
+    const events = page.locator('#fl-eventList');
+    for (const part of ['Source change', 'Pause', 'Weak accuracy', 'Signal or data gap', 'Outage note']) {
+      assert.ok((await events.innerText()).includes(part), part);
+    }
+    await events.getByText(/Signal or data gap/).click();
+    assert.equal(await page.locator('#fl-alt').textContent(), '—');
+    await events.getByText(/Source change/).click();
+    assert.equal(await page.locator('#fl-cursor').textContent(), '00:02:00Z');
+    await page.locator('#fl-qualitySeek').evaluate(slider => {
+      slider.value = '33';
+      slider.dispatchEvent(new Event('input'));
+    });
+    assert.equal(await page.locator('#fl-alt').textContent(), '—');
+    assert.equal(await page.locator('#fl-cursor').textContent(), '00:02:13Z');
+    await page.locator('.flight-log-add').click();
+    assert.match(await page.locator('#fl-markAt').innerText(), /00:02:13Z.*Time only/);
+    await page.locator('[data-log=cancelMark]').click();
+    await page.locator('[data-log=onlyMarks]').click();
+    assert.equal(await events.locator('button').count(), 1);
+    await events.getByText('Outage note').click();
+    assert.equal(await page.locator('#fl-alt').textContent(), '—');
+    await page.locator('[data-log=allEvents]').click();
+    assert.ok(await events.getByText(/Pause/).isVisible());
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkProfileWindow() {
   const page = await createPage(1280, 840);
   await page.addInitScript(() => localStorage.setItem('navplannerMapSourceMode', 'offline'));
   await page.goto(origin);
   const results = await page.evaluate(async () => {
-    const { createLogProfile } = await import('/pages/log-profile.js');
+    const { createLogProfile, comparisonTimeline } = await import('/pages/log-profile.js');
+    const explicit = [{ time: 1 }, { time: 2, breakBefore: true }];
+    const descending = comparisonTimeline([{ time: 3 }, { time: 2, breakBefore: true }, { time: 1 }]);
+    const broken = comparisonTimeline(explicit).startsRun(...explicit)
+      && descending.startsRun(descending.points[1], descending.points[2])
+      && !descending.startsRun(descending.points[0], descending.points[1]);
     const host = document.createElement('div');
     host.style.width = '420px';
     document.body.append(host);
     const profile = createLogProfile({ host, t: key => key, onTime() {} });
-    const points = Array.from({ length: 32769 }, (_, time) => ({
-      time, segment: time < 16384 ? 1 : 2, altitudeM: time, speedMps: 200, source: 'import',
+    const points = Array.from({ length: 86400 }, (_, time) => ({
+      time, segment: time < 43200 ? 1 : 2, altitudeM: time, speedMps: 200, source: 'import',
     }));
-    profile.render({ points, events: [], summary: { started: 0, ended: 32768 } },
-      { metric: true, gapLimit: 15, boundaries: [] });
+    profile.render({ points, events: [], summary: { started: 0, ended: 86399 } },
+      { metric: true, gapLimit: 15, boundaries: [], compareFR24: true, fr24: points });
     const plot = host.querySelector('.flight-log-plot');
     const path = () => plot.querySelector('path.is-altitude').getAttribute('d');
     const axis = () => plot.querySelector('.flight-log-axes .is-altitude').textContent;
@@ -627,13 +808,16 @@ async function checkProfileWindow() {
     for (let i = 0; i < 6; i++) zoom();
     await new Promise(requestAnimationFrame);
     const zoomed = path();
+    const referenceBytes = plot.querySelector('path.is-comparison').getAttribute('d').length;
     const sameScale = maximum === axis();
     profile.resetZoom();
     const restored = all === path();
     profile.clear();
     host.remove();
-    return { sameScale, restored, bytes: zoomed.length, segments, normalStep, shiftedStep };
+    return { sameScale, restored, bytes: zoomed.length, referenceBytes, broken, segments, normalStep, shiftedStep };
   });
+  assert.ok(results.broken, 'explicit reference break lost, zoomed comparison bytes: ' + results.referenceBytes);
+  assert.ok(results.referenceBytes > 0 && results.referenceBytes < 2048, 'unbounded comparison path: ' + results.referenceBytes);
   assert.ok(results.sameScale && results.restored, 'zoom must not rescale Y or change the reset overview');
   assert.ok(results.bytes > 0 && results.bytes < 2048, 'incorrect visible profile size: ' + results.bytes);
   assert.equal(results.segments, 2, 'zoom bridged a segment break');
@@ -641,19 +825,53 @@ async function checkProfileWindow() {
   await page.close();
 }
 
+async function checkMapCorners(page) {
+  const issues = await page.evaluate(() => {
+    const map = document.getElementById('map').getBoundingClientRect();
+    const selectors = ['.map-overlay-control', '.track-history-control', '#logFix', '#logIndicator', '#logPinned',
+      '#mapCreditsToggle', '.leaflet-control-attribution', '#telemetryToggleBtn',
+      '.leaflet-control-zoom-in', '.leaflet-control-zoom-out'];
+    const boxes = [];
+    const problems = [];
+    for (const selector of selectors) {
+      const node = document.querySelector(selector);
+      if (!node?.getClientRects().length || getComputedStyle(node).visibility === 'hidden') continue;
+      const rect = node.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) continue;
+      if (rect.left < map.left - 1 || rect.right > map.right + 1 || rect.top < map.top - 1 || rect.bottom > map.bottom + 1) {
+        problems.push(selector + ' outside map');
+      }
+      for (const [other, box] of boxes) {
+        if (rect.left < box.right && rect.right > box.left && rect.top < box.bottom && rect.bottom > box.top) {
+          problems.push(selector + ' overlaps ' + other);
+        }
+      }
+      boxes.push([selector, rect]);
+    }
+    const minus = document.querySelector('.leaflet-control-zoom-out').getBoundingClientRect();
+    if (map.right - minus.right > 16 || map.bottom - minus.bottom > 16) problems.push('zoom moved from right corner');
+    return problems;
+  });
+  assert.deepEqual(issues, []);
+}
+
 async function checkLocationReadouts() {
   const page = await createPage(375, 667, { isMobile: true, hasTouch: true });
   await nativeLayout(page, 'phone');
+  // Hold the first Aero style load to exercise the real source credits at
+  // startup without contacting a map provider or triggering raster fallback.
+  await page.route('https://tiles.openfreemap.org/styles/**', () => {});
   await page.addInitScript(() => {
-    localStorage.setItem('navplannerMapSourceMode', 'offline');
     let settings = { metric: false, power: 'auto', liveActivity: true };
     window.locationCommands = [];
+    window.monitorFlags = [];
     window.lockSettings = null;
     window.fixOffset = 0;
     let checking = false;
-    window.webkit = { messageHandlers: { flightLog: { async postMessage(payload) {
+    window.logBridge = async function(payload) {
       const cmd = JSON.parse(payload);
       window.locationCommands.push(cmd.action);
+      if (cmd.action === 'status') window.monitorFlags.push(Boolean(cmd.monitor));
       if (cmd.action === 'list') return '{"records":[]}';
       if (cmd.action === 'takeLink') return '{}';
       if (cmd.action === 'settings') {
@@ -667,14 +885,43 @@ async function checkLocationReadouts() {
       return JSON.stringify({ device: { capable: true, receiver: 'builtIn', receiving: checking,
         authorization: 'precise', supportsLiveActivities: true }, settings, checking,
         observation: checking ? observation : undefined });
-    } } } };
+    };
   });
   try {
     await page.goto(origin);
+    await page.waitForFunction(() => document.querySelector('.leaflet-control-attribution')?.textContent.includes('OpenFreeMap'));
+    const unlabelled = await page.evaluate(async () => {
+      const { TRANSLATIONS } = await import('/shared/translations.js');
+      const keys = {
+        '.track-history-undo': 'query.undoTrack',
+        '.track-history-redo': 'query.redoTrack',
+        '.track-history-clear': 'query.clearAllTrack',
+        '.leaflet-control-zoom-in': 'map.zoomIn',
+        '.leaflet-control-zoom-out': 'map.zoomOut',
+        '#mapCreditsToggle': 'map.credits',
+      };
+      return Object.keys(keys).filter(selector => {
+        const node = document.querySelector(selector);
+        const label = TRANSLATIONS[keys[selector]]?.[document.documentElement.lang];
+        return !label || node?.getAttribute('aria-label') !== label || node.title !== label;
+      });
+    });
+    assert.deepEqual(unlabelled, [], 'map tools must have localised names on first paint');
+    await checkMapCorners(page);
     await page.locator('[data-mobile-tab="log"]').first().click();
     const fix = page.locator('#logFix');
     await page.waitForFunction(() => document.querySelector('#fl-fixH').textContent.includes('4.3'));
     assert.match(await fix.innerText(), /6\.1 m/);
+    const reading = await page.locator('#fl-accuracy').innerText();
+    await page.locator('[data-log-mode=logbook]').click();
+    await page.waitForFunction(() => window.locationCommands.includes('stopPreview'));
+    await page.evaluate(() => { window.monitorFlags = []; });
+    await page.waitForFunction(() => window.monitorFlags.length >= 2);
+    const bookFlags = await page.evaluate(() => window.monitorFlags.slice());
+    await page.locator('[data-log-mode=record]').click();
+    await page.waitForFunction(() => document.querySelector('#fl-fixH').textContent.includes('4.3'));
+    assert.ok(!bookFlags.some(Boolean), 'logbook renewed precise position: ' + bookFlags);
+    assert.match(reading, /4\.3 m.*6\.1 m/, 'observation-only readings must agree with the map');
     assert.doesNotMatch(await fix.innerText(), /179|MSL|HAE/);
     assert.equal(await page.locator('#logSection > .section-label, details#fl-preflight, #logMain > .section-label').count(), 0);
     assert.ok(await page.locator('#fl-preflight').isVisible());
@@ -683,10 +930,20 @@ async function checkLocationReadouts() {
       await page.locator('#fl-preflight [data-log-setting=' + key + ']').check();
     }
     assert.match(await fix.innerText(), /0\.00000° -179\.12500°/);
-    assert.match(await fix.innerText(), /MSL -2\.0 m · HAE 12\.5 m/);
+    assert.match(await fix.innerText(), /MSL -2\.0 m\s+HAE 12\.5 m/);
+    assert.equal(await page.locator('#fl-fixHeight span').count(), 2);
     assert.ok(!await page.locator('[data-log-setting=lockCoordinates]').isChecked());
     assert.ok(!await page.locator('[data-log-setting=lockAltitude]').isChecked());
+    await checkMapCorners(page);
+    await page.locator('#mapCreditsToggle').click();
+    await page.locator('.leaflet-control-attribution a[href*="openstreetmap.org"]').waitFor();
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.leaflet-control-attribution').isVisible(), false);
     await snapshot(page, 'phone-raw-position');
+    await page.locator('#mobilePanelDragHandle').click();
+    await page.waitForFunction(() => document.body.dataset.mobilePanel === 'expanded');
+    await page.waitForTimeout(300);
+    await checkMapCorners(page);
     await page.evaluate(() => { window.fixOffset = -40; });
     await page.waitForFunction(() => document.querySelector('#fl-fixH').textContent.includes('—'));
     assert.doesNotMatch(await fix.innerText(), /179|MSL|HAE/);
@@ -708,6 +965,209 @@ async function checkLocationReadouts() {
   }
 }
 
+async function checkPositionPermissionAndLayout() {
+  for (const [device, width, height, scale, language] of [
+    ['phone', 320, 700, 1.2, 'en'], ['pad', 820, 1180, 1, 'zh-Hans'],
+  ]) {
+    const page = await createPage(width, height, { isMobile: true, hasTouch: true });
+    await nativeLayout(page, device, scale);
+    await page.addInitScript(language => {
+      localStorage.setItem('navplannerLanguageMode', language);
+      localStorage.setItem('navplannerMapSourceMode', 'offline');
+      window.permission = 'precise';
+      window.monitors = [];
+      window.stops = 0;
+      let checking = false;
+      window.logBridge = async body => {
+        const cmd = JSON.parse(body);
+        if (cmd.action === 'takeLink') return '{}';
+        if (cmd.action === 'list') return '{"records":[]}';
+        if (cmd.action === 'status') window.monitors.push(Boolean(cmd.monitor));
+        if (cmd.monitor && window.permission === 'precise') checking = true;
+        if (cmd.action === 'stopPreview') { checking = false; window.stops++; }
+        return JSON.stringify({
+          device: { capable: true, authorization: window.permission, receiver: 'builtIn', receiving: checking },
+          settings: { metric: false, power: 'auto', mapAltitude: true, mapCoordinates: true },
+          checking, observation: checking ? { time: Date.now() / 1000, horizontalM: 130, verticalM: 12.3,
+            altitudeM: 12345.6, ellipsoidM: 12356.1, lat: -20.1, lon: -179.77 } : null,
+        });
+      };
+    }, language);
+    try {
+      await page.goto(origin);
+      await page.locator('[data-mobile-tab=log]:visible, #detailLogTab:visible').first().click();
+      await page.waitForFunction(() => document.querySelector('#fl-accuracy').textContent.includes('130.0'));
+      const layout = await page.evaluate(() => {
+        const height = document.querySelector('#fl-fixHeight');
+        const grid = document.querySelector('#fl-signal-details');
+        const clipped = [...document.querySelectorAll('#fl-ready .log-card-head, #fl-auth, #fl-ready, #logFix, #fl-fixHeight')]
+          .filter(n => n.offsetWidth && n.scrollWidth > n.clientWidth + 1).map(n => n.id || n.className);
+        const title = document.querySelector('#fl-device .log-card-title');
+        if (title.scrollWidth > title.clientWidth + 1) clipped.push('live title');
+        return { clipped, labelCount: height.children.length, columns: getComputedStyle(grid).gridTemplateColumns.split(' ').length,
+          units: [...height.children].every(label => getComputedStyle(label).whiteSpace === 'nowrap'),
+          heightText: height.textContent, valid: document.querySelector('#fl-auth').classList.contains('is-good') };
+      });
+      assert.deepEqual(layout.clipped, [], device + ' clipped readouts');
+      assert.ok(!layout.valid, 'raw observation should not report an accepted fix');
+      assert.equal(layout.labelCount, 2);
+      assert.ok(layout.units && !layout.heightText.includes('·'));
+      if (device === 'pad') assert.equal(layout.columns, 2);
+      await checkMapCorners(page);
+      if (device === 'pad') continue;
+      await page.evaluate(() => { window.permission = 'denied'; });
+      await page.waitForFunction(() => window.stops > 0);
+      assert.equal(await page.locator('#fl-fixHeight').textContent(), '');
+      await page.evaluate(() => { window.monitors = []; });
+      await page.waitForFunction(() => window.monitors.length >= 1);
+      assert.equal(await page.evaluate(() => window.monitors.some(Boolean)), false);
+      await page.evaluate(() => { window.permission = 'precise'; });
+      await page.waitForFunction(() => document.querySelector('#fl-fixHeight').textContent.includes('12345'));
+    } finally {
+      await page.close();
+    }
+  }
+}
+
+async function checkPlanAttachment() {
+  const page = await createPage(1400, 930);
+  await page.addInitScript(() => {
+    localStorage.setItem('navplannerMapSourceMode', 'offline');
+    localStorage.setItem('navplannerLanguageMode', 'en');
+    window.starts = [];
+    window.logBridge = async body => {
+      const cmd = JSON.parse(body);
+      if (cmd.action === 'list') return '{"records":[]}';
+      if (cmd.action === 'takeLink') return '{}';
+      if (cmd.action === 'start') window.starts.push(cmd);
+      return JSON.stringify({ device: { capable: true, authorization: 'notDetermined', receiver: 'builtIn' } });
+    };
+  });
+  try {
+    await page.goto(origin);
+    const setPlan = async arrival => page.evaluate(async arrival => {
+      const app = await import('/app.js');
+      app.setDetailTab('settings');
+      app.state.currentRouteAirports = { departure: 'ZSPD', arrival };
+      app.state.currentRoutePayload = !arrival ? null : { points: [
+        { lat: 31, lon: 121 }, { lat: 35, lon: 123 },
+        arrival === 'ZBAA' ? { lat: 40, lon: 116 } : { lat: 36, lon: 140 },
+      ] };
+      app.setDetailTab('log');
+    }, arrival);
+    await setPlan('ZBAA');
+    await page.locator('#fl-meta summary').click();
+    const attach = page.locator('#fl-attach');
+    const start = page.locator('#fl-ready [data-log=start]');
+    await page.locator('#fl-link strong').click();
+    assert.equal(await page.locator('#fl-arrival').inputValue(), 'ZBAA');
+    await setPlan('RJTT');
+    const original = await page.locator('#fl-link').innerText();
+    await page.evaluate(async () => (await import('/app.js')).applyLanguageMode('zh-Hans'));
+    assert.match(await page.locator('#fl-link').innerText(), /ZSPD.*ZBAA.*重新关联/);
+    await start.click();
+    await page.waitForFunction(() => window.starts.length === 1);
+    const request = await page.evaluate(() => window.starts[0]);
+    assert.deepEqual([request.departure, request.arrival, request.plan.at(-1)], ['ZSPD', 'ZBAA', { lat: 40, lon: 116 }]);
+    assert.match(original, /ZSPD.*ZBAA.*reselect/);
+    assert.deepEqual(request.plan, [{ lat: 31, lon: 121 }, { lat: 35, lon: 123 }, { lat: 40, lon: 116 }]);
+    await page.locator('#fl-departure').fill('ZSSS');
+    await page.locator('#fl-link strong').click();
+    await page.locator('#fl-link strong').click();
+    assert.equal(await page.locator('#fl-departure').inputValue(), 'ZSSS');
+    assert.equal(await page.locator('#fl-arrival').inputValue(), 'RJTT');
+    await setPlan('');
+    assert.ok(await attach.isVisible() && await attach.isChecked());
+    await start.click();
+    await page.waitForFunction(() => window.starts.length === 2);
+    const second = await page.evaluate(() => window.starts[1]);
+    assert.deepEqual([second.departure, second.arrival, second.plan.at(-1)], ['ZSSS', 'RJTT', { lat: 36, lon: 140 }]);
+    await page.locator('#fl-link strong').click();
+    assert.equal(await page.locator('#fl-departure').inputValue(), 'ZSSS');
+    assert.equal(await page.locator('#fl-arrival').inputValue(), '');
+    assert.ok(!await attach.isVisible());
+  } finally {
+    await page.close();
+  }
+}
+
+async function checkLogbookReturn(mobile = false) {
+  const page = mobile ? await createPage(390, 844, { isMobile: true, hasTouch: true }) : await createPage(1450, 900);
+  if (mobile) await nativeLayout(page, 'phone');
+  await page.addInitScript(() => {
+    localStorage.setItem('navplannerMapSourceMode', 'offline');
+    localStorage.setItem('navplannerLanguageMode', 'en');
+    const records = Array.from({ length: 70 }, (_, i) => ({
+      id: 'trip-' + i, flight: 'QA' + i, started: i ? 1700000000 - i : 1768000000,
+      state: 'finished', count: 1, segments: 1, duration: 0, plan: [],
+    }));
+    window.logBridge = async body => {
+      const cmd = JSON.parse(body);
+      if (cmd.action === 'list') return JSON.stringify({ records });
+      if (cmd.action === 'footprints') return JSON.stringify({
+        tracks: records.map(row => ({ ...row, segments: [[{ lat: 30, lon: 110 }]] })),
+      });
+      if (cmd.action !== 'open') return '{}';
+      const summary = records.find(row => row.id === cmd.id);
+      const points = [{ time: summary.started, lat: 30, lon: 110, segment: 1, source: 'import' }];
+      return JSON.stringify({ revision: summary.id, record: { summary, points, events: [], pressure: [] } });
+    };
+  });
+  try {
+    await page.goto(origin);
+    await page.locator(mobile ? '[data-mobile-tab=log]:visible' : '#detailLogTab').first().click();
+    await page.locator('.log-lib-more').click();
+    const card = page.locator('[data-flight-id="trip-61"] .log-flight-open');
+    await card.evaluate(el => el.scrollIntoView({ block: 'center' }));
+    const before = await card.boundingBox();
+    await card.click();
+    await page.locator('#fl-review-actions [data-log=new]').click();
+    await page.locator('#logMain[aria-busy]').waitFor({ state: 'hidden' });
+    const after = await card.boundingBox();
+    const issues = [];
+    if (!after || Math.abs(after.y - before.y) > 3) issues.push('card moved ' + before.y + ' → ' + after?.y);
+    if (!await card.evaluate(el => document.activeElement === el)) issues.push('card lost focus');
+    await page.locator('.log-manage').click();
+    await page.locator('.log-manage-menu select').last().selectOption('2026');
+    await page.locator('.log-manage').click();
+    const clear = page.locator('.log-lib-filter-row button').filter({ hasText: '2026' });
+    if (!await clear.isVisible()) issues.push('invisible year filter');
+    const footprints = page.locator('[data-log=footprints]');
+    if (!/all/i.test(await footprints.innerText())) issues.push('all-flight scope missing');
+    await footprints.click();
+    await page.locator('#fl-footprintHint').waitFor();
+    assert.match(await page.locator('#fl-footprintHint').innerText(), /70/);
+    await footprints.click();
+    if (/Showing .*70/.test(await page.locator('#globalToastHost').innerText())
+        || await page.locator('#fl-footprintHint').isVisible()) issues.push('stale footprint message');
+    if (await clear.isVisible()) {
+      await clear.click();
+      assert.equal(await page.locator('.log-flight-card').count(), 50);
+      assert.ok(!await clear.isVisible());
+    }
+    assert.deepEqual(issues, []);
+  } finally {
+    await page.close();
+  }
+}
+
+async function checkMarkInterruption(page, kind, text) {
+  const input = page.locator('#fl-markNote');
+  await page.locator('#fl-live-actions [data-log=mark]').click();
+  await page.locator('[data-log-quickmark=' + kind + ']').click();
+  await input.fill(text);
+  await input.evaluate(el => el.setSelectionRange(2, 5, 'backward'));
+  const before = await input.boundingBox();
+  await page.locator('#fl-live-actions [data-log=finish]').click();
+  await page.locator('#fl-confirm [data-log=cancel]').click();
+  const result = await input.evaluate(el => ({
+    value: el.value, visible: Boolean(el.offsetWidth), focused: document.activeElement === el,
+    selection: [el.selectionStart, el.selectionEnd, el.selectionDirection],
+  }));
+  assert.deepEqual(result, { value: text, visible: true, focused: true, selection: [2, 5, 'backward'] });
+  assert.ok(Math.abs((await input.boundingBox()).y - before.y) <= 3, 'mark editor moved after cancelling finish');
+}
+
 async function checkStartHandoff() {
   const page = await createPage(1400, 930);
   await page.addInitScript(() => {
@@ -716,7 +1176,7 @@ async function checkStartHandoff() {
     const points = [0, 1].map(lon => ({ lat: 0, lon, time: 100 + lon, segment: 1, speedMps: 150, altitudeM: 10000 }));
     window.authorizing = false;
     window.started = false;
-    window.webkit = {messageHandlers: {flightLog: { async postMessage(payload) {
+    window.logBridge = async function(payload) {
       const {action} = JSON.parse(payload);
       if (action === 'start') window.authorizing = true;
       if (action === 'takeLink') return '{}';
@@ -727,7 +1187,7 @@ async function checkStartHandoff() {
         device: { capable: true, receiver: 'builtIn', authorization: window.started ? "precise" : 'notDetermined' },
         settings: { power: 'auto', offline: false, metric: false },
       });
-    }}}};
+    };
   });
   await page.goto(origin);
   await page.locator('#detailLogTab').click();
@@ -863,6 +1323,36 @@ async function checkTabPanelSize() {
   }
 }
 
+async function checkBadgeWidth(page, expected) {
+  const result = await page.locator('#logIndicator').evaluate(async hud => {
+    const wrap = document.querySelector('.map-wrap');
+    const old = wrap.getAttribute('style');
+    const clipped = [];
+    const settle = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    try {
+      for (const width of [196, 218, 311, 320, 375]) {
+        wrap.style.width = (width + 2) + 'px';
+        for (const height of [170, 255]) {
+          wrap.style.height = height + 'px';
+          await settle();
+          const badge = hud.querySelector('.log-hud-badge');
+          const box = hud.getBoundingClientRect();
+          if (badge.scrollWidth > badge.clientWidth + 1 || hud.scrollWidth > hud.clientWidth + 1
+              || hud.lastElementChild.getBoundingClientRect().right > box.right + 1) {
+            clipped.push([width, height]);
+          }
+        }
+      }
+      return { clipped, text: hud.querySelector('.log-hud-badge').innerText };
+    } finally {
+      if (old == null) wrap.removeAttribute('style');
+      else wrap.setAttribute('style', old);
+      await settle();
+    }
+  });
+  assert.deepEqual(result, { clipped: [], text: expected });
+}
+
 async function checkCompactHUD(page) {
   async function check(label) {
     await page.waitForTimeout(180);
@@ -907,6 +1397,11 @@ async function checkCompactHUD(page) {
   assert.ok(inset.length && inset.every(value => value >= 10), 'notch/rounded corner inset: ' + inset);
   await page.setViewportSize({ width: 375, height: 667 });
   await page.locator('.mobile-bottom-tabs').waitFor();
+  // Keep all synthetic map heights inside the map row, not under the handle.
+  if (await page.locator('body[data-mobile-panel="expanded"]').count()) {
+    await page.locator('#mobilePanelDragHandle').click();
+  }
+  await page.waitForFunction(() => document.querySelector('.map-wrap').clientHeight >= 340);
   // Force the actual map container (not the screen breakpoint) into the
   // narrow bands. A toast must not cover the recording switch target.
   for (const width of [310, 218, 196]) {
@@ -941,7 +1436,27 @@ async function checkCompactHUD(page) {
     assert.equal(placement.padding, '5px', width + ': narrow container padding was overridden');
     assert.ok(placement.inside && !placement.collides, width + ': HUD outside map or under toast');
     if (width <= 218) assert.ok(Math.abs(placement.inset - 4) < 1, width + ': wrong HUD edge inset');
+    await page.evaluate(() => document.querySelector('#globalToastHost').replaceChildren());
+    for (const height of [144, 222, 340]) {
+      await page.locator('.map-wrap').evaluate((node, h) => { node.style.height = h + 'px'; }, height);
+      await page.waitForFunction(h => document.querySelector('#map').dataset.mapHeightBand ===
+        (h < 220 ? 'tight' : h < 340 ? 'compact' : 'normal'), height);
+      await checkMapCorners(page);
+      await page.locator('#mapCreditsToggle').click();
+      await page.locator('#mapCredits').waitFor();
+      assert.ok(await page.locator('#logIndicator').isVisible());
+      await checkMapCorners(page);
+      await page.keyboard.press('Escape');
+    }
   }
+  await page.locator('#fl-map-controls [data-log=keepMap]').click();
+  await page.locator('button[data-mobile-tab=airport]').click();
+  await page.locator('#logPinned').waitFor();
+  await page.locator('.map-wrap').evaluate(node => { node.style.height = '120px'; });
+  await page.waitForFunction(() => document.querySelector('#map').dataset.mapHeightBand === 'tight');
+  await checkMapCorners(page);
+  await page.locator('#logPinned button').last().click();
+  await page.locator('button[data-mobile-tab=log]').click();
   await page.evaluate(() => {
     const map = document.querySelector('.map-wrap');
     map.style.width = '';
@@ -953,9 +1468,13 @@ async function checkCompactHUD(page) {
 async function checkCockpit(width, height, language) {
   const mobile = width < 540;
   const page = await createPage(width, height, { hasTouch: true, isMobile: mobile });
-  if (mobile) await nativeLayout(page, 'phone');
+  if (mobile) {
+    await nativeLayout(page, 'phone');
+    await page.route('https://tiles.openfreemap.org/styles/**', () => {});
+  } else {
+    await page.addInitScript(() => localStorage.setItem('navplannerMapSourceMode', 'offline'));
+  }
   await page.addInitScript(language => {
-    localStorage.setItem('navplannerMapSourceMode', 'offline');
     localStorage.setItem('navplannerLanguageMode', language);
     localStorage.setItem('navplannerThemeMode', 'day');
     const started = Date.now() / 1000 - 30;
@@ -971,12 +1490,13 @@ async function checkCockpit(width, height, language) {
     window.pauses = 0;
     window.savedMarks = 0;
     window.openOffsets = [];
-    window.webkit = { messageHandlers: { flightLog: { async postMessage(body) {
+    window.logBridge = async function(body) {
       const { action, offset = 0 } = JSON.parse(body);
       if (action === 'takeLink') return '{}';
       if (action === 'list') return JSON.stringify({ records: [active], activeId: active.id });
       if (action === 'pause') { active.state = 'paused'; window.pauses++; }
       if (action === 'mark') window.savedMarks++;
+      if (action === 'annotate') window.annotation = JSON.parse(body);
       if (action === 'resume') active.state = 'recording';
       if (action === 'open') {
         window.openOffsets.push(offset);
@@ -985,8 +1505,8 @@ async function checkCockpit(width, height, language) {
           record: { summary: active, points: points.slice(offset), pressure: [], events: [] },
         });
       }
-      return JSON.stringify({ active, latest: points.at(-1), device, settings, markTime: started + 5 });
-    } } } };
+      return JSON.stringify({ active, latest: points.at(-1), device, settings, markTime: started + 5, markId: 'preset-id' });
+    };
   }, language);
   const tab = name => page.locator(mobile ? '.mobile-bottom-tab[data-mobile-tab=' + name + ']'
     : '.detail-mode-tab[data-detail-tab=' + name + ']');
@@ -1009,6 +1529,7 @@ async function checkCockpit(width, height, language) {
   await tab('log').click();
   await page.locator('#fl-live-actions').waitFor();
   await aligned('#fl-live-actions', 3);
+  if (language === 'en') await checkBadgeWidth(page, 'WAIT');
   await action('finish').click();
   await aligned('#fl-confirm .log-btn-row', 3);
   // A fix received while confirmation is open must remove the discard option.
@@ -1020,10 +1541,12 @@ async function checkCockpit(width, height, language) {
   await action('resume').waitFor();
   assert.equal(await page.evaluate(() => window.pauses), 1);
   await aligned('#fl-live-actions', 2);
+  if (language === 'en') await checkBadgeWidth(page, 'PAUSE');
   await action('resume').click();
   await action('pause').waitFor();
   await page.waitForFunction(() => document.querySelector('#fl-alt').textContent !== '—', null, { timeout: 8000 });
   assert.equal(await page.evaluate(() => window.openOffsets.at(-1)), 1, 'resume should only load deltas');
+  if (language === 'en') await checkBadgeWidth(page, 'REC');
   if (mobile) {
     await page.evaluate(() => document.querySelector('.detail-panel').scrollTop = 0);
     await checkCompactHUD(page);
@@ -1031,21 +1554,29 @@ async function checkCockpit(width, height, language) {
   await action('finish').click();
   await aligned('#fl-confirm .log-btn-row', 2);
   await action('cancel').click();
-  await action('mark').click();
-  await page.locator('[data-log-quickmark=custom]').click();
-  await page.locator('#fl-markNote').fill('Not saving this');
+  await checkMarkInterruption(page, 'custom', '  Not saving 这条 ✈  ');
   await page.locator('#fl-mark-close').click();
   assert.equal(await page.evaluate(() => window.savedMarks), 0);
-  await action('mark').click();
-  await page.locator('[data-log-quickmark=cruise]').click();
+  assert.equal(await page.locator('#fl-markNote').inputValue(), '');
+  await checkMarkInterruption(page, 'cruise', 'In progress');
   assert.equal(await page.evaluate(() => window.savedMarks), 1);
   await aligned('#fl-live-actions', 3);
-  await page.locator('#fl-markNote').fill('In progress');
   await tab('settings').click();
   await page.locator('#logIndicator').click();
   await page.locator('#fl-markNote').waitFor();
   assert.equal(await page.locator('#fl-markNote').inputValue(), 'In progress');
-  await page.locator('#fl-mark-close').click();
+  await tab('settings').click();
+  await page.locator('#logSettings [data-log=show]').click();
+  await page.locator('#fl-logbook').waitFor();
+  await page.locator('#logIndicator').click();
+  await action('pause').waitFor();
+  assert.ok(await page.locator('#fl-markNote').isVisible(), 'same flight should restore its draft');
+  assert.equal(await page.locator('#fl-markNote').inputValue(), 'In progress');
+  await action('add').click();
+  await page.waitForFunction(() => window.annotation);
+  assert.equal(await page.evaluate(() => window.annotation.markId), 'preset-id');
+  assert.equal(await page.evaluate(() => window.savedMarks), 1, 'resuming a preset must not create another mark');
+  assert.equal(await page.locator('#fl-markNote').inputValue(), '');
   await page.locator('#fl-details-box > summary').click();
   assert.ok(await page.locator('#fl-bgSession').isVisible(), 'background-session feedback is hidden during recording');
   await page.locator('#fl-details-box > summary').click();
@@ -1105,7 +1636,7 @@ async function checkLiveProfileLayout() {
       active.count = points.length;
     };
     window.profilePolls = 0;
-    window.webkit = { messageHandlers: { flightLog: { async postMessage(body) {
+    window.logBridge = async function(body) {
       const request = JSON.parse(body);
       const { action } = request;
       if (action === 'status') window.profilePolls++;
@@ -1120,7 +1651,7 @@ async function checkLiveProfileLayout() {
       if (action === 'list') return JSON.stringify({ records: [active] });
       if (action === 'takeLink') return '{}';
       return JSON.stringify({ active, latest: points.at(-1), device: { capable: true, authorization: 'precise' } });
-    } } } };
+    };
   });
   await page.goto(origin);
   await page.evaluate(() => {
@@ -1283,15 +1814,15 @@ async function checkLiveProfileLayout() {
 }
 
 async function checkLargeLibrary() {
-  const page = await createPage(1400, 900);
+  const page = await createPage(1400, 900, { timezoneId: 'America/Los_Angeles' });
   await page.addInitScript(() => {
     localStorage.setItem('navplannerMapSourceMode', 'offline');
     const records = Array.from({ length: 5000 }, (_, i) => ({
-      id: String(i), state: 'finished', started: 1700000000 + i, flight: 'FLT' + i, favorite: i === 4999,
+      id: String(i), state: 'finished', started: i ? 1700000000 + i : Date.UTC(2026, 0, 1, 1) / 1000, flight: 'FLT' + i, favorite: i === 4999,
     }));
-    window.webkit = { messageHandlers: { flightLog: { async postMessage(body) {
+    window.logBridge = async function(body) {
       return JSON.parse(body).action === 'list' ? JSON.stringify({ records }) : '{}';
-    } } } };
+    };
   });
   await page.goto(origin);
   await page.locator('#detailLogTab').click();
@@ -1301,6 +1832,22 @@ async function checkLargeLibrary() {
   assert.ok(initial <= 100);
   await page.locator('.log-lib-more').click();
   assert.equal(await cards.count(), initial * 2);
+  await page.locator('.log-manage').click();
+  const menu = page.locator('.log-manage-menu');
+  const years = menu.locator('select').last();
+  assert.ok((await years.locator('option').allTextContents()).includes('2025'), 'year should match local card date');
+  await years.selectOption('2025');
+  assert.equal(await cards.count(), 1);
+  await menu.locator('[data-library=multi]').click();
+  await cards.first().locator('.log-flight-open').click();
+  await years.selectOption('2023');
+  const review = menu.locator('.log-selection-review');
+  assert.match(await review.locator('summary').innerText(), /1.*1/);
+  await review.locator('summary').click();
+  await review.locator('.log-selection-list').getByText(/FLT0/).waitFor();
+  await menu.locator('[data-library=multi]').click();
+  await years.selectOption('');
+  await page.locator('.log-manage').click();
   await page.locator('.log-lib-search-row input').fill('FLT4999');
   assert.equal(await cards.count(), 1);
   assert.match(await cards.first().innerText(), /FLT4999/);
@@ -1319,7 +1866,7 @@ async function checkReviewWithoutPlayback() {
       { id: 'untimed', name: 'Untimed', count: 2, untimed: true, started: 0, ended: 0 },
       { id: 'single', name: 'Single fix', count: 1, started: 100, ended: 100 },
     ].map(record => ({ state: 'finished', segments: 1, plan: [], ...record }));
-    window.webkit = { messageHandlers: { flightLog: { async postMessage(body) {
+    window.logBridge = async function(body) {
       const command = JSON.parse(body);
       if (command.action === 'list') return JSON.stringify({ records, bytes: 0 });
       if (command.action !== 'open') return '{}';
@@ -1330,7 +1877,7 @@ async function checkReviewWithoutPlayback() {
       }));
       const events = [{ time: summary.started, kind: 'mark', text: 'Checkpoint', sampleIndex: 0 }];
       return JSON.stringify({ revision: summary.id, record: { summary, points, events, pressure: [] } });
-    } } } };
+    };
   });
   try {
     await page.goto(origin);
@@ -1368,7 +1915,7 @@ async function checkRaces() {
     const device = { capable: false };
     let settings = { metric: false, power: 'auto' };
     window.opens = [];
-    window.webkit = { messageHandlers: { flightLog: { async postMessage(raw) {
+    window.logBridge = async function(raw) {
       const data = JSON.parse(raw);
       if (data.action === 'list') return JSON.stringify({ records, bytes: 0 });
       if (data.action === 'takeLink') return '{}';
@@ -1393,7 +1940,7 @@ async function checkRaces() {
         await new Promise(resolve => { window.releaseStatus = resolve; });
       }
       return snapshot;
-    } } } };
+    };
   });
   await page.goto(origin);
   await page.locator('#detailLogTab').click();
@@ -1453,7 +2000,7 @@ async function checkDeviceBridge() {
     const active = { id: 'test', state: 'paused', started: 1000, duration: 30, count: 0, segments: 0, plan: [] };
     const settings = { power: 'best', offline: true, metric: false, liveActivity: false };
     window.logCommands = [];
-    window.webkit = { messageHandlers: { flightLog: { async postMessage(body) {
+    window.logBridge = async function(body) {
       const command = JSON.parse(body);
       window.logCommands.push(command.action);
       if (command.action === 'takeLink') return '{}';
@@ -1463,7 +2010,7 @@ async function checkDeviceBridge() {
       });
       if (command.action === 'permissions') settings.metric = true;
       return JSON.stringify({ active, settings, device: { capable: true, receiver: 'wifiOnly', authorization: 'denied' } });
-    } } } };
+    };
   });
   await page.goto(origin);
   await page.locator('#logIndicator').click();
@@ -1479,6 +2026,7 @@ async function checkDeviceBridge() {
 try {
   await checkTabPanelSize();
   await checkProfileWindow();
+  await checkQualityAndIsolatedFixes();
   await checkLiveProfileLayout();
   await checkCockpit(375, 667, 'zh-Hans');
   await checkCockpit(1366, 1024, 'en');
@@ -1486,8 +2034,13 @@ try {
   await checkRaces();
   await checkReviewWithoutPlayback();
   await checkLibrary();
+  await checkExportRevision();
   await checkReviewBoundaries();
   await checkLocationReadouts();
+  await checkPositionPermissionAndLayout();
+  await checkPlanAttachment();
+  await checkLogbookReturn();
+  await checkLogbookReturn(true);
   await checkStartHandoff();
   await checkDeviceBridge();
   assert.deepEqual(errors, []);

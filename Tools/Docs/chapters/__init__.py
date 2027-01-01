@@ -5,6 +5,8 @@ from __future__ import annotations
 from html import escape
 from typing import Iterable, Sequence
 
+from .validation_counts import TOTAL
+
 # Canonical 8 PaperBanana figures (aligned with docs-visuals & docs-research #48/#49)
 FIGURES_META = [
     {
@@ -102,8 +104,8 @@ FIGURES_META = [
         "reader_anchor": "validation-release-sec-01",
         "title_zh": "图 8 · 九层验证矩阵与三端同库公开发布流水线",
         "title_en": "Fig. 8 · Nine-Layer Validation Matrix & Tri-Platform Release Pipeline",
-        "subtitle_zh": "178 项全库测试 + 38 项 Parity + Playwright + Xcode · 单库 SHA-256 隔离封包 · RENAME_SWAP 原子发布",
-        "subtitle_en": "178 Full-DB Tests + 38 Parity Cases + Playwright + Xcode · Single-DB SHA-256 Staging · RENAME_SWAP Atomic Publish",
+        "subtitle_zh": f"{TOTAL} 项全库测试 + 38 项 Parity + Playwright + Xcode · 单库 SHA-256 隔离封包 · RENAME_SWAP 原子发布",
+        "subtitle_en": f"{TOTAL} Full-DB Tests + 38 Parity Cases + Playwright + Xcode · Single-DB SHA-256 Staging · RENAME_SWAP Atomic Publish",
     },
 ]
 

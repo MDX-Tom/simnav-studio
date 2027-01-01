@@ -194,18 +194,19 @@ export function startsSegment(a, b) {
   return a.segment !== b.segment || a.source !== b.source || a.time > b.time;
 }
 
-// FR24 has no recorder segment IDs. Respect the feed's own cadence instead
-// of applying the recorder's sampling interval to a sparse comparison.
+// Use explicit query breaks when present. Otherwise respect the feed's own
+// cadence instead of applying the recorder interval to sparse comparisons.
 // Use the same breaks on both surfaces; never sort across a discontinuity.
 export function comparisonTimeline(samples) {
   const hasTime = point => Number.isFinite(point?.time);
   const first = samples.find(hasTime)?.time;
   const last = samples.findLast(hasTime)?.time;
-  const points = last < first ? samples.slice().reverse() : samples;
+  const reversed = last < first;
+  const points = reversed ? samples.slice().reverse() : samples;
   const intervals = [];
   const stride = Math.max(1, Math.floor(points.length / 256));
   for (let i = 1; i < points.length; i += stride) {
-    if (!hasTime(points[i]) || !hasTime(points[i - 1])) continue;
+    if (!hasTime(points[i]) || !hasTime(points[i - 1]) || explicitBreak(points[i - 1], points[i])) continue;
     const interval = points[i].time - points[i - 1].time;
     if (interval > 0) intervals.push(interval);
   }
@@ -213,14 +214,21 @@ export function comparisonTimeline(samples) {
   const typical = intervals[Math.floor((intervals.length - 1) / 2)] ?? Infinity;
   const limit = Math.max(15, typical * 4);
   const timed = first !== last || intervals.length > 0;
+  function explicitBreak(a, b) {
+    // A break belongs to the edge before a point in the original feed,
+    // even if playback is newest-first and we reverse the view.
+    const laterInFeed = reversed ? a : b;
+    return startsSegment(a, b) || a.segment_id !== b.segment_id
+      || laterInFeed.breakBefore === true || laterInFeed.break_before === true;
+  }
   function startsRun(a, b) {
-    return startsSegment(a, b) || (timed && (!hasTime(a) || !hasTime(b) || b.time - a.time > limit));
+    return explicitBreak(a, b) || (timed && (!hasTime(a) || !hasTime(b) || b.time - a.time > limit));
   }
   return { points, timed, first: Math.min(first, last), startsRun };
 }
 
 function cabinAltitudeCurve(samples, boundaries, secondsPerColumn, timeFor, altitudeUnit, prior, bounds) {
-  let next = 0;
+  let next = bounds?.first ? timeBound(boundaries, samples[bounds.first]?.time) : 0;
   // Cabin pressure has its own clock. A lost position doesn't invalidate it.
   return reduceCurve(samples, secondsPerColumn, timeFor, sample => {
     const meters = isaCabinAltitudeMeters(sample?.hPa);
@@ -231,19 +239,63 @@ function cabinAltitudeCurve(samples, boundaries, secondsPerColumn, timeFor, alti
   }, prior, bounds);
 }
 
-function comparisonCurve(samples, span, secondsPerColumn, altitude, untimed) {
-  if (!samples?.length || !span) return null;
-  const timeline = comparisonTimeline(samples);
-  const { points, first, startsRun } = timeline;
-  const timed = timeline.timed && !untimed;
+// Build the full-flight scale once, then reduce only the visible window on
+// zoom. Each monotone range is searched separately after a reference clock
+// rollback. Invalid times remain hard breaks, never joined across a window.
+function referenceCurve(samples, span, seconds, altitudeUnit, bySample, isPlan) {
+  const timeline = isPlan ? null : comparisonTimeline(samples);
+  const points = timeline?.points ?? samples;
+  const timed = isPlan || (timeline.timed && !bySample);
+  const axis = isPlan ? profileAxis(samples) : null;
+  const startsRun = timeline?.startsRun ?? (() => false);
+  const valueFor = point => {
+    if (isPlan) return Number.isFinite(point?.altitudeFt) ? point.altitudeFt * 0.3048 * altitudeUnit : null;
+    if (!Number.isFinite(point?.altitudeM) || (point.verticalM != null && point.verticalM <= 0)) return null;
+    return point.altitudeM * altitudeUnit;
+  };
   function timeFor(point, i) {
+    if (axis) return span * axis(point, i);
     if (!timed) return span * i / Math.max(1, samples.length - 1);
     if (!Number.isFinite(point?.time)) return null;
-    const elapsed = point.time - first;
+    const elapsed = point.time - timeline.first;
     return elapsed >= 0 && elapsed <= span ? elapsed : null;
   }
-  const curve = reduceCurve(points, secondsPerColumn, timeFor, altitude, startsRun);
-  return curve.dots.length ? { ...curve, timed } : null;
+
+  const ranges = [];
+  let run = null;
+  for (let i = 0; i < points.length; i++) {
+    const time = timeFor(points[i], i);
+    if (!Number.isFinite(time)) { run = null; continue; }
+    if (!run || time < run.to) {
+      run = { first: i, from: time };
+      ranges.push(run);
+    }
+    run.end = i + 1;
+    run.to = time;
+  }
+  function bound(run, time, inclusive) {
+    let lo = run.first, hi = run.end;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      const value = timeFor(points[mid], mid);
+      if (value < time || (inclusive && value === time)) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+  const overview = reduceCurve(points, seconds, timeFor, valueFor, startsRun);
+  function windowed(from, to, detailSeconds) {
+    const dots = [];
+    for (const run of ranges) {
+      if (run.from > to || run.to < from) continue;
+      const first = Math.max(run.first, bound(run, from, false) - 1);
+      const end = Math.min(run.end, bound(run, to, true) + 1);
+      const part = reduceCurve(points, detailSeconds, timeFor, valueFor, startsRun, null, { first, end });
+      for (const dot of part.dots) dots.push(dot);
+    }
+    return { dots };
+  }
+  return { samples, span, isPlan, timed, overview, windowed };
 }
 
 function profileAxis(planSamples) {
@@ -273,16 +325,6 @@ export function planAltitudeAt(samples, fraction) {
   if (!Number.isFinite(b.altitudeFt) || !Number.isFinite(a.altitudeFt)) return null;
   const t = y > x ? Math.max(0, Math.min(1, (fraction - x) / (y - x))) : 1;
   return (a.altitudeFt + (b.altitudeFt - a.altitudeFt) * t) * 0.3048;
-}
-
-function planProfileCurve(planSamples, span, secondsPerColumn, altitudeUnit) {
-  if (!planSamples?.length || !span) return null;
-  const axis = profileAxis(planSamples);
-  const timeFor = (sample, i) => span * axis(sample, i);
-  const valueFor = sample => Number.isFinite(sample?.altitudeFt)
-    ? sample.altitudeFt * 0.3048 * altitudeUnit : null;
-  const curve = reduceCurve(planSamples, secondsPerColumn, timeFor, valueFor, () => false);
-  return curve.dots.length ? { ...curve, timed: true, isPlan: true } : null;
 }
 
 export function wallTimeEnd({ summary, events = [], points = [], pressure = [] }) {
@@ -490,8 +532,9 @@ export function createLogProfile({ host, t, onTime, onPreview, onMark }) {
   }
 
   function resetZoom() {
-    range = null;
     endPreview();
+    if (!range) return;
+    range = null;
     draw();
     cursor(selected);
   }
@@ -588,12 +631,19 @@ export function createLogProfile({ host, t, onTime, onPreview, onMark }) {
 
     let other = null;
     let comparisonLabel = "";
-    if (compareFR24 && fr24?.length) {
-      other = comparisonCurve(fr24, span, detailSeconds, altitude, bySample);
-      if (other) comparisonLabel = t(other.timed ? "log.profileElapsed" : "log.profileSamples");
-    } else if (comparePlan && planProfile?.length) {
-      other = planProfileCurve(planProfile, span, detailSeconds, altitudeUnit);
-      if (other) comparisonLabel = t("log.profilePlan");
+    const reference = compareFR24 && fr24?.length ? fr24 : comparePlan && planProfile;
+    if (span && reference?.length) {
+      const isPlan = reference === planProfile;
+      if (cache.reference?.samples !== reference || cache.reference.span !== span || cache.reference.isPlan !== isPlan) {
+        cache.reference = referenceCurve(reference, span, seconds, altitudeUnit, bySample, isPlan);
+      }
+      if (cache.reference.overview.dots.length) {
+        other = cache.reference.overview;
+        comparisonLabel = isPlan ? t("log.profilePlan")
+          : t(cache.reference.timed ? "log.profileElapsed" : "log.profileSamples");
+      }
+    } else {
+      cache.reference = null;
     }
 
     const altitudeScale = niceScale(msl?.dots.length ? msl : null, other, false);
@@ -650,6 +700,7 @@ export function createLogProfile({ host, t, onTime, onPreview, onMark }) {
     if (range) {
       const from = start + offset, to = from + length;
       const bounds = windowBounds(points, from, to, bySample);
+      if (other) other = cache.reference.windowed(offset, offset + length, detailSeconds);
       if (msl) msl = reduceCurve(points, detailSeconds, fixTime, altitude, missing, null, bounds);
       if (speed) speed = reduceCurve(points, detailSeconds, fixTime, groundSpeed, missing, null, bounds);
       if (cabinScale) {

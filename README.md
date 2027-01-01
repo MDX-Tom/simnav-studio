@@ -85,7 +85,7 @@ The Apple Apps use a SwiftUI shell around the shared Web workspace; Local Web se
 | 🗺️ | **Layered map & Moving Map** | Toggle basemaps, route types, procedures, FR24 tracks, nav overlays (five density levels and one-way airway arrows), and ETOPS rings; undo, redo, or clear drawings; follow simulator flights via loopback `127.0.0.1` UDP (X-Plane `DATA` / JSON), HTTP push, or built-in offline demo playback with slim HUD, Aviation Magenta trail, `gs/20` 3-min vector, and shared along-route TOD sync. |
 | 📐 | **Flight calculation desk** | Configure aircraft, weights, fuel, cruise, Cost Index (preserving manual Mach on unchanged blur), step-climb hints, climb/descent-preserving step-altitude overrides, real upper-air OAT/ISA temperatures, ALTN fuel, self-consistent one-click minimum takeoff fuel fill, and custom importable JSON aircraft performance packs. |
 | 📡 | **FR24 track comparison** | Query first through the shared backend. Only if FR24 requests verification, open the App-owned WebKit session on Apple/macOS Local Web or a private Chromium session on Windows/Linux Local Web; Local Web syncs and closes it automatically. Download, draw, and match tracks without an official API credential; Apple file pickers import GPX; Local Web also imports FR24 CSV and KML. |
-| 📓 | **[Log · Flight Log](docs/ecosystem.html#sec-06)** (source `20261228-offline-atlas-v145`, not in v1.0.0) | Record on a compatible iPhone or iPad, then review on any platform. Inspect history without stopping acquisition, annotate fixes, compare tracks, explore visited airports and transfer full flights locally with `.simnavlog`. |
+| 📓 | **[Log · Flight Log](docs/ecosystem.html#sec-06)** (source `20261229-workbench-v150`, not in v1.0.0) | Record on a compatible iPhone or iPad, then review on any platform. Inspect history without stopping acquisition, annotate fixes, compare tracks, explore visited airports and transfer full flights locally with `.simnavlog`. |
 | 💾 | **Offline maps, vector dark & optional terrain** | Import PMTiles (Protomaps v4 / OpenMapTiles), MBTiles, SQLite or legacy tile directories. Build shared OpenFreeMap vector packages from the viewport, a drawn region, or ±10/25/50/100 NM route corridors; optional Terrarium DEM enables local hillshade and terrain samples in the calculation profile. |
 | 🗄️ | **Local navigation databases** | Import `.s3db`, `.sqlite`, `.sqlite3`, or `.db`, switch databases, remove unused copies, and restore the bundled database. |
 
@@ -113,6 +113,8 @@ The Apple Apps use a SwiftUI shell around the shared Web workspace; Local Web se
 <details open>
 <summary><strong>1 · Plan and draw a route</strong></summary>
 
+Leave the route blank for auto-planning or use `DCT` alone for a direct flight. After an edit, copy uses the draft; recompute before exporting geometry. Review shows only changed fields, with still-air time and fuel estimates. Cancel to keep the applied plan. Before replacing an uncalculated draft, review the prompt. Map Undo brings back both your edits and the last drawing.
+
 1. Open the **Plan** tab.
 2. Enter departure and arrival airports (for example `KLAX` and `KJFK`), optionally tap `⇄` to swap them, or fill an optional alternate airport (`ALTN`).
 3. Pick runways (with optional live wind component tags when METAR is available) or keep automatic selection.
@@ -138,9 +140,11 @@ The Apple Apps use a SwiftUI shell around the shared Web workspace; Local Web se
 <details open>
 <summary><strong>2 · Inspect airports and procedures</strong></summary>
 
+Check the observation time first. Missing values show as “—”. Calm, variable or unknown winds do not produce a runway recommendation. The suggested and selected runways are separate.
+
 1. Build a route, then open the **Airport** tab and switch between departure, arrival (e.g. EDDM), and optional `ALTN` slots.
 2. Review the optional live **METAR / TAF** card (`VFR`/`MVFR`/`IFR`/`LIFR` badge, wind, QNH, temperature, and expandable raw reports—degrades silently offline) alongside runway headwind/crosswind hints.
-3. Select a runway such as `RW08R` and review the filtered procedure lists.
+3. An empty slot opens the corresponding search field. Selecting a departure or arrival runway (e.g. `RW08R`) changes the plan and filters procedures. Manual and alternate runway filters only affect the preview.
 4. Tap the **STAR** heading to preview all matching STAR paths, or tap one procedure to focus its path, reviewing runway data, communication frequencies, and visible procedure geometry together.
 
 <table align="center" width="92%">
@@ -160,6 +164,8 @@ The Apple Apps use a SwiftUI shell around the shared Web workspace; Local Web se
 
 <details open>
 <summary><strong>3 · Calculate profiles and fuel</strong></summary>
+
+Start with distance, time, fuel and sources. Compare a different altitude and block fuel without changing your inputs. If the route has pending edits, recalculate it before filling fuel or adjusting the applied plan. Changing maps or weather models never relabels stale samples as current.
 
 1. Build a route in **Plan** (with an optional `ALTN` airport) and select any required `SID`, `STAR`, or `APPROACH`.
 2. Open **Calc**, select manufacturer and aircraft type (or import/export custom JSON aircraft performance packs), then adjust ZFW, fuel on board (or tap **Fill Min Takeoff Fuel**), cruise altitude, cruise Mach, **Cost Index (`CI`)**, descent rate, weather source, weight unit, and QNH unit.
@@ -185,6 +191,8 @@ The calculation model is local-first and works offline. Online weather (Open-Met
 
 <details open>
 <summary><strong>4 · FR24 tracks: query, download, replay, and match</strong></summary>
+
+Distinguish actual tracks from plan previews. Results retain the endpoints used for the search. Select a numbered GPX track, or a KML track on Local Web. Gaps stay separate. Query can fit up to 180,000 valid points, including date-line crossings. The result is a simulated route, not a clearance.
 
 1. Fill departure and arrival airports in Plan, then open **Query**.
 2. Query up to 10 recent flights for the route, or search a flight number / flightId manually. Apple and Local Web first use the shared FR24 backend in the background; no official API credential is requested.
@@ -219,6 +227,8 @@ Downloaded tracks are cached locally as GPX, playback JSON, and metadata. Query 
 <details open>
 <summary><strong>5 · Manage offline maps and navigation databases</strong></summary>
 
+Tap the current map in Settings and open **Offline preflight**. Check the applied route, alternate, vector and terrain gaps. It reads the local Atlas index without inspecting external packages or starting a download. Review edition and budget changes before resuming. **Reset & Cleanup** starts with nothing selected, retries individual items and keeps databases, offline maps, aircraft packs, flights and FR24 favorites.
+
 **Choose a base map**
 
 **Aero** is the default online vector map on first launch and after a settings reset. It suppresses 8 clutter source-layer categories and 28 explicit layer IDs. In **Settings → Map Selection → Online Map Source**, choose **Topo Vector** to retain roads and buildings or select a raster map such as **ArcGIS**. Existing selections and offline mode are preserved. If the online vector map fails to load, ArcGIS temporarily takes over without replacing your saved choice. Both vector styles use OpenFreeMap, require WebGL, order terrain semantically beneath water and aeroways, and support native dark aviation vector styling alongside offline Protomaps v4 / OpenMapTiles vector packages.
@@ -226,6 +236,8 @@ Downloaded tracks are cached locally as GPX, playback JSON, and metadata. Query 
 Use the sliders button at the bottom of the left map toolbar or **Settings → Map Selection → Overlay density**. Choose `-2`, `-1`, `0` (default), `+1`, or `+2` to show fewer or more fixes, labels, and direction arrows. Both controls update together and remember the choice locally. The camera, basemap detail, and planned route stay unchanged. UI zoom, raster clarity and overlay density use matching segmented controls with four, four and five choices respectively; adjustment buttons are 85% of their former height.
 
 The clarity setting appears only for raster sources. On high-density screens, **Map Clarity Offset 0** shows an available preview while finer raster tiles load, unless the browser reports Data Saver. Choose **−1** to reduce traffic. **+1** and **+2** request higher levels up to the source limit. Raster clarity changes image detail, not the map scale or the size of route labels. Airway badges remain attached to their visible segments while zooming and panning.
+
+Map credits sit in the lower-left corner. On narrow or short maps, tap **ⓘ** to read the sources. Tap outside or press Escape to close them. Moving Map and zoom stay on the right, separate from Flight Log accuracy readings.
 
 **Offline Atlas, Aero vector & optional terrain**
 
@@ -248,7 +260,7 @@ Online map cache and offline packages are managed separately. Clearing the onlin
 
 1. In **Settings** → **Navigation Database**, tap **Choose s3db**.
 2. Pick a `.s3db`, `.sqlite`, `.sqlite3`, or `.db` file from Files; its format must match the [custom navigation-database compatibility](#nav-db-compatible-format) section below.
-3. SimNav Studio switches to the imported database and refreshes route, procedure, and nav-overlay caches.
+3. After validation, SimNav Studio switches to the imported database and refreshes route, procedure, and nav-overlay caches. Wait for Files to finish copying before selecting another file. Cancelling the picker or choosing an invalid database leaves the current selection unchanged.
 
 **Appearance and UI scale**
 
@@ -327,9 +339,11 @@ database.
 </details>
 
 <details>
-<summary><strong>6 · Record, review and move a flight (v145 source)</strong></summary>
+<summary><strong>6 · Record, review and move a flight (v150 source)</strong></summary>
 
-1. On a compatible iPhone or iPad, open **Log → Start recording**. Choose precision, optionally enable cabin pressure or attach a plan. Core Location does not establish a GNSS-only fix. Pressure is stored separately from MSL and HAE.
+Use the fix-coverage timeline to inspect gaps. Distances beyond reference endpoints do not count as left/right peaks or RMS XTE. For flights above 180,000 fixes only the matching input is sampled; the original log is untouched. Check revision and trim range before export.
+
+1. On a compatible iPhone or iPad, open **Log → Start recording**. Choose precision, optionally enable cabin pressure or attach a plan. Attaching freezes the route at that moment. Uncheck and reselect to use a newer plan. Core Location does not establish a GNSS-only fix. Pressure is stored separately from MSL and HAE.
 2. Tap a mark preset to save immediately. Custom marks are saved only on confirmation. Inspect a past point in the profile without interrupting capture; **Go live** restores tracking. Lock Screen controls and Shortcuts offer mark, pause and foreground resume.
 3. On all three platforms, import GPX, KML or CSV tracks, or open a saved record. Zoom the plot, annotate a sample, review suggested airports and runways, and compare the track with a plan or recorded FR24 flight. Phase estimates, peak and RMS deviations are for review.
 4. Export GPX, 3D KML, CSV, GeoJSON or a themed souvenir PNG. **Sort & manage** also offers year filters, batch deletion and local `.simnavlog` ZIP transfer. The archive includes full untrimmed data, notes, favorites and attached plans. Matching UUIDs are skipped on import. There is no automatic sync.
@@ -586,8 +600,11 @@ node --check Tools/Docs/render_architecture_webp.mjs
 node Tools/Docs/render_architecture_webp.mjs
 python3 Tools/Docs/build_docs.py
 python3 Tools/Docs/audit_docs.py
+# macOS: verify discovery counts for each suite
+swift test --force-resolved-versions --skip-build list > /tmp/simnav-test-list.txt
+python3 Tools/Docs/audit_docs.py --swift-list /tmp/simnav-test-list.txt
 # In a second terminal, with a disposable full-database Local Web server:
-for suite in flight_log workbench map_interaction map_rendering; do
+for suite in flight_log workbench offline_atlas map_interaction map_rendering; do
   SIMNAV_ORIGIN=http://127.0.0.1:8010 node "Tools/Parity/$suite.mjs"
 done
 Tools/LocalWeb/package_web_release.sh --output /tmp/SimNav-Web-check
@@ -630,8 +647,8 @@ NavPlanner/
   Resources/Web/               Single App + Local Web workspace source
     map/                       Camera, raster, vector runtime, navigation, sprites, label layout, airways
     pages/                     Plan, Airport, Query, Calc, Log, and Settings page modules
-    shared/                    Bilingual translations and route-exchange helpers (.pln/.fms/.rte/GPX/GeoJSON/.simnav, wind, corridors)
-    styles/                    Page, map, responsive and Flight Log (log*.css) stylesheets
+    shared/                    Translations, route-exchange helpers and track-data segmentation / binary64 transport
+    styles/                    Page, map, responsive and Flight Log (log*.css) styles plus scenario comparison (calculate.css)
     diagnostics/               Debug rendering and performance probes
     vendor/                    Vendored Leaflet, MapLibre GL JS, maplibre-contour, PMTiles
   Support/                     Asset catalog, privacy manifest and en.lproj / zh-Hans.lproj localization

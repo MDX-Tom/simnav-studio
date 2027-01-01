@@ -9,11 +9,13 @@ assert.equal(new URL(origin).hostname, '127.0.0.1');
 const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH, headless: true });
 const errors = [];
 
-async function mapPage(options) {
+async function mapPage(options, setup) {
   const page = await browser.newPage(options);
+  await page.route(url => url.origin !== new URL(origin).origin, route => route.abort());
   page.on('pageerror', error => errors.push(error.message));
   await page.addInitScript(() => {
     localStorage.setItem('navplannerOnlineMapProvider', 'arcgis');
+    window.previewRequests = [];
     const original = window.fetch;
     let texture;
     window.fetch = async (resource, init) => {
@@ -22,6 +24,7 @@ async function mapPage(options) {
         return new Response('{}', { status: 503 });
       }
       if (!/^\/api\/map-cache\/[^/]+\//.test(url.pathname)) return original(resource, init);
+      if (url.pathname.endsWith('/preview')) window.previewRequests.push(url.pathname.split('/demand/')[0]);
       if (!texture) {
         const tile = document.createElement('canvas');
         tile.width = tile.height = 256;
@@ -37,6 +40,7 @@ async function mapPage(options) {
       return new Response(await texture, { headers: { 'X-Map-Cache': 'HIT' } });
     };
   });
+  await setup?.(page);
   await page.goto(origin);
   await page.evaluate(async () => { window.app = await import('/app.js'); });
   return page;
@@ -124,6 +128,13 @@ async function checkCallouts(page) {
     await buildRoute({ forceAuto: true });
     await settle();
     const route = measure('.route-smart-label span');
+    const fixes = [...document.querySelectorAll('.waypoint-label span')].map(n => n.textContent);
+    for (const pt of [state.currentRoutePayload.points[0], state.currentRoutePayload.points.at(-1)]) {
+      const at = map.latLngToContainerPoint([pt.lat, pt.lon]);
+      const v = map.getContainer().getBoundingClientRect();
+      const center = document.elementFromPoint(v.left + at.x * v.width / map.getSize().x, v.top + at.y * v.height / map.getSize().y);
+      if (!fixes.includes(pt.ident) || center?.closest('.leaflet-control')) throw Error('Endpoint under toolbar: ' + pt.ident);
+    }
     const toggle = document.querySelector('[data-map-overlay="route"]');
     toggle.click();
     const hidden = measure('.route-smart-label span').count;
@@ -227,6 +238,248 @@ async function verifyOverlayDensity(page) {
   console.log(JSON.stringify({ densityLabels: counts }));
 }
 
+// A stationary sample must not extend the timing run with idle frames.
+async function holdMouse(page, move, from, to, wheel = false) {
+  await move(...from);
+  await page.mouse.down();
+  try {
+    await move(...to, 6);
+    if (wheel) {
+      for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -14);
+    }
+    await page.waitForTimeout(420);
+    await page.evaluate(async () => {
+      const { captureHeldMapInteraction } = await import('/diagnostics/probes.js');
+      window.finishMouse = await captureHeldMapInteraction('pan');
+    });
+  } finally {
+    await page.mouse.up();
+  }
+  return page.evaluate(() => window.finishMouse());
+}
+
+// Use screen coordinates rather than locator.click(), which can scroll a
+// clipped button into view or wait for an overlapping history tool to move.
+async function tapPopupControl(page, selector) {
+  const point = await page.locator(selector).evaluate(node => {
+    const r = node.getBoundingClientRect();
+    const x = r.x + r.width / 2;
+    const y = r.y + r.height / 2;
+    const hit = document.elementFromPoint(x, y);
+    return { x, y, matches: node.contains(hit), history: hit?.closest('[data-track-history-action]')?.dataset.trackHistoryAction };
+  });
+  assert.ok(point.matches, `${selector} intercepted: ${JSON.stringify(point)}`);
+  await page.touchscreen.tap(point.x, point.y);
+}
+
+async function scrollPopup(page, selector) {
+  const body = page.locator(selector);
+  const box = await body.boundingBox();
+  const before = await page.evaluate(() => {
+    const map = window.app.map;
+    return [map.getCenter().lat, map.getCenter().lng, map.getZoom()];
+  });
+  const session = await page.context().newCDPSession(page);
+  const touch = (type, t) => session.send('Input.dispatchTouchEvent', {
+    type, touchPoints: t == null ? [] : [{ id: 1, x: box.x + box.width / 2, y: box.y + box.height * t }],
+  });
+  try {
+    await touch('touchStart', 0.91);
+    for (const y of [0.7, 0.5, 0.3, 0.1]) await touch('touchMove', y);
+    await touch('touchEnd');
+    await page.waitForFunction(selector => document.querySelector(selector).scrollTop > 0, selector, { timeout: 1500 });
+  } finally {
+    await session.detach();
+  }
+  // Finish a long runway list after touch momentum has ended.
+  await page.waitForTimeout(550);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, 4000);
+  await page.waitForFunction(selector => {
+    const body = document.querySelector(selector);
+    return body.scrollHeight - body.clientHeight - body.scrollTop < 1;
+  }, selector, { timeout: 2000 });
+  const after = await page.evaluate(() => {
+    const map = window.app.map;
+    return [map.getCenter().lat, map.getCenter().lng, map.getZoom()];
+  });
+  assert.deepEqual(after, before, 'Scrolling changed the map camera');
+}
+
+async function verifyPopup(page, content, action) {
+  await page.locator(content).first().waitFor();
+  await page.waitForFunction(() => !window.app.map._panAnim?._inProgress);
+  const view = await page.evaluate(() => {
+    const { map, state } = window.app;
+    const bounds = map.getContainer().getBoundingClientRect();
+    const popup = map._popup.getElement().getBoundingClientRect();
+    const inside = popup.top >= bounds.top && popup.bottom <= bounds.bottom
+      && popup.left >= bounds.left && popup.right <= bounds.right;
+    const history = document.querySelector('.track-history-control').getBoundingClientRect();
+    const overlap = history.left < popup.right && history.bottom > popup.top;
+    return { inside, overlap, height: bounds.height, popup: popup.height, undo: state.drawingUndoStack.length,
+      redo: state.drawingRedoStack.length, points: state.currentRoutePayload?.points.length || 0 };
+  });
+  console.log(JSON.stringify({ content, view }));
+  assert.ok(view.inside, 'Popup exceeds map bounds');
+  assert.ok(!view.overlap, 'History controls and popup overlap');
+  if (action) {
+    await scrollPopup(page, action === 'manual' ? '.nav-popup-body' : '.flight-log-popup');
+    if (action === 'manual') {
+      await tapPopupControl(page, '[data-airport-action="manual"]');
+      await page.waitForFunction(() => window.app.elements.manualInput.value === 'ZSPD');
+    } else if (action === 'more') {
+      await tapPopupControl(page, '.flight-log-popup-btn:last-child');
+      await page.waitForFunction(() => document.querySelectorAll('.flight-log-popup-btn').length === 24
+        && window.app.map._popup?.isOpen());
+    } else {
+      await tapPopupControl(page, '.flight-log-popup-btn');
+      await page.locator('#fl-review-actions').waitFor();
+    }
+    return;
+  }
+  await tapPopupControl(page, '.leaflet-popup-close-button');
+  await page.locator('.leaflet-popup').waitFor({ state: 'detached' });
+  const after = await page.evaluate(() => {
+    const { state } = window.app;
+    return [state.drawingUndoStack.length, state.drawingRedoStack.length, state.currentRoutePayload?.points.length || 0];
+  });
+  assert.deepEqual(after, [view.undo, view.redo, view.points], 'Closing changed drawing history');
+}
+
+async function verifyDensityBadge(page) {
+  const button = page.locator('#overlayDensityToggle');
+  const box = await button.boundingBox();
+  // Hit the expanded margin, not just the icon.
+  await page.touchscreen.tap(box.x - 2, box.y + box.height / 2);
+  await page.locator('#overlayDensityPopover').waitFor();
+  for (const level of [-2, -1, 0, 1, 2]) {
+    await page.tap(`#mapOverlayDensity input[value="${level}"]`);
+    const badge = await button.evaluate(node => {
+      const label = getComputedStyle(node, '::before');
+      const area = getComputedStyle(node, '::after');
+      return { text: label.content, badgeWidth: parseFloat(label.width), tool: node.clientWidth,
+        margin: parseFloat(area.left), color: area.backgroundColor };
+    });
+    const text = level > 0 ? '+' + level : String(level);
+    assert.equal(badge.text, JSON.stringify(text));
+    assert.ok(badge.badgeWidth > 0 && badge.badgeWidth < badge.tool && badge.margin <= -5);
+    assert.equal(badge.color, 'rgba(0, 0, 0, 0)');
+  }
+  await button.tap();
+}
+
+async function checkPopupDrag(page) {
+  const rect = await page.locator('#map').boundingBox();
+  await page.mouse.move(rect.x + rect.width * 0.21, rect.y + rect.height * 0.68);
+  await page.mouse.down();
+  const position = () => page.evaluate(() => {
+    const { map } = window.app;
+    const camera = map.project(map.getCenter());
+    const popup = map._popup.getElement().getBoundingClientRect();
+    return [camera.x, camera.y, popup.x, popup.y];
+  });
+  let held;
+  try {
+    await page.mouse.move(rect.x + rect.width * 0.21, rect.y + rect.height * 0.46, { steps: 6 });
+    await page.waitForTimeout(340);
+    assert.ok(await page.evaluate(() => window.app.map.dragging.moving()));
+    held = await position();
+  } finally {
+    await page.mouse.up();
+  }
+  await page.waitForTimeout(360);
+  assert.deepEqual(await position(), held, 'Popup moved the camera on release');
+}
+
+async function verifyShortPopups() {
+  for (const [width, height, level] of [[390, 844, 1], [320, 568, 2]]) {
+    const footprint = width === 320;
+    const page = await mapPage({ viewport: { width, height }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
+      async page => {
+        await page.addInitScript(({ level, footprint }) => {
+          localStorage.setItem('navplannerLanguageMode', 'en');
+          localStorage.setItem('navplannerUIZoomLevel', String(level));
+          if (!footprint) return;
+          const flight = { id: 'popup-test', name: 'SimNav Flight Log Test · Shanghai to Beijing', departure: 'ZSPD',
+            arrival: 'ZBAA', state: 'finished', count: 3, started: 100, ended: 150, duration: 50, plan: [] };
+          // Cross EDDF exactly: a delayed nav pick underneath a footprint
+          // used to replace its popup after the double-click window.
+          const points = [8.1, 8.57045556, 9].map((lon, i) => ({ lat: 50.03330556, lon, time: 100 + 25 * i, segment: 1 }));
+          const flightLog = async body => {
+            const { action } = JSON.parse(body);
+            if (action === 'list') return JSON.stringify({ records: [flight] });
+            if (action === 'footprints') {
+              const tracks = Array.from({ length: 24 }, (_, i) => ({ ...flight, id: i ? 'visit-' + i : flight.id, segments: [points] }));
+              return JSON.stringify({ tracks });
+            }
+            if (action === 'open') return JSON.stringify({ revision: flight.id,
+              record: { summary: flight, points, pressure: [], events: [] } });
+            return '{}';
+          };
+          Object.defineProperty(window, 'SimNavRuntime', {
+            configurable: true,
+            set(runtime) { Object.defineProperty(window, 'SimNavRuntime', { value: Object.freeze({ ...runtime, flightLog }) }); },
+          });
+        }, { level, footprint });
+      });
+    try {
+      page.setDefaultTimeout(10000);
+      await page.evaluate(async () => {
+        const { buildRoute, elements } = window.app;
+        elements.departureInput.value = 'ZSPD';
+        elements.arrivalInput.value = 'ZBAA';
+        await buildRoute({ forceAuto: true });
+      });
+      await page.locator('.waypoint-label span').filter({ hasText: 'ZSPD' }).first().waitFor();
+      if (footprint) {
+        await page.tap('[data-track-history-action="undo"]');
+        await page.tap('button[data-mobile-tab="log"]');
+        await page.tap('[data-log="footprints"]');
+        await page.waitForFunction(() => document.querySelector('#map').hasAttribute('data-footprints'));
+      }
+      await page.tap('#mobilePanelDragHandle');
+      await page.waitForFunction(() => document.body.dataset.mobilePanel === 'expanded');
+      await page.waitForTimeout(600);
+      if (footprint) {
+        const centerTrack = () => page.evaluate(async () => {
+          window.app.map.setView([50.03330556, 8.57045556], 8, { animate: false });
+          await window.app.refreshNavOverlay();
+        });
+        await centerTrack();
+        await page.waitForFunction(() => !document.querySelector('#globalToastHost > *'));
+        const map = await page.locator('#map').boundingBox();
+        await page.touchscreen.tap(map.x + map.width / 2, map.y + map.height / 2);
+        await page.waitForTimeout(650);
+        await verifyPopup(page, '.flight-log-popup-btn');
+        await centerTrack();
+        await page.locator('.flight-log-visit[title="ZSPD"]').first().tap();
+        await verifyPopup(page, '.flight-log-popup-btn', 'more');
+        await tapPopupControl(page, '.leaflet-popup-close-button');
+        await page.locator('.leaflet-popup').waitFor({ state: 'detached' });
+        await centerTrack();
+        await page.touchscreen.tap(map.x + map.width / 2, map.y + map.height / 2);
+        await verifyPopup(page, '.flight-log-popup-btn', 'debrief');
+      } else {
+        await page.locator('.waypoint-label span').filter({ hasText: 'ZSPD' }).first().tap();
+        await verifyPopup(page, '.nav-popup-runway-card:first-child');
+        await verifyDensityBadge(page);
+        await page.tap('#mobilePanelDragHandle');
+        await page.waitForFunction(() => document.querySelector('#map').dataset.mapHeightBand === 'normal');
+        await verifyDensityBadge(page);
+        await page.locator('.waypoint-label span').filter({ hasText: 'ZSPD' }).first().tap();
+        await page.locator('.nav-popup-runway-card').first().waitFor();
+        await page.tap('#mobilePanelDragHandle');
+        await page.waitForTimeout(750);
+        await checkPopupDrag(page);
+        await verifyPopup(page, '.nav-popup-runway-card:first-child', 'manual');
+      }
+    } finally {
+      await page.close();
+    }
+  }
+}
+
 async function verifyPhone() {
   const page = await mapPage({ viewport: { width: 440, height: 956 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true });
   // Same map area as the two Beijing reports, retaining Local Web's UI zoom.
@@ -294,8 +547,12 @@ async function verifyPhone() {
   });
   await page.waitForFunction(() => window.app.navigation.scene?.dark === false && !window.app.state.navOverlayAbortController);
   const held = await page.evaluate(() => window.navplannerPerformanceProbe.runHeldMapInteraction({ type: 'zoom', holdMs: 330 }));
-  console.log(JSON.stringify({ phoneHeld: held.held }));
-  assert.ok(held.passed && held.held.airwayAnchors.samples > 0);
+  console.log(JSON.stringify({ phoneHeld: held.held, released: held.released, pair: held.pair }));
+  assert.ok(held.passed && held.held.airwayAnchors.samples > 0 && held.released.airwayAnchors.samples > 0);
+  assert.equal(held.held.snapshotMode, held.released.snapshotMode);
+  assert.equal(held.pair.shapeMismatches, 0);
+  assert.equal(held.pair.geometryMismatches, 0);
+  assert.ok(held.pair.compared > 0 && held.pair.maxAnchorErrorPx < 1);
   await verifyFrankfurt(page);
   await verifyOverlayDensity(page);
   const overview = await page.evaluate(async () => {
@@ -318,6 +575,36 @@ async function verifyPhone() {
   console.log(JSON.stringify({ overview }));
   assert.ok(overview.every(view => view.hits > 0 && (view.zoom < 5 || view.l888)));
   await checkCallouts(page);
+  // A dense north/south route needs all five airway names. A free slot
+  // must not be paid for with a corner of a neighboring label.
+  const compact = await page.evaluate(async () => {
+    const { elements, buildRoute, state, labelRectOverlapRatio } = window.app;
+    const output = [];
+    elements.departureInput.value = 'ZSPD';
+    elements.arrivalInput.value = 'ZBAA';
+    elements.routeInput.value = '';
+    state.selectedRunways.departure = 'ALL';
+    state.selectedRunways.arrival = 'ALL';
+    for (const [width, height] of [[363, 390], [264, 270]]) {
+      const wrap = document.querySelector('.map-wrap');
+      wrap.style.setProperty('width', width + 'px', 'important');
+      wrap.style.setProperty('height', height + 'px', 'important');
+      await new Promise(resolve => setTimeout(resolve, 250));
+      await buildRoute({forceAuto:true});
+      await new Promise(resolve => setTimeout(resolve, 750));
+      const boxes = Array.from(document.querySelectorAll('#map .route-smart-label span'), node => node.getBoundingClientRect());
+      const airways = Array.from(document.querySelectorAll('#map .airway-label span'), node => node.textContent).sort();
+      const overlap = Math.max(0, ...boxes.flatMap((a, i) => boxes.slice(i + 1).map(b => labelRectOverlapRatio(a, b))));
+      const fixes = Array.from(document.querySelectorAll('#map .waypoint-label span'), node => node.textContent);
+      output.push({width, count: boxes.length, airways, overlap, ends: ['ZSPD', 'ZBAA'].every(x => fixes.includes(x))});
+    }
+    return output;
+  });
+  console.log(JSON.stringify({ compactRoute: compact }));
+  for (const view of compact) {
+    assert.deepEqual(view.airways, ['B221', 'V89', 'W103', 'W174', 'W55']);
+    assert.ok(view.ends && view.overlap < 0.01);
+  }
   await page.close();
 }
 
@@ -336,11 +623,22 @@ try {
       const g = result.gesture;
       assert.ok(result.covered && g?.dragEvents >= 100 && g.samples >= 90);
       assert.equal(g.prematureEnds, 0);
+      assert.equal(g.blankFrames, 0);
       assert.ok(g.maxAnchorErrorPx < 1, `Pointer drifted ${g.maxAnchorErrorPx}px`);
       assert.equal(g.maxCanvasGapPx, 0);
       if (withLabels) assert.ok(g.minLabels > 0);
     };
     verifyDrag(timings.at(-1));
+    // buildNavOverlay prewarms the atlas between paints, with no explicit
+    // frame argument. This must not clear the last-use tick of a live page.
+    const prewarm = await page.evaluate(() => {
+      const { labels, scene } = window.app.navigation;
+      const ink = labels.ink;
+      const item = scene.labels.find(item => item.drawn && ink.cache.has(ink.cacheKey(item)));
+      const tile = ink.cache.get(ink.cacheKey(item));
+      return ink.prepare(item) === tile && tile.page.lastUsed === ink.useTick;
+    });
+    assert.ok(prewarm, 'Prewarming must preserve label-atlas LRU accounting');
     const pick = async type => {
       const target = await page.evaluate(type => {
         const { map, navigation, mapViewportMetrics } = window.app;
@@ -419,10 +717,12 @@ try {
       const sample = await window.navplannerPerformanceProbe.runHeldMapInteraction({ type: 'zoom', prepareZoom: 8, holdMs: 330 });
       return { trackMs, track: state.fr24TrackPayload?.track_points.length, layers: fr24TrackLayerGroup.getLayers().length,
         route: state.currentRoutePayload?.points.length, stars: state.procedureOverview?.payload?.procedures.length,
-        held: sample.passed, zoom: map.getZoom() };
+        held: sample.passed, pair: sample.pair, zoom: map.getZoom() };
     });
     console.log(JSON.stringify({ badge, point, keyboard, line, toggles, mixed }));
     assert.ok(mixed.track === 5000 && mixed.layers > 0 && mixed.layers <= 2 && mixed.route === 30 && mixed.stars === 10 && mixed.held);
+    assert.ok(mixed.pair.compared > 0 && mixed.pair.shapeMismatches === 0
+      && mixed.pair.geometryMismatches === 0 && mixed.pair.maxAnchorErrorPx < 1);
     await page.evaluate(() => window.app.map.setView([48.32, 11.78], 9, { animate: false }));
     await page.waitForFunction(() => window.app.state.navOverlayDrawZoom === 9 && !window.app.state.navOverlayAbortController);
     if (process.env.SIMNAV_VECTOR === '1') {
@@ -449,7 +749,8 @@ try {
       });
     }
     const rect = await page.locator('#map').boundingBox();
-    const move = (x, y) => page.mouse.move(Math.round(rect.x + x * rect.width), Math.round(rect.y + y * rect.height));
+    const move = (x, y, steps = 1) => page.mouse.move(
+      Math.round(rect.x + x * rect.width), Math.round(rect.y + y * rect.height), { steps });
     await move(0.18, 0.44);
     await page.evaluate(async () => {
       const { measureDrag } = await import('/diagnostics/rendering.js');
@@ -478,23 +779,68 @@ try {
     const mixedPoint = await pick('point');
     assert.ok(mixedPoint);
     console.log(JSON.stringify({ mixedPoint }));
+    const mouse = await holdMouse(page, move, [0.36, 0.46], [0.43, 0.5]);
+    console.log(JSON.stringify({ mouse }));
+    assert.ok(mouse.passed && mouse.pair.compared > 0 && mouse.pair.maxAnchorErrorPx < 1);
     if (process.env.SIMNAV_VECTOR === '1') {
       await page.evaluate(() => document.querySelector('button[data-map-source-choice="online"]').click());
     }
     for (const [name, center, zoom] of [['wrapped-world', [0, -160], 2], ['world-origin', [20, 104], 0]]) {
       await page.evaluate(({ center, zoom }) => {
+        window.previewRequests.length = 0;
         window.app.map.setView(center, zoom, { animate: false });
       }, { center, zoom });
-      await page.waitForFunction(zoom => window.app.state.navOverlayDrawZoom === zoom && !window.app.state.navOverlayAbortController, zoom);
+      await page.waitForFunction(zoom => window.app.state.navOverlayDrawZoom === zoom
+        && !window.app.state.navOverlayAbortController && !window.app.baseLayers.terrain.isLoading(), zoom);
       const wrap = await page.evaluate(async name => {
         const { measureDrag } = await import('/diagnostics/rendering.js');
-        return measureDrag(name);
+        const { state, navigation } = window.app;
+        const payload = state.navOverlayDrawPayload;
+        const previewRequests = window.previewRequests.length;
+        const segments = navigation.scene.airways.indices.length;
+        const pins = () => [...document.querySelectorAll('#map .waypoint-highlight-core')];
+        const filters = pins().filter(pin => getComputedStyle(pin).filter !== 'none').length;
+        const result = await measureDrag(name);
+        const cards = state.procedureOverview.cards;
+        const icons = new Set(cards.map(card => card.options.icon));
+        return { ...result, segments, reused: payload === state.navOverlayDrawPayload,
+          afterSegments: navigation.scene.airways.indices.length, pins: pins().length, filters,
+          cards: cards.length, icons: icons.size, previewRequests };
       }, name);
       console.log(JSON.stringify(wrap));
       verifyDrag(wrap, false);
+      assert.ok(wrap.segments > 0 && wrap.segments === wrap.afterSegments);
+      assert.ok(wrap.reused, 'A wrapped drag reloaded the same complete packed world');
+      assert.equal(wrap.gesture.dataMissFrames, 0);
+      assert.ok(wrap.previewRequests <= 4, 'A z1 overview has only four distinct tiles');
+      assert.ok(wrap.pins >= 30 && !wrap.filters, 'Each world copy must retain its fixes without a blur pass per fix');
+      assert.ok(wrap.cards > 10 && wrap.icons === 10, 'World copies must share their ten procedure label templates');
+      // These levels have linework but no default point labels. Test a
+      // stationary hold separately from the fast, inertial timing sample.
+      for (const type of ['pan', 'zoom']) {
+        const sample = await page.evaluate(async ({ center, zoom, type }) => {
+          window.app.map.setView(center, zoom, { animate: false });
+          await window.app.refreshNavOverlay();
+          return window.navplannerPerformanceProbe.runHeldMapInteraction({
+            type, holdMs: 330, deltaX: 90, deltaY: 55,
+          });
+        }, { center, zoom, type });
+        console.log(JSON.stringify({ name, type, pair: sample.pair }));
+        assert.ok(sample.passed && sample.pair.segments === wrap.segments, JSON.stringify(sample));
+      }
+      if (zoom === 0) {
+        // Wheel idle ends the zoom but not the held drag. The narrower
+        // viewport needs a different number of wrapped route copies.
+        await page.evaluate(() => { window.app.map.setView([48, 11], 0, { animate: false }); });
+        // Start above the interactive route labels at the map center.
+        const mixed = await holdMouse(page, move, [0.5, 0.33], [0.55, 0.33], true);
+        console.log(JSON.stringify({ name: 'wrapped-wheel-held', pair: mixed.pair }));
+        assert.ok(mixed.passed && mixed.held.zoom > 0.3, JSON.stringify(mixed));
+      }
     }
     await page.close();
     await verifyPhone();
+    await verifyShortPopups();
   }
   assert.deepEqual(errors, []);
 } finally {

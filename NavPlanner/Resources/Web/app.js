@@ -1,19 +1,27 @@
+import { chooseInDialog } from "./shared/choice-dialog.js";
 import { TRANSLATIONS } from "./shared/translations.js";
-import { installPathBuffer, installZoomInput } from "./map/camera.js";
+import { installPathBuffer, installPopupLayout, installZoomInput, popupInsets } from "./map/camera.js";
 import * as vectorRuntime from "./map/vector-runtime.js";
 import { NavigationLayer } from "./map/navigation.js";
+import { attachWaypointHalo } from "./map/sprites.js";
 import {
   LabelIndex, chartDetail, chartLabelRank, finishNavLabel, placeCallout, placeNavLabel, reserveChartPoint, reserveRunway,
 } from "./map/label-layout.js";
 import { AirwayLines, decodeAirways } from "./map/airways.js";
 import { createAsyncCachedTileLayer, tileCoverage, ASYNC_CACHED_TILE_REQUEST_TIMEOUT_MS } from "./map/raster.js";
-import { registerAirportPage } from "./pages/airport.js";
+import { metarObservation, pressureSummary, rankedRunways, registerAirportPage, runwayWind, temperatureSummary, windSummary } from "./pages/airport.js";
 import * as calculateModule from "./pages/calculate.js";
-import { registerPlanPage } from "./pages/plan.js";
+import {
+  compactPlanPayload, createPlanSession, importedPlan, planRequest, prepareProcedures, registerPlanPage,
+  hydrateCheckpoint, moveFix, removeFixes, reviewPlan, saveCheckpoint, waypointEntries,
+} from "./pages/plan.js";
 import { registerQueryPage } from "./pages/query.js";
+import {
+  chooseImportedTrack, finiteFR24Number, importedTrackLabel, matchBody, MATCH_POINT_LIMIT, normalizedFR24TrackPoints, trackSummary,
+} from "./shared/track-data.js";
 import { createOfflineManager } from "./pages/offline.js";
 import { createFlightLog } from "./pages/log.js";
-import { registerSettingsPage } from "./pages/settings.js";
+import { installSettingsShortcuts, registerSettingsPage, setupReset } from "./pages/settings.js";
 import * as routeExchange from "./shared/route-exchange.js";
 import { resolveAlongRouteProgress } from "./shared/route-exchange.js";
 
@@ -94,6 +102,7 @@ const LOCAL_SETTING_KEYS = Object.freeze([
   "navplannerMapOverlayDensity",
   "navplannerUIZoomLevel",
   "simnavStackedPanelHeight",
+  "simnavPhoneLayout",
   "navplannerWeightUnit",
   "navplannerPressureUnit",
   "navplannerSimBriefUsername",
@@ -153,14 +162,6 @@ function writeLocalStorageValue(key, value) {
     window.localStorage.setItem(key, value);
   } catch (_) {
     // localStorage 在受限 WebView 中可能不可写；语言/主题仍可在当前会话生效。
-  }
-}
-
-function removeLocalStorageValue(key) {
-  try {
-    window.localStorage.removeItem(key);
-  } catch (_) {
-    // localStorage 在受限 WebView 中可能不可写；重置仍会应用到当前会话。
   }
 }
 
@@ -414,7 +415,9 @@ const state = {
   currentRouteAirports: null,
   preTrackMatchRoutePayload: null,
   preTrackMatchAirports: null,
-  preTrackMatchRouteLayerKind: null,
+  preMatchDrawing: null,
+  currentMatchController: null,
+  planDirty: false,
   offlineSelectionRequested: false,
   searchSuppressedUntil: 0,
   mapSourceMode: normalizeMapSourceMode(savedMapSourceMode),
@@ -511,8 +514,6 @@ const state = {
     connected: false,
     stale: false,
   },
-  suppressPopupAutoPanDepth: 0,
-  suppressPopupAutoPanUntil: 0,
   awaitingRuntimeFlightPlanPick: false,
   mobileFocusedControl: null,
   mobileKeyboardLift: 0,
@@ -663,6 +664,9 @@ function syncMapThemeAttributes() {
     && activeOfflineResource()?.kind === "vector";
   const isOnlineVector = currentMapSourceMode() === "online" && VECTOR_BASE_MAP_TYPES.has(state.baseMap);
   document.documentElement.dataset.mapSource = currentMapSourceMode();
+  document.documentElement.dataset.emptyOfflineMap = String(
+    currentMapSourceMode() === "offline" && !hasActiveOfflineDisplayResource(state.offlineMapStatus),
+  );
   document.documentElement.dataset.onlineMapProvider = normalizeOnlineMapProvider(state.onlineMapProvider);
   document.documentElement.dataset.onlineMapEffectiveProvider = VECTOR_BASE_MAP_TYPES.has(state.baseMap)
     ? state.baseMap : descriptor.providerKey;
@@ -679,6 +683,7 @@ function syncMapThemeAttributes() {
 function setMapSourceMode(mode, { persist = true } = {}) {
   state.mapSourceMode = normalizeMapSourceMode(mode);
   syncMapThemeAttributes();
+  calculatePage.refreshTerrainSource();
   if (persist) {
     writeLocalStorageValue("navplannerMapSourceMode", state.mapSourceMode);
   }
@@ -910,7 +915,9 @@ const MAP_OVERLAY_CONTROLS = Object.freeze([
 ]);
 
 const VECTOR_MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty";
-const VECTOR_ATTRIBUTION = 'Map data: <a href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a> · © <a href="https://openmaptiles.org/" target="_blank" rel="noreferrer">OpenMapTiles</a> · © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>';
+const VECTOR_ATTRIBUTION = '<a href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a> · '
+  + '© <a href="https://openmaptiles.org/" target="_blank" rel="noreferrer">OpenMapTiles</a> · '
+  + '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>';
 function vectorAttributionText() {
   return tFallback("map.vectorAttribution", {}, VECTOR_ATTRIBUTION, VECTOR_ATTRIBUTION);
 }
@@ -919,16 +926,14 @@ function offlineVectorAttributionText() {
   if (resource?.storage_layout !== "atlas_v2") {
     return tFallback("map.offlineVectorAttribution", {}, "离线矢量地图", "Offline vector map");
   }
-  const vector = '<a href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a> · '
-    + '© <a href="https://openmaptiles.org/" target="_blank" rel="noreferrer">OpenMapTiles</a> · '
-    + '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>';
+  const vector = vectorAttributionText();
   const demZoom = Number(resource.dem_zoom);
   if (!Number.isInteger(demZoom) || demZoom < 1) return vector;
   return `${vector} · Terrain: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noreferrer">Mapzen / source credits</a>`;
 }
 const VECTOR_IDLE_DISPOSE_MS = 45_000;
 const VECTOR_TERRAIN_DEM_TILE_URL = apiResourceUrl("/api/terrain/terrarium/{z}/{x}/{y}.png");
-const LABEL_COLLISION_HIDE_OVERLAP_RATIO = 0.6;
+const LABEL_COLLISION_HIDE_OVERLAP_RATIO = 0;
 
 const FR24_TRACK_GAP_NM = 10;
 const FR24_TRACK_CURVE_MIN_NM = 4;
@@ -999,7 +1004,6 @@ const elements = {
   selectedProcedures: document.querySelector("#selectedProcedures"),
   airportEmpty: document.querySelector("#airportEmpty"),
   airportPanels: document.querySelector("#airportPanels"),
-  airportSlotTabs: document.querySelector(".airport-slot-tabs"),
   departureAirportTab: document.querySelector("#departureAirportTab"),
   arrivalAirportTab: document.querySelector("#arrivalAirportTab"),
   alternateAirportTab: document.querySelector("#alternateAirportTab"),
@@ -1205,9 +1209,11 @@ function applyStaticTranslations() {
   syncCalculateControls();
 }
 
+const planSession = createPlanSession(elements, state, t);
 const map = L.map("map", {
-  attributionControl: true,
+  attributionControl: false,
   zoomControl: false,
+  minZoom: 0,
   zoomSnap: 0,
   zoomDelta: MAP_ZOOM.controlStep,
   scrollWheelZoom: false,
@@ -1219,7 +1225,25 @@ const map = L.map("map", {
   preferCanvas: false,
   worldCopyJump: true,
 }).setView([28.6, 104.0], 4);
-map.attributionControl?.setPrefix(false);
+// Keep source credits out of the bottom-right flight/zoom control stack.
+// Leaflet owns the source links; only their disclosure is responsive.
+const mapCredits = L.control.attribution({ position: "bottomleft", prefix: false }).addTo(map).getContainer();
+mapCredits.id = "mapCredits";
+L.DomEvent.disableScrollPropagation(mapCredits);
+const mapCreditsToggle = document.createElement("button");
+mapCreditsToggle.id = "mapCreditsToggle";
+mapCreditsToggle.type = "button";
+mapCreditsToggle.className = "leaflet-control";
+mapCreditsToggle.dataset.i18nAriaLabel = "map.credits";
+mapCreditsToggle.dataset.i18nTitle = "map.credits";
+mapCreditsToggle.setAttribute("aria-controls", mapCredits.id);
+mapCreditsToggle.setAttribute("aria-expanded", "false");
+mapCreditsToggle.textContent = "ⓘ";
+mapCredits.before(mapCreditsToggle);
+L.DomEvent.disableClickPropagation(mapCreditsToggle);
+mapCreditsToggle.addEventListener("click", () => {
+  mapCreditsToggle.setAttribute("aria-expanded", String(mapCreditsToggle.getAttribute("aria-expanded") !== "true"));
+});
 
 map.getContainer().dataset.baseMap = state.baseMap;
 map.getPane("popupPane").classList.add("planner-popup-pane");
@@ -1246,7 +1270,7 @@ map.getPane("labelPane").classList.add("label-pane");
 
 const baseLayers = {
   terrain: null,
-  offline: L.tileLayer(apiResourceUrl(`/api/offline-maps/tile/${versionPathSegment(state.offlineMapTileVersion)}/{z}/{x}/{y}.png`), {
+  offline: L.tileLayer("", {
     maxZoom: 19,
     updateWhenZooming: false,
     updateWhenIdle: false,
@@ -1356,7 +1380,7 @@ function warmSwapOnlineBaseLayer(nextLayer, previousLayer) {
   schedule(8500, () => {
     check();
     if (!committed) {
-      setStatus(t("map.tileLoadDelayed"), true);
+      notifyWorkbench(t("map.tileLoadDelayed"), true);
       commit();
     }
   });
@@ -1381,6 +1405,7 @@ if (!runtime.flightLog && state.baseMap === "terrain" && onlineBaseType() === "t
 
 installZoomInput(map, MAP_ZOOM, mapContainerPointFromEvent, suppressMapPopupActions);
 installPathBuffer(map);
+installPopupLayout(map);
 installMapDoubleClickZoom(map);
 installPageDoubleTapZoomGuard();
 installMobileViewportLock();
@@ -1463,6 +1488,12 @@ zoomControl._refocusOnMap = function suppressTouchZoomRefocus(event) {
   return baseZoomRefocusOnMap?.call(this, event);
 };
 zoomControl.addTo(map);
+for (const direction of ["in", "out"]) {
+  const button = zoomControl.getContainer().querySelector(`.leaflet-control-zoom-${direction}`);
+  const key = direction === "in" ? "map.zoomIn" : "map.zoomOut";
+  button.dataset.i18nAriaLabel = key;
+  button.dataset.i18nTitle = key;
+}
 zoomControl.getContainer().addEventListener("click", () => markRouteViewportIntent("manual"), true);
 applyMapOverlayVisibility();
 
@@ -1495,8 +1526,11 @@ function updateMapHeightBand(node = map.getContainer()) {
   }
   const height = node.clientHeight || 0;
   if (height > 0) {
-    const toolbarHeight = document.documentElement.dataset.mobileLayout === "true" ? 310 : 404;
-    const heightBand = height < 220 ? "tight" : (height < toolbarHeight ? "compact" : "normal");
+    // Leave room for the independent attribution button below the last row.
+    const mobile = document.documentElement.dataset.mobileLayout === "true";
+    const toolbarHeight = mobile ? 338 : 438;
+    const twoColumnHeight = mobile ? 220 : 246;
+    const heightBand = height < twoColumnHeight ? "tight" : (height < toolbarHeight ? "compact" : "normal");
     if (node.dataset.mapHeightBand !== heightBand) {
       node.dataset.mapHeightBand = heightBand;
     }
@@ -1511,40 +1545,7 @@ function updateMapHeightBand(node = map.getContainer()) {
 }
 
 function invalidateMapSizeWithoutDrift(options = {}) {
-  const opts = { animate: false, pan: false, ...options };
-  const openPopup = map?._popup || null;
-  const prevKeepInView = openPopup?.options?.keepInView;
-  const prevAdjustPan = openPopup?._adjustPan;
-  state.suppressPopupAutoPanDepth = (state.suppressPopupAutoPanDepth || 0) + 1;
-  if (opts.debounceMoveend) {
-    state.suppressPopupAutoPanUntil = Math.max(state.suppressPopupAutoPanUntil || 0, performance.now() + 320);
-  }
-  if (openPopup) {
-    if (openPopup.options) {
-      openPopup.options.keepInView = false;
-    }
-    openPopup._adjustPan = () => {};
-  }
-  try {
-    return map.invalidateSize(opts);
-  } finally {
-    state.suppressPopupAutoPanDepth = Math.max(0, (state.suppressPopupAutoPanDepth || 1) - 1);
-    if (openPopup) {
-      const restorePopup = () => {
-        if (openPopup._adjustPan !== prevAdjustPan) {
-          openPopup._adjustPan = prevAdjustPan;
-        }
-        if (openPopup.options && prevKeepInView !== undefined) {
-          openPopup.options.keepInView = prevKeepInView;
-        }
-      };
-      if (opts.debounceMoveend) {
-        window.setTimeout(restorePopup, 260);
-      } else {
-        restorePopup();
-      }
-    }
-  }
+  return map.invalidateSize({ animate: false, pan: false, ...options });
 }
 
 const mapResizeObserver = new ResizeObserver(() => {
@@ -1631,28 +1632,6 @@ function offlineKindLabel(kind) {
 }
 
 /**
- * 功能：将离线地图格式转为中文显示文本。
- * 输入：format 为 API 返回的格式。
- * 输出：中文格式名称。
- */
-function offlineFormatLabel(format) {
-  const normalized = String(format || "").toLowerCase();
-  const zh = currentLanguage() === "zh-Hans";
-  const labels = {
-    png: zh ? "PNG 瓦片" : "PNG tiles",
-    jpg: zh ? "JPEG 瓦片" : "JPEG tiles",
-    jpeg: zh ? "JPEG 瓦片" : "JPEG tiles",
-    webp: zh ? "WebP 瓦片" : "WebP tiles",
-    pbf: zh ? "PBF 矢量瓦片" : "PBF vector tiles",
-    mvt: zh ? "MVT 矢量瓦片" : "MVT vector tiles",
-    pmtiles: "PMTiles",
-    mbtiles: "MBTiles",
-    sqlite: zh ? "SQLite 瓦片库" : "SQLite tile database",
-  };
-  return labels[normalized] || (format ? String(format).toUpperCase() : t("offline.unknownFormat"));
-}
-
-/**
  * 功能：判断当前状态是否有可作为离线地形显示的离线资源。
  * 输入：status 为离线地图状态。
  * 输出：存在栅格或矢量活动资源时返回 true。
@@ -1689,11 +1668,9 @@ function configureOfflineRasterLayer(resource = activeOfflineResource()) {
   } else {
     delete baseLayers.offline.options.maxNativeZoom;
   }
-  if (Number.isFinite(minZoom) && minZoom >= 0) {
-    baseLayers.offline.options.minNativeZoom = minZoom;
-  } else {
-    delete baseLayers.offline.options.minNativeZoom;
-  }
+  // Do not request a complete z11 grid while looking at a continent at z4.
+  // The camera's own minimum stays independent of the local package.
+  baseLayers.offline.options.minZoom = Number.isFinite(minZoom) && minZoom >= 0 ? minZoom : 0;
   if (map.hasLayer(baseLayers.offline)) {
     map._updateZoomLevels?.();
   }
@@ -1704,10 +1681,10 @@ function configureOfflineRasterLayer(resource = activeOfflineResource()) {
  * 输入：resource 为活动离线矢量资源。
  * 输出：MapLibre 可使用的瓦片 URL 模板。
  */
-function offlineVectorTileUrl(resource) {
-  const name = encodeURIComponent(resource.id || resource.name || "");
-  const format = resource.format || "pbf";
-  return apiResourceUrl(`/api/offline-maps/resource/${name}/${versionPathSegment(state.offlineMapTileVersion)}/{z}/{x}/{y}.${format}`);
+function offlineResourceTileUrl(resource) {
+  const name = encodeURIComponent(resource.tile_id || resource.id || resource.name || "");
+  const format = resource.kind === "raster" ? "png" : resource.format || "pbf";
+  return apiResourceUrl(`/api/offline-maps/resource/${name}/${versionPathSegment(resource.revision || state.offlineMapTileVersion)}/{z}/{x}/{y}.${format}`);
 }
 
 /**
@@ -1716,8 +1693,8 @@ function offlineVectorTileUrl(resource) {
  * 输出：可供 pmtiles:// protocol 读取的 HTTP URL。
  */
 function offlinePmtilesUrl(resource) {
-  const name = encodeURIComponent(resource.id || resource.name || "");
-  return apiResourceUrl(`/api/offline-maps/pmtiles/${versionPathSegment(state.offlineMapTileVersion)}/${name}.pmtiles`);
+  const name = encodeURIComponent(resource.tile_id || resource.id || resource.name || "");
+  return apiResourceUrl(`/api/offline-maps/pmtiles/${versionPathSegment(resource.revision || state.offlineMapTileVersion)}/${name}.pmtiles`);
 }
 
 /**
@@ -1732,7 +1709,7 @@ function buildOfflineVectorStyle(resource, layerNames) {
     type: "vector",
     ...(resource.storage_layout === "pmtiles_v1"
       ? { url: `pmtiles://${offlinePmtilesUrl(resource)}` }
-      : { tiles: [offlineVectorTileUrl(resource)] }),
+      : { tiles: [offlineResourceTileUrl(resource)] }),
     minzoom: Number(resource.min_zoom ?? 0),
     maxzoom: offlineResourceSourceMaxZoom(resource),
   };
@@ -2378,7 +2355,7 @@ function markVectorStyleReady() {
           installVectorTerrainLayers();
         }
       } catch {
-        setStatus(t("map.contourRuntimeError"), true);
+        notifyWorkbench(t("map.contourRuntimeError"), true);
       }
     }
   }
@@ -2550,7 +2527,7 @@ function handleVectorWebGLContextLost(event) {
         "离线矢量底图 WebGL 上下文丢失，已保持离线模式（未发起在线请求）。请在离线地图管理中选择离线栅格或重新加载。",
         "Offline vector WebGL context was lost. Staying strictly offline—open Offline Maps to pick an offline raster or reload.",
       );
-      setStatus(offlineMsg, true, "error", { toast: true });
+      notifyWorkbench(offlineMsg, true);
       return;
     }
     state.onlineMapProvider = "arcgis";
@@ -2563,7 +2540,7 @@ function handleVectorWebGLContextLost(event) {
       "矢量底图渲染上下文丢失，已自动降级为栅格底图。",
       "Vector map WebGL context was lost; fell back to the raster base map.",
     );
-    setStatus(message, true, "error", { toast: true });
+    notifyWorkbench(message, true);
   }, 2400);
 }
 
@@ -2620,7 +2597,7 @@ function revealVectorMap() {
     if (!ensureTerrainDemSource()) throw new Error("Terrain renderer unavailable");
     installVectorTerrainLayers();
   } catch {
-    setStatus(t("map.contourRuntimeError"), true);
+    notifyWorkbench(t("map.contourRuntimeError"), true);
   }
 }
 
@@ -2636,14 +2613,14 @@ function vectorLoadFailed(load, message) {
     const offlineRasterActive = activeOfflineResource()?.kind === "raster";
     setRasterBaseLayer(offlineRasterActive ? "offline" : "");
     updateMapTypeOptionState();
-    setStatus(t(message), true, "error", { toast: true });
+    notifyWorkbench(t(message), true);
     return;
   }
   state.onlineMapProvider = "arcgis";
   syncMapThemeAttributes();
   refreshOnlineBaseLayer();
   setBaseMap("terrain", { persist: false });
-  setStatus(t(message), true);
+  notifyWorkbench(t(message), true);
 }
 
 function syncVectorMap() {
@@ -2924,11 +2901,11 @@ function setRasterBaseLayer(type) {
  * 输出：无返回值；更新离线图层 URL 并重绘。
  */
 function refreshOfflineBaseLayer() {
-  // Only the offline style key includes this version. Don't invalidate a
-  // loading online style when the initial offline catalogue arrives.
-  state.offlineMapTileVersion = Date.now();
-  configureOfflineRasterLayer();
-  baseLayers.offline.setUrl(apiResourceUrl(`/api/offline-maps/tile/${versionPathSegment(state.offlineMapTileVersion)}/{z}/{x}/{y}.png`));
+  const resource = activeOfflineResource();
+  state.offlineMapTileVersion = resource?.revision || Date.now();
+  if (resource?.kind !== "raster") return;
+  configureOfflineRasterLayer(resource);
+  baseLayers.offline.setUrl(offlineResourceTileUrl(resource));
   if (map.hasLayer(baseLayers.offline)) {
     map._updateZoomLevels?.();
   }
@@ -2942,6 +2919,7 @@ function refreshOfflineBaseLayer() {
 function refreshOnlineBaseLayer({ bumpVersion = false } = {}) {
   if (bumpVersion) {
     state.mapCacheTileVersion = Date.now();
+    calculatePage.refreshTerrainSource();
   }
   const nextSignature = onlineMapTileLayerSignature();
   const shouldRebuildLayer = baseLayers.terrain?._plannerLayerSignature !== nextSignature || bumpVersion;
@@ -3041,7 +3019,7 @@ function applyUIZoomLevel(value, {
     scheduleUIZoomLayoutRefresh();
   }
   if (announce) {
-    setStatus(t("settings.uiZoomChanged", {
+    notifyWorkbench(t("settings.uiZoomChanged", {
       level: signedLevel(normalized),
       percent: uiZoomPercentage(normalized),
     }));
@@ -3069,7 +3047,7 @@ function applyMapTileZoomOffset(value, { persist = true, announce = true } = {})
   updateMapTileZoomOffsetControl();
   refreshOnlineBaseLayer({ bumpVersion: true });
   if (announce) {
-    setStatus(t("map.zoomOffsetChanged", { value: signedLevel(normalized) }));
+    notifyWorkbench(t("map.zoomOffsetChanged", { value: signedLevel(normalized) }));
   }
 }
 
@@ -3079,6 +3057,7 @@ function applyMapTileZoomOffset(value, { persist = true, announce = true } = {})
  * 输出：无返回值；更新按钮 class 与 aria-pressed。
  */
 function updateMapTypeOptionState() {
+  updateSettingsSummary();
   document.querySelectorAll(".map-type-option").forEach((button) => {
     const active = button.dataset.mapType === state.baseMap;
     button.classList.toggle("active", active);
@@ -3174,40 +3153,16 @@ function updateMapTypeOptionLabels() {
   });
 }
 
-/**
- * 功能：兼容无 attributionControl 的地图实例，彻底隐藏底图版权水印时避免调用报错。
- * 输入：text 为版权文本。
- * 输出：无返回值；存在控件时才更新 Leaflet 版权列表。
- */
-function addMapAttribution(text) {
-  map.attributionControl?.addAttribution?.(text);
-}
-
-/**
- * 功能：兼容无 attributionControl 的地图实例，移除底图版权文本。
- * 输入：text 为版权文本。
- * 输出：无返回值；存在控件时才更新 Leaflet 版权列表。
- */
-function removeMapAttribution(text) {
-  map.attributionControl?.removeAttribution?.(text);
-}
-
 function setActiveMapAttribution(text) {
-  if (activeMapAttributionText && activeMapAttributionText !== text) {
-    removeMapAttribution(activeMapAttributionText);
-    activeMapAttributionText = "";
-  }
-  if (text && activeMapAttributionText !== text) {
-    addMapAttribution(text);
-    activeMapAttributionText = text;
-  }
+  if (text === activeMapAttributionText) return;
+  if (activeMapAttributionText) map.attributionControl.removeAttribution(activeMapAttributionText);
+  if (text) map.attributionControl.addAttribution(text);
+  activeMapAttributionText = text;
+  mapCreditsToggle.setAttribute("aria-expanded", "false");
 }
 
 function clearActiveMapAttribution() {
-  if (activeMapAttributionText) {
-    removeMapAttribution(activeMapAttributionText);
-    activeMapAttributionText = "";
-  }
+  setActiveMapAttribution("");
 }
 
 function refreshActiveMapAttributionLanguage() {
@@ -3256,7 +3211,9 @@ function handleOfflineTerrainUnavailable({ openManager = false, preserveSettings
   }
   refreshMapTrackTheme();
   if (preserveSettingsMode && !openManager) messageKey = "offline.noBaseMap";
-  setStatus(t(messageKey), true, "warning", { toast: Boolean(preserveSettingsMode) });
+  if (!openManager) {
+    showGlobalToast(t(messageKey), "warning", { channel: "map", hint: messageKey === "offline.noBaseMap" });
+  }
   if (openManager) {
     offlineManager.open();
   }
@@ -3264,20 +3221,16 @@ function handleOfflineTerrainUnavailable({ openManager = false, preserveSettings
 
 /**
  * 功能：原生暗色地图启用且进入夜间主题时，保证当前底图来自支持原生暗色瓦片的在线来源。
- * 输入：persist 表示自动切换是否写入用户设置；preserveOffline 表示系统自动入夜时保留离线模式。
+ * 输入：persist 表示在线图源自动切换是否写入用户设置；离线模式始终不变。
  * 输出：是否发生了 provider、在线/离线模式或底图类型切换。
  */
-function ensureNativeDarkMapSelection({ persist = true, preserveOffline = false } = {}) {
+function ensureNativeDarkMapSelection({ persist = true } = {}) {
   if (!nativeDarkMapRequested() || logOfflinePrevious) {
     syncMapThemeAttributes();
     return false;
   }
-  if (currentMapSourceMode() === "offline" && state.baseMap === "offline" && activeOfflineResource()?.kind !== "raster") {
-    syncMapThemeAttributes();
-    updateMapTypeOptionState();
-    return false;
-  }
-  if (preserveOffline && (currentMapSourceMode() === "offline" || state.baseMap === "offline")) {
+  // An offline choice is a connection policy, not a style preference.
+  if (currentMapSourceMode() === "offline" || state.baseMap === "offline") {
     syncMapThemeAttributes();
     updateMapTypeOptionState();
     return false;
@@ -3335,6 +3288,8 @@ function setBaseMap(type, { preserveSettingsMode = false, openManagerWhenUnavail
     return false;
   }
   if (type === "offline" && state.offlineMapStatus && !hasActiveOfflineDisplayResource(state.offlineMapStatus)) {
+    setMapSourceMode("offline", { persist });
+    preserveSettingsMode = true;
     const noInstalledOfflineMaps = !hasOfflineResources(state.offlineMapStatus);
     handleOfflineTerrainUnavailable({
       openManager: openManagerWhenUnavailable && noInstalledOfflineMaps,
@@ -3344,16 +3299,17 @@ function setBaseMap(type, { preserveSettingsMode = false, openManagerWhenUnavail
     return false;
   }
   const candidateProvider = VECTOR_BASE_MAP_TYPES.has(type) ? type : state.onlineMapProvider;
-  if (!logOfflinePrevious && nativeDarkMapRequested() && (type !== "offline" || state.offlineMapStatus)
+  if (!logOfflinePrevious && nativeDarkMapRequested() && type !== "offline"
       && !supportsNativeDarkBaseMap(type, candidateProvider)) {
     const previousSignature = onlineMapTileLayerSignature();
-    ensureNativeDarkMapSelection({ persist });
+    state.onlineMapProvider = "arcgis";
+    if (persist) writeLocalStorageValue("navplannerOnlineMapProvider", state.onlineMapProvider);
     if (previousSignature !== onlineMapTileLayerSignature()
         || baseLayers.terrain?._plannerLayerSignature !== onlineMapTileLayerSignature()) {
       refreshOnlineBaseLayer();
     }
-    setStatus(t("map.nativeDarkAutoSwitch"));
-    return true;
+    showGlobalToast(t("map.nativeDarkAutoSwitch"), "info", { channel: "map" });
+    type = "terrain";
   }
   if (VECTOR_BASE_MAP_TYPES.has(type) && state.onlineMapProvider !== type) {
     state.onlineMapProvider = type;
@@ -3391,7 +3347,13 @@ function setBaseMap(type, { preserveSettingsMode = false, openManagerWhenUnavail
     if (type === "terrain" && baseLayers.terrain?._plannerLayerSignature !== onlineMapTileLayerSignature()) {
       refreshOnlineBaseLayer();
     }
-    setRasterBaseLayer(type === "offline" ? "offline" : "terrain");
+    if (type === "offline" && activeOfflineResource()?.kind === "raster") {
+      refreshOfflineBaseLayer();
+      setRasterBaseLayer("offline");
+      if (nativeDarkMapRequested()) showGlobalToast(t("map.keepRaster"), "info", { channel: "map" });
+    } else {
+      setRasterBaseLayer(type === "offline" ? "" : "terrain");
+    }
     if (type === "offline" && !state.offlineMapStatus) {
       refreshOfflineMapStatus().catch(setErrorStatus);
     }
@@ -3420,10 +3382,10 @@ function applyMapSourceChoice(mode) {
     { preserveSettingsMode: normalized === "offline" },
   );
   updateMapTypeOptionState();
-  if (didSwitch && currentMapSourceMode() === normalized) {
-    setStatus(t("map.sourceChanged", {
+  if (didSwitch && currentMapSourceMode() === normalized && !(normalized === "offline" && nativeDarkMapRequested())) {
+    showGlobalToast(t("map.sourceChanged", {
       mode: t(normalized === "offline" ? "map.source.offline" : "map.source.online"),
-    }));
+    }), "info", { channel: "map" });
   }
 }
 
@@ -3446,7 +3408,7 @@ function applyOnlineMapProvider(provider) {
   if (onlineBaseType() === "terrain") refreshOnlineBaseLayer();
   setBaseMap(onlineBaseType());
   updateMapTypeOptionState();
-  setStatus(switchedForNativeDark
+  notifyWorkbench(switchedForNativeDark
     ? t("map.nativeDarkAutoSwitch")
     : t("map.providerChanged", { provider: t(currentOnlineMapProviderConfig().labelKey) }));
 }
@@ -3571,7 +3533,7 @@ function updateOverlayDensityControls() {
   const value = level === 0 ? `0 (${t("map.zoomOffsetDefault")})` : signedLevel(level);
   toggle.title = `${t("map.overlay.density")}: ${value}`;
   toggle.setAttribute("aria-label", toggle.title);
-  toggle.dataset.level = level === 0 ? "" : signedLevel(level);
+  toggle.dataset.level = signedLevel(level);
 }
 
 function setOverlayDensityOpen(open) {
@@ -3584,7 +3546,7 @@ function setOverlayDensityOpen(open) {
 function applyMapOverlayVisibility() {
   map.getContainer().dataset.overlayBaseMap = isMapOverlayVisible("baseMap") ? "visible" : "hidden";
   setLayerGroupVisible(autoRouteLayerGroup, isMapOverlayVisible("route"));
-  const navVisibilityChanged = navigation.setVisibility(state.mapOverlayVisibility);
+  const navVisibilityChanged = navigation.setVisibility(logOverlayOverrides ? { ...state.mapOverlayVisibility, ...logOverlayOverrides } : state.mapOverlayVisibility);
   if (navVisibilityChanged && state.appInitialized) {
     // Hide immediately, then let the remaining groups use the freed space.
     invalidateNavLayout();
@@ -3747,7 +3709,7 @@ function setEtopsMinutes(minutes, { announce = true } = {}) {
     const msg = normalized > 0
       ? tFallback("map.etops.enabled", { minutes: normalized, nm: ETOPS_DISTANCES_NM[normalized] }, "已开启 ETOPS {minutes} 分钟覆盖圈（≈ {nm} NM）", "ETOPS {minutes} min rings enabled (≈ {nm} NM)")
       : tFallback("map.etops.disabled", {}, "已关闭 ETOPS 覆盖圈", "ETOPS rings disabled");
-    setStatus(msg, false, "info", { toast: true });
+    showGlobalToast(msg, "info", { channel: "map" });
   }
 }
 
@@ -3787,12 +3749,39 @@ function createMapOverlayControl() {
   control.onAdd = () => {
     const container = L.DomUtil.create("div", "leaflet-control map-overlay-control");
     mapOverlayControlContainer = container;
+    const layers = L.DomUtil.create("button", "map-overlay-toggle", container);
+    layers.id = "mapLayersToggle";
+    layers.type = "button";
+    layers.setAttribute("aria-haspopup", "dialog");
+    layers.setAttribute("aria-controls", "mapLayerDialog");
+    layers.dataset.i18nAriaLabel = "map.layerMenu";
+    layers.dataset.i18nTitle = "map.layerMenu";
+    layers.innerHTML = mapOverlayIconMarkup("base");
+    const choices = L.DomUtil.create("div", "map-layer-choices", container);
+    const dialog = document.getElementById("mapLayerDialog");
+    layers.addEventListener("click", () => {
+      closeEtopsPopover();
+      setOverlayDensityOpen(false);
+      document.getElementById("mapLayerList").append(choices);
+      dialog.showModal();
+    });
+    dialog.addEventListener("close", () => {
+      if (dialog.open) return;
+      layers.after(choices);
+      if (document.activeElement === document.body || dialog.contains(document.activeElement)) {
+        layers.focus({ preventScroll: true });
+      }
+    });
     MAP_OVERLAY_CONTROLS.forEach((config) => {
-      const button = L.DomUtil.create("button", `map-overlay-toggle map-overlay-${config.icon}`, container);
+      const button = L.DomUtil.create("button", `map-overlay-toggle map-overlay-${config.icon}`, choices);
       button.type = "button";
       button.dataset.mapOverlay = config.key;
       button.setAttribute("aria-pressed", String(isMapOverlayVisible(config.key)));
       button.innerHTML = mapOverlayIconMarkup(config.icon);
+      const label = document.createElement("span");
+      label.dataset.i18n = config.labelKey;
+      label.textContent = t(config.labelKey);
+      button.append(label);
       button.addEventListener("click", () => toggleMapOverlay(config.key));
     });
 
@@ -3887,18 +3876,6 @@ function trackHistoryIconMarkup(action) {
   }
 }
 
-function updateTrackHistoryControlLabels() {
-  document.querySelectorAll("[data-track-history-action]").forEach((button) => {
-    const labelKey = button.dataset.trackHistoryLabelKey;
-    if (!labelKey) {
-      return;
-    }
-    const label = t(labelKey);
-    button.title = label;
-    button.setAttribute("aria-label", label);
-  });
-}
-
 function emptyDrawingSnapshot() {
   return {
     route: null,
@@ -3919,6 +3896,7 @@ function normalizeDrawingSnapshot(snapshot) {
   }
   return {
     route: snapshot.route || null,
+    editing: snapshot.editing || null,
     procedures: {
       sid: snapshot.procedures?.sid || null,
       star: snapshot.procedures?.star || null,
@@ -3940,7 +3918,12 @@ function cloneRouteDrawingSnapshot() {
     routeLayerKind: normalizeRouteLayerKind(state.currentRouteLayerKind),
     lastRouteWasGenerated: Boolean(state.lastRouteWasGenerated),
     lastGeneratedRouteDisplay: state.lastGeneratedRouteDisplay || "",
-    routeInputValue: elements.routeInput?.value || routeStringFromPayload(payload),
+    routeInputValue: planSession.current?.plan.route ?? routeStringFromPayload(payload),
+    draft: planSession.current?.plan,
+    panels: planSession.current?.airports,
+    source: planSession.current?.source,
+    calc: buildWorkspaceSnapshot({ includeRoute: false, history: true }).calc,
+    etopsMinutes: state.etopsMinutes,
   };
 }
 
@@ -3959,14 +3942,27 @@ function cloneProcedureDrawingSnapshot(type) {
   };
 }
 
-function currentDrawingSnapshot() {
+function currentDrawingSnapshot({ preserveEdits = false } = {}) {
+  const route = cloneRouteDrawingSnapshot();
+  const dirty = planSession.dirty();
+  const selected = {
+    sid: cloneProcedureDrawingSnapshot("sid"),
+    star: cloneProcedureDrawingSnapshot("star"),
+    approach: cloneProcedureDrawingSnapshot("approach"),
+  };
+  // Map history references immutable geometry. A separate editor snapshot
+  // retains text, options and previews without promoting them to a route.
+  let editing = null;
+  if (preserveEdits && (!route || dirty)) {
+    const plan = planSession.workspace({ includeRoute: false, history: true });
+    for (const name of [...planAirportSlots, "route"]) {
+      plan[name] = elements[`${name}Input`].value;
+    }
+    editing = { plan, panels: { ...state.airportPayloads }, procedures: selected };
+  }
   return {
-    route: cloneRouteDrawingSnapshot(),
-    procedures: {
-      sid: cloneProcedureDrawingSnapshot("sid"),
-      star: cloneProcedureDrawingSnapshot("star"),
-      approach: cloneProcedureDrawingSnapshot("approach"),
-    },
+    route, editing,
+    procedures: dirty ? planSession.current.procedures : selected,
     fr24Track: state.fr24TrackPayload,
     fr24CurrentDrawnKey: state.fr24CurrentDrawnKey,
   };
@@ -3997,6 +3993,9 @@ function routeSnapshotsEqual(a, b) {
   if (!a && !b) return true;
   if (!a || !b) return false;
   if (a.routeInputValue !== b.routeInputValue
+      || JSON.stringify(a.draft) !== JSON.stringify(b.draft)
+      || a.etopsMinutes !== b.etopsMinutes
+      || JSON.stringify(a.calc) !== JSON.stringify(b.calc)
       || a.routeLayerKind !== b.routeLayerKind
       || Boolean(a.lastRouteWasGenerated) !== Boolean(b.lastRouteWasGenerated)
       || (a.airports?.departure || "") !== (b.airports?.departure || "")
@@ -4028,11 +4027,13 @@ function fr24TrackSnapshotsEqual(a, b) {
   if (a === b) return true;
   if (!a || !b) return false;
   if (Boolean(a.planned) !== Boolean(b.planned)) return false;
+  if (a.filename !== b.filename || a.choice?.number !== b.choice?.number || a.choice?.name !== b.choice?.name) return false;
   const ptsA = a.track_points || [];
   const ptsB = b.track_points || [];
   if (ptsA.length !== ptsB.length) return false;
   for (let i = 0; i < ptsA.length; i += 1) {
-    if (Number(ptsA[i].lat) !== Number(ptsB[i].lat)
+    if (ptsA[i].segment !== ptsB[i].segment || ptsA[i].altitude_ft !== ptsB[i].altitude_ft
+        || ptsA[i].speed_kt !== ptsB[i].speed_kt || Number(ptsA[i].lat) !== Number(ptsB[i].lat)
         || Number(ptsA[i].lon) !== Number(ptsB[i].lon)
         || (ptsA[i].timestamp ?? null) !== (ptsB[i].timestamp ?? null)) {
       return false;
@@ -4055,6 +4056,7 @@ function drawingSnapshotsEqual(left, right) {
   const a = normalizeDrawingSnapshot(left);
   const b = normalizeDrawingSnapshot(right);
   return routeSnapshotsEqual(a.route, b.route)
+    && JSON.stringify(a.editing?.plan) === JSON.stringify(b.editing?.plan)
     && a.fr24CurrentDrawnKey === b.fr24CurrentDrawnKey
     && fr24TrackSnapshotsEqual(a.fr24Track, b.fr24Track)
     && Object.keys(a.procedures).every((type) => procedureSnapshotsEqual(a.procedures[type], b.procedures[type]));
@@ -4066,11 +4068,11 @@ function trimDrawingHistoryStack(stack) {
   }
 }
 
-function pushDrawingUndoState() {
+function pushDrawingUndoState({ preserveEdits = true } = {}) {
   if (state.restoringDrawingSnapshot) {
     return false;
   }
-  const snapshot = currentDrawingSnapshot();
+  const snapshot = currentDrawingSnapshot({ preserveEdits });
   const lastSnapshot = state.drawingUndoStack.at(-1);
   if (state.drawingUndoStack.length && drawingSnapshotsEqual(snapshot, lastSnapshot)) {
     updateTrackHistoryControlState();
@@ -4091,6 +4093,7 @@ function pushDrawingRedoState(snapshot) {
 }
 
 function clearRouteDrawingState() {
+  resetRouteProgress();
   cancelAllPendingPointFocus();
   autoRouteLayerGroup.clearLayers();
   manualRouteLayerGroup.clearLayers();
@@ -4098,6 +4101,7 @@ function clearRouteDrawingState() {
   clearLabels();
   routeLayerGroup = autoRouteLayerGroup;
   state.currentRoutePayload = null;
+  planSession.clear();
   flightLog?.planChanged();
   routeExtent = null;
   invalidateNavLayout();
@@ -4162,15 +4166,21 @@ function restoreRouteDrawingSnapshot(routeSnapshot) {
   const routeLayerKind = normalizeRouteLayerKind(routeSnapshot.routeLayerKind || inferRouteLayerKind(payload));
   drawRoute(payload, { routeLayerKind, fitBounds: false });
   state.currentRoutePayload = payload;
-  flightLog?.planChanged();
   invalidateNavLayout();
   state.currentRouteAirports = cloneJSON(routeSnapshot.airports);
   state.currentRouteLayerKind = routeLayerKind;
   state.lastRouteWasGenerated = Boolean(routeSnapshot.lastRouteWasGenerated);
   state.lastGeneratedRouteDisplay = routeSnapshot.lastGeneratedRouteDisplay || "";
-  if (elements.routeInput && typeof routeSnapshot.routeInputValue === "string") {
-    elements.routeInput.value = routeSnapshot.routeInputValue;
-  }
+  const plan = routeSnapshot.draft || importedPlan({
+    ...routeSnapshot.airports,
+    route: routeSnapshot.routeInputValue,
+    runways: payload.selected_runways,
+  });
+  loadPlanFields(plan, routeSnapshot.panels || {}, payload);
+  state.calculateRouteSignature = computeImportedRouteSignature(payload);
+  if (routeSnapshot.calc) applyImportedCalcSettings(routeSnapshot.calc);
+  if (Number.isFinite(routeSnapshot.etopsMinutes)) setEtopsMinutes(routeSnapshot.etopsMinutes, { announce: false });
+  renderWaypointEditor();
   renderLegs(payload.legs || []);
 }
 
@@ -4228,15 +4238,36 @@ function restoreDrawingSnapshot(snapshot) {
     fr24CursorLayerGroup.clearLayers();
     fr24TrackCursorMarkers = [];
     state.fr24TrackPayload = null;
+    displayTrackFor(null);
     flightLog?.comparisonChanged();
     state.fr24ProfileCursorIndex = 0;
     setFR24CurrentDrawnCard(null);
 
     restoreRouteDrawingSnapshot(normalized.route);
+    const editing = normalized.editing;
+    if (editing) {
+      const { plan, panels } = editing;
+      loadPlanFields(plan, panels, {});
+      Object.assign(state.selectedRunways, plan.runways);
+      applyImportedCalcSettings(plan.calc, plan.aircraft);
+      setEtopsMinutes(plan.etopsMinutes, { announce: false });
+      renderWaypointEditor();
+    }
     restoreAirportSlotMarkers();
-    ["sid", "star", "approach"].forEach((type) => {
-      restoreProcedureDrawingSnapshot(type, normalized.procedures[type]);
-    });
+    const selections = editing?.procedures || normalized.procedures;
+    for (const type of ["sid", "star", "approach"]) {
+      restoreProcedureDrawingSnapshot(type, selections[type]);
+    }
+    if (normalized.route) {
+      planSession.commit({
+        payload: state.currentRoutePayload, airports: normalized.route.panels || {},
+        source: normalized.route.source, procedures: normalized.procedures, plan: normalized.route.draft,
+      });
+    } else {
+      planSession.changed();
+    }
+    updatePlanEditStatus();
+    flightLog?.planChanged();
     if (normalized.fr24Track) {
       renderFR24TrackPayload(normalized.fr24Track, { fitBounds: false, resetCursor: true });
       setFR24CurrentDrawnCard(normalized.fr24CurrentDrawnKey);
@@ -4254,7 +4285,7 @@ function restoreDrawingSnapshot(snapshot) {
 
 function setDrawingHistoryStatus(message, isError = false) {
   setFR24QueryStatus(message, isError);
-  setStatus(message, isError);
+  notifyWorkbench(message, isError);
 }
 
 function clearAllMapDrawings(options = {}) {
@@ -4288,7 +4319,7 @@ function undoMapDrawing() {
     updateTrackHistoryControlState();
     return;
   }
-  const current = currentDrawingSnapshot();
+  const current = currentDrawingSnapshot({ preserveEdits: true });
   const previous = state.drawingUndoStack.pop();
   pushDrawingRedoState(current);
   restoreDrawingSnapshot(previous);
@@ -4301,7 +4332,7 @@ function redoMapDrawing() {
     updateTrackHistoryControlState();
     return;
   }
-  const current = currentDrawingSnapshot();
+  const current = currentDrawingSnapshot({ preserveEdits: true });
   const next = state.drawingRedoStack.pop();
   state.drawingUndoStack.push(current);
   trimDrawingHistoryStack(state.drawingUndoStack);
@@ -4309,12 +4340,47 @@ function redoMapDrawing() {
   setDrawingHistoryStatus(drawingSnapshotHasContent(next) ? t("query.trackRedoRestored") : t("query.trackCleared"));
 }
 
+function updateQueryTrackSummary() {
+  const info = document.getElementById("queryTrackSummary");
+  const track = state.fr24TrackPayload;
+  const pending = Boolean(state.currentMatchController);
+  info.hidden = !track;
+  elements.fr24MatchImportedButton.hidden = !track || track.planned || pending;
+  elements.fr24ClearTrackButton.hidden = !track;
+  elements.fr24RestoreMatchButton.hidden = !state.preTrackMatchRoutePayload;
+  elements.fr24RestoreMatchButton.disabled = state.routeControlsBusy;
+  document.getElementById("queryCancelMatch").hidden = !pending;
+  const actual = track && !track.planned;
+  elements.fr24SearchButton.classList.toggle("primary-button", !actual);
+  elements.fr24SearchButton.classList.toggle("ghost-button", Boolean(actual));
+  if (!track) {
+    info.textContent = "";
+    return;
+  }
+  const { segments, dateLine, seconds, count } = track.summary || trackSummary(track.track_points);
+  const note = track.planned ? t("query.previewOnly")
+    : count > MATCH_POINT_LIMIT ? t("query.trackLimit", { limit: formatCount(MATCH_POINT_LIMIT) })
+    : !elements.departureInput.value.trim() || !elements.arrivalInput.value.trim() ? t("route.needAirports")
+    : t("query.matchReady");
+  info.textContent = [
+    track.planned ? t("query.preview") : track.filename ? t("query.local", { file: track.filename }) : t("query.actual"),
+    track.choice && importedTrackLabel(track.choice, t),
+    t("query.pointCount", { count: formatCount(count) }),
+    t("query.segments", { count: formatCount(segments) }),
+    seconds && Math.max(1, Math.round(seconds / 60)) + " min",
+    dateLine && t("query.dateLine"), note,
+  ].filter(Boolean).join(" · ");
+}
+
 function updateTrackHistoryControlState() {
+  updateQueryTrackSummary();
+  planSession.refresh();
   state.scheduleWorkspaceSave?.();
   if (elements.fr24MatchImportedButton) {
     const canMatch = Boolean(
       state.fr24TrackPayload?.planned !== true
       && (state.fr24TrackPayload?.track_points?.length || 0) >= 2
+      && state.fr24TrackPayload.track_points.length <= MATCH_POINT_LIMIT
       && !state.fr24QueryBusy
       && !state.routeControlsBusy,
     );
@@ -4350,7 +4416,8 @@ function createTrackHistoryControl() {
       const button = L.DomUtil.create("button", `track-history-button track-history-${config.action}`, container);
       button.type = "button";
       button.dataset.trackHistoryAction = config.action;
-      button.dataset.trackHistoryLabelKey = config.labelKey;
+      button.dataset.i18nAriaLabel = config.labelKey;
+      button.dataset.i18nTitle = config.labelKey;
       button.innerHTML = trackHistoryIconMarkup(config.action);
       button.addEventListener("click", () => {
         if (config.action === "undo") {
@@ -4362,7 +4429,6 @@ function createTrackHistoryControl() {
         }
       });
     });
-    updateTrackHistoryControlLabels();
     updateTrackHistoryControlState();
     L.DomEvent.disableClickPropagation(container);
     L.DomEvent.disableScrollPropagation(container);
@@ -4424,7 +4490,7 @@ function isTelemetryDarkMap() {
     if (state.baseMap === "satellite") {
       return true;
     }
-    if (state.darkMapEnabled && currentMapSourceMode() === "offline" && !activeOfflineResource()) {
+    if (currentMapSourceMode() === "offline" && !hasActiveOfflineDisplayResource(state.offlineMapStatus)) {
       return true;
     }
   }
@@ -4484,8 +4550,8 @@ function telemetryExpandIconMarkup(open) {
 }
 
 function resolveTelemetryAlongRouteProgress(telemetry) {
-  const points = state.currentRoutePayload?.points || [];
-  if (!telemetry || !telemetry.active || telemetry.stale || points.length < 2) {
+  const track = routeProgressIndex();
+  if (!telemetry || !telemetry.active || telemetry.stale || !track) {
     return null;
   }
   const lat = parseNullableNumber(telemetry.lat);
@@ -4501,31 +4567,13 @@ function resolveTelemetryAlongRouteProgress(telemetry) {
   const prevDistanceNm = isDemo
     ? demoProgressNm
     : parseNullableNumber(state.telemetryRouteProgressNm);
-  if (typeof resolveAlongRouteProgress === "function") {
-    const resolved = resolveAlongRouteProgress(
-      points,
-      lat !== null && lon !== null ? { lat, lon } : null,
-      { demoProgressNm, headingDeg, prevDistanceNm },
-    );
-    if (resolved?.valid) {
-      state.telemetryRouteProgressNm = resolved.alongNm;
-      return resolved;
-    }
-    return null;
-  }
-  // Defensive fallback matching cumulative route length if helper not yet loaded.
-  const pts = withDisplayLongitudes(points);
-  let totalNm = 0;
-  for (let i = 1; i < pts.length; i += 1) {
-    totalNm += Math.max(0, greatCircleDistanceNm(pts[i - 1], pts[i]));
-  }
-  if (totalNm <= 0) return null;
-  if (demoProgressNm !== null) {
-    const alongNm = clampNumber(demoProgressNm, 0, totalNm);
-    state.telemetryRouteProgressNm = alongNm;
-    return { valid: true, alongNm, totalNm, remainingNm: Math.max(0, totalNm - alongNm), legIndex: 0, crossTrackNm: 0, segmentBearingDeg: headingDeg };
-  }
-  return null;
+  const resolved = resolveAlongRouteProgress(
+    track, lat !== null && lon !== null ? { lat, lon } : null,
+    { demoProgressNm, headingDeg, prevDistanceNm },
+  );
+  if (!resolved.valid) return null;
+  state.telemetryRouteProgressNm = resolved.alongNm;
+  return resolved;
 }
 
 function estimateTelemetryTodRemainingNm(telemetry) {
@@ -4536,7 +4584,7 @@ function estimateTelemetryTodRemainingNm(telemetry) {
   if (!progress || !progress.valid || !Number.isFinite(progress.totalNm) || progress.totalNm <= 0) {
     return null;
   }
-  const profile = state.calculateProfileData;
+  const profile = state.calculateProfileData?.route?.payload === state.currentRoutePayload ? state.calculateProfileData : null;
   const profileTotalNm = parseNullableNumber(profile?.totalDistanceNm);
   const profileTodNm = parseNullableNumber(profile?.todDistanceNm ?? profile?.todNm);
   let todNm = null;
@@ -4552,7 +4600,7 @@ function estimateTelemetryTodRemainingNm(telemetry) {
     if (currentAltFt === null) {
       return null;
     }
-    const destElevFt = Number(state.arrivalAirport?.elevation) || 0;
+    const destElevFt = parseNullableNumber(planSession.current?.airports.arrival?.airport?.elevation) ?? 0;
     const descentHeightFt = Math.max(0, currentAltFt - destElevFt);
     const descentDistNm = Math.min(progress.totalNm * 0.4, (descentHeightFt / 1000) * 3.1);
     todNm = Math.max(0, progress.totalNm - descentDistNm);
@@ -4563,9 +4611,6 @@ function estimateTelemetryTodRemainingNm(telemetry) {
 function formatTelemetryAltitude(altFt) {
   const numeric = parseNullableNumber(altFt);
   if (numeric === null) return "--";
-  if (numeric >= 18000) {
-    return `FL${String(Math.round(numeric / 100)).padStart(3, "0")}`;
-  }
   return `${Math.round(numeric).toLocaleString(currentLanguage())} ft`;
 }
 
@@ -4784,7 +4829,7 @@ function toggleTelemetryPanelOpen(options = {}) {
 
 function toggleDemoPlayback() {
   if (state.telemetryMode !== "demo") return;
-  const totalNm = state.telemetryDemoTotalNm || buildDemoRouteTrack()?.totalNm || 0;
+  const totalNm = state.telemetryDemoTotalNm || routeProgressIndex()?.totalNm || 0;
   if (totalNm > 0 && state.telemetryDemoProgressNm >= totalNm) {
     startDemoFlight();
     return;
@@ -5047,7 +5092,7 @@ function updateTelemetryUi() {
     gsText = gsNumeric !== null ? `${Math.round(gsNumeric)} kt` : "--";
     altText = isFreshData ? formatTelemetryAltitude(data.altitude_ft) : "--";
     hdgText = hdgNumeric !== null
-      ? `${String(Math.round(((hdgNumeric % 360) + 360) % 360)).padStart(3, "0")}°`
+      ? `${String(Math.round(((hdgNumeric % 360) + 360) % 360) % 360).padStart(3, "0")}°T`
       : "--";
     const hasVs = vsRaw !== null;
     const vsNumeric = hasVs ? Math.round(vsRaw) : 0;
@@ -5547,7 +5592,7 @@ function stopTelemetry({ silent = false } = {}) {
   updateTelemetryUi();
   scheduleCalculateRender(40);
   if (!silent) {
-    setStatus(tFallback("map.telemetry.stoppedMsg", {}, "已停止跟飞。", "Moving map stopped."));
+    notifyWorkbench(tFallback("map.telemetry.stoppedMsg", {}, "已停止跟飞。", "Moving map stopped."));
   }
 }
 
@@ -5555,6 +5600,7 @@ async function pollLiveTelemetryOnce() {
   if (state.telemetryMode !== "live" || state.telemetryPollInFlight) return;
   const reqConfigGen = state.telemetryConfigGen || 0;
   const reqSeq = ++state.telemetryStateSeq;
+  const sentAt = performance.now();
   state.telemetryPollInFlight = reqSeq;
   // A previous Live session may resolve (or fail) after a stop and restart.
   // Neither its position nor its cleanup belongs to the new poll.
@@ -5577,11 +5623,15 @@ async function pollLiveTelemetryOnce() {
     updateTelemetrySettingsUi();
     const lat = parseNullableNumber(payload.lat);
     const lon = parseNullableNumber(payload.lon);
-    const hasCoords = lat !== null && lon !== null;
+    const hasCoords = lat !== null && lon !== null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
+    const age = Math.max(0, parseNullableNumber(payload.position_age_seconds) ?? 0);
+    const timeout = parseNullableNumber(payload.position_timeout_seconds) ?? TELEMETRY_STALE_EXPIRY_MS / 1000;
+    // A delayed response must not grant a whole new position lease.
+    const remaining = (timeout - age) * 1000 - (performance.now() - sentAt);
     const positionFreshFlag = payload.positionFresh ?? payload.position_fresh;
     const staleFlag = payload.stale;
     const isFreshLive = Boolean(
-      hasCoords
+      hasCoords && remaining > 0
       && payload.active !== false
       && payload.connected === true
       && staleFlag !== true
@@ -5590,8 +5640,14 @@ async function pollLiveTelemetryOnce() {
     if (isFreshLive) {
       state.telemetryLastFreshPollMs = performance.now();
       state.telemetryConsecutivePollFailures = 0;
-      armTelemetryExpiryTimer();
+      const session = String(payload.session_id || payload.source || "");
+      if (state.liveTelemetry?.session_id !== session) {
+        state.telemetryRouteProgressNm = null;
+        state.telemetryLastFollowPanAt = 0;
+      }
+      armTelemetryExpiryTimer(remaining);
       state.liveTelemetry = {
+        session_id: session,
         active: true,
         connected: true,
         stale: false,
@@ -5637,28 +5693,32 @@ function startLiveTelemetry() {
   updateTelemetryUi();
   pollLiveTelemetryOnce();
   state.telemetryPollTimer = window.setInterval(pollLiveTelemetryOnce, 750);
-  setStatus(tFallback("map.telemetry.liveStarted", {}, "已开启实时遥测轮询，等待模拟器位置数据。", "Live telemetry polling started; waiting for simulator position."));
+  notifyWorkbench(tFallback("map.telemetry.liveStarted", {}, "已开启实时遥测轮询，等待模拟器位置数据。", "Live telemetry polling started; waiting for simulator position."));
 }
 
-function buildDemoRouteTrack() {
-  const rawPoints = state.currentRoutePayload?.points || [];
-  if (rawPoints.length < 2) return null;
-  const pts = withDisplayLongitudes(rawPoints);
-  const cumulativeNm = [0];
-  for (let i = 1; i < pts.length; i += 1) {
-    const seg = Math.max(0.01, greatCircleDistanceNm(pts[i - 1], pts[i]));
-    cumulativeNm.push(cumulativeNm[i - 1] + seg);
+// Payloads are immutable after a commit. Share one cumulative index across
+// the HUD, live progress and every demo tick, not one copy per frame.
+let progressSource;
+let progressTrack;
+function routeProgressIndex() {
+  const points = state.currentRoutePayload?.points;
+  if (points !== progressSource) {
+    progressSource = points;
+    progressTrack = routeExchange.prepareRouteProgress(points);
   }
-  return {
-    points: pts,
-    cumulativeNm,
-    totalNm: cumulativeNm[cumulativeNm.length - 1],
-  };
+  return progressTrack;
+}
+
+function resetRouteProgress() {
+  if (state.telemetryMode === "demo") stopTelemetry({ silent: true });
+  progressSource = null;
+  progressTrack = null;
+  state.telemetryRouteProgressNm = null;
 }
 
 function tickDemoFlight() {
   if (state.telemetryMode !== "demo" || state.telemetryDemoPaused) return;
-  const track = buildDemoRouteTrack();
+  const track = routeProgressIndex();
   if (!track || track.totalNm <= 0.1) {
     stopTelemetry({ silent: true });
     return;
@@ -5669,8 +5729,8 @@ function tickDemoFlight() {
   state.telemetryDemoLastTickMs = now;
 
   const cruiseAltFt = Number(state.calculateCruiseAltitudeFt) || 32000;
-  const depElevFt = Number(state.departureAirport?.elevation) || 200;
-  const arrElevFt = Number(state.arrivalAirport?.elevation) || 200;
+  const depElevFt = parseNullableNumber(planSession.current?.airports.departure?.airport?.elevation) ?? 200;
+  const arrElevFt = parseNullableNumber(planSession.current?.airports.arrival?.airport?.elevation) ?? 200;
   const descentRate = Math.max(800, Number(state.calculateDescentRateFpm) || 1500);
   const climbDistNm = Math.min(track.totalNm * 0.35, Math.max(12, ((cruiseAltFt - depElevFt) / 1000) * 2.6));
   const descentDistNm = Math.min(track.totalNm * 0.4, Math.max(12, ((cruiseAltFt - arrElevFt) / 1000) * 3.1));
@@ -5720,21 +5780,9 @@ function tickDemoFlight() {
     return;
   }
 
-  let segIdx = 0;
-  for (let i = 1; i < track.cumulativeNm.length; i += 1) {
-    if (track.cumulativeNm[i] >= state.telemetryDemoProgressNm) {
-      segIdx = i - 1;
-      break;
-    }
-  }
-  const startPt = track.points[segIdx];
-  const endPt = track.points[Math.min(track.points.length - 1, segIdx + 1)];
-  const segStart = track.cumulativeNm[segIdx];
-  const segLen = Math.max(0.001, track.cumulativeNm[segIdx + 1] - segStart);
-  const ratio = clampNumber((state.telemetryDemoProgressNm - segStart) / segLen, 0, 1);
-  const lat = Number(startPt.lat) + (Number(endPt.lat) - Number(startPt.lat)) * ratio;
-  const lon = normalizeLongitude(Number(startPt.lon) + (Number(endPt.lon) - Number(startPt.lon)) * ratio);
-  const heading = initialBearingDeg(startPt, endPt);
+  const sample = resolveAlongRouteProgress(track, null, { demoProgressNm: state.telemetryDemoProgressNm });
+  const { lat, lon } = sample.position;
+  const heading = sample.segmentBearingDeg;
 
   const lastTrail = state.telemetryDemoTrail[state.telemetryDemoTrail.length - 1];
   if (!lastTrail || greatCircleDistanceNm({ lat: lastTrail[0], lon: lastTrail[1] }, { lat, lon }) >= 1.2) {
@@ -5770,7 +5818,7 @@ function tickDemoFlight() {
 
 function startDemoFlight() {
   if (flightLog?.blockTelemetry()) return;
-  const track = buildDemoRouteTrack();
+  const track = routeProgressIndex();
   if (!track) {
     showGlobalToast(
       tFallback("map.telemetry.demoNoRoute", {}, "请先生成一条航路，再启动离线演示飞行。", "Build a route first to start offline demo playback."),
@@ -5791,7 +5839,7 @@ function startDemoFlight() {
   tickDemoFlight();
   state.telemetryDemoTimer = window.setInterval(tickDemoFlight, 120);
   updateTelemetryUi();
-  setStatus(tFallback("map.telemetry.demoStarted", {}, "已启动沿当前航路的离线演示飞行。", "Offline demo playback started along the active route."));
+  notifyWorkbench(tFallback("map.telemetry.demoStarted", {}, "已启动沿当前航路的离线演示飞行。", "Offline demo playback started along the active route."));
 }
 
 function createTelemetryControl() {
@@ -6072,6 +6120,7 @@ function offlineProviderLabel(resource = {}) {
  * 输出：无返回值；只刷新设置页文本，不重建地图。
  */
 function updateOfflineMapSettingsSummary(status = state.offlineMapStatus) {
+  updateSettingsSummary();
   updateMapTypeOptionState();
   if (!elements.offlineMapSummaryTitle || !elements.offlineMapSummaryText) {
     return;
@@ -6122,6 +6171,7 @@ function openOfflineMapManagerFromSettings(tab = "manage") {
  * 输出：无返回值；显示文件数、大小和后台请求状态。
  */
 function updateMapCacheSummary(payload = state.mapCacheStatus) {
+  updateSettingsSummary();
   if (!elements.mapCacheSummaryTitle || !elements.mapCacheSummaryText) {
     return;
   }
@@ -6150,7 +6200,7 @@ async function refreshMapCacheStatus({ announce = false } = {}) {
   state.mapCacheStatus = payload;
   updateMapCacheSummary(payload);
   if (announce) {
-    setStatus(t("cache.status", { size: formatBytes(payload.size_bytes), count: formatCount(payload.file_count || 0) }));
+    notifyWorkbench(t("cache.status", { size: formatBytes(payload.size_bytes), count: formatCount(payload.file_count || 0) }));
   }
   return payload;
 }
@@ -6171,98 +6221,116 @@ async function clearMapCache() {
     state.mapCacheStatus = payload;
     updateMapCacheSummary(payload);
     refreshOnlineBaseLayer({ bumpVersion: true });
-    setStatus(currentLanguage() === "zh-Hans" && payload.message ? payload.message : t("cache.cleared"));
+    notifyWorkbench(currentLanguage() === "zh-Hans" && payload.message ? payload.message : t("cache.cleared"));
   } finally {
     elements.clearMapCacheButton.disabled = false;
   }
 }
 
-async function resetAllSettingsAndCaches() {
-  const confirmMessage = tFallback(
-    "settings.resetConfirmWithFavorites",
-    {},
-    "确认重置所有设置并删除全部缓存？\n\n将恢复默认外观、UI 缩放、语言、重量单位、修正海压单位、图标和地图设置，并清理在线地图缓存与全部 FR24 轨迹缓存（包括已收藏的轨迹）；不会删除导航数据库或离线地图包。",
-    "Reset all settings and delete all caches?\n\nThis restores default appearance, UI zoom, language, weight unit, altimeter unit, icon, and map settings, and clears the online map cache plus ALL FR24 track caches (including favorited tracks). Navigation databases and offline map packages are kept.",
-  );
-  if (!window.confirm(confirmMessage)) {
-    return;
+function resetPreferences() {
+  for (const key of LOCAL_SETTING_KEYS) {
+    if (!key.startsWith("simnavLog")) localStorage.removeItem(key);
   }
-  const button = elements.resetAllSettingsButton;
-  if (button) {
-    button.disabled = true;
-    button.textContent = t("settings.resetAllWorking");
+  setPhonePanels();
+  elements.desktopPanelHandle?.closest(".shell").style.removeProperty("--stacked-panel-height");
+  invalidateDetailRefresh();
+  // Detach the previous source before resetting theme and cache state.
+  // The normal source switch below mounts the default with the final style.
+  hideVectorMap();
+  setRasterBaseLayer("");
+  state.onlineMapProvider = DEFAULT_ONLINE_MAP_PROVIDER;
+  state.offlineStyle = "aero";
+  state.offlineRelief = true;
+  if (logOfflinePrevious) {
+    logOfflinePrevious = { type: onlineBaseType(), mode: "online" };
+  } else {
+    setMapSourceMode("online", { persist: false });
+    state.baseMap = "terrain";
   }
-  try {
-    const mapCachePayload = await fetchJson("/api/map-cache/clear", { method: "POST" });
-    const fr24CachePayload = await fetchJson("/api/fr24/cache/clear", {
+  state.mapTileZoomOffset = 0;
+  state.mapOverlayDensity = 0;
+  setOverlayDensityOpen(false);
+  state.themeMode = "system";
+  state.darkMapEnabled = false;
+  state.uiZoomLevel = 0;
+  state.languageMode = "system";
+  state.weightUnit = "lb";
+  state.pressureUnit = "in";
+  state.appIconChoice = "style1-day-medium";
+  Object.keys(state.mapOverlayVisibility).forEach((key) => {
+    state.mapOverlayVisibility[key] = true;
+  });
+  setEtopsMinutes(0, { announce: false });
+  if (elements.simbriefUsernameInput) {
+    elements.simbriefUsernameInput.value = "";
+  }
+  applyLanguageMode("system", { persist: false, refresh: true });
+  applyThemeMode("system", { persist: false });
+  applyDarkMapEnabled(false, { persist: false, announce: false });
+  applyUIZoomLevel(0, { persist: false, announce: false });
+  applyWeightUnit("lb", { persist: false, announce: false });
+  applyPressureUnit("in", { persist: false, announce: false });
+  // 抑制原生 App 图标异步回调把默认值重新写回 localStorage 并覆盖重置完成提示。
+  state.suppressNativeAppIconCallbackUntil = performance.now() + 3000;
+  applyAppIconChoice("style1-day-medium", { persist: false, notifyNative: true });
+  updateMapTypeOptionLabels();
+  updateMapTileZoomOffsetControl();
+  refreshOnlineBaseLayer({ bumpVersion: true });
+  setBaseMap(logOfflinePrevious ? "offline" : onlineBaseType(), { persist: false });
+  applyMapOverlayVisibility();
+}
+
+async function resetConnections() {
+  stopTelemetry({ silent: true });
+  await enqueueTelemetryConfigMutation(async () => {
+    state.telemetryConfigGen++;
+    const payload = await fetchJson("/api/telemetry/config", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ include_favorites: true }),
+      body: JSON.stringify({ enabled: false, clear_trail: true, port: 49003 }),
     });
-    // 仅在后端缓存清理全部成功后才移除本地偏好，避免请求失败时本地设置已被提前抹除。
-    await flightLog?.resetSettings();
-    LOCAL_SETTING_KEYS.forEach(removeLocalStorageValue);
-    elements.desktopPanelHandle?.closest(".shell").style.removeProperty("--stacked-panel-height");
-    invalidateDetailRefresh();
-    state.mapCacheStatus = mapCachePayload;
-    state.fr24CacheStatus = fr24CachePayload;
-    // Detach the previous source before resetting theme and cache state.
-    // The normal source switch below mounts the default with the final style.
-    hideVectorMap();
-    setRasterBaseLayer("");
-    state.onlineMapProvider = DEFAULT_ONLINE_MAP_PROVIDER;
-    state.offlineStyle = "aero";
-    state.offlineRelief = true;
-    if (logOfflinePrevious) {
-      logOfflinePrevious = { type: onlineBaseType(), mode: "online" };
-    } else {
-      setMapSourceMode("online", { persist: false });
-      state.baseMap = "terrain";
-    }
-    state.mapTileZoomOffset = 0;
-    state.mapOverlayDensity = 0;
-    setOverlayDensityOpen(false);
-    state.themeMode = "system";
-    state.darkMapEnabled = false;
-    state.uiZoomLevel = 0;
-    state.languageMode = "system";
-    state.weightUnit = "lb";
-    state.pressureUnit = "in";
-    state.appIconChoice = "style1-day-medium";
-    Object.keys(state.mapOverlayVisibility).forEach((key) => {
-      state.mapOverlayVisibility[key] = true;
-    });
-    setEtopsMinutes(0, { announce: false });
-    stopTelemetry({ silent: true });
-    if (elements.simbriefUsernameInput) {
-      elements.simbriefUsernameInput.value = "";
-    }
-    state.fr24CacheFlights.clear();
-    state.fr24CacheItems = [];
-    updateMapCacheSummary(mapCachePayload);
-    updateFR24CacheSummary(fr24CachePayload);
-    renderFR24CacheFlights([]);
-    applyLanguageMode("system", { persist: false, refresh: true });
-    applyThemeMode("system", { persist: false });
-    applyDarkMapEnabled(false, { persist: false, announce: false });
-    applyUIZoomLevel(0, { persist: false, announce: false });
-    applyWeightUnit("lb", { persist: false, announce: false });
-    applyPressureUnit("in", { persist: false, announce: false });
-    // 抑制原生 App 图标异步回调把默认值重新写回 localStorage 并覆盖重置完成提示。
-    state.suppressNativeAppIconCallbackUntil = performance.now() + 3000;
-    applyAppIconChoice("style1-day-medium", { persist: false, notifyNative: true });
-    updateMapTypeOptionLabels();
-    updateMapTileZoomOffsetControl();
-    refreshOnlineBaseLayer({ bumpVersion: true });
-    setBaseMap(logOfflinePrevious ? "offline" : onlineBaseType(), { persist: false });
-    applyMapOverlayVisibility();
-    setStatus(t("settings.resetAllDone"), false, "success", { toast: true });
-  } finally {
-    if (button) {
-      button.disabled = false;
-      button.textContent = t("settings.resetAllButton");
-    }
-  }
+    if (!payload || payload.error || payload.listening !== false) throw new Error("UDP reset");
+    state.telemetryDraftUdpPort = null;
+    state.telemetryAppliedStateSeq = ++state.telemetryStateSeq;
+    applyTelemetryServerPayload(payload, { preserveDraftWhenStopped: false });
+    updateTelemetrySettingsUi();
+    updateTelemetryUi();
+  });
+}
+
+async function resetOnlineCache() {
+  const payload = await fetchJson("/api/map-cache/clear", { method: "POST" });
+  invalidateDetailRefresh("map-cache-status");
+  state.mapCacheStatus = payload;
+  updateMapCacheSummary();
+  refreshOnlineBaseLayer({ bumpVersion: true });
+}
+
+async function resetTrackCache() {
+  const payload = await fetchJson("/api/fr24/cache/clear", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ include_favorites: false }),
+  });
+  invalidateDetailRefresh("fr24-cache-status");
+  updateFR24CacheSummary(payload);
+  renderFR24CacheFlights(state.fr24CacheItems.filter(item => item.favorite));
+}
+
+function updateSettingsSummary() {
+  const database = state.databaseStatus;
+  const size = state.databaseListStatus?.size_bytes;
+  const cycle = database?.current_airac;
+  const code = cycle ? "AIRAC " + cycle + (database.revision ? "/" + database.revision : "") : database ? databaseDisplayName(database) : "—";
+  document.querySelector("#currentDatabase strong").textContent = [
+    code, Number.isFinite(size) && formatBytes(size),
+  ].filter(Boolean).join(" · ");
+  const offline = currentMapSourceMode() === "offline";
+  const active = activeOfflineResource();
+  const provider = offline ? active?.name || t("map.source.offline") : t(currentOnlineMapProviderConfig().labelKey);
+  const bytes = offline ? active?.size_bytes : state.mapCacheStatus?.size_bytes;
+  document.querySelector("#currentMap strong").textContent = [
+    provider, Number.isFinite(bytes) && formatBytes(bytes),
+  ].filter(Boolean).join(" · ");
 }
 
 /**
@@ -6325,9 +6393,11 @@ function applyOfflineCatalog(payload, activate = false, { poll = false } = {}) {
   const previous = activeOfflineResource();
   const current = activeOfflineResource(payload);
   const changed = (previous?.id || previous?.name) !== (current?.id || current?.name)
-    || previous?.kind !== current?.kind || previous?.revision !== current?.revision;
+    || previous?.kind !== current?.kind || previous?.revision !== current?.revision
+    || previous?.tile_id !== current?.tile_id || previous?.dem_tiles !== current?.dem_tiles;
   const finished = previousJob?.running && !payload.download_job?.running;
   state.offlineMapStatus = payload;
+  if (changed || finished) calculatePage.refreshTerrainSource();
   updateOfflineMapSettingsSummary(payload);
   offlineManager.render({ partial: poll && !changed && !finished });
   if (finished && payload.download_job) offlineManager.finished(payload.download_job);
@@ -6343,7 +6413,7 @@ function applyOfflineCatalog(payload, activate = false, { poll = false } = {}) {
     scheduleOfflineMapPoll();
     return payload;
   }
-  if (changed) refreshOfflineBaseLayer();
+  if (changed && current?.kind !== "raster") refreshOfflineBaseLayer();
   if (activate || (changed && state.baseMap === "offline")) setBaseMap("offline");
   state.offlineSelectionRequested = false;
   scheduleOfflineMapPoll();
@@ -6362,9 +6432,20 @@ function scheduleOfflineMapPoll() {
     return;
   }
   state.offlineMapPollTimer = window.setTimeout(() => {
-    refreshOfflineMapStatus({ poll: true }).catch(scheduleOfflineMapPoll);
+    offlineManager.pollProgress().catch(scheduleOfflineMapPoll);
   }, offlineManager.isOpen() ? 1000 : 4000);
 }
+
+function resumeOfflineProgress() {
+  window.clearTimeout(state.offlineMapPollTimer);
+  state.offlineMapPollTimer = 0;
+  if (!document.hidden && state.offlineMapStatus?.download_job?.running) {
+    offlineManager.pollProgress().catch(scheduleOfflineMapPoll);
+  }
+}
+
+document.addEventListener("visibilitychange", resumeOfflineProgress);
+window.addEventListener("pageshow", resumeOfflineProgress);
 
 /**
  * 功能：获取 `fetchJson` 对应的业务逻辑。
@@ -6614,27 +6695,6 @@ function installMapDoubleClickZoom(mapInstance) {
         mapInstance.getZoom() + (MAP_ZOOM.doubleClickStep * direction),
         { animate: true },
       );
-    },
-    { capture: true },
-  );
-}
-
-/**
- * 功能：禁用地图空白处双击/双击触控缩放，保留单指拖动、双指缩放和控件点击。
- * 输入：mapInstance 为 Leaflet 地图实例。
- * 输出：无返回值；关闭 doubleClickZoom 并拦截 dblclick 默认行为。
- */
-function disableDoubleTapZoom(mapInstance) {
-  mapInstance.doubleClickZoom?.disable();
-  const container = mapInstance.getContainer();
-  container.addEventListener(
-    "dblclick",
-    (event) => {
-      if (event.target instanceof Element && event.target.closest("button, input, textarea, select, a")) {
-        return;
-      }
-      event.preventDefault();
-      event.stopPropagation();
     },
     { capture: true },
   );
@@ -6980,7 +7040,16 @@ function rememberRouteAutoFitLatLngs(points) {
 }
 
 function routeAutoFitPadding() {
-  return isCompactPhoneMap() ? [42, 42] : [36, 36];
+  const margin = isCompactPhoneMap() ? 42 : 36;
+  const container = map.getContainer();
+  // At reduced UI scale the touch targets can be wider than the old
+  // inset. Keep terminal fixes clear without changing a user-set camera.
+  const tool = Math.max(
+    container.querySelector(".map-overlay-toggle:not(.is-hidden)")?.offsetWidth || 0,
+    container.querySelector(".leaflet-control-zoom-in")?.offsetWidth || 0,
+  );
+  const horizontal = Math.max(margin, tool + 20);
+  return [Math.min(horizontal, map.getSize().x * 0.24), margin];
 }
 
 function fitRememberedRouteBounds(options = {}) {
@@ -7095,6 +7164,7 @@ function scheduleMobilePanelMapResize() {
 }
 
 function applyMobilePanelStateDataset(ratio) {
+  elements.mobilePanelDragHandle?.setAttribute("aria-valuenow", String(Math.round(100 - ratio)));
   document.body.dataset.mobilePanel = ratio <= MOBILE_PANEL_MIN_MAP_RATIO + 0.5 ? "expanded" : "custom";
   if (Math.abs(ratio - MOBILE_PANEL_DEFAULT_MAP_RATIO) < 0.5) {
     delete document.body.dataset.mobilePanel;
@@ -7201,6 +7271,7 @@ function installDesktopPanelHandle() {
     handle.setAttribute("aria-valuenow", String(Math.round(ratio)));
     return ratio;
   }
+  handle.setAttribute("aria-valuenow", "42");
   const saved = Number(readLocalStorageValue(key));
   handle.setAttribute("aria-valuemin", String(minimum));
   handle.setAttribute("aria-valuemax", String(maximum));
@@ -7266,6 +7337,22 @@ function installMobilePanelDragHandle() {
     return;
   }
   applyMobilePanelMapRatio(state.mobilePanelMapRatio);
+  handle.setAttribute("aria-valuemin", String(100 - MOBILE_PANEL_DEFAULT_MAP_RATIO));
+  handle.setAttribute("aria-valuemax", String(100 - MOBILE_PANEL_MIN_MAP_RATIO));
+  handle.addEventListener("keydown", event => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      togglePanelByTap();
+      return;
+    }
+    const ratio = state.mobilePanelMapRatio;
+    const value = { Home: MOBILE_PANEL_DEFAULT_MAP_RATIO, End: MOBILE_PANEL_MIN_MAP_RATIO,
+      ArrowUp: ratio - 4, ArrowDown: ratio + 4 }[event.key];
+    if (value === undefined) return;
+    event.preventDefault();
+    applyMobilePanelMapRatio(value);
+    syncMapAfterMobilePanelResize();
+  });
   const isPortraitPhone = () => !window.matchMedia || window.matchMedia("(orientation: portrait)").matches;
   const armTapGuard = (drag) => {
     state.mobilePanelTapGuard = {
@@ -7762,26 +7849,36 @@ function ensureGlobalToastHost() {
  * 输入：message 为提示文案，tone 为 info / success / warning / error。
  * 输出：无返回值；定时自动淡出移除。
  */
-function showGlobalToast(message, tone = "info", { duration } = {}) {
+function showGlobalToast(message, tone = "info", { duration, channel, hint = false } = {}) {
   const text = String(message ?? "").trim();
   if (!text) {
     return;
   }
   const now = performance.now();
-  if (text === lastGlobalToastMessage && now - lastGlobalToastAt < 450) {
+  if (!channel && text === lastGlobalToastMessage && now - lastGlobalToastAt < 450) {
     return;
   }
   lastGlobalToastMessage = text;
   lastGlobalToastAt = now;
 
   const normalizedTone = ["info", "success", "warning", "error"].includes(tone) ? tone : "info";
+  if (map.getContainer().dataset.mapHeightBand !== "normal" && mapCreditsToggle.getAttribute("aria-expanded") === "true") {
+    mapCreditsToggle.setAttribute("aria-expanded", "false");
+  }
   const host = ensureGlobalToastHost();
+  if (channel) {
+    for (const notice of [...host.children]) {
+      if (notice.dataset.channel === channel) notice.remove();
+    }
+  }
   while (host.childElementCount >= 2) {
     host.firstElementChild?.remove();
   }
   const toast = document.createElement("div");
   toast.className = `global-toast is-${normalizedTone}`;
   toast.dataset.tone = normalizedTone;
+  if (channel) toast.dataset.channel = channel;
+  if (hint) toast.dataset.hint = "true";
   toast.setAttribute("role", normalizedTone === "error" ? "alert" : "status");
   toast.textContent = text;
   if (host.dataset.toastInlineFallback === "true") {
@@ -7833,12 +7930,18 @@ function showGlobalToast(message, tone = "info", { duration } = {}) {
  * 输入：text、isError、kind（info / progress / success / error）。
  * 输出：函数处理结果，或对应的界面/地图副作用。
  */
+function notifyWorkbench(message, isError = false) {
+  if (state.appInitialized) showGlobalToast(message, isError ? "warning" : "info", { channel: "workbench" });
+}
+
 function setStatus(text, isError = false, kind = isError ? "error" : "info", options = {}) {
   const message = String(text ?? "").trim() || t("status.noDetails");
-  const normalizedKind = new Set(["info", "progress", "success", "error"]).has(kind)
+  const normalizedKind = new Set(["info", "progress", "success", "warning", "error"]).has(kind)
     ? kind
     : (isError ? "error" : "info");
   elements.statusText.textContent = message;
+  delete elements.statusText.dataset.i18n;
+  elements.planStatus.dataset.waiting = String(message === t("status.waitingRoute"));
   elements.statusText.classList.toggle("error", normalizedKind === "error");
   if (elements.planStatus) {
     elements.planStatus.dataset.statusKind = normalizedKind;
@@ -7850,12 +7953,7 @@ function setStatus(text, isError = false, kind = isError ? "error" : "info", opt
       && normalizedKind !== "progress"
       && (offPlanMobile || normalizedKind === "error"));
   if (shouldToast) {
-    const tone = normalizedKind === "error"
-      ? "error"
-      : normalizedKind === "success"
-        ? "success"
-        : "info";
-    showGlobalToast(message, tone);
+    showGlobalToast(message, normalizedKind, { channel: "plan" });
   }
 }
 
@@ -7878,7 +7976,14 @@ function databaseDisplayName(payload = {}) {
  * 输出：无返回值；更新设置页面文案。
  */
 function updateDatabaseStatus(payload = {}) {
+  // List and management replies contain a compact status. Preserve the full
+  // header only for the same open database, never just for a matching name.
+  if (payload.database_revision && payload.database_revision === state.databaseStatus?.database_revision
+      && !payload.current_airac) {
+    payload = { ...state.databaseStatus, ...payload };
+  }
   state.databaseStatus = payload;
+  updateSettingsSummary();
   if (elements.databaseNameText) {
     elements.databaseNameText.textContent = databaseDisplayName(payload);
   }
@@ -7913,6 +8018,7 @@ function formatDatabaseModified(timestamp) {
 
 function updateDatabaseStorageSummary(payload = state.databaseListStatus) {
   state.databaseListStatus = payload || null;
+  updateSettingsSummary();
   if (!elements.databaseStorageSummary) {
     return;
   }
@@ -8007,7 +8113,7 @@ async function refreshDatabaseList({ announce = false } = {}) {
   }
   renderDatabaseList(payload.items || []);
   if (announce) {
-    setStatus(t("database.listLoaded", { count: payload.file_count || 0 }));
+    notifyWorkbench(t("database.listLoaded", { count: payload.file_count || 0 }));
   }
   return payload;
 }
@@ -8031,12 +8137,13 @@ async function applyDatabaseManagementPayload(payload = {}, { invalidate = false
       await refreshHeaderStatus({ announce: false });
       await refreshNavOverlay();
     } catch (error) {
-      setErrorStatus(error);
-      return;
+      finishDatabaseProgress(localizedErrorMessage(error.message), "error");
+      return false;
     }
   }
   const message = currentLanguage() === "zh-Hans" && payload.message ? payload.message : t(statusKey);
-  setStatus(message);
+  if (!payload.database_name || !elements.selectDatabaseButton.disabled) notifyWorkbench(message);
+  return true;
 }
 
 async function selectStoredDatabase(name) {
@@ -8095,7 +8202,7 @@ async function refreshHeaderStatus({ announce = true } = {}) {
   const header = await fetchJson("/api/header");
   updateDatabaseStatus(header);
   if (announce) {
-    setStatus(t("database.loaded", { airac: header.current_airac || "--", revision: header.revision || "--" }));
+    notifyWorkbench(t("database.loaded", { airac: header.current_airac || "--", revision: header.revision || "--" }));
   }
   return header;
 }
@@ -8239,9 +8346,29 @@ function resetDatabaseDependentCaches() {
  * 输入：无。
  * 输出：无返回值；App 内通过 JS bridge 触发 UIDocumentPicker。
  */
+function showDatabaseProgress({ phase }) {
+  const label = document.getElementById("databaseProgress");
+  const button = elements.selectDatabaseButton;
+  if (!button.disabled || !["picking", "copying", "uploading", "validating", "switching"].includes(phase)) return;
+  label.hidden = false;
+  label.textContent = t("database." + phase);
+  label.dataset.phase = phase;
+}
+
+function finishDatabaseProgress(message, tone) {
+  const label = document.getElementById("databaseProgress");
+  label.textContent = message;
+  label.hidden = false;
+  label.dataset.phase = tone;
+  showGlobalToast(message, tone, { channel: "database" });
+}
+
 async function requestDatabaseSelection() {
+  if (elements.selectDatabaseButton.disabled) return;
+  elements.selectDatabaseButton.disabled = true;
   try {
-    const payload = await runtime.selectDatabase();
+    showDatabaseProgress({ phase: "picking" });
+    const payload = await runtime.selectDatabase(showDatabaseProgress);
     if (!payload?.pending_native) {
       await handleNativeDatabaseSelected(payload || {});
     }
@@ -8269,28 +8396,28 @@ function postNativeEvent(type, payload = {}) {
  * 输出：无返回值；刷新 header、nav-overlay 和设置页。
  */
 async function handleNativeDatabaseSelected(payload = {}) {
-  updateDatabaseStatus(payload);
-  if (payload.local_status === "cancelled") {
-    setStatus(currentLanguage() === "zh-Hans" && payload.message ? payload.message : t("database.cancelled"));
-    return;
-  }
-  if (payload.local_status && payload.local_status !== "ready") {
-    setStatus(currentLanguage() === "zh-Hans" && payload.message ? payload.message : t("database.importFailed"), true);
-    return;
-  }
-  resetDatabaseDependentCaches();
-  setStatus(currentLanguage() === "zh-Hans" && payload.message ? payload.message : t("database.switched"));
+  // Files and the browser picker can finish long after the click. A cancelled
+  // or failed attempt says nothing about the currently active database.
   try {
-    if (payload.databases && !payload.databases.refresh_required) {
-      updateDatabaseStorageSummary(payload.databases);
-      renderDatabaseList(payload.databases.items || []);
-    } else {
-      await refreshDatabaseList({ announce: false });
+    if (payload.local_status === "cancelled") {
+      finishDatabaseProgress(t("database.cancelled"), "info");
+      return;
     }
-    await refreshHeaderStatus({ announce: false });
-    await refreshNavOverlay();
+    if (payload.local_status === "picker_unavailable") {
+      finishDatabaseProgress(t("database.pickerUnavailable"), "error");
+      return;
+    }
+    if (payload.error || payload.local_status !== "ready") {
+      finishDatabaseProgress(currentLanguage() === "zh-Hans" && payload.message ? payload.message : t("database.importFailed"), "error");
+      return;
+    }
+    showDatabaseProgress({ phase: "switching" });
+    if (!await applyDatabaseManagementPayload(payload, { invalidate: true })) return;
+    finishDatabaseProgress(t("database.complete", { name: databaseDisplayName(state.databaseStatus || payload) }), "success");
   } catch (error) {
-    setErrorStatus(error);
+    finishDatabaseProgress(localizedErrorMessage(error.message), "error");
+  } finally {
+    elements.selectDatabaseButton.disabled = false;
   }
 }
 
@@ -8302,22 +8429,26 @@ async function handleNativeDatabaseSelected(payload = {}) {
 async function handleNativeOfflineMapImported(payload = {}) {
   if (payload.local_status === "cancelled") {
     offlineManager.render();
-    setStatus(t("offline.importCancelled"));
+    notifyWorkbench(t("offline.importCancelled"));
     return;
   }
   if (payload.error || !Array.isArray(payload.resources)) {
     offlineManager.render();
-    setStatus(localizedErrorMessage(payload.message || t("offline.importFailed")), true);
+    notifyWorkbench(localizedErrorMessage(payload.message || t("offline.importFailed")), true);
     return;
   }
   invalidateDetailRefresh("offline-map-status");
   applyOfflineCatalog(payload, hasActiveOfflineDisplayResource(payload));
   const name = payload.imported?.name || payload.active || t("offline.defaultName");
-  setStatus(t("offline.importedResource", { name }));
+  notifyWorkbench(t("offline.importedResource", { name }));
 }
 
 function updateRuntimeCapabilityLabels() {
   const usesManagedBrowser = Boolean(runtime.capabilities?.fr24ManagedBrowserSession);
+  if (elements.fr24ImportGPXButton) {
+    elements.fr24ImportGPXButton.textContent = t(runtime.capabilities.mode === "webkit" ? "query.importNative" : "query.importWeb");
+    elements.fr24ImportGPXButton.title = trackImportPrompt();
+  }
   if (elements.fr24OpenBrowserButton) {
     elements.fr24OpenBrowserButton.textContent = t("query.accessOpenBrowser");
   }
@@ -8341,6 +8472,8 @@ function updateRuntimeCapabilityLabels() {
 }
 
 function refreshLocalizedDynamicText() {
+  planSession.refresh();
+  updateQueryTrackSummary();
   invalidateRouteLabelMetrics();
   refreshActiveMapAttributionLanguage();
   updateLayoutButtonLabels();
@@ -8350,7 +8483,6 @@ function refreshLocalizedDynamicText() {
   updateUIZoomControl();
   updateDarkMapControl();
   updateMapOverlayControlLabels();
-  updateTrackHistoryControlLabels();
   updateTelemetryUi();
   updateTelemetrySettingsUi();
   renderWaypointEditor();
@@ -8368,6 +8500,7 @@ function refreshLocalizedDynamicText() {
   updateFR24ProfilePanel();
   renderFR24Flights(state.fr24SearchFlights, state.fr24SearchRenderOptions);
   renderFR24CacheFlights(state.fr24CacheItems);
+  if (state.fr24QueryBusy) setFR24QueryBusy(true);
   renderLegs(state.currentRoutePayload?.legs || []);
   updateAirportPanelVisibility();
   AIRPORT_SLOTS.forEach((slot) => {
@@ -8385,7 +8518,9 @@ function refreshLocalizedDynamicText() {
   } else {
     renderSelectionMessage(t("selection.chooseProcedure"));
   }
-  if (state.currentRoutePayload) {
+  if (planSession.dirty()) {
+    setStatus(t("plan.dirty"), false, "warning", { toast: false });
+  } else if (state.currentRoutePayload) {
     const payload = state.currentRoutePayload;
     setStatus(
       payload.generated
@@ -8401,11 +8536,7 @@ function refreshLocalizedDynamicText() {
   } else {
     setStatus(t("status.waitingRoute"), false, "info", { toast: false });
   }
-  if (state.fr24SearchFlights.length) {
-    setFR24QueryStatus(t("query.loaded", { count: state.fr24SearchFlights.length }));
-  } else {
-    setFR24QueryStatus(t("query.statusInitial"));
-  }
+  setFR24QueryStatus(fr24ResultsStatus());
   offlineManager.render();
   syncCalculateControls();
   scheduleCalculateRender();
@@ -8464,7 +8595,7 @@ function applyWeightUnit(unit, { persist = true, announce = true } = {}) {
   syncCalculateControls();
   scheduleCalculateRender();
   if (announce) {
-    setStatus(t("settings.weightUnitChanged", { unit: normalized }));
+    notifyWorkbench(t("settings.weightUnitChanged", { unit: normalized }));
   }
 }
 
@@ -8483,7 +8614,7 @@ function applyPressureUnit(unit, { persist = true, announce = true } = {}) {
   scheduleCalculateRender();
   AIRPORT_SLOTS.forEach((slot) => renderAirportMetarCard(slot));
   if (announce) {
-    setStatus(t("settings.pressureUnitChanged", { unit: normalized === "in" ? "inHg" : "hPa" }));
+    notifyWorkbench(t("settings.pressureUnitChanged", { unit: normalized === "in" ? "inHg" : "hPa" }));
   }
 }
 
@@ -8525,9 +8656,10 @@ function applyDarkMapEnabled(enabled, { persist = true, announce = true } = {}) 
     flightLog?.refreshTheme?.();
   }
   if (announce) {
-    setStatus(switchedForNativeDark
-      ? t("map.nativeDarkAutoSwitch")
-      : t(state.darkMapEnabled ? "settings.darkMapEnabled" : "settings.darkMapDisabled"));
+    const raster = nativeDarkMapRequested() && state.baseMap === "offline" && activeOfflineResource()?.kind === "raster";
+    const message = raster ? "map.keepRaster" : switchedForNativeDark ? "map.nativeDarkAutoSwitch"
+      : state.darkMapEnabled ? "settings.darkMapEnabled" : "settings.darkMapDisabled";
+    showGlobalToast(t(message), "info", { channel: "map" });
   }
 }
 
@@ -8536,7 +8668,7 @@ function applyDarkMapEnabled(enabled, { persist = true, announce = true } = {}) 
  * 输入：mode 为 system/day/night，persist 表示是否写入 localStorage。
  * 输出：无返回值；通过 html data 属性驱动 CSS，必要时重建在线瓦片层并重绘图表。
  */
-function applyThemeMode(mode, { persist = true, preserveOffline = false } = {}) {
+function applyThemeMode(mode, { persist = true } = {}) {
   const previousMapSignature = onlineMapTileLayerSignature();
   const previousDarkMap = isTelemetryDarkMap();
   const normalized = THEME_MODES.has(mode) ? mode : "system";
@@ -8552,7 +8684,7 @@ function applyThemeMode(mode, { persist = true, preserveOffline = false } = {}) 
     requestAnimationFrame(() => requestAnimationFrame(() => { delete root.dataset.themeSwitching; }));
   }
   root.dataset.theme = effectiveTheme;
-  const switchedForNativeDark = ensureNativeDarkMapSelection({ persist, preserveOffline });
+  const switchedForNativeDark = ensureNativeDarkMapSelection({ persist });
   syncMapThemeAttributes();
   updateDarkMapControl();
   elements.themeChoiceButtons.forEach((button) => {
@@ -8586,8 +8718,9 @@ function applyThemeMode(mode, { persist = true, preserveOffline = false } = {}) 
     updateFR24ProfileCursor(state.fr24ProfileCursorIndex);
   }
   scheduleCalculateRender();
-  if (switchedForNativeDark) {
-    setStatus(t("map.nativeDarkAutoSwitch"));
+  if (switchedForNativeDark) showGlobalToast(t("map.nativeDarkAutoSwitch"), "info", { channel: "map" });
+  else if (state.appInitialized && nativeDarkMapRequested() && state.baseMap === "offline" && activeOfflineResource()?.kind === "raster") {
+    showGlobalToast(t("map.keepRaster"), "info", { channel: "map" });
   }
   postNativeEvent("themeChanged", {
     mode: normalized,
@@ -8710,7 +8843,7 @@ function handleNativeAppIconChanged(payload = {}) {
     applyAppIconChoice(payload.icon_choice, { persist: !suppressedByReset, notifyNative: false });
   }
   if (payload.message && !suppressedByReset) {
-    setStatus(appIconBridgeStatusMessage(payload), Boolean(payload.error));
+    notifyWorkbench(appIconBridgeStatusMessage(payload), Boolean(payload.error));
   }
 }
 
@@ -8785,6 +8918,7 @@ function refreshDetailTabData(tab) {
       .catch((error) => console.warn("本地数据库列表刷新失败", error));
     refreshDetailResource("offline-map-status", () => refreshOfflineMapStatus())
       .catch((error) => console.warn("离线地图状态刷新失败", error));
+    refreshDetailResource("fr24-cache-status", refreshFR24CacheStatus).catch(() => {});
     refreshDetailResource("map-cache-status", () => refreshMapCacheStatus())
       .catch((error) => console.warn("在线地图缓存状态刷新失败", error));
     refreshDetailResource("telemetry-state", () => refreshTelemetrySettingsState(), 5_000)
@@ -8861,6 +8995,7 @@ function setDetailTab(tab) {
     const active = button.dataset.detailTab === normalized;
     button.classList.toggle("active", active);
     button.setAttribute("aria-selected", String(active));
+    button.tabIndex = active ? 0 : -1;
   });
   elements.detailTabPanels.forEach((panel) => {
     panel.classList.toggle("hidden", panel.dataset.detailPanel !== normalized);
@@ -8878,6 +9013,7 @@ function setDetailTab(tab) {
  */
 function setMobileBottomTab(tab) {
   const normalized = ["plan", ...DETAIL_TABS].includes(tab) ? tab : "plan";
+  if (normalized !== "plan") returnToAirport = null;
   const isDetailBackedTab = DETAIL_TABS.includes(normalized);
   const targetDetailPanel = isDetailBackedTab
     ? Array.from(elements.detailTabPanels).find((panel) => panel.dataset.detailPanel === normalized)
@@ -8892,7 +9028,8 @@ function setMobileBottomTab(tab) {
   if (state.mobileTabInitialized && !changed && document.body.dataset.mobileTab === normalized && detailSynced) {
     return;
   }
-  if (changed && document.activeElement instanceof HTMLElement) {
+  if (changed && document.activeElement instanceof HTMLElement
+      && !document.activeElement.matches(".mobile-bottom-tab,.detail-mode-tab")) {
     document.activeElement.blur();
   }
   state.activeMobileTab = normalized;
@@ -8945,14 +9082,16 @@ function setRouteControlsBusy(isBusy) {
     elements.planButton,
     elements.recalculateButton,
     elements.resetAndReplanButton,
+    elements.simbriefImportBtn,
   ].forEach((button) => {
     if (button) {
       button.disabled = state.routeControlsBusy;
     }
   });
   if (elements.stopRequestButton) {
+    elements.planButton.hidden = state.routeControlsBusy;
+    elements.stopRequestButton.hidden = !state.routeControlsBusy;
     elements.stopRequestButton.disabled = !state.routeControlsBusy;
-    elements.stopRequestButton.classList.toggle("hidden", !state.routeControlsBusy);
   }
   if (elements.planStatus) {
     elements.planStatus.classList.toggle("is-busy", state.routeControlsBusy);
@@ -8966,14 +9105,18 @@ function setRouteControlsBusy(isBusy) {
  * 输出：函数处理结果，或对应的界面/地图副作用。
  */
 function beginRouteOperation(label) {
+  document.querySelectorAll('#globalToastHost [data-channel="plan"]').forEach(message => message.remove());
+  cancelCurrentMatch();
   cancelFR24CardOperations();
-  state.activeRouteAbortController?.abort();
+  state.activeRouteAbortController?.abort(new DOMException("Superseded", "AbortError"));
   state.navOverlayVersion += 1;
   state.navOverlayDrawVersion += 1;
   pendingOverlay = null;
   state.navOverlayAbortController?.abort();
   state.navOverlayAbortController = null;
   const controller = new AbortController();
+  controller.ownsPlan = planSession.snapshot();
+  controller.trigger = document.activeElement?.closest("button");
   state.activeRouteAbortController = controller;
   state.activeRouteOperation = label;
   setRouteControlsBusy(true);
@@ -8992,6 +9135,9 @@ function endRouteOperation(controller) {
   state.activeRouteAbortController = null;
   state.activeRouteOperation = "";
   setRouteControlsBusy(false);
+  if (document.activeElement === document.body && controller.trigger?.getClientRects().length) {
+    controller.trigger.focus({ preventScroll: true });
+  }
   invalidateNavLayout();
   scheduleNavOverlayRetry(32);
 }
@@ -9002,6 +9148,10 @@ function endRouteOperation(controller) {
  * 输出：函数处理结果，或对应的界面/地图副作用。
  */
 function stopActiveRouteOperation() {
+  if (state.currentMatchController) {
+    cancelCurrentMatch();
+    return;
+  }
   const controller = state.activeRouteAbortController;
   if (!controller) {
     return;
@@ -9063,6 +9213,10 @@ function localizedErrorMessage(message) {
     [/^Unknown navplanner host\.?$/i, () => t("error.unknownHost")],
     [/^Web resource not found\.?$/i, () => t("error.webNotFound")],
     [/^API not found\.?$/i, () => t("error.apiNotFound")],
+    [/^Imported flight plan file is empty|^Empty JSON document/i, () => t("plan.emptyFile")],
+    [/^Unsupported flight plan format/i, () => t("plan.unknownFile")],
+    [/^Invalid JSON:|^Unrecognized JSON workspace format/i, () => t("plan.invalidWorkspace")],
+    [/^(?:GeoJSON contains no route features|GPX file contains no route waypoints|Could not (?:extract flight plan data|parse (?:X-Plane|PMDG)))/i, () => t("plan.noRouteInFile")],
     [/^Airport not found\.?$/i, () => t("error.airportNotFound")],
     [/^Offline maps API not found\.?$/i, () => t("error.offlineApi")],
     [/^PMTiles resource not found\.?$/i, () => t("error.pmtilesNotFound")],
@@ -9144,12 +9298,14 @@ function renderSearchResults(container, items, onSelect, query = "") {
     const row = document.createElement("button");
     row.type = "button";
     row.className = "search-item";
+    const kind = ["airport", "waypoint"].includes(item.kind)
+      ? t("popup." + item.kind) : String(item.kind || "").toUpperCase();
     row.innerHTML = `
       <div class="search-item-main">
         <div class="search-item-title">${escapeHtml(item.ident)}</div>
         <div class="search-item-subtitle">${escapeHtml(item.name)}</div>
       </div>
-      <span class="search-kind-pill">${escapeHtml(item.kind)}</span>
+      <span class="search-kind-pill">${escapeHtml(kind)}</span>
     `;
     row.addEventListener("click", () => onSelect(item));
     container.appendChild(row);
@@ -9231,7 +9387,15 @@ async function searchEntities(target, container) {
   const items = payload.results || [];
   renderSearchResults(container, items, (item) => {
     target.value = item.ident;
-    container.classList.add("hidden");
+    target.dispatchEvent(new Event("input", { bubbles: true }));
+    const returnToDetail = returnToAirport === target;
+    returnToAirport = null;
+    hideSearchResults();
+    if (returnToDetail && item.kind === "airport") {
+      showWorkbenchTab("airport");
+    } else if (container.contains(document.activeElement)) {
+      target.focus({ preventScroll: true });
+    }
     if (item.kind === "airport") {
       const slot = airportSlotForInput(target);
       loadAirportIntoPanel(item.ident, slot, { focusMap: true }).catch((error) => {
@@ -9705,7 +9869,7 @@ function addWaypointHighlightMarker(latlng, layerGroup, options = {}) {
     interactive: false,
     className: "waypoint-highlight-core",
     renderer: waypointHighlightRenderer,
-  }).addTo(layerGroup);
+  }).on("add", attachWaypointHalo).addTo(layerGroup);
   return { outer, inner };
 }
 
@@ -9850,6 +10014,7 @@ async function showSelectedProcedureDetails(type) {
  * 输出：函数处理结果，或对应的界面/地图副作用。
  */
 function routeStringFromPayload(payload) {
+  if (payload.points?.length === 2 && payload.route_display === "DIRECT") return "DCT";
   if (payload.route_display) {
     return payload.route_display;
   }
@@ -10006,10 +10171,10 @@ function fr24SegmentLooksSparseCurve(points, index, distanceNm) {
   const previous = points[index - 1];
   const current = points[index];
   const next = points[index + 1];
-  const beforeTurn = previousPrevious
+  const beforeTurn = previousPrevious && previousPrevious.segment === previous.segment
     ? bearingDeltaDeg(initialBearingDeg(previousPrevious, previous), initialBearingDeg(previous, current))
     : 0;
-  const afterTurn = next
+  const afterTurn = next && next.segment === current.segment
     ? bearingDeltaDeg(initialBearingDeg(previous, current), initialBearingDeg(current, next))
     : 0;
   return Math.max(beforeTurn, afterTurn) >= FR24_TRACK_CURVE_TURN_DEG;
@@ -10024,6 +10189,11 @@ function splitFR24TrackSegments(points) {
   for (let index = 1; index < points.length; index += 1) {
     const previous = points[index - 1];
     const current = points[index];
+    if (current.breakBefore || previous.segment !== current.segment) {
+      segments.push({ points: solidRun, dashed: false });
+      solidRun = [current];
+      continue;
+    }
     const distanceNm = greatCircleDistanceNm(previous, current);
     const shouldDash = distanceNm > FR24_TRACK_GAP_NM
       || fr24SegmentLooksSparseCurve(points, index, distanceNm);
@@ -10037,7 +10207,7 @@ function splitFR24TrackSegments(points) {
       solidRun.push(current);
     }
   }
-  if (solidRun.length >= 2) {
+  if (solidRun.length >= 2 || points.at(-1).segment !== points.at(-2).segment) {
     segments.push({ points: solidRun, dashed: false });
   }
   return segments;
@@ -10089,8 +10259,7 @@ function boundsContainBounds(outer, inner) {
     inner &&
     outer.south <= inner.south &&
     outer.north >= inner.north &&
-    outer.west <= inner.west &&
-    outer.east >= inner.east,
+    (outer.repeatWorld || (outer.west <= inner.west && outer.east >= inner.east)),
   );
 }
 
@@ -10349,11 +10518,16 @@ function reserveMapObstacles(index, selector) {
 
 function measureProcedureCards() {
   const cards = [];
+  // Each wrapped instance has its own anchor and collision decision, but
+  // identical content. Re-measure once per template on each layout pass.
+  const sizes = new Map();
   for (const marker of state.procedureOverview?.cards || []) {
     const node = marker.getElement()?.firstElementChild;
     if (!node) continue;
     const point = map.latLngToContainerPoint(marker.getLatLng());
-    cards.push({ point, node, width: node.offsetWidth, height: node.offsetHeight });
+    const { icon } = marker.options;
+    if (!sizes.has(icon)) sizes.set(icon, { width: node.offsetWidth, height: node.offsetHeight });
+    cards.push({ point, node, ...sizes.get(icon) });
   }
   return cards;
 }
@@ -11113,9 +11287,8 @@ function showNavPointPopup(point, latlng) {
     closeButton: true,
     closeOnClick: false,
     autoPan: true,
-    keepInView: true,
     maxWidth: compact ? 180 : 346,
-    autoPanPadding: compact ? [32, 34] : [96, 76],
+    ...popupInsets(map),
     offset: compact ? [0, -4] : [0, -8],
   })
     .setLatLng(latlng)
@@ -11147,16 +11320,6 @@ function showNavPointPopup(point, latlng) {
       </div>
     `)
     .openOn(map);
-  const baseAdjustPan = popup._adjustPan;
-  if (typeof baseAdjustPan === "function") {
-    popup._adjustPan = function guardedPopupAdjustPan(...args) {
-      if ((state.suppressPopupAutoPanDepth || 0) > 0 || performance.now() < (state.suppressPopupAutoPanUntil || 0)) {
-        return;
-      }
-      return baseAdjustPan.apply(this, args);
-    };
-  }
-  guardPopupPropagation(popup);
   rememberActiveNavPopup(point, latlng);
   if (isAirportActionCandidate(point)) {
     hydrateAirportPopupDetails(point.ident || "");
@@ -11172,6 +11335,9 @@ function guardPopupPropagation(popup) {
   el.dataset.navPopupPropagationBound = "true";
   L.DomEvent.disableClickPropagation(el);
   L.DomEvent.disableScrollPropagation(el);
+  // Leaflet checks the target's *current* ancestors. A popup action such
+  // as "More" removes its own button before the click reaches the map.
+  el.addEventListener("click", event => event.stopPropagation());
 }
 
 /**
@@ -11651,14 +11817,14 @@ function movingOverlayBounds({ dx, dy, level }, lookAhead) {
   return { south: bottomRight.lat, west: topLeft.lng, north: topLeft.lat, east: bottomRight.lng };
 }
 
-async function refreshNavOverlay(motion = null) {
+async function refreshNavOverlay(motion = null, { held = false } = {}) {
   clearTimeout(state.navOverlayRetryTimer);
   state.navOverlayRetryTimer = 0;
   if (state.simulatorDebugHideNavOverlay) {
     clearNavigationScene();
     return;
   }
-  if (state.activeRouteAbortController || (!motion && navigation.mode === 'zoom')) return;
+  if (state.activeRouteAbortController || (!motion && !held && navigation.mode === 'zoom')) return;
   const zoom = motion?.level ?? Math.round(map.getZoom());
   const visible = currentMapBounds();
   const covers = (candidateZoom, bounds) => zoom === candidateZoom && boundsContainBounds(bounds, visible);
@@ -11698,10 +11864,9 @@ async function refreshNavOverlay(motion = null) {
     // Below z6 the dataset is just one uncapped line network. A single
     // background load can serve a long drag, reversal and wrapped worlds.
     if (zoom < 6 && (motion || bounds.east - bounds.west >= 360)) {
-      const degreesPerPx = 360 / (256 * Math.pow(2, Math.max(0, map.getZoom())));
-      const viewportSpanDeg = Math.max(360, map.getSize().x * degreesPerPx);
-      const wrap = Math.min(720, Math.max(360, Math.ceil((180 + viewportSpanDeg) / 180) * 180));
-      bounds = { south: -90, north: 90, west: Math.min(-wrap, bounds.west), east: Math.max(wrap, bounds.east) };
+      // A complete SNM1 response repeats indefinitely. Keep a finite physical
+      // index; positive-density badges still get their own local draw bounds.
+      bounds = { south: -90, north: 90, west: -180, east: 180, repeatWorld: true };
     }
   }
   const controller = new AbortController();
@@ -11757,9 +11922,23 @@ const refreshNavOverlayDebounced = debounce(() => refreshNavOverlay(), NAV_OVERL
 let lastPanCenter;
 let lastRouteLayout;
 let lastOverlayCheck = 0;
-let zoomRefreshTimer;
-let zoomRefreshAnchor;
+let heldRefreshTimer;
 let lastGestureZoom;
+
+// A hold gets the same final layout as release, even if a fractional
+// pinch changes spacing without crossing a data level. Let in-flight
+// wider prefetch finish, unless another gesture has since taken over.
+function scheduleHeldLayout() {
+  clearTimeout(heldRefreshTimer);
+  const timer = setTimeout(async () => {
+    if (!navigation.mode) return;
+    syncWorldCopies();
+    if (state.routeLabelCandidates.length || state.procedureOverview) scheduleRouteLabelRender();
+    await pendingOverlay?.promise;
+    if (heldRefreshTimer === timer && navigation.mode) await refreshNavOverlay(null, { held: true });
+  }, 180);
+  heldRefreshTimer = timer;
+}
 
 function updateMovingViewport() {
   const zoom = map.getZoom();
@@ -11772,17 +11951,9 @@ function updateMovingViewport() {
     lastRouteLayout = { center, zoom };
     if (!state.routeLabelRenderFrame) scheduleRouteLabelRender();
   }
+  scheduleHeldLayout();
   let level = Math.round(zoom);
   if (navigation.mode === 'zoom') {
-    // A short wheel burst shouldn't queue each intermediate detail level.
-    // A sustained pinch, including two fingers held still, must converge.
-    if (zoomRefreshAnchor == null || Math.abs(zoomRefreshAnchor - zoom) > 0.14) {
-      zoomRefreshAnchor = zoom;
-      clearTimeout(zoomRefreshTimer);
-      zoomRefreshTimer = setTimeout(() => {
-        if (navigation.mode === 'zoom') refreshNavOverlay({ dx: 0, dy: 0 });
-      }, 230);
-    }
     // Reversing a zoom should keep the wider scene. Start preparing new
     // detail early for longer gestures, or when approaching an exposed edge.
     if (zoomingOut && map.dragging.moving() && zoom - Math.floor(zoom) < 0.76) level = Math.floor(zoom);
@@ -11828,9 +11999,8 @@ map.getContainer().addEventListener("dblclick", () => markRouteViewportIntent("m
 
 function finishNavigationIfIdle() {
   if (!map.dragging.moving() && !map._animatingZoom) {
-    clearTimeout(zoomRefreshTimer);
-    zoomRefreshTimer = 0;
-    zoomRefreshAnchor = null;
+    clearTimeout(heldRefreshTimer);
+    heldRefreshTimer = 0;
     navigation.finish();
     map.getContainer().classList.remove("is-smooth-zooming");
     routeHitRenderer._postponeUpdatePaths = false;
@@ -11855,13 +12025,13 @@ map.on("zoomstart", (event) => {
   map.getContainer().classList.add("is-smooth-zooming");
 });
 map.on("zoomend", () => {
-  clearTimeout(zoomRefreshTimer);
-  zoomRefreshTimer = 0;
-  zoomRefreshAnchor = null;
+  clearTimeout(heldRefreshTimer);
+  heldRefreshTimer = 0;
   navigation.finish();
   clearZoomingClassDebounced(mapZoomInteractionGeneration);
   if (map.dragging.moving() || map._panAnim?._inProgress) {
     navigation.mode = "pan";
+    scheduleHeldLayout();
     routeHitRenderer._postponeUpdatePaths = true;
     lastPanCenter = map.getCenter();
   } else {
@@ -11916,6 +12086,9 @@ map.on("resize", () => {
 map.on("moveend zoomend", refreshNavOverlayDebounced);
 map.on("moveend zoomend", scheduleRouteLabelRender);
 map.on("popupopen", (event) => {
+  // A flight footprint may handle the same tap as a background nav hit.
+  // The foreground popup wins over the delayed single-click action.
+  cancelPendingMapPopupAction();
   guardPopupPropagation(event?.popup);
 });
 map.on("popupclose", () => {
@@ -11990,6 +12163,7 @@ function handleAirportPopupActionClick(event) {
   const input = elements[`${slot}Input`];
   if (input) {
     input.value = ident;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
   }
   loadAirportIntoPanel(ident, slot).catch((error) => {
     setErrorStatus(error);
@@ -12465,7 +12639,7 @@ function redrawActiveProceduresForWorldCopies() {
   }
 }
 
-map.on("moveend", () => {
+function syncWorldCopies() {
   if (state.currentRoutePayload && routeExtent && displayWorldOffsets(routeExtent).join() !== routeWorlds) {
     drawRoute(state.currentRoutePayload, {
       routeLayerKind: state.currentRouteLayerKind, fitBounds: false, copiesOnly: true,
@@ -12488,7 +12662,9 @@ map.on("moveend", () => {
       drawProcedureOverview({ skipFitBounds: true });
     }
   }
-});
+}
+
+map.on("moveend", syncWorldCopies);
 
 function drawRoute(payload, options = {}) {
   const basePoints = withDisplayLongitudes(payload.points || []);
@@ -12564,6 +12740,7 @@ function clearProcedure(type, options = {}) {
   ) {
     renderSelectionMessage(t("selection.chooseProcedure"));
   }
+  if (clearedProcedure) markPlanEdited();
   renderSelectedProcedures();
   syncProcedureListSelection();
   updateTrackHistoryControlState();
@@ -12584,6 +12761,7 @@ function clearAllProcedures(options = {}) {
   if (clearedActiveSelection) {
     renderSelectionMessage(t("selection.chooseProcedure"));
   }
+  if (options.recordHistory !== false) markPlanEdited();
   renderSelectedProcedures();
   syncProcedureListSelection();
   updateTrackHistoryControlState();
@@ -12993,9 +13171,13 @@ function updateRunwayChoice(slot, value) {
   if (state.selectedRunways[slot] !== nextRunway && state.procedureOverview?.slot === slot) {
     clearProcedureOverview({ announce: false });
   }
+  const changed = state.selectedRunways[slot] !== nextRunway;
   state.selectedRunways[slot] = nextRunway;
+  if (changed && (slot === "departure" || slot === "arrival")) markPlanEdited();
   renderRunwayButtons(slot);
   if (state[`${slot}Airport`]) {
+    const payload = state.airportPayloads[slot];
+    if (payload) renderAirportRunways(slot, payload, getCachedAirportMetar(payload.airport.airport_identifier));
     rerenderProcedureLists(slot, state[`${slot}Airport`].airport_identifier);
   }
   syncProcedureOverviewHeadings();
@@ -13049,100 +13231,7 @@ async function fetchAirportMetar(icao) {
   return request;
 }
 
-function computeRunwayWindCompat(runwayBearingDeg, metar) {
-  const bearing = Number(runwayBearingDeg);
-  if (!metar?.available || !Number.isFinite(bearing)) return null;
-  const speed = Number(metar.wind_speed_kt);
-  if (!Number.isFinite(speed)) return null;
-  if (speed <= 0) {
-    return {
-      valid: true,
-      headwindKt: 0,
-      crosswindKt: 0,
-      crosswindSide: "",
-      isTailwind: false,
-      favorable: true,
-      label: "CALM",
-    };
-  }
-  if (metar.wind_variable && !Number.isFinite(Number(metar.wind_dir_deg))) {
-    return {
-      valid: true,
-      headwindKt: 0,
-      crosswindKt: speed,
-      crosswindSide: "",
-      isTailwind: false,
-      favorable: false,
-      label: `VRB ${Math.round(speed)}kt`,
-    };
-  }
-  const windDir = Number(metar.wind_dir_deg);
-  if (!Number.isFinite(windDir)) return null;
-  const gust = Number.isFinite(Number(metar.wind_gust_kt)) ? Number(metar.wind_gust_kt) : null;
-  if (typeof routeExchange.computeRunwayWind === "function") {
-    const computed = routeExchange.computeRunwayWind(bearing, windDir, speed, gust);
-    if (computed && computed.valid) return computed;
-  }
-  const diffRad = (((windDir - bearing + 540) % 360) - 180) * (Math.PI / 180);
-  const headwindKt = Math.round(speed * Math.cos(diffRad));
-  const crossSigned = speed * Math.sin(diffRad);
-  const crosswindKt = Math.round(Math.abs(crossSigned));
-  const crosswindSide = crosswindKt === 0 ? "" : (crossSigned > 0 ? "R" : "L");
-  const isTailwind = headwindKt < 0;
-  const hwLabel = isTailwind ? `TW ${Math.abs(headwindKt)}kt` : `HW ${headwindKt}kt`;
-  const xwLabel = crosswindKt > 0 ? ` · XW ${crosswindKt}kt${crosswindSide ? ` ${crosswindSide}` : ""}` : "";
-  return {
-    valid: true,
-    headwindKt,
-    crosswindKt,
-    crosswindSide,
-    isTailwind,
-    favorable: !isTailwind && headwindKt >= 0,
-    label: `${hwLabel}${xwLabel}`,
-  };
-}
-
-function findBestHeadwindRunwayIdent(runways, metar) {
-  if (!metar?.available || !Array.isArray(runways) || !runways.length) return "";
-  let bestIdent = "";
-  let bestHw = -Infinity;
-  runways.forEach((runway) => {
-    const bearing = runway.runway_magnetic_bearing ?? runway.runway_true_bearing;
-    const wind = computeRunwayWindCompat(bearing, metar);
-    if (wind?.valid && !wind.isTailwind && Number(wind.headwindKt) > bestHw) {
-      bestHw = Number(wind.headwindKt);
-      bestIdent = String(runway.runway_identifier || "").toUpperCase();
-    }
-  });
-  return bestHw > 0 ? bestIdent : "";
-}
-
-function formatMetarWindSummary(metar) {
-  if (!metar?.available) return "--";
-  const speed = Number(metar.wind_speed_kt);
-  const gust = Number(metar.wind_gust_kt);
-  const dir = Number(metar.wind_dir_deg);
-  if (Number.isFinite(speed) && speed === 0) return "CALM";
-  const dirText = metar.wind_variable && !Number.isFinite(dir)
-    ? "VRB"
-    : (Number.isFinite(dir) ? `${String(Math.round(dir)).padStart(3, "0")}°` : "---");
-  const spdText = Number.isFinite(speed) ? `${Math.round(speed)}${Number.isFinite(gust) && gust > speed ? `G${Math.round(gust)}` : ""}kt` : "--";
-  return `${dirText} ${spdText}`;
-}
-
-function formatMetarPressureSummary(metar) {
-  if (!metar?.available) return "--";
-  const hpa = Number(metar.altimeter_hpa);
-  const inhg = Number(metar.altimeter_inhg);
-  if (state.pressureUnit === "hpa") {
-    if (Number.isFinite(hpa)) return `QNH ${Math.round(hpa)} hPa`;
-    if (Number.isFinite(inhg)) return `QNH ${Math.round(inhg * 33.8639)} hPa`;
-    return "--";
-  }
-  if (Number.isFinite(inhg)) return `QNH ${inhg.toFixed(2)} inHg`;
-  if (Number.isFinite(hpa)) return `QNH ${(hpa / 33.8639).toFixed(2)} inHg`;
-  return "--";
-}
+const runwaySortByWind = new Set();
 
 function renderAirportMetarCard(slot) {
   const card = elements[`${slot}MetarCard`];
@@ -13155,18 +13244,24 @@ function renderAirportMetarCard(slot) {
     card.classList.add("hidden");
     return;
   }
-  const cat = String(metar.flight_category || "VFR").toUpperCase();
-  const catClass = ["VFR", "MVFR", "IFR", "LIFR"].includes(cat) ? `is-${cat.toLowerCase()}` : "is-vfr";
-  const windText = formatMetarWindSummary(metar);
-  const qnhText = formatMetarPressureSummary(metar);
-  const tempVal = Number.isFinite(Number(metar.temp_c)) ? `${Math.round(Number(metar.temp_c))}°C` : "--";
-  const dewVal = Number.isFinite(Number(metar.dewpoint_c)) ? `${Math.round(Number(metar.dewpoint_c))}°C` : "--";
+  const category = String(metar.flight_category ?? "").toUpperCase();
+  const cat = ["VFR", "MVFR", "IFR", "LIFR"].includes(category) ? category : "—";
+  const catClass = cat === "—" ? "" : "is-" + cat.toLowerCase();
+  const windText = windSummary(metar);
+  const qnhText = pressureSummary(metar, state.pressureUnit);
+  const tempVal = temperatureSummary(metar.temp_c);
+  const dewVal = temperatureSummary(metar.dewpoint_c);
+  const observation = metarObservation(metar);
   const rawMetar = String(metar.raw_metar || "").trim();
   const rawTaf = String(metar.raw_taf || "").trim();
   const rawSummaryLabel = rawTaf
     ? tFallback("airport.metar.rawMetarTaf", {}, "展开 METAR / TAF 原文", "View raw METAR / TAF")
     : tFallback("airport.metar.rawMetar", {}, "展开 METAR 原文", "View raw METAR");
   card.innerHTML = `
+    <div class="airport-metar-head">
+      <strong class="airport-metar-title">METAR</strong>
+      <span class="airport-metar-time">${observation.stale ? t("airport.stale") + " · " : ""}${observation.time}</span>
+    </div>
     <div class="airport-metar-summary">
       <span class="metar-badge ${catClass}">${escapeHtml(cat)}</span>
       <span class="airport-metar-item">${escapeHtml(windText)}</span>
@@ -13196,22 +13291,15 @@ function renderRunwayButtons(slot) {
   const payload = state.airportPayloads[slot];
   const metar = getCachedAirportMetar(payload?.airport?.airport_identifier);
   const runways = payload?.runways || [];
-  const bestRunway = findBestHeadwindRunwayIdent(runways, metar);
-  const bearingByIdent = new Map();
-  runways.forEach((item) => {
-    const id = String(item?.runway_identifier || "").toUpperCase();
-    const brg = item?.runway_magnetic_bearing ?? item?.runway_true_bearing;
-    if (id && Number.isFinite(Number(brg))) {
-      bearingByIdent.set(id, Number(brg));
-    }
-  });
+  const { best, list } = rankedRunways(runways, metar, false);
+  const winds = new Map(list.map(({ item, wind }) => [item.runway_identifier, wind]));
 
   const buildRunwayOptions = (emptyLabel) => options.map((raw) => {
     if (raw === "ALL") {
       return { value: "ALL", label: emptyLabel };
     }
     const id = String(raw).toUpperCase();
-    const wind = bearingByIdent.has(id) ? computeRunwayWindCompat(bearingByIdent.get(id), metar) : null;
+    const wind = winds.get(id);
     const roundedHeadwind = wind?.valid ? Math.round(Number(wind.headwindKt) || 0) : 0;
     const compactWind = wind?.valid
       ? (wind.label === "CALM"
@@ -13223,7 +13311,7 @@ function renderRunwayButtons(slot) {
       label: raw,
       windBadge: compactWind,
       windTooltip: wind?.label || "",
-      favorable: Boolean(wind?.favorable && (!bestRunway || id === bestRunway)),
+      favorable: best === id,
       isTailwind: Boolean(wind?.isTailwind),
     };
   });
@@ -13264,6 +13352,7 @@ function renderChoiceGroup(container, options, activeValue, onSelect, emptyLabel
     } else {
       button.textContent = option.label;
     }
+    button.setAttribute("aria-pressed", String(option.value === activeValue));
     if (option.value === activeValue) {
       button.classList.add("active");
     }
@@ -13401,7 +13490,7 @@ function renderProcedureList(container, items, type, airportIdent, slot) {
             }
             clearProcedureOverview({ announce: false });
             clearManualProcedurePreview({ silent: true });
-            previewProcedure(type, airportIdent, item.procedure_identifier, transition).catch(setErrorStatus);
+            previewProcedure(type, airportIdent, item.procedure_identifier, transition, { slot }).catch(setErrorStatus);
           });
           chipList.appendChild(chip);
         });
@@ -13478,9 +13567,6 @@ function updateAirportTabs() {
   if (elements.alternateAirportTab) {
     elements.alternateAirportTab.classList.toggle("hidden", !hasAlternate);
   }
-  if (elements.airportSlotTabs) {
-    elements.airportSlotTabs.style.gridTemplateColumns = hasAlternate ? "repeat(4, minmax(0, 1fr))" : "";
-  }
   AIRPORT_SLOTS.forEach((slot) => {
     const button = elements[`${slot}AirportTab`];
     if (!button) {
@@ -13489,9 +13575,14 @@ function updateAirportTabs() {
     const airport = airportForSlot(slot);
     button.classList.toggle("active", state.activeAirportSlot === slot);
     button.setAttribute("aria-selected", String(state.activeAirportSlot === slot));
+    button.tabIndex = state.activeAirportSlot === slot ? 0 : -1;
+    const name = airportSlotDisplayLabel(slot);
+    const ident = airport?.airport_identifier;
+    button.setAttribute("aria-label", ident ? name + " " + ident : name);
     button.innerHTML = `
-      <span>${escapeHtml(airportSlotDisplayLabel(slot))}</span>
-      <strong>${escapeHtml(airport?.airport_identifier || "----")}</strong>
+      <span class="airport-full">${escapeHtml(name)}</span>
+      <span class="airport-short">${escapeHtml(t("airport.compact." + slot))}</span>
+      <strong>${escapeHtml(ident || "----")}</strong>
     `;
   });
 }
@@ -13540,6 +13631,58 @@ async function loadAirport(ident) {
   return loadAirportIntoPanel(ident, "departure");
 }
 
+function renderAirportRunways(prefix, payload, metar) {
+  const container = elements[`${prefix}RunwayList`];
+  const byWind = runwaySortByWind.has(prefix);
+  const { list, best, hasWind } = rankedRunways(payload.runways, metar, byWind);
+  const selected = state.selectedRunways[prefix];
+  renderList(container, list, ({ item, wind }) => {
+    const ident = item.runway_identifier;
+    const row = rowTemplate(ident,
+      `${item.runway_length ?? "—"} × ${item.runway_width ?? "—"} ft  •  ${t("airport.magneticBearing")} ${item.runway_magnetic_bearing ?? "—"}°  •  ${t("airport.surface")} ${item.surface_code ?? "—"}`);
+    const title = row.querySelector(".list-title");
+    const pick = document.createElement("button");
+    pick.type = "button";
+    pick.className = "runway-pick";
+    pick.textContent = ident;
+    pick.setAttribute("aria-pressed", String(ident === selected));
+    const affectsPlan = prefix === "departure" || prefix === "arrival";
+    const selectLabel = affectsPlan ? "airport.planSet" : "airport.filterBy";
+    const clearLabel = affectsPlan ? "airport.planClear" : "airport.clearFilter";
+    pick.title = t(ident === selected ? clearLabel : selectLabel, { runway: ident });
+    pick.setAttribute("aria-label", pick.title);
+    pick.addEventListener("click", () => {
+      updateRunwayChoice(prefix, ident === selected ? "ALL" : ident);
+      container.querySelectorAll(".runway-pick")[list.findIndex(entry => entry.item === item)]?.focus({ preventScroll: true });
+    });
+    title.replaceChildren(pick);
+    if (ident === selected) title.append(t("airport.runwaySelected"));
+    if (wind) {
+      const tag = document.createElement("span");
+      tag.className = "runway-wind-tag";
+      tag.classList.toggle("is-favorable", ident === best);
+      tag.classList.toggle("is-tailwind", wind.isTailwind);
+      tag.textContent = (ident === best ? t("airport.headwind") + " · " : "") + wind.label;
+      title.appendChild(tag);
+      row.classList.toggle("is-favorable-runway", ident === best);
+    }
+    return row;
+  }, { className: "runway-list-table" });
+  if (hasWind && list.length > 1) {
+    const order = document.createElement("button");
+    order.type = "button";
+    order.className = "runway-order ghost-button compact-button";
+    order.textContent = t(byWind ? "airport.orderName" : "airport.orderWind");
+    order.addEventListener("click", () => {
+      if (byWind) runwaySortByWind.delete(prefix);
+      else runwaySortByWind.add(prefix);
+      renderAirportRunways(prefix, payload, metar);
+      container.querySelector(".runway-order")?.focus({ preventScroll: true });
+    });
+    container.prepend(order);
+  }
+}
+
 function renderAirportPayload(prefix, payload) {
   if (!payload?.airport) {
     return;
@@ -13556,30 +13699,7 @@ function renderAirportPayload(prefix, payload) {
 
   renderAirportMetarCard(prefix);
   const metar = getCachedAirportMetar(airport.airport_identifier);
-  const bestRunway = findBestHeadwindRunwayIdent(payload.runways || [], metar);
-  renderList(elements[`${prefix}RunwayList`], payload.runways || [], (item) => {
-    const row = rowTemplate(
-      item.runway_identifier,
-      `${item.runway_length ?? "--"} x ${item.runway_width ?? "--"} ft  •  ${t("airport.magneticBearing")} ${item.runway_magnetic_bearing ?? "--"}°  •  ${t("airport.surface")} ${item.surface_code ?? "--"}`,
-    );
-    const wind = computeRunwayWindCompat(item.runway_magnetic_bearing ?? item.runway_true_bearing, metar);
-    if (wind?.valid) {
-      const id = String(item.runway_identifier || "").toUpperCase();
-      const isBest = Boolean(bestRunway && id === bestRunway);
-      const tag = document.createElement("span");
-      tag.className = [
-        "runway-wind-tag",
-        (wind.favorable && (!bestRunway || isBest)) ? "is-favorable" : "",
-        wind.isTailwind ? "is-tailwind" : "",
-      ].filter(Boolean).join(" ");
-      tag.textContent = wind.label;
-      row.querySelector(".list-title")?.appendChild(tag);
-      if (isBest) {
-        row.classList.add("is-favorable-runway");
-      }
-    }
-    return row;
-  }, { className: "runway-list-table" });
+  renderAirportRunways(prefix, payload, metar);
   renderCompactCommunications(elements[`${prefix}CommList`], payload.communications || []);
 
   populateRunwayFilter(prefix, payload.runways || []);
@@ -13625,6 +13745,8 @@ async function applyAirportToPanel(payload, prefix, options = {}) {
   renderAirportPayload(prefix, payload);
   if (options.activate !== false) {
     setActiveAirportSlot(prefix);
+  } else if (state.activeAirportSlot === prefix) {
+    updateAirportPanelVisibility();
   } else {
     updateAirportTabs();
   }
@@ -13912,10 +14034,7 @@ function addProcedureOverviewWaypoint(latlng, color, focused, worldOffsets = [0]
   });
 }
 
-function addProcedureOverviewLabel(groupIdentifier, labelData, focused, worldOffset = 0) {
-  if (!labelData?.latlng) {
-    return;
-  }
+function procedureOverviewLabelIcon(groupIdentifier, labelData, focused) {
   const maxNames = focused ? 8 : 5;
   const names = labelData.names.slice(0, maxNames);
   const remaining = Math.max(0, labelData.names.length - names.length);
@@ -13925,7 +14044,7 @@ function addProcedureOverviewLabel(groupIdentifier, labelData, focused, worldOff
   const more = remaining
     ? `<span class="procedure-overview-label-more">+${escapeHtml(remaining)}</span>`
     : "";
-  const icon = L.divIcon({
+  return L.divIcon({
     className: "procedure-overview-label-icon",
     iconSize: [1, 1],
     iconAnchor: [0, 0],
@@ -13936,12 +14055,6 @@ function addProcedureOverviewLabel(groupIdentifier, labelData, focused, worldOff
       </div>
     `,
   });
-  return L.marker([labelData.latlng.lat, labelData.latlng.lng + worldOffset], {
-    pane: "labelPane",
-    icon,
-    interactive: false,
-    keyboard: false,
-  }).addTo(procedureOverviewLayerGroup);
 }
 
 function drawProcedureOverview(options = {}) {
@@ -14025,9 +14138,13 @@ function drawProcedureOverview(options = {}) {
   });
 
   labels.forEach((labelData, groupIdentifier) => {
+    if (!labelData.latlng) return;
+    const icon = procedureOverviewLabelIcon(groupIdentifier, labelData, focused);
     worldOffsets.forEach((offset) => {
-      const card = addProcedureOverviewLabel(groupIdentifier, labelData, focused, offset);
-      if (card) overview.cards.push(card);
+      const card = L.marker([labelData.latlng.lat, labelData.latlng.lng + offset], {
+        pane: "labelPane", icon, interactive: false, keyboard: false,
+      }).addTo(procedureOverviewLayerGroup);
+      overview.cards.push(card);
     });
   });
   scheduleRouteLabelRender();
@@ -14179,10 +14296,13 @@ async function loadProcedurePayload(type, airport, procedure, transition, option
   if (cached) {
     return cached;
   }
+  const generation = state.databaseGeneration;
   const payload = await fetchJson(
     `/api/procedure/${type}/${encodeURIComponent(airport)}/${encodeURIComponent(procedure)}/${encodeURIComponent(transition)}`,
     { signal: options.signal },
   );
+  throwIfAborted(options.signal);
+  if (generation !== state.databaseGeneration) throw new DOMException("Superseded", "AbortError");
   rememberProcedurePayload(key, payload);
   return payload;
 }
@@ -14285,14 +14405,19 @@ async function previewProcedure(type, airport, procedure, transition, options = 
     return previewManualProcedure(type, airport, procedure, transition, options);
   }
   const source = options.source || "manual";
+  if (source === "manual" && state.activeRouteAbortController) markPlanEdited();
   const requestVersion = (state.procedureRequestVersion[type] += 1);
+  const slot = options.slot || (type === "sid" ? "departure" : "arrival");
+  const panel = state.airportPayloads[slot];
+  const runway = state.selectedRunways[slot];
+  const current = () => state.procedureRequestVersion[type] === requestVersion
+    && state.airportPayloads[slot] === panel && state.selectedRunways[slot] === runway
+    && elements[`${slot}Input`].value.trim().toUpperCase() === airport;
   try {
     const payload = await loadProcedurePayload(type, airport, procedure, transition, { signal: options.signal });
     throwIfAborted(options.signal);
-    if (state.procedureRequestVersion[type] !== requestVersion) {
-      return;
-    }
-    const points = payload.items.filter((item) => item.waypoint_latitude !== null && item.waypoint_longitude !== null);
+    if (!current()) return;
+    const points = payload.items.filter(item => Number.isFinite(item.waypoint_latitude) && Number.isFinite(item.waypoint_longitude));
     if (!points.length) {
       renderSelectionMessage(t("procedure.noDrawable", { procedure, transition }));
       return;
@@ -14321,6 +14446,7 @@ async function previewProcedure(type, airport, procedure, transition, options = 
       transition,
       source,
     };
+    if (source === "manual") markPlanEdited();
     if (!options.deferUI) {
       renderSelectedProcedures();
       updateTrackHistoryControlState();
@@ -14334,214 +14460,255 @@ async function previewProcedure(type, airport, procedure, transition, options = 
       scheduleCalculateRender(80);
     }
   } catch (error) {
-    if (state.procedureRequestVersion[type] !== requestVersion) {
-      return;
-    }
+    if (!current()) return;
     renderSelectionMessage(t("procedure.loadFailed", { type: procedureTypeLabel(type), procedure, transition }));
     throw error;
   }
 }
 
-/**
- * 功能：应用 `applyAutoSelectedProcedures` 对应的业务逻辑。
- * 输入：selectedProcedures、options。
- * 输出：Promise，解析为函数处理结果。
- */
-async function applyAutoSelectedProcedures(selectedProcedures = {}, options = {}) {
-  clearAllProcedures({ recordHistory: false, deferCalculate: true });
-  const order = ["sid", "star", "approach"];
-  for (const type of order) {
-    throwIfAborted(options.signal);
-    const item = selectedProcedures[type];
-    if (!item) {
-      continue;
-    }
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      try {
-        await previewProcedure(type, item.airport, item.procedure, item.transition, {
-          source: "auto",
-          silent: true,
-          skipFitBounds: true,
-          deferUI: true,
-          deferCalculate: true,
-          signal: options.signal,
-        });
-        break;
-      } catch (error) {
-        if (isAbortError(error)) {
-          throw error;
-        }
-        if (attempt === 0) {
-          await new Promise((resolve) => window.requestAnimationFrame(resolve));
-        }
-      }
-    }
+const planAirportSlots = ["departure", "arrival", "alternate"];
+let returnToAirport = null;
+
+function markPlanEdited() {
+  cancelCurrentMatch();
+  planSession.changed();
+  updateQueryTrackSummary();
+  const active = state.activeRouteAbortController;
+  if (active && !active.ownsPlan()) {
+    active.abort(new DOMException("Superseded", "AbortError"));
+    endRouteOperation(active);
   }
-  renderSelectedProcedures();
-  syncProcedureListSelection();
-  updateTrackHistoryControlState();
-  if (Object.keys(selectedProcedures).length) {
-    const selectedType = ["approach", "star", "sid"].find((type) => state.selectedProcedures[type]);
-    if (selectedType) {
-      await showSelectedProcedureDetails(selectedType);
-    } else {
-      renderSelectionMessage(t("procedure.autoLoaded"));
-    }
-  } else {
-    renderSelectionMessage(t("selection.chooseProcedure"));
-  }
-  scheduleCalculateRender(80);
+  updatePlanEditStatus();
+  scheduleCalculateRender(100);
 }
 
-/**
- * 功能：应用 `applyRoutePayload` 对应的业务逻辑。
- * 输入：payload、departure、arrival、options。
- * 输出：Promise，解析为函数处理结果。
- */
-async function applyRoutePayload(payload, departure, arrival, options = {}) {
-  throwIfAborted(options.signal);
-  clearProcedureOverview({ announce: false });
-  state.selectedRunways.departure = payload.selected_runways?.departure || state.selectedRunways.departure || "ALL";
-  state.selectedRunways.arrival = payload.selected_runways?.arrival || state.selectedRunways.arrival || "ALL";
-  // 路由解析完成后先呈现本地主航路；机场详情、Procedure 与在线增强
-  // 随后补齐，避免冷启动时用户在数秒数据库/叠加层工作期间看不到结果。
-  const routeLayerKind = normalizeRouteLayerKind(options.routeLayerKind || inferRouteLayerKind(payload));
-  if (options.recordHistory !== false) {
-    pushDrawingUndoState();
+function updatePlanEditStatus() {
+  if (planSession.dirty()) {
+    setStatus(t("plan.dirty"), false, "warning", { toast: false });
+  } else if (!state.routeControlsBusy) {
+    const key = planSession.current ? "plan.current" : planSession.hasInput() ? "plan.notBuilt" : "status.waitingRoute";
+    setStatus(t(key), false, "info", { toast: false });
   }
-  if (!options.trackMatch) clearMatchRestore();
+}
+
+function verifyPlanOwner(signal, current) {
+  throwIfAborted(signal);
+  if ((signal && (state.activeRouteAbortController?.signal !== signal || !state.activeRouteAbortController.ownsPlan()))
+      || (current && !current())) {
+    throw new DOMException("Superseded", "AbortError");
+  }
+}
+
+// Read the candidate's detail data without writing into either the map or
+// the editor. An optional unavailable airport never borrows the old panel.
+async function preparePlanAirports(plan, payload, signal) {
+  const result = {};
+  await Promise.all(planAirportSlots.map(async slot => {
+    if (!plan[slot] || (payload[slot]?.kind && payload[slot].kind !== "airport")) return;
+    try {
+      const airport = await fetchJson(`/api/airport/${encodeURIComponent(plan[slot])}`, { signal });
+      if (airport?.airport?.airport_identifier) result[slot] = airport;
+    } catch (error) {
+      if (isAbortError(error)) throw error;
+    }
+  }));
+  return result;
+}
+
+function loadPlanFields(plan, airports, payload) {
+  elements.routeInput.value = plan.route;
+  state.avoidFixes = [...plan.avoidFixes];
+  for (const slot of planAirportSlots) {
+    state.airportRequests.get(slot)?.abort();
+    elements[`${slot}Input`].value = plan[slot];
+    state.selectedRunways[slot] = plan.runways[slot] || "ALL";
+    if (airports[slot]) {
+      applyAirportToPanel(airports[slot], slot, { activate: false });
+    } else {
+      clearAirportDetails(slot, payload[slot]);
+    }
+  }
+  setActiveAirportSlot("departure");
+}
+
+function commitPlan(candidate, options) {
+  // On a compact map the startup hint can obscure the destination for
+  // several seconds. Retire that hint, not errors or download feedback.
+  document.querySelector('#globalToastHost [data-channel="map"][data-hint]')?.remove();
+  const { plan, airports, procedures, source } = candidate;
+  const payload = options.trackMatch ? compactPlanPayload(candidate.payload) : candidate.payload;
+  resetRouteProgress();
+  if (options.recordHistory !== false) {
+    // Recalculating the user's own route undoes to the last calculation.
+    // Replacing it with an outside source must also be able to undo edits.
+    pushDrawingUndoState({ preserveEdits: Boolean(options.imported || options.trackMatch || !planSession.current) });
+  }
+  if (options.trackMatch) {
+    if (state.currentRoutePayload && !state.preTrackMatchRoutePayload) {
+      const previous = currentDrawingSnapshot({ preserveEdits: true });
+      state.preTrackMatchRoutePayload = previous.route.payload;
+      state.preTrackMatchAirports = previous.route.airports;
+      state.preMatchDrawing = { route: previous.route, procedures: previous.procedures, editing: previous.editing };
+    }
+  } else {
+    clearMatchRestore();
+  }
+  if (options.beforeCommit) options.beforeCommit();
   if (state.fr24TrackPayload?.planned && (
-    state.currentRouteAirports?.departure !== departure || state.currentRouteAirports?.arrival !== arrival
+    state.currentRouteAirports?.departure !== plan.departure || state.currentRouteAirports?.arrival !== plan.arrival
   )) {
     clearFR24TrackDrawing({ recordHistory: false });
   }
+  clearProcedureOverview({ announce: false });
+  clearAllProcedures({ recordHistory: false, deferCalculate: true });
+  const routeLayerKind = normalizeRouteLayerKind(options.routeLayerKind || inferRouteLayerKind(payload));
   drawRoute(payload, { routeLayerKind });
   renderLegs(payload.legs || []);
-  elements.routeInput.value = routeStringFromPayload(payload);
   state.lastRouteWasGenerated = Boolean(payload.generated);
-  state.lastGeneratedRouteDisplay = payload.generated ? routeStringFromPayload(payload).toUpperCase() : "";
-  state.currentRoutePayload = cloneJSON(payload);
-  flightLog?.planChanged();
+  state.lastGeneratedRouteDisplay = payload.generated ? plan.route.toUpperCase() : "";
+  state.currentRoutePayload = payload;
   state.telemetryRouteProgressNm = null;
-  state.currentRouteAirports = { departure, arrival };
+  state.currentRouteAirports = { departure: plan.departure, arrival: plan.arrival };
   state.currentRouteLayerKind = routeLayerKind;
-  scheduleCalculateRender();
-
-  await Promise.all(["departure", "arrival"].map(async slot => {
-    const endpoint = payload[slot];
-    if (endpoint?.kind && endpoint.kind !== "airport") {
-      clearAirportDetails(slot, endpoint);
-      return;
-    }
-    try {
-      await loadAirportIntoPanel(slot === "departure" ? departure : arrival, slot, { signal: options.signal });
-    } catch (error) {
-      if (!isAbortError(error)) clearAirportDetails(slot, endpoint);
-    }
-  }));
-  throwIfAborted(options.signal);
-  state.scheduleWorkspaceSave?.();
-  setActiveAirportSlot("departure");
-  renderRunwayButtons("departure");
-  renderRunwayButtons("arrival");
-  if (state.departureAirport) {
-    rerenderProcedureLists("departure", state.departureAirport.airport_identifier);
+  loadPlanFields(plan, airports, payload);
+  for (const [type, procedure] of Object.entries(procedures.loaded)) {
+    restoreProcedureDrawingSnapshot(type, procedure);
   }
-  if (state.arrivalAirport) {
-    rerenderProcedureLists("arrival", state.arrivalAirport.airport_identifier);
+  renderSelectedProcedures();
+  syncProcedureListSelection();
+  const selected = ["approach", "star", "sid"].find(type => procedures.loaded[type]);
+  if (selected) {
+    const { airport, procedure, transition } = state.selectedProcedures[selected];
+    renderProcedureSelectionTable(selected, airport, procedure, transition, state.selectedProcedurePayloads[selected]);
+  } else {
+    renderSelectionMessage(t("selection.chooseProcedure"));
   }
-  await applyAutoSelectedProcedures(payload.selected_procedures || {}, { signal: options.signal });
-  if (state.alternateAirport) {
-    drawAirportSlotMarker("alternate", {
-      ident: state.alternateAirport.airport_identifier,
-      kind: "airport",
-      lat: state.alternateAirport.airport_ref_latitude,
-      lon: state.alternateAirport.airport_ref_longitude,
-      label: state.alternateAirport.airport_name,
-    });
+  const signature = computeImportedRouteSignature(payload);
+  if (state.calculateRouteSignature !== signature || options.imported) {
+    state.calculateAltitudeOverrides.clear();
+    state.calculateRouteSignature = signature;
   }
+  if (plan.calc || plan.aircraft) applyImportedCalcSettings(plan.calc, plan.aircraft);
+  if (Number.isFinite(plan.etopsMinutes)) setEtopsMinutes(plan.etopsMinutes, { announce: false });
+  planSession.commit({ payload, airports, source, procedures: procedures.loaded });
+  flightLog?.planChanged();
   renderWaypointEditor();
   renderAlternateLeg();
   renderEtopsCircles();
   scheduleRouteAutoFitAfterLayout(180);
   updateTrackHistoryControlState();
+  scheduleCalculateRender();
 }
 
-/**
- * 功能：构建 `buildRoute` 对应的业务逻辑。
- * 输入：options。
- * 输出：Promise，解析为函数处理结果。
- */
+async function applyRoutePayload(payload, departure, arrival, options = {}) {
+  const { signal, current } = options;
+  verifyPlanOwner(signal, current);
+  if (!Array.isArray(payload?.points) || payload.points.length < 2
+      || payload.points.some(item => !Number.isFinite(item.lat) || !Number.isFinite(item.lon))) {
+    throw new Error(t("error.trackNoPoints"));
+  }
+  const draft = options.draft || planSession.draft();
+  const plan = {
+    ...draft, departure, arrival,
+    route: routeStringFromPayload(payload) || (payload.points.length === 2 ? "DCT" : draft.route),
+    runways: { ...draft.runways, ...payload.selected_runways },
+  };
+  if (options.trackMatch) {
+    plan.avoidFixes = [];
+    plan.selectedProcedures = {};
+    for (const slot of ["departure", "arrival"]) {
+      if (draft[slot] !== plan[slot]) plan.runways[slot] = payload.selected_runways?.[slot] || "ALL";
+    }
+  }
+  const [airports, procedures] = await Promise.all([
+    preparePlanAirports(plan, payload, signal),
+    prepareProcedures(plan, payload.selected_procedures, {
+      load: loadProcedurePayload, signal, imported: options.imported, matchesRunway: procedureMatchesRunway,
+    }),
+  ]);
+  verifyPlanOwner(signal, current);
+  if (procedures.keepDraft) throw new Error(t("plan.detachedProcedure", { items: procedures.missing.join(", ") }));
+  plan.selectedProcedures = Object.fromEntries(Object.entries(procedures.loaded).map(([type, entry]) => [type, entry.selected]));
+  const source = options.source || (options.trackMatch ? "plan.trackSource" : payload.generated ? "common.auto" : "common.manual");
+  const candidate = { plan, airports, procedures, payload, source };
+  const replacing = options.imported || options.trackMatch;
+  if (options.review && (planSession.current || (replacing && planSession.hasInput()))) {
+    const accepted = planSession.current
+      ? await reviewPlan(planSession.current, candidate, {
+          t, signal, estimate: calculatePage.estimatePlan, formatWeight: calculatePage.formatWeight,
+          settings: planSession.workspace({ includeRoute: false, history: true }),
+          replacingEdits: replacing && planSession.dirty(), confirmDraftReplacement,
+        })
+      : await confirmDraftReplacement({ signal });
+    verifyPlanOwner(signal, current);
+    if (!accepted) throw new DOMException("Review cancelled", "AbortError");
+  }
+  commitPlan(candidate, options);
+  const warnings = [...(payload.warnings || [])];
+  if (procedures.missing.length) {
+    warnings.push(t("plan.missingProcedures", { items: procedures.missing.join(", ") }));
+  }
+  if (plan.alternate && !airports.alternate) warnings.push(t("plan.noAlternate", { code: plan.alternate }));
+  if (draft.airacCycle && state.databaseStatus?.current_airac && draft.airacCycle !== String(state.databaseStatus.current_airac)) {
+    warnings.push(t("plan.airacChanged", { cycle: draft.airacCycle, active: state.databaseStatus.current_airac }));
+  }
+  if (warnings.length) renderSelectionMessage(warnings.join(" · "));
+  return { status: "committed", payload, warnings, procedures };
+}
+
 async function buildRoute(options = {}) {
   hideSearchResults();
-  const departure = elements.departureInput.value.trim().toUpperCase();
-  const arrival = elements.arrivalInput.value.trim().toUpperCase();
-  const inputRoute = elements.routeInput.value.trim().toUpperCase();
-  const shouldForceAuto =
-    options.forceAuto ||
-    (state.lastGeneratedRouteDisplay && inputRoute === state.lastGeneratedRouteDisplay);
-  const route = shouldForceAuto ? "" : inputRoute;
-  const departureRunway = state.selectedRunways.departure || "ALL";
-  const arrivalRunway = state.selectedRunways.arrival || "ALL";
-  const avoidQuery = state.avoidFixes.length
-    ? `&avoid=${encodeURIComponent(state.avoidFixes.join(","))}`
-    : "";
-
-  if (!departure || !arrival) {
-    setStatus(t("route.needAirports"), true);
-    return;
+  const draft = options.draft || planSession.draft();
+  const auto = options.forceAuto || (!options.draft && state.lastGeneratedRouteDisplay && draft.route === state.lastGeneratedRouteDisplay);
+  if (!options.imported) {
+    // A generated SID/STAR belongs to the last result, not to the next
+    // manual draft. A hand selection, by contrast, constrains replanning.
+    const unchanged = draft.route === planSession.current?.plan.route;
+    draft.selectedProcedures = Object.fromEntries(Object.entries(draft.selectedProcedures).filter(([, item]) =>
+      item.source === "manual" || (item.source === "import" && unchanged && !auto)
+    ));
   }
-
-  // A previous fly-to or animated pan must not finish after the new route
-  // has fitted its own bounds. Otherwise its stale destination can clip the
-  // newly calculated route on a phone's compact map.
+  if (!draft.departure || !draft.arrival) {
+    setStatus(t("route.needAirports"), true);
+    return { status: "failed" };
+  }
   if (map._animatingZoom || map._panAnim?._inProgress) {
     map.stop();
     finishNavigationIfIdle();
   }
-
-  const controller = beginRouteOperation(t("route.operation.resolve"));
+  const controller = options.controller || beginRouteOperation(t("route.operation.resolve"));
   setStatus(t("route.parsing"), false, "progress");
   try {
-    const payload = await fetchJson(
-      `/api/route/resolve?departure=${encodeURIComponent(departure)}&arrival=${encodeURIComponent(arrival)}&route=${encodeURIComponent(route)}&departure_runway=${encodeURIComponent(departureRunway)}&arrival_runway=${encodeURIComponent(arrivalRunway)}${avoidQuery}`,
-      { signal: controller.signal },
-    );
-    throwIfAborted(controller.signal);
-    const hasAutoWildcard = /(?:^|\s)\*{3}(?:\s|$)/.test(route);
-    payload.selected_runways = payload.selected_runways || { departure: departureRunway, arrival: arrivalRunway };
-    await applyRoutePayload(payload, departure, arrival, {
+    const payload = await fetchJson(planRequest(draft, auto), { signal: controller.signal });
+    verifyPlanOwner(controller.signal, options.current);
+    const automatic = auto || !draft.route || /(?:^|\s)\*{3}(?:\s|$)/.test(draft.route) || payload.generated;
+    const result = await applyRoutePayload(payload, draft.departure, draft.arrival, {
+      ...options, draft,
       signal: controller.signal,
-      routeLayerKind: (!route || hasAutoWildcard || payload.generated) ? "route" : "manualRoute",
-      recordHistory: options.recordHistory,
+      routeLayerKind: automatic ? "route" : "manualRoute",
     });
-    const alternateCode = elements.alternateInput?.value.trim().toUpperCase() || "";
-    const loadedAlternate = state.alternateAirport?.airport_identifier?.toUpperCase() || "";
-    if (alternateCode && alternateCode !== loadedAlternate) {
-      await loadAirportIntoPanel(alternateCode, "alternate", {
-        activate: false,
-        focusMap: false,
-        signal: controller.signal,
-      }).catch(() => {});
-    } else if (!alternateCode && loadedAlternate) {
-      clearAirportDetails("alternate");
-    }
-    const statusText = payload.generated
+    const message = options.message || (payload.generated
       ? t("route.generatedStatus", {
           message: currentLanguage() === "zh-Hans" && payload.message ? payload.message : t("route.generatedFallback"),
           distance: Math.round(payload.distance_nm || 0),
         })
-      : t("route.resolvedStatus", { count: payload.points.length });
-    setStatus(statusText, false, "success");
-    if (Array.isArray(payload.warnings) && payload.warnings.length) {
-      showGlobalToast(String(payload.warnings[0]), "warning");
-    }
+      : t("route.resolvedStatus", { count: payload.points.length }));
+    const warning = result.warnings.join(" · ");
+    const feedback = options.imported || options.message || warning ? { toast: true } : {};
+    setStatus(warning ? message + " · " + warning : message, false, warning ? "warning" : "success", feedback);
+    return result;
   } catch (error) {
-    if (isAbortError(error)) {
-      setStatus(t("route.resolveStopped"));
-    } else {
-      setErrorStatus(error);
+    if (error.message === "Superseded" || controller.signal.reason?.message === "Superseded" || !controller.ownsPlan()) {
+      return { status: "superseded" };
     }
+    if (isAbortError(error)) {
+      if (state.activeRouteAbortController === controller) {
+        setStatus(t(error.message === "Review cancelled" ? "plan.reviewCancelled" : "route.resolveStopped"));
+      }
+      return { status: "cancelled" };
+    }
+    setErrorStatus(error);
+    return { status: "failed", error };
   } finally {
     endRouteOperation(controller);
   }
@@ -14553,70 +14720,31 @@ async function buildRoute(options = {}) {
 
 const CUSTOM_COORD_PATTERN = /^(?:\d{4}[NS]\/?\d{5}[EW]|[NS]\d{4}[EW]\d{5}|\d{2}[NS]\d{3}[EW]|-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?)$/i;
 
-function isLikelyAirwayToken(token) {
-  const up = String(token || "").trim().toUpperCase();
-  if (!up || up === "DCT" || up === "***") return false;
-  if (CUSTOM_COORD_PATTERN.test(up)) return false;
-  return /^[A-Z]{1,2}\d{1,4}[A-Z]?$/.test(up);
-}
-
 function tokenizeRouteInput() {
   const raw = String(elements.routeInput?.value || "").trim().toUpperCase();
-  if (!raw) return [];
+  if (!raw || raw === "DCT") return [];
   return raw.split(/\s+/).filter(Boolean);
 }
 
 function getEditableWaypointEntries() {
-  const tokens = tokenizeRouteInput();
-  if (tokens.length) {
-    const entries = [];
-    tokens.forEach((token, tokenIndex) => {
-      if (token === "DCT" || token === "***" || isLikelyAirwayToken(token)) return;
-      entries.push({ ident: token, tokenIndex });
-    });
-    if (entries.length) return entries;
-  }
-  const points = state.currentRoutePayload?.points || [];
-  if (points.length > 2) {
-    return points.slice(1, -1).map((pt, idx) => ({
-      ident: String(pt.ident || "").toUpperCase(),
-      tokenIndex: idx,
-      fromPayload: true,
-    })).filter((entry) => entry.ident);
-  }
-  return [];
+  return waypointEntries(tokenizeRouteInput(), state.currentRoutePayload);
 }
 
 function writeRouteTokensAndReplan(tokens, { forceAuto = false } = {}) {
-  const cleaned = [];
-  for (let i = 0; i < tokens.length; i += 1) {
-    const tok = String(tokens[i] || "").trim().toUpperCase();
-    if (!tok) continue;
-    if (tok === "DCT" && (cleaned.length === 0 || cleaned[cleaned.length - 1] === "DCT")) continue;
-    cleaned.push(tok);
-  }
-  while (cleaned.length && (cleaned[0] === "DCT" || isLikelyAirwayToken(cleaned[0]))) {
-    cleaned.shift();
-  }
-  while (cleaned.length && (cleaned[cleaned.length - 1] === "DCT" || isLikelyAirwayToken(cleaned[cleaned.length - 1]))) {
-    cleaned.pop();
-  }
-  if (elements.routeInput) {
-    elements.routeInput.value = cleaned.join(" ");
-  }
+  elements.routeInput.value = tokens.join(" ");
   state.lastGeneratedRouteDisplay = "";
   state.lastRouteWasGenerated = false;
+  markPlanEdited();
   renderWaypointEditor();
-  const dep = elements.departureInput?.value.trim();
-  const arr = elements.arrivalInput?.value.trim();
-  if (dep && arr) {
-    buildRoute({ forceAuto }).catch(setErrorStatus);
+  if (elements.departureInput.value.trim() && elements.arrivalInput.value.trim()) {
+    buildRoute({ forceAuto, review: true }).catch(setErrorStatus);
   }
 }
 
 function renderWaypointEditor() {
   const container = elements.waypointEditorChips;
   if (container) {
+    container.dataset.route = elements.routeInput.value;
     const entries = getEditableWaypointEntries();
     if (!entries.length) {
       container.innerHTML = `<div class="helper-text">${escapeHtml(tFallback("plan.waypointEditor.empty", {}, "暂无航路点；可在地图弹窗点“+ 航路”或下方添加自定义经纬度航点。", "No enroute waypoints yet. Use '+ Route' on a map popup or add coordinates below."))}</div>`;
@@ -14624,9 +14752,9 @@ function renderWaypointEditor() {
       container.innerHTML = entries.map((entry, idx) => `
         <div class="waypoint-chip" data-wp-index="${idx}">
           <span class="waypoint-chip-ident">${escapeHtml(entry.ident)}</span>
-          <button type="button" class="waypoint-chip-btn" data-wp-action="up" data-wp-index="${idx}" ${idx === 0 ? "disabled" : ""} aria-label="Up">↑</button>
-          <button type="button" class="waypoint-chip-btn" data-wp-action="down" data-wp-index="${idx}" ${idx === entries.length - 1 ? "disabled" : ""} aria-label="Down">↓</button>
-          <button type="button" class="waypoint-chip-btn is-remove" data-wp-action="remove" data-wp-index="${idx}" aria-label="Remove">×</button>
+          <button type="button" class="waypoint-chip-btn" data-wp-action="up" data-wp-index="${idx}" ${idx === 0 ? "disabled" : ""} aria-label="${escapeHtml(t("plan.edit.up", { ident: entry.ident }))}">↑</button>
+          <button type="button" class="waypoint-chip-btn" data-wp-action="down" data-wp-index="${idx}" ${idx === entries.length - 1 ? "disabled" : ""} aria-label="${escapeHtml(t("plan.edit.down", { ident: entry.ident }))}">↓</button>
+          <button type="button" class="waypoint-chip-btn is-remove" data-wp-action="remove" data-wp-index="${idx}" aria-label="${escapeHtml(t("plan.edit.remove", { ident: entry.ident }))}">×</button>
         </div>
       `).join("");
     }
@@ -14655,32 +14783,14 @@ function moveWaypointEntry(index, delta) {
   const entries = getEditableWaypointEntries();
   const targetIdx = index + delta;
   if (index < 0 || index >= entries.length || targetIdx < 0 || targetIdx >= entries.length) return;
-  const fixes = entries.map((entry) => entry.ident);
-  const [moved] = fixes.splice(index, 1);
-  fixes.splice(targetIdx, 0, moved);
-  writeRouteTokensAndReplan(fixes);
+  writeRouteTokensAndReplan(moveFix(tokenizeRouteInput(), entries, index, targetIdx));
 }
 
 function removeWaypointEntry(index) {
   const entries = getEditableWaypointEntries();
-  if (index < 0 || index >= entries.length) return;
-  const tokens = tokenizeRouteInput();
-  if (tokens.length && !entries[index].fromPayload) {
-    const pos = entries[index].tokenIndex;
-    const nextTokens = tokens.slice();
-    nextTokens.splice(pos, 1);
-    if (pos < nextTokens.length && (nextTokens[pos] === "DCT" || isLikelyAirwayToken(nextTokens[pos]))) {
-      nextTokens.splice(pos, 1);
-    }
-    if (pos - 1 >= 0 && (nextTokens[pos - 1] === "DCT" || isLikelyAirwayToken(nextTokens[pos - 1]))) {
-      nextTokens.splice(pos - 1, 1);
-    }
-    writeRouteTokensAndReplan(nextTokens);
-    return;
-  }
-  const fixes = entries.map((entry) => entry.ident);
-  fixes.splice(index, 1);
-  writeRouteTokensAndReplan(fixes);
+  if (!entries[index]) return;
+  const tokens = removeFixes(tokenizeRouteInput(), entries, (_, i) => i === index);
+  writeRouteTokensAndReplan(tokens);
 }
 
 function addCustomCoordinateWaypoint() {
@@ -14711,6 +14821,7 @@ function toggleAvoidFix(ident, { replan = true } = {}) {
   } else {
     state.avoidFixes.push(fix);
   }
+  markPlanEdited();
   renderWaypointEditor();
   showGlobalToast(
     removed
@@ -14724,27 +14835,20 @@ function toggleAvoidFix(ident, { replan = true } = {}) {
   if (!dep || !arr) return;
   const tokens = tokenizeRouteInput();
   if (!removed && tokens.includes(fix)) {
-    const filtered = [];
-    for (let i = 0; i < tokens.length; i += 1) {
-      if (tokens[i] === fix) {
-        if (filtered.length && isLikelyAirwayToken(filtered[filtered.length - 1])) filtered.pop();
-        if (i + 1 < tokens.length && isLikelyAirwayToken(tokens[i + 1])) i += 1;
-        continue;
-      }
-      filtered.push(tokens[i]);
-    }
+    const filtered = removeFixes(tokens, getEditableWaypointEntries(), item => item.ident === fix);
     writeRouteTokensAndReplan(filtered, { forceAuto: filtered.length === 0 });
   } else {
-    buildRoute({ forceAuto: state.lastRouteWasGenerated || !tokens.length }).catch(setErrorStatus);
+    buildRoute({ review: true }).catch(setErrorStatus);
   }
 }
 
 function clearAvoidFixes() {
   if (!state.avoidFixes.length) return;
   state.avoidFixes = [];
+  markPlanEdited();
   renderWaypointEditor();
   if (elements.departureInput?.value.trim() && elements.arrivalInput?.value.trim()) {
-    buildRoute({ forceAuto: state.lastRouteWasGenerated }).catch(setErrorStatus);
+    buildRoute({ review: true }).catch(setErrorStatus);
   }
 }
 
@@ -14758,7 +14862,7 @@ function handleRouteBuilderPopupAction(action, ident) {
   const tokens = tokenizeRouteInput();
   if (action === "dct") {
     if (!tokens.length) {
-      writeRouteTokensAndReplan(["DCT", fix]);
+      writeRouteTokensAndReplan([fix]);
     } else if (tokens[tokens.length - 1] !== fix) {
       if (tokens[tokens.length - 1] !== "DCT") tokens.push("DCT");
       tokens.push(fix);
@@ -14794,23 +14898,30 @@ async function swapDepartureAndArrival() {
   state.selectedRunways.arrival = "ALL";
   state.runwayButtonOptions.departure = ["ALL"];
   state.runwayButtonOptions.arrival = ["ALL"];
+  if (state.lastRouteWasGenerated && elements.routeInput.value.trim().toUpperCase() === state.lastGeneratedRouteDisplay) {
+    elements.routeInput.value = "";
+    renderWaypointEditor();
+  }
   state.lastRouteWasGenerated = false;
   state.lastGeneratedRouteDisplay = "";
   clearProcedureOverview({ announce: false });
   clearAllProcedures({ recordHistory: false, deferCalculate: true });
 
+  markPlanEdited();
+  const current = planSession.snapshot();
   const tasks = [];
   if (prevArr) {
-    tasks.push(loadAirportIntoPanel(prevArr, "departure", { activate: true, focusMap: false }).catch(() => clearAirportDetails("departure")));
+    tasks.push(loadAirportIntoPanel(prevArr, "departure", { activate: true, focusMap: false }).catch(error => { if (current() && !isAbortError(error)) clearAirportDetails("departure"); }));
   } else {
     clearAirportDetails("departure");
   }
   if (prevDep) {
-    tasks.push(loadAirportIntoPanel(prevDep, "arrival", { activate: false, focusMap: false }).catch(() => clearAirportDetails("arrival")));
+    tasks.push(loadAirportIntoPanel(prevDep, "arrival", { activate: false, focusMap: false }).catch(error => { if (current() && !isAbortError(error)) clearAirportDetails("arrival"); }));
   } else {
     clearAirportDetails("arrival");
   }
   await Promise.all(tasks);
+  if (!current()) return;
   renderRunwayButtons("departure");
   renderRunwayButtons("arrival");
   renderAlternateLeg();
@@ -14822,126 +14933,34 @@ async function swapDepartureAndArrival() {
   );
 }
 
-async function exportTextFileCompat({ filename, content, mimeType = "text/plain;charset=utf-8" }) {
-  if (typeof runtime.exportTextFile === "function") {
-    return runtime.exportTextFile({ filename, content, mimeType });
+async function exportTextFile({ filename, content, mimeType }) {
+  const channel = "file";
+  const report = (key, tone = "info") => showGlobalToast(t(key, { filename }), tone, { channel });
+  try {
+    const result = await runtime.exportTextFile({
+      filename, content, mimeType,
+      onProgress: ({ status }) => {
+        if (status === "generated") report("plan.generated");
+        if (status === "share_requested") report("plan.shareRequested");
+        if (status === "presented") report("plan.sharePresented");
+      },
+    });
+    switch (result?.status) {
+      case "completed": report("plan.shared", "success"); break;
+      case "cancelled": report("plan.shareCancelled"); break;
+      case "download_requested": report("plan.downloadRequested"); break;
+      case "pending_native": report("plan.shareRequested"); break;
+      default: report(result?.code === "file_too_large" ? "plan.exportTooLarge" : "plan.exportFailed", "error");
+    }
+    return result;
+  } catch {
+    report("plan.exportFailed", "error");
+    return { status: "failed" };
   }
-  const blob = new Blob([String(content ?? "")], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.rel = "noopener";
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  return { downloaded: true, filename };
 }
 
-async function copyTextCompat(text) {
-  if (typeof runtime.copyTextToClipboard === "function") {
-    return runtime.copyTextToClipboard(text);
-  }
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(text);
-    return true;
-  }
-  const area = document.createElement("textarea");
-  area.value = String(text ?? "");
-  area.setAttribute("readonly", "");
-  area.style.position = "fixed";
-  area.style.opacity = "0";
-  document.body.appendChild(area);
-  area.select();
-  const ok = document.execCommand("copy");
-  area.remove();
-  return ok;
-}
-
-async function pickFlightPlanFileCompat() {
-  if (typeof runtime.pickFlightPlanFile === "function") {
-    return runtime.pickFlightPlanFile();
-  }
-  return new Promise((resolve) => {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = ".pln,.fms,.rte,.gpx,.simnav,.json";
-    input.hidden = true;
-    document.body.appendChild(input);
-    let settled = false;
-    const finish = (result) => {
-      if (settled) return;
-      settled = true;
-      input.remove();
-      resolve(result);
-    };
-    input.addEventListener("change", async () => {
-      const file = input.files?.[0];
-      if (!file) {
-        finish({ cancelled: true });
-        return;
-      }
-      try {
-        finish({ filename: file.name, text: await file.text() });
-      } catch (error) {
-        finish({ error: error?.message || "Read failed" });
-      }
-    }, { once: true });
-    input.addEventListener("cancel", () => finish({ cancelled: true }), { once: true });
-    input.click();
-  });
-}
-
-function buildRouteExchangeMeta() {
-  return {
-    departure: elements.departureInput?.value.trim().toUpperCase() || state.departureAirport?.airport_identifier || "",
-    arrival: elements.arrivalInput?.value.trim().toUpperCase() || state.arrivalAirport?.airport_identifier || "",
-    alternate: elements.alternateInput?.value.trim().toUpperCase() || state.alternateAirport?.airport_identifier || "",
-    departureAirport: state.departureAirport || null,
-    arrivalAirport: state.arrivalAirport || null,
-    alternateAirport: state.alternateAirport || null,
-    cruiseAltitudeFt: Number(state.calculateCruiseAltitudeFt) || 30000,
-    selectedProcedures: cloneJSON(state.selectedProcedures || {}),
-    selectedRunways: cloneJSON(state.selectedRunways || {}),
-    avoidFixes: [...state.avoidFixes],
-    routeString: elements.routeInput?.value.trim().toUpperCase() || "",
-  };
-}
-
-function buildWorkspaceSnapshot({ includeRoute = true } = {}) {
-  const normalizedRunways = cloneJSON(state.selectedRunways || {});
-  const overrideEntries = Array.from(state.calculateAltitudeOverrides?.entries?.() || []);
-  return {
-    departure: elements.departureInput?.value.trim().toUpperCase() || "",
-    arrival: elements.arrivalInput?.value.trim().toUpperCase() || "",
-    alternate: elements.alternateInput?.value.trim().toUpperCase() || "",
-    route: elements.routeInput?.value.trim().toUpperCase() || "",
-    avoidFixes: [...state.avoidFixes],
-    runways: normalizedRunways,
-    selectedRunways: cloneJSON(normalizedRunways),
-    selectedProcedures: cloneJSON(state.selectedProcedures || {}),
-    etopsMinutes: Number(state.etopsMinutes) || 0,
-    aircraft: {
-      manufacturer: state.calculateManufacturer,
-      code: state.calculateAircraft,
-    },
-    calc: {
-      manufacturer: state.calculateManufacturer,
-      aircraft: state.calculateAircraft,
-      zfwKg: state.calculateZfwKg,
-      fuelKg: state.calculateFuelKg,
-      cruiseAltitudeFt: state.calculateCruiseAltitudeFt,
-      cruiseMach: state.calculateCruiseMach,
-      descentRateFpm: state.calculateDescentRateFpm,
-      costIndex: state.calculateCostIndex,
-      weatherSource: state.calculateWeatherSource,
-      altitudeOverrides: overrideEntries,
-      stepOverrides: overrideEntries,
-    },
-    routePayload: includeRoute && state.currentRoutePayload ? cloneJSON(state.currentRoutePayload) : null,
-  };
-}
+const buildRouteExchangeMeta = planSession.exchangeMeta;
+const buildWorkspaceSnapshot = planSession.workspace;
 
 // Keep the current plan in the enclosing WKWebView, not in local storage.
 // A process restart must not trigger a replan, file import or live connection.
@@ -14950,38 +14969,67 @@ async function resumeNativeWorkspace() {
   const save = debounce(async () => {
     const revision = state.databaseStatus?.database_revision;
     if (!revision || state.routeControlsBusy) return;
-    const plan = buildWorkspaceSnapshot({ includeRoute: false });
-    const drawing = currentDrawingSnapshot();
-    // Track files can be very large and are not part of the active plan.
-    drawing.fr24Track = null;
-    drawing.fr24CurrentDrawnKey = null;
+    const owned = planSession.snapshot();
     const center = map.getCenter();
-    const snapshot = {
-      revision, plan, drawing, manual: elements.manualInput.value,
-      center: [center.lat, center.lng], zoom: map.getZoom(),
+    const snapshot = planSession.checkpoint(currentDrawingSnapshot(), {
+      manual: elements.manualInput.value, center: [center.lat, center.lng], zoom: map.getZoom(),
       detail: state.activeDetailTab, mobile: state.activeMobileTab, slot: state.activeAirportSlot,
       airports: AIRPORT_SLOTS.map(slot => state[`${slot}Airport`]?.airport_identifier),
-    };
-    await runtime.workspace(JSON.stringify(snapshot)).catch(() => {});
+    });
+    try {
+      await saveCheckpoint(snapshot, runtime.workspace, owned);
+      if (owned()) state.workspaceSaveFailed = false;
+    } catch {
+      if (!owned()) return;
+      if (!state.workspaceSaveFailed) showGlobalToast(t("plan.saveFailed"), "warning");
+      state.workspaceSaveFailed = true;
+    }
   }, 180);
   try {
+    const owned = planSession.snapshot();
     const snapshot = JSON.parse(await runtime.workspace() || "null");
+    if (!owned()) return false;
     if (!snapshot?.revision || snapshot.revision !== state.databaseStatus?.database_revision) return false;
-    const { plan, drawing } = snapshot;
-    Object.assign(state.selectedRunways, plan.runways);
-    state.avoidFixes = plan.avoidFixes;
+    const { plan, drawing, pending } = snapshot;
+    await hydrateCheckpoint(snapshot, { loadAirports: preparePlanAirports, loadProcedure: loadProcedurePayload });
+    if (!owned()) return false;
     restoreDrawingSnapshot(drawing);
-    for (const slot of AIRPORT_SLOTS) elements[`${slot}Input`].value = plan[slot] ?? snapshot.manual;
+    if (pending) {
+      for (const type of Object.keys(state.selectedProcedures)) {
+        clearProcedureDrawingState(type);
+        restoreProcedureDrawingSnapshot(type, pending[type]);
+      }
+      renderSelectedProcedures();
+      syncProcedureListSelection();
+    }
+    Object.assign(state.selectedRunways, plan.runways);
+    state.avoidFixes = plan.avoidFixes || [];
+    for (const slot of AIRPORT_SLOTS) {
+      const input = elements[`${slot}Input`];
+      input.value = plan[slot] ?? snapshot.manual ?? "";
+      if (slot !== "manual" && planSession.current?.plan[slot] !== input.value) {
+        clearAirportDetails(slot);
+        state.selectedRunways[slot] = plan.runways?.[slot] || "ALL";
+      }
+      renderRunwayButtons(slot);
+      if (state.airportPayloads[slot]) renderAirportPayload(slot, state.airportPayloads[slot]);
+    }
     elements.routeInput.value = plan.route;
+    markPlanEdited();
     renderWaypointEditor();
-    applyImportedCalcSettings(plan.calc, plan.aircraft);
+    if (!planSession.dirty()) applyImportedCalcSettings(plan.calc, plan.aircraft);
     setEtopsMinutes(plan.etopsMinutes, { announce: false });
     setMobileBottomTab(snapshot.mobile);
     setDetailTab(snapshot.detail);
     setActiveAirportSlot(snapshot.slot);
     map.setView(snapshot.center, snapshot.zoom, { animate: false });
-    await Promise.allSettled(snapshot.airports.map((ident, i) =>
-      ident && loadAirportIntoPanel(ident, AIRPORT_SLOTS[i], { activate: false })));
+    await Promise.allSettled((snapshot.airports || []).map((ident, i) => {
+      const slot = AIRPORT_SLOTS[i];
+      if (ident && !state[`${slot}Airport`] && elements[`${slot}Input`].value.toUpperCase() === ident) {
+        return loadAirportIntoPanel(ident, slot, { activate: false });
+      }
+    }));
+    planSession.refresh();
     return true;
   } catch (error) {
     console.warn("Could not restore the active plan", error);
@@ -14997,33 +15045,31 @@ async function handleRouteExportFormat(format) {
   const meta = buildRouteExchangeMeta();
   const baseName = `${meta.departure || "SIMNAV"}-${meta.arrival || "PLAN"}`.replace(/[^A-Z0-9_-]/gi, "");
   if (format === "copy") {
-    const routeText = typeof routeExchange.formatStandardRouteString === "function"
-      ? routeExchange.formatStandardRouteString(state.currentRoutePayload, meta)
-      : [meta.departure, meta.routeString, meta.arrival].filter(Boolean).join(" ");
+    const routeText = routeExchange.formatStandardRouteString(planSession.dirty() ? null : state.currentRoutePayload, meta);
     if (!routeText.trim()) {
       showGlobalToast(tFallback("plan.exchange.needRoute", {}, "请先填写或生成航路。", "Please build or enter a route first."), "warning");
       return;
     }
-    await copyTextCompat(routeText.trim());
+    if (!await runtime.copyTextToClipboard(routeText.trim())) {
+      showGlobalToast(t("plan.copyFailed"), "error");
+      return;
+    }
     showGlobalToast(tFallback("plan.exchange.copied", {}, "已复制标准航路串到剪贴板。", "Route string copied to clipboard."), "success");
     return;
   }
 
   if (format === "simnav") {
-    const snapshot = buildWorkspaceSnapshot();
-    const content = typeof routeExchange.exportSimNavWorkspace === "function"
-      ? routeExchange.exportSimNavWorkspace(snapshot)
-      : JSON.stringify({ schema: "simnav-workspace-v1", exported_at: new Date().toISOString(), ...snapshot }, null, 2);
-    await exportTextFileCompat({
+    const snapshot = buildWorkspaceSnapshot({ includeRoute: false });
+    const content = routeExchange.exportSimNavWorkspace(snapshot);
+    await exportTextFile({
       filename: `${baseName}.simnav`,
       content,
       mimeType: "application/json;charset=utf-8",
     });
-    showGlobalToast(tFallback("plan.exchange.exported", { file: `${baseName}.simnav` }, "已导出 {file}", "Exported {file}"), "success");
     return;
   }
 
-  if (!state.currentRoutePayload?.points || state.currentRoutePayload.points.length < 2) {
+  if (planSession.dirty() || !state.currentRoutePayload?.points || state.currentRoutePayload.points.length < 2) {
     showGlobalToast(tFallback("plan.exchange.needBuiltRoute", {}, "请先计算并绘制航路后再导出。", "Build and draw a route before exporting."), "warning");
     return;
   }
@@ -15040,10 +15086,13 @@ async function handleRouteExportFormat(format) {
     showGlobalToast(tFallback("plan.exchange.unavailable", {}, "当前格式导出模块暂不可用。", "Export format unavailable."), "warning");
     return;
   }
+  if (format === "fms" && !/^\d{4}$/.test(String(meta.current_airac || ""))) {
+    showGlobalToast(t("plan.noAirac"), "warning");
+    return;
+  }
   const content = spec.fn(state.currentRoutePayload, meta);
   const filename = `${baseName}.${spec.ext}`;
-  await exportTextFileCompat({ filename, content, mimeType: spec.mime });
-  showGlobalToast(tFallback("plan.exchange.exported", { file: filename }, "已导出 {file}", "Exported {file}"), "success");
+  await exportTextFile({ filename, content, mimeType: spec.mime });
 }
 
 function applyCalculateAircraftByIcao(icao) {
@@ -15172,124 +15221,70 @@ function applyImportedCalcSettings(calcData = {}, aircraftData = null, { applyOv
   scheduleCalculateRender();
 }
 
-async function importFlightPlanText(filename, text) {
-  let parsed = null;
-  if (typeof routeExchange.parseImportedFlightPlan === "function") {
-    parsed = routeExchange.parseImportedFlightPlan(filename, text);
-  } else if (String(filename || "").toLowerCase().endsWith(".simnav") || String(filename || "").toLowerCase().endsWith(".json")) {
-    try {
-      const json = JSON.parse(String(text || "{}"));
-      parsed = {
-        ok: true,
-        format: "simnav",
-        departure: json.departure || "",
-        arrival: json.arrival || "",
-        alternate: json.alternate || "",
-        route: json.route || "",
-        avoidFixes: Array.isArray(json.avoidFixes) ? json.avoidFixes : [],
-        runways: json.runways || json.selectedRunways || null,
-        selectedProcedures: json.selectedProcedures || null,
-        aircraft: json.aircraft || null,
-        calc: json.calc || null,
-        workspace: json,
-      };
-    } catch (error) {
-      parsed = { ok: false, error: error?.message || "Invalid JSON" };
-    }
+async function confirmDraftReplacement({ signal, incomplete = false } = {}) {
+  const dialog = document.getElementById("draftConfirmation");
+  const keys = incomplete
+    ? ["plan.loadDraft", "plan.draftOnly", "plan.applyDraft"]
+    : ["plan.replaceDraft", "plan.replaceNote", "plan.compare.accept"];
+  for (const [index, selector] of ["h2", "p", "[value=apply]"].entries()) {
+    const text = dialog.querySelector(selector);
+    text.dataset.i18n = keys[index];
+    text.textContent = t(keys[index]);
   }
+  return await chooseInDialog(dialog, signal) === "apply";
+}
+
+async function importFlightPlanText(filename, text) {
+  const parsed = routeExchange.parseImportedFlightPlan(filename, text);
   if (!parsed || !parsed.ok) {
     showGlobalToast(
-      parsed?.error || tFallback("plan.exchange.importFailed", {}, "无法解析该航路文件。", "Could not parse the flight plan file."),
+      parsed?.error ? localizedErrorMessage(parsed.error) : t("plan.noRouteInFile"),
       "error",
     );
     return false;
   }
 
-  const dep = String(parsed.departure || "").trim().toUpperCase();
-  const arr = String(parsed.arrival || "").trim().toUpperCase();
-  const altn = String(parsed.alternate || "").trim().toUpperCase();
-  const routeStr = String(parsed.route || "").trim().toUpperCase();
-
-  if (elements.departureInput && dep) elements.departureInput.value = dep;
-  if (elements.arrivalInput && arr) elements.arrivalInput.value = arr;
-  if (elements.alternateInput) elements.alternateInput.value = altn;
-  if (elements.routeInput) elements.routeInput.value = routeStr;
-
-  state.avoidFixes = Array.from(new Set(
-    (Array.isArray(parsed.avoidFixes) ? parsed.avoidFixes : [])
-      .map((item) => String(item || "").trim().toUpperCase())
-      .filter(Boolean),
-  ));
-  state.lastRouteWasGenerated = false;
-  state.lastGeneratedRouteDisplay = "";
-  renderWaypointEditor();
-
-  const workspace = parsed.workspace || {};
-  const importedRunways = parsed.runways || parsed.selectedRunways || workspace.runways || workspace.selectedRunways || null;
-  const applyImportedRunways = () => {
-    if (!importedRunways || typeof importedRunways !== "object") return;
-    if (importedRunways.departure) state.selectedRunways.departure = String(importedRunways.departure).trim().toUpperCase();
-    if (importedRunways.arrival) state.selectedRunways.arrival = String(importedRunways.arrival).trim().toUpperCase();
-    if (importedRunways.alternate) state.selectedRunways.alternate = String(importedRunways.alternate).trim().toUpperCase();
-  };
-  applyImportedRunways();
-  if (Number.isFinite(Number(workspace.etopsMinutes))) {
-    setEtopsMinutes(Number(workspace.etopsMinutes), { announce: false });
-  }
-  const importedCalc = parsed.calc || workspace.calc || null;
-  const importedOverrides = extractImportedOverrideEntries(importedCalc);
-  if (importedCalc || parsed.aircraft || workspace.aircraft) {
-    applyImportedCalcSettings(importedCalc || {}, parsed.aircraft || workspace.aircraft || null, {
-      applyOverrides: !(dep && arr),
-    });
-  }
-
-  if (altn) {
-    loadAirportIntoPanel(altn, "alternate", { activate: false, focusMap: false }).catch(() => {});
-  } else {
-    clearAirportDetails("alternate");
-  }
-
-  if (isMobileWorkbenchLayout()) {
-    setMobileBottomTab("plan");
-  }
-
-  if (dep && arr) {
-    await buildRoute({ forceAuto: !routeStr });
-    applyImportedRunways();
-    renderRunwayButtons("departure");
-    renderRunwayButtons("arrival");
-    const procedures = parsed.selectedProcedures || workspace.selectedProcedures;
-    if (procedures && (procedures.sid || procedures.star || procedures.approach)) {
-      await applyAutoSelectedProcedures(procedures);
+  const draft = importedPlan(parsed);
+  if (parsed.format === "simnav" && (!draft.departure || !draft.arrival)) {
+    if (!draft.departure && !draft.arrival && !draft.route && !draft.alternate && !draft.calc) {
+      showGlobalToast(t("route.needAirports"), "warning");
+      return false;
     }
-    // Restore imported step-altitude overrides AFTER route geometry is established
-    // so the initial route-signature change never clears freshly imported overrides.
-    const establishedSignature = computeImportedRouteSignature(state.currentRoutePayload);
-    if (establishedSignature) {
-      state.calculateRouteSignature = establishedSignature;
+    if (state.currentRoutePayload || planSession.hasInput()) {
+      const owned = planSession.snapshot();
+      if (!await confirmDraftReplacement({ incomplete: true }) || !owned()) return false;
     }
-    if (importedOverrides.length) {
-      state.calculateAltitudeOverrides.clear();
-      importedOverrides.forEach(([key, alt]) => {
-        state.calculateAltitudeOverrides.set(key, alt);
-      });
-      syncCalculateControls();
-      scheduleCalculateRender(0);
-    }
+    stopActiveRouteOperation();
+    pushDrawingUndoState();
+    clearRouteDrawingState();
+    clearAllProcedures({ recordHistory: false });
+    loadPlanFields(draft, {}, {});
+    Object.assign(state.selectedRunways, draft.runways);
+    if (draft.calc || draft.aircraft) applyImportedCalcSettings(draft.calc, draft.aircraft, { applyOverrides: false });
+    if (Number.isFinite(draft.etopsMinutes)) setEtopsMinutes(draft.etopsMinutes, { announce: false });
+    renderWaypointEditor();
+    markPlanEdited();
+    if (isMobileWorkbenchLayout()) setMobileBottomTab("plan");
+    setStatus(t("plan.draftRestored"));
+    return true;
   }
-  showGlobalToast(
-    tFallback("plan.exchange.imported", { file: filename || parsed.format || "plan" }, "已导入计划：{file}", "Imported flight plan: {file}"),
-    "success",
-  );
+  const result = await buildRoute({
+    draft, imported: true, review: true,
+    source: String(parsed.format || "plan").toUpperCase(),
+    message: t("plan.exchange.imported", { file: filename || parsed.format || "plan" }),
+  });
+  if (result.status !== "committed") return false;
+  if (isMobileWorkbenchLayout()) setMobileBottomTab("plan");
   return true;
 }
 
 async function handleImportFlightPlan() {
+  if (state.awaitingRuntimeFlightPlanPick) return;
   state.awaitingRuntimeFlightPlanPick = true;
+  const current = planSession.snapshot();
   try {
-    const picked = await pickFlightPlanFileCompat();
-    if (!picked || picked.cancelled || picked.pending_native) {
+    const picked = await runtime.pickFlightPlanFile();
+    if (!current() || !picked || picked.cancelled || picked.pending_native) {
       return;
     }
     if (picked.error) {
@@ -15316,62 +15311,40 @@ async function importSimBriefOFP() {
   }
   writeLocalStorageValue("navplannerSimBriefUsername", username);
   const button = elements.simbriefImportBtn;
-  if (button) button.disabled = true;
+  if (button.disabled) return false;
+  const controller = beginRouteOperation("SimBrief");
+  const current = () => elements.simbriefUsernameInput.value.trim() === username;
+  button.disabled = true;
   try {
-    const response = await fetch(
-      apiResourceUrl(`/api/simbrief/ofp?username=${encodeURIComponent(username)}`),
-      runtime.authorizeFetchOptions(),
-    );
-    const data = await response.json().catch(() => null);
-    if (!response.ok || !data || !data.available) {
-      showGlobalToast(
-        data?.error || tFallback("plan.simbrief.unavailable", {}, "当前离线或无法获取 SimBrief OFP，请检查网络与用户名。", "Unable to fetch SimBrief OFP. Check network or Pilot ID."),
-        "warning",
-      );
-      return;
+    const data = await fetchJson(`/api/simbrief/ofp?username=${encodeURIComponent(username)}`, { signal: controller.signal });
+    verifyPlanOwner(controller.signal, current);
+    if (!data?.available) {
+      setStatus(data?.error || t("plan.simbrief.unavailable"), false, "warning", { toast: true });
+      return false;
     }
-    const dep = String(data.departure || "").trim().toUpperCase();
-    const arr = String(data.arrival || "").trim().toUpperCase();
-    const altn = String(data.alternate || "").trim().toUpperCase();
-    const route = String(data.route || "").trim().toUpperCase();
-    if (elements.departureInput && dep) elements.departureInput.value = dep;
-    if (elements.arrivalInput && arr) elements.arrivalInput.value = arr;
-    if (elements.alternateInput) elements.alternateInput.value = altn;
-    if (elements.routeInput) elements.routeInput.value = route;
-    state.avoidFixes = [];
-    state.lastRouteWasGenerated = false;
-    state.lastGeneratedRouteDisplay = "";
-    renderWaypointEditor();
-
-    applyImportedCalcSettings({
-      aircraft_icao: data.aircraft_icao,
-      cruiseAltitudeFt: data.cruise_altitude_ft,
-      costIndex: data.cost_index,
-      zfwKg: data.zfw_kg,
-      fuelKg: data.block_fuel_kg,
+    const draft = importedPlan({
+      ...data,
+      calc: {
+        aircraft_icao: data.aircraft_icao,
+        cruiseAltitudeFt: data.cruise_altitude_ft,
+        costIndex: data.cost_index,
+        zfwKg: data.zfw_kg,
+        fuelKg: data.block_fuel_kg,
+      },
     });
-
-    if (altn) {
-      loadAirportIntoPanel(altn, "alternate", { activate: false, focusMap: false }).catch(() => {});
-    } else {
-      clearAirportDetails("alternate");
-    }
-
-    if (dep && arr) {
-      await buildRoute({ forceAuto: !route });
-    }
-    const flightLabel = data.flight_number ? `${data.flight_number} ` : "";
-    showGlobalToast(
-      tFallback("plan.simbrief.imported", { flight: flightLabel, dep, arr }, "已导入 SimBrief OFP：{flight}{dep} → {arr}", "Imported SimBrief OFP: {flight}{dep} → {arr}"),
-      "success",
-    );
-  } catch (_) {
-    showGlobalToast(
-      tFallback("plan.simbrief.offline", {}, "网络不可用，无法连接 SimBrief；离线航路规划不受影响。", "Offline — cannot reach SimBrief. Local planning remains available."),
-      "warning",
-    );
+    const flight = data.flight_number ? data.flight_number + " " : "";
+    const result = await buildRoute({
+      draft, controller, current, imported: true, review: true, source: "SimBrief",
+      message: t("plan.simbrief.imported", { flight, dep: draft.departure, arr: draft.arrival }),
+    });
+    return result.status === "committed";
+  } catch (error) {
+    if (isAbortError(error)) return false;
+    setStatus(t("plan.simbrief.offline"), false, "warning", { toast: true });
+    return false;
   } finally {
-    if (button) button.disabled = false;
+    endRouteOperation(controller);
+    if (!state.routeControlsBusy) button.disabled = false;
   }
 }
 
@@ -15405,25 +15378,26 @@ async function resetAndReplan() {
     }
   }
   stopActiveRouteOperation();
-
-  // 让仍在返回途中的查询失效，并终止每张 FR24 卡片自己的下载/拟合任务。
-  invalidateFlightOperations();
-  state.fr24HistoryByKey.clear();
-  renderFR24Flights([]);
-
-  clearAllMapDrawings();
-  clearMatchRestore();
-  state.avoidFixes = [];
-  elements.routeInput.value = "";
-  renderWaypointEditor();
-  setFR24QueryStatus(t("query.empty"));
-  setStatus(t("plan.resettingForReplan"), false, "progress");
-  scheduleCalculateRender();
-  await new Promise(resolve => requestAnimationFrame(resolve));
-  return buildRoute({ forceAuto: true, recordHistory: false });
+  const draft = planSession.draft();
+  draft.avoidFixes = [];
+  draft.route = "";
+  draft.selectedProcedures = {};
+  return buildRoute({
+    forceAuto: true, draft,
+    beforeCommit() {
+      invalidateFlightOperations();
+      state.fr24HistoryByKey.clear();
+      renderFR24Flights([]);
+      if (state.fr24TrackPayload) clearFR24TrackDrawing({ recordHistory: false });
+      clearManualProcedurePreview({ silent: true });
+      clearSelectionWaypointHighlight();
+      setFR24QueryStatus(t("query.empty"));
+    },
+  });
 }
 
 function invalidateFlightOperations() {
+  cancelCurrentMatch();
   stopFR24VerificationAutoSync();
   state.fr24QueryRequestVersion++;
   for (const controller of state.airportRequests.values()) controller.abort();
@@ -15444,7 +15418,7 @@ function cancelFR24CardOperations() {
 function clearMatchRestore() {
   state.preTrackMatchRoutePayload = null;
   state.preTrackMatchAirports = null;
-  state.preTrackMatchRouteLayerKind = null;
+  state.preMatchDrawing = null;
 }
 
 function cloneJSON(value) {
@@ -15612,11 +15586,12 @@ async function resolveFR24Airport(candidates, signal) {
   throw new Error(t("query.flightAirportUnavailable", { code: candidates.join(" / ") || "—" }));
 }
 
-async function resolveFR24Airports(flight, signal, { allowManual = false } = {}) {
+async function resolveFR24Airports(flight, signal, { allowManual = false, requestedRoute } = {}) {
   const origins = fr24AirportCandidates(flight, "origin");
   const destinations = fr24AirportCandidates(flight, "dest");
-  // Only an actual track with no airport metadata can use a manually entered pair.
-  if (allowManual && !origins.length && !destinations.length) return optionalQueryRouteInputs();
+  // A playback without airport metadata still belongs to its search, not a
+  // subsequent edit in Plan. Standalone cache/ID imports may use manual inputs.
+  if (allowManual && !origins.length && !destinations.length) return requestedRoute ?? optionalQueryRouteInputs();
   const [origin, destination] = await Promise.all([
     resolveFR24Airport(origins, signal),
     resolveFR24Airport(destinations, signal),
@@ -15646,13 +15621,14 @@ async function syncPlanAirportsFromFR24Flight(flight, options = {}) {
     elements[`${slot}Input`].value = route[slot];
     state.selectedRunways[slot] = "ALL";
   }
+  markPlanEdited();
   await Promise.all(changed.map(slot => applyAirportToPanel(route.airports[slot], slot, { activate: false })));
   throwIfAborted(signal);
   setActiveAirportSlot("departure");
   hideSearchResults();
   const message = t("query.airportsSynced", { departure: route.departure, arrival: route.arrival });
   setFR24QueryStatus(message);
-  setStatus(message, false, "success");
+  notifyWorkbench(message);
   return route;
 }
 
@@ -15668,10 +15644,11 @@ function flightPrimaryLabel(flight) {
   return flight.flight || flight.callsign || flight.fr24_id || t("query.flightUnknown");
 }
 
-function flightAirportCode(flight, side) {
+function flightAirportCode(flight, side, actual = false) {
   const actualCode = flight[`${side}_actual_code`];
   const icao = flight[`${side}_icao`];
-  return [actualCode, icao]
+  const codes = !actual && flight.actual_route_mismatch === true ? [icao, actualCode] : [actualCode, icao];
+  return codes
     .map((value) => String(value || "").trim().toUpperCase())
     .find(isCanonicalAirportCode) || "----";
 }
@@ -15729,7 +15706,7 @@ function formatFlightActualRoute(flight) {
   if (flight.actual_route_mismatch !== true) {
     return "";
   }
-  const route = `${flightAirportCode(flight, "origin")} → ${flightAirportCode(flight, "dest")}`;
+  const route = `${flightAirportCode(flight, "origin", true)} → ${flightAirportCode(flight, "dest", true)}`;
   return t("query.actualRoute", { route });
 }
 
@@ -15938,29 +15915,45 @@ function renderFR24HistoryList(key) {
   }).join("");
 }
 
+function fr24ResultsStatus() {
+  const { history, route } = state.fr24SearchRenderOptions;
+  const count = state.fr24SearchFlights.length;
+  if (history) return count ? t("query.manualHistoryLoaded", { count }) : t("query.noHistory");
+  if (!route && !count) return t("query.statusInitial");
+  const message = count ? t("query.loaded", { count }) : t("query.noFlights");
+  return route ? `${route.departure} → ${route.arrival} · ${message}` : message;
+}
+
 function renderFR24Flights(flights = [], options = {}) {
   if (!elements.fr24FlightList) {
     return;
   }
   const openHistoryKeys = new Set(options.openHistoryKeys || []);
-  elements.fr24FlightList.querySelectorAll(".query-flight-card[data-fr24-card-key] > details.query-history[open]").forEach((details) => {
-    const cardKey = details.closest(".query-flight-card")?.dataset.fr24CardKey;
-    if (cardKey) {
-      openHistoryKeys.add(cardKey);
+  if (flights === state.fr24SearchFlights) {
+    for (const details of elements.fr24FlightList.querySelectorAll("details.query-history[open]")) {
+      openHistoryKeys.add(details.closest(".query-flight-card").dataset.fr24CardKey);
     }
-  });
-  state.fr24SearchRenderOptions = { prefix: options.prefix, history: Boolean(options.history) };
+  }
+  // A result list outlives edits to Plan, failed searches and language changes.
+  // Its caption and all child history requests must use the same submitted pair.
+  const { prefix, history = false, route, query } = options;
+  state.fr24SearchRenderOptions = { prefix, history, route, query };
   state.fr24SearchFlights = flights;
   state.fr24Flights.clear();
+  const routeLabel = route ? `${route.departure} → ${route.arrival}` : "";
+  const title = history && query
+    ? [t("query.manualHistoryTitle"), query, routeLabel].filter(Boolean).join(" · ")
+    : routeLabel && t("query.resultsFor", { route: routeLabel });
+  const heading = title ? `<h3 class="query-results-title">${escapeHtml(title)}</h3>` : "";
   if (!flights.length) {
-    elements.fr24FlightList.innerHTML = `<div class="query-empty">${escapeHtml(t("query.empty"))}</div>`;
+    elements.fr24FlightList.innerHTML = heading + `<div class="query-empty">${escapeHtml(t("query.empty"))}</div>`;
     return;
   }
-  elements.fr24FlightList.innerHTML = flights.map((flight, index) => {
-    const key = fr24FlightKey(flight, index, options.prefix || "flight");
+  elements.fr24FlightList.innerHTML = heading + flights.map((flight, index) => {
+    const key = fr24FlightKey(flight, index, prefix || "flight");
     state.fr24Flights.set(key, flight);
     return renderFR24FlightCard(flight, key, {
-      history: Boolean(options.history),
+      history,
       historyOpen: openHistoryKeys.has(key),
     });
   }).join("");
@@ -16173,14 +16166,18 @@ function openFR24CacheDirectory() {
   );
 }
 
+function trackImportPrompt() {
+  return t(runtime.capabilities.mode === "webkit" ? "query.importNativeOpening" : "query.importGPXOpening");
+}
+
 async function importFR24GPX() {
-  setFR24QueryStatus(t("query.importGPXOpening"));
+  setFR24QueryStatus(trackImportPrompt());
   try {
     const payload = await runtime.importFR24GPX();
     if (payload?.cancelled) {
       setFR24QueryStatus(t("query.importGPXCancelled"));
     } else if (!payload?.pending_native) {
-      handleNativeFR24GPXImported(payload || {});
+      await handleNativeFR24GPXImported(payload || {});
     }
   } catch (error) {
     handleNativeFR24GPXImported({
@@ -16212,14 +16209,26 @@ function handleNativeFR24CacheDirectoryOpened(payload = {}) {
   setFR24QueryStatus(message, Boolean(payload.error));
 }
 
-function handleNativeFR24GPXImported(payload = {}) {
+async function handleNativeFR24GPXImported(payload = {}) {
   if (payload.error) {
     const rawMessage = cleanErrorMessage(payload.message || "");
     const message = currentLanguage() === "zh-Hans" && rawMessage ? rawMessage : localizedErrorMessage(rawMessage);
     setFR24QueryStatus(message, true);
     return;
   }
-  const count = drawFR24TrackPoints(payload.track_points || [], { fitBounds: true });
+  const original = state.fr24TrackPayload;
+  const chosen = payload.tracks?.length ? await chooseImportedTrack(payload.tracks, t) : payload;
+  if (state.fr24TrackPayload !== original || !chosen) {
+    setFR24QueryStatus(t("query.importGPXCancelled"));
+    return;
+  }
+  const count = drawFR24TrackPoints(chosen.track_points || [], {
+    fitBounds: true, filename: payload.filename || "GPX", choice: chosen.choice,
+  });
+  if (count < 2) {
+    setFR24QueryStatus(t("error.fr24NotEnough"), true);
+    return;
+  }
   setFR24CurrentDrawnCard(null);
   const message = t("query.importGPXDrawn", {
     filename: payload.filename || "GPX",
@@ -16397,7 +16406,6 @@ async function searchFR24Flights() {
   const route = currentQueryRouteInputs();
   if (!route) {
     setFR24QueryBusy(false);
-    renderFR24Flights([]);
     return;
   }
   setFR24QueryBusy(true);
@@ -16419,7 +16427,7 @@ async function searchFR24Flights() {
         return;
       }
     }
-    setFR24QueryStatus(t("query.loading"), false, requestVersion);
+    setFR24QueryStatus(`${t("query.loading")} ${route.departure} → ${route.arrival}`, false, requestVersion);
     const payload = await fetchJson(
       `/api/fr24/search?departure=${encodeURIComponent(route.departure)}&arrival=${encodeURIComponent(route.arrival)}&limit=10`,
     );
@@ -16428,14 +16436,10 @@ async function searchFR24Flights() {
     }
     const flights = payload.flights || [];
     state.fr24HistoryByKey.clear();
-    renderFR24Flights(flights);
+    renderFR24Flights(flights, { route });
     updateFR24CacheSummary(payload.cache || state.fr24CacheStatus || {});
     updateFR24AccessSummary(payload.access || state.fr24AccessStatus || {});
-    setFR24QueryStatus(
-      flights.length ? t("query.loaded", { count: flights.length }) : t("query.noFlights"),
-      !flights.length,
-      requestVersion,
-    );
+    setFR24QueryStatus(fr24ResultsStatus(), !flights.length, requestVersion);
   } catch (error) {
     if (requestVersion !== state.fr24QueryRequestVersion) {
       return;
@@ -16476,14 +16480,13 @@ async function searchFR24ManualHistory() {
     if (requestVersion !== state.fr24QueryRequestVersion) return;
     const flights = payload.flights || [];
     state.fr24HistoryByKey.clear();
-    renderFR24Flights(flights, { history: true, prefix: "manual" });
+    renderFR24Flights(flights, { history: true, prefix: "manual", query, route });
     if (requestVersion !== state.fr24QueryRequestVersion) return;
     updateFR24CacheSummary(payload.cache || state.fr24CacheStatus || {});
     updateFR24AccessSummary(payload.access || state.fr24AccessStatus || {});
-    setFR24QueryStatus(flights.length ? t("query.manualHistoryLoaded", { count: flights.length }) : t("query.noHistory"), !flights.length);
+    setFR24QueryStatus(fr24ResultsStatus(), !flights.length, requestVersion);
   } catch (error) {
     if (requestVersion !== state.fr24QueryRequestVersion) return;
-    renderFR24Flights([], { history: true, prefix: "manual" });
     const message = localizedErrorMessage(error.message);
     setFR24QueryStatus(message, true);
   } finally {
@@ -16493,7 +16496,7 @@ async function searchFR24ManualHistory() {
 
 async function loadFR24History(key) {
   const flight = getFR24FlightByKey(key);
-  const route = currentQueryRouteInputs();
+  const { route } = state.fr24SearchRenderOptions;
   if (!flight || !route) {
     return;
   }
@@ -16546,108 +16549,8 @@ async function fetchFR24TrackPayload(flight, options = {}) {
   });
 }
 
-function finiteFR24Number(...values) {
-  for (const value of values) {
-    if (value == null || typeof value === "boolean" || String(value).trim() === "") continue;
-    const number = Number(value);
-    if (Number.isFinite(number)) {
-      return number;
-    }
-  }
-  return null;
-}
-
-function normalizedFR24TrackPoints(trackPoints) {
-  return withDisplayLongitudes((trackPoints || []).map((point) => {
-    const source = point || {};
-    const lat = finiteFR24Number(source.lat, source.latitude, source.position?.lat);
-    const lon = finiteFR24Number(source.lon, source.lng, source.longitude, source.position?.lng, source.position?.lon);
-    if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
-      return null;
-    }
-    const output = { lat, lon };
-    const timestamp = finiteFR24Number(source.timestamp, source.ts, source.time);
-    if (Number.isFinite(timestamp)) {
-      output.timestamp = timestamp > 1_000_000_000_000 ? Math.floor(timestamp / 1000) : Math.floor(timestamp);
-    }
-    const altitude = finiteFR24Number(
-      source.altitude_ft,
-      source.altitude,
-      source.alt,
-      source.alt_ft,
-      source.altitudeFt,
-      source.altitude_feet,
-      source.altitude?.feet,
-      source.altitude?.ft,
-    );
-    const altitudeMeters = finiteFR24Number(
-      source.altitude_m,
-      source.alt_m,
-      source.altitudeMeters,
-      source.altitude_meter,
-      source.altitude?.meters,
-      source.altitude?.m,
-    );
-    if (Number.isFinite(altitude)) {
-      output.altitude = altitude;
-      output.altitude_ft = altitude;
-    } else if (Number.isFinite(altitudeMeters)) {
-      output.altitude_m = altitudeMeters;
-      output.altitude_ft = altitudeMeters * 3.280839895;
-      output.altitude = output.altitude_ft;
-    }
-    const speed = finiteFR24Number(
-      source.speed_kt,
-      source.speed_kts,
-      source.speed,
-      source.spd,
-      source.speedKt,
-      source.speedKts,
-      source.ground_speed,
-      source.groundspeed,
-      source.groundSpeed,
-      source.ground_speed_kt,
-      source.gs,
-      source.speed?.kts,
-      source.speed?.knots,
-      source.groundSpeed?.knots,
-    );
-    if (Number.isFinite(speed)) {
-      output.speed = speed;
-      output.speed_kt = speed;
-    }
-    return output;
-  }).filter(Boolean));
-}
-
-function cloneFR24TrackPayload(payload = state.fr24TrackPayload) {
-  if (!payload || !Array.isArray(payload.track_points) || payload.track_points.length < 2) {
-    return null;
-  }
-  return {
-    planned: payload.planned === true,
-    track_points: payload.track_points.map((point) => ({
-      lat: Number(point.lat),
-      lon: Number(point.lon),
-      timestamp: finiteFR24Number(point.timestamp),
-      altitude: finiteFR24Number(point.altitude, point.altitude_ft),
-      altitude_ft: finiteFR24Number(point.altitude_ft, point.altitude),
-      altitude_m: finiteFR24Number(point.altitude_m),
-      speed: finiteFR24Number(point.speed, point.speed_kt),
-      speed_kt: finiteFR24Number(point.speed_kt, point.speed),
-    })).filter((point) => Number.isFinite(point.lat) && Number.isFinite(point.lon)).map((point) => {
-      Object.keys(point).forEach((key) => {
-        if (point[key] === null || point[key] === undefined || !Number.isFinite(point[key])) {
-          delete point[key];
-        }
-      });
-      return point;
-    }),
-  };
-}
-
 function formatFR24Altitude(value) {
-  const number = Number(value);
+  const number = finiteFR24Number(value);
   if (!Number.isFinite(number)) {
     return "--";
   }
@@ -16655,7 +16558,7 @@ function formatFR24Altitude(value) {
 }
 
 function formatFR24Speed(value) {
-  const number = Number(value);
+  const number = finiteFR24Number(value);
   if (!Number.isFinite(number)) {
     return "--";
   }
@@ -16687,8 +16590,7 @@ function formatFR24ProfileAxisTime(value) {
 }
 
 function fr24ProfileDataPoints() {
-  const points = state.fr24TrackPayload?.track_points || [];
-  return points.map((point, index) => ({
+  return displayTrackFor(state.fr24TrackPayload).map((point, index) => ({
     ...point,
     index,
     timestamp: finiteFR24Number(point.timestamp),
@@ -16756,6 +16658,7 @@ function decimateProfileForSvg(points, plotWidth, yKey) {
 
   for (let i = 0; i < points.length; i += 1) {
     const point = points[i];
+    if (i && (point.breakBefore || point.segment !== points[i - 1].segment)) flushBucket();
     const y = point[yKey];
     if (!Number.isFinite(point.x) || !Number.isFinite(y)) {
       flushBucket();
@@ -16842,6 +16745,7 @@ function svgPathForProfile(points, yKey) {
   let path = "";
   for (let i = 0; i < points.length; i += 1) {
     const point = points[i];
+    if (i && (point.breakBefore || point.segment !== points[i - 1].segment)) started = false;
     const x = point.x;
     const y = point[yKey];
     if (!Number.isFinite(x) || !Number.isFinite(y)) {
@@ -17189,7 +17093,21 @@ function handleFR24ProfilePointer(event) {
   });
 }
 
-function drawTrackGeometry({ track_points: points, planned }) {
+let projectedSource;
+let projectedTrack = [];
+function displayTrackFor(payload) {
+  if (projectedSource !== payload?.track_points) {
+    projectedSource = payload?.track_points;
+    projectedTrack = withDisplayLongitudes(projectedSource || []);
+    trackExtent = projectedTrack.length ? longitudeExtent(projectedTrack) : null;
+  }
+  return projectedTrack;
+}
+
+function drawTrackGeometry(payload) {
+  const { planned } = payload;
+  const points = displayTrackFor(payload);
+  if (!points.length) return;
   const paths = { solid: [], dashed: [] };
   const offsets = displayWorldOffsets(trackExtent);
   trackWorlds = offsets.join();
@@ -17197,7 +17115,10 @@ function drawTrackGeometry({ track_points: points, planned }) {
   for (const offset of offsets) {
     for (const segment of segments) {
       const group = segment.dashed ? paths.dashed : paths.solid;
-      group.push(segment.points.map(point => [point.lat, point.lon + offset]));
+      const path = segment.points.map(point => [point.lat, point.lon + offset]);
+      // A singleton is a round-capped dot, never a line to the next segment.
+      if (path.length === 1) path.push([path[0][0], path[0][1] + 1e-10]);
+      group.push(path);
     }
   }
   const darkMap = isTelemetryDarkMap();
@@ -17241,30 +17162,30 @@ function drawTrackGeometry({ track_points: points, planned }) {
 }
 
 function renderFR24TrackPayload(payload, { fitBounds = false, resetCursor = true } = {}) {
-  const clonedPayload = cloneFR24TrackPayload(payload);
-  const basePoints = clonedPayload?.track_points || [];
+  const basePoints = payload?.track_points || [];
+  displayTrackFor(payload);
   if (basePoints.length < 2) {
     fr24TrackLayerGroup.clearLayers();
     fr24CursorLayerGroup.clearLayers();
     fr24TrackCursorMarkers = [];
     state.fr24TrackPayload = null;
+    displayTrackFor(null);
     flightLog?.comparisonChanged();
     state.fr24ProfileCursorIndex = 0;
     applyMapOverlayVisibility();
     updateTrackHistoryControlState();
     return 0;
   }
-  state.fr24TrackPayload = clonedPayload;
+  state.fr24TrackPayload = payload;
   flightLog?.comparisonChanged();
-  trackExtent = longitudeExtent(basePoints);
   state.fr24ProfileCursorIndex = resetCursor
     ? 0
     : clampNumber(state.fr24ProfileCursorIndex, 0, basePoints.length - 1);
-  drawTrackGeometry(clonedPayload);
+  drawTrackGeometry(payload);
   if (fitBounds) {
     // 只用坐标计算视野，不把透明辅助 polyline 留在 FR24 图层中；
     // 这样图层统计和撤销快照都只包含用户真正看得到的轨迹。
-    const bounds = L.latLngBounds(basePoints.map(latLngForPoint));
+    const bounds = L.latLngBounds(projectedTrack.map(latLngForPoint));
     markRouteViewportIntent("focused");
     state.programmaticMapViewUntil = performance.now() + 1200;
     map.fitBounds(bounds, { padding: [36, 36] });
@@ -17274,13 +17195,18 @@ function renderFR24TrackPayload(payload, { fitBounds = false, resetCursor = true
   return basePoints.length;
 }
 
-function drawFR24TrackPoints(trackPoints, { fitBounds = true, recordHistory = true, planned = false } = {}) {
+function drawFR24TrackPoints(trackPoints, {
+  fitBounds = true, recordHistory = true, planned = false, filename = "", choice, owner,
+} = {}) {
   const basePoints = normalizedFR24TrackPoints(trackPoints);
   if (basePoints.length < 2) return 0;
+  if (owner !== state.currentMatchController) cancelCurrentMatch();
   if (recordHistory) {
     pushDrawingUndoState();
   }
-  const count = renderFR24TrackPayload({ track_points: basePoints, planned }, { fitBounds, resetCursor: true });
+  const count = renderFR24TrackPayload({
+    track_points: basePoints, planned, filename, choice, summary: trackSummary(basePoints),
+  }, { fitBounds, resetCursor: true });
   updateTrackHistoryControlState();
   return count;
 }
@@ -17315,7 +17241,7 @@ async function downloadAndDrawFR24Track(key) {
       setFR24CurrentDrawnCard(key);
       const message = t("query.plannedDrawn", { departure, arrival, count });
       setFR24QueryStatus(message);
-      setStatus(message, false, "success");
+      notifyWorkbench(message);
       return;
     }
     const payload = await fetchFR24TrackPayload(flight, { signal: controller.signal });
@@ -17367,6 +17293,7 @@ async function matchFR24FlightTrack(key) {
     setFR24QueryStatus(t("query.plannedMatchUnavailable"), true);
     return;
   }
+  const requestedRoute = state.fr24Flights.has(key) ? state.fr24SearchRenderOptions.route : null;
   const controller = beginRouteOperation(t("track.operation"));
   beginFR24CardProgress(key, t("query.phaseDownloading"), controller);
   const requestVersion = ++state.fr24QueryRequestVersion;
@@ -17376,7 +17303,9 @@ async function matchFR24FlightTrack(key) {
     const download = await fetchFR24TrackPayload(flight, { signal: controller.signal });
     throwIfAborted(controller.signal);
     if (requestVersion !== state.fr24QueryRequestVersion) return;
-    const route = await resolveFR24Airports({ ...flight, ...download.flight }, controller.signal, { allowManual: true });
+    const route = await resolveFR24Airports({ ...flight, ...download.flight }, controller.signal, {
+      allowManual: true, requestedRoute,
+    });
     if (!route) {
       setFR24QueryStatus(t("route.needAirports"), true);
       return;
@@ -17384,6 +17313,7 @@ async function matchFR24FlightTrack(key) {
     throwIfAborted(controller.signal);
     if (requestVersion !== state.fr24QueryRequestVersion) return;
     setFR24CardProgressPhase(key, t("query.phaseMatching"));
+    if (download.track_points?.length > MATCH_POINT_LIMIT) throw new Error(t("query.trackLimit", { limit: formatCount(MATCH_POINT_LIMIT) }));
     if (!Array.isArray(download.track_points) || download.track_points.length < 2) {
       throw new Error(t("error.fr24NotEnough"));
     }
@@ -17393,32 +17323,19 @@ async function matchFR24FlightTrack(key) {
     const payload = await fetchJson("/api/route/track-match", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        departure: route.departure,
-        arrival: route.arrival,
-        track_points: download.track_points || [],
-      }),
+      body: matchBody(route, download.track_points),
       signal: controller.signal,
     });
     throwIfAborted(controller.signal);
     if (requestVersion !== state.fr24QueryRequestVersion) return;
-    const drawnCount = drawFR24TrackPoints(download.track_points, { fitBounds: false });
-    if (drawnCount < 2) throw new Error(t("error.fr24NotEnough"));
-    setFR24CurrentDrawnCard(key);
-    if (state.currentRoutePayload && !state.preTrackMatchRoutePayload) {
-      state.preTrackMatchRoutePayload = cloneJSON(state.currentRoutePayload);
-      state.preTrackMatchAirports = cloneJSON(state.currentRouteAirports);
-      state.preTrackMatchRouteLayerKind = state.currentRouteLayerKind;
-    }
-    for (const slot of ["departure", "arrival"]) {
-      if (elements[`${slot}Input`].value.trim().toUpperCase() !== route[slot]) {
-        elements[`${slot}Input`].value = route[slot];
-        state.selectedRunways[slot] = "ALL";
-      }
-    }
+    const beforeCommit = () => {
+      drawFR24TrackPoints(download.track_points, { fitBounds: false, recordHistory: false, owner: controller });
+      setFR24CurrentDrawnCard(key);
+    };
     await applyRoutePayload(payload, route.departure, route.arrival, {
       signal: controller.signal,
-      trackMatch: true,
+      current: () => requestVersion === state.fr24QueryRequestVersion,
+      trackMatch: true, review: true, beforeCommit,
       routeLayerKind: "route",
     });
     const message = t("query.matched", {
@@ -17431,7 +17348,7 @@ async function matchFR24FlightTrack(key) {
     if (requestVersion !== state.fr24QueryRequestVersion) return;
     if (isAbortError(error)) {
       setFR24QueryStatus(t("query.cancelled"));
-      setStatus(t("track.stopped"));
+      setStatus(t(error.message === "Review cancelled" ? "plan.reviewCancelled" : "track.stopped"));
     } else {
       const message = localizedErrorMessage(error.message);
       setFR24QueryStatus(message, true);
@@ -17443,41 +17360,44 @@ async function matchFR24FlightTrack(key) {
   }
 }
 
+function cancelCurrentMatch() {
+  const controller = state.currentMatchController;
+  if (!controller) return;
+  state.currentMatchController = null;
+  state.fr24QueryRequestVersion++;
+  controller.abort();
+  endRouteOperation(controller);
+  setFR24QueryBusy(false);
+  setFR24QueryStatus(t("query.cancelled"));
+}
+
 async function matchCurrentFR24Track() {
   const trackPoints = state.fr24TrackPayload?.track_points || [];
   if (trackPoints.length < 2 || state.fr24TrackPayload?.planned === true) {
     setFR24QueryStatus(t("query.noFR24Track"), true);
     return;
   }
-  const route = currentQueryRouteInputs();
-  if (!route) {
+  if (trackPoints.length > MATCH_POINT_LIMIT) {
+    setFR24QueryStatus(t("query.trackLimit", { limit: formatCount(MATCH_POINT_LIMIT) }), true);
     return;
   }
+  const route = currentQueryRouteInputs();
+  if (!route) return;
   const controller = beginRouteOperation(t("track.operation"));
+  state.currentMatchController = controller;
   const requestVersion = ++state.fr24QueryRequestVersion;
+  const current = () => requestVersion === state.fr24QueryRequestVersion && state.fr24TrackPayload?.track_points === trackPoints;
   setFR24QueryBusy(true);
   setFR24QueryStatus(t("query.matching"));
   try {
-    if (state.currentRoutePayload && !state.preTrackMatchRoutePayload) {
-      state.preTrackMatchRoutePayload = cloneJSON(state.currentRoutePayload);
-      state.preTrackMatchAirports = cloneJSON(state.currentRouteAirports);
-      state.preTrackMatchRouteLayerKind = state.currentRouteLayerKind;
-    }
     const payload = await fetchJson("/api/route/track-match", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        departure: route.departure,
-        arrival: route.arrival,
-        track_points: trackPoints,
-      }),
+      body: matchBody(route, trackPoints),
       signal: controller.signal,
     });
-    throwIfAborted(controller.signal);
     await applyRoutePayload(payload, route.departure, route.arrival, {
-      signal: controller.signal,
-      trackMatch: true,
-      routeLayerKind: "route",
+      signal: controller.signal, current, review: true, trackMatch: true, routeLayerKind: "route",
     });
     const message = t("query.matched", {
       message: currentLanguage() === "zh-Hans" && payload.message
@@ -17488,20 +17408,19 @@ async function matchCurrentFR24Track() {
     setFR24QueryStatus(message);
     setStatus(message, false, "success");
   } catch (error) {
-    if (requestVersion !== state.fr24QueryRequestVersion) return;
-    if (isAbortError(error)) {
-      setFR24QueryStatus(t("query.cancelled"));
-      setStatus(t("track.stopped"));
-    } else {
-      setFR24QueryStatus(localizedErrorMessage(error.message), true);
+    if (current()) {
+      if (isAbortError(error)) setFR24QueryStatus(t("query.cancelled"));
+      else setFR24ErrorStatus(error);
     }
   } finally {
+    if (state.currentMatchController === controller) state.currentMatchController = null;
     if (requestVersion === state.fr24QueryRequestVersion) setFR24QueryBusy(false);
     endRouteOperation(controller);
   }
 }
 
 function clearFR24TrackDrawing(options = {}) {
+  cancelCurrentMatch();
   cancelFR24CardOperations();
   const eventLike = options && typeof options === "object" && "target" in options;
   const recordHistory = eventLike ? true : options.recordHistory !== false;
@@ -17518,6 +17437,7 @@ function clearFR24TrackDrawing(options = {}) {
   fr24CursorLayerGroup.clearLayers();
   fr24TrackCursorMarkers = [];
   state.fr24TrackPayload = null;
+  displayTrackFor(null);
   flightLog?.comparisonChanged();
   setFR24CurrentDrawnCard(null);
   state.fr24ProfileCursorIndex = 0;
@@ -17531,36 +17451,15 @@ async function restoreFR24MatchedRoute() {
     setFR24QueryStatus(t("query.noRestore"), true);
     return;
   }
-  const controller = beginRouteOperation(t("query.restoreMatch"));
-  const restoredDeparture = state.preTrackMatchAirports.departure || "";
-  const restoredArrival = state.preTrackMatchAirports.arrival || "";
-  try {
-    if (elements.departureInput && restoredDeparture) {
-      elements.departureInput.value = restoredDeparture;
-    }
-    if (elements.arrivalInput && restoredArrival) {
-      elements.arrivalInput.value = restoredArrival;
-    }
-    await applyRoutePayload(
-      cloneJSON(state.preTrackMatchRoutePayload),
-      restoredDeparture,
-      restoredArrival,
-      { signal: controller.signal, routeLayerKind: state.preTrackMatchRouteLayerKind || inferRouteLayerKind(state.preTrackMatchRoutePayload) },
-    );
-    state.preTrackMatchRoutePayload = null;
-    state.preTrackMatchAirports = null;
-    state.preTrackMatchRouteLayerKind = null;
-    setFR24QueryStatus(t("query.restored"));
-    setStatus(t("query.restored"));
-  } catch (error) {
-    if (isAbortError(error)) {
-      setStatus(t("track.stopped"));
-    } else {
-      setErrorStatus(error);
-    }
-  } finally {
-    endRouteOperation(controller);
-  }
+  const restored = state.preMatchDrawing;
+  if (!restored) return;
+  pushDrawingUndoState();
+  restoreDrawingSnapshot({
+    ...restored, fr24Track: state.fr24TrackPayload, fr24CurrentDrawnKey: state.fr24CurrentDrawnKey,
+  });
+  clearMatchRestore();
+  setFR24QueryStatus(t("query.restored"));
+  setStatus(t("query.restored"));
 }
 
 async function deleteFR24CachedFlight(key) {
@@ -17751,6 +17650,7 @@ const calculatePage = createCalculatePage({
   svgPathForProfile,
   apiResourceUrl,
   showGlobalToast,
+  exportTextFile,
   runtime,
 });
 
@@ -17780,6 +17680,12 @@ function forEachCalculateLayer(callback) {
 
 registerPlanPage({
   elements,
+  swapAirports: swapDepartureAndArrival,
+  importFlightPlan: handleImportFlightPlan,
+  importSimBrief: importSimBriefOFP,
+  exportRouteFormat: handleRouteExportFormat,
+  addCustomWaypoint: addCustomCoordinateWaypoint,
+  setErrorStatus,
   buildRoute,
   clearAllMapDrawings,
   resetAndReplan,
@@ -17792,8 +17698,20 @@ registerAirportPage({
   airportSlots: AIRPORT_SLOTS,
   airportForSlot,
   setActiveAirportSlot,
+  searchAirport() {
+    const slot = state.activeAirportSlot;
+    const input = elements[`${slot}Input`];
+    if (logUsesDrawer()) setMobileBottomTab("plan");
+    if (slot === "alternate" || slot === "manual") document.getElementById("planOptions").open = true;
+    input.focus({ preventScroll: true });
+    input.select();
+    input.scrollIntoView({ block: "center" });
+    returnToAirport = input;
+  },
+  hideSearchResults,
 });
 
+document.getElementById("queryCancelMatch").addEventListener("click", cancelCurrentMatch);
 registerQueryPage({
   elements,
   state,
@@ -17831,6 +17749,7 @@ installLevelOptions(elements.mapTileZoomOffsetInput, MAP_TILE_ZOOM_OFFSETS, appl
 installLevelOptions(elements.settingsOverlayDensity, MAP_OVERLAY_DENSITIES, applyOverlayDensity);
 function logUsesDrawer() {
   return isMobileWorkbenchLayout() && !(isPhoneWorkbench()
+    && document.documentElement.dataset.phonePanels !== "single"
     && window.matchMedia("(max-width: 1024px) and (orientation: landscape)").matches);
 }
 
@@ -17870,13 +17789,14 @@ function setLogOffline(enabled) {
 flightLog = createFlightLog({
   map, L, t, runtime, currentLanguage, showLogTab, setLogOffline,
   isDark: isTelemetryDarkMap, planeMarkup: telemetryPlaneIconMarkup,
-  notify: (text, tone = "warning") => showGlobalToast(text, tone),
+  notify: (text, tone = "warning", channel) => showGlobalToast(text, tone, { channel }),
   scrollTop: () => { const host = detailScrollHost("log"); if (host) host.scrollTop = 0; },
   offlineName: () => activeOfflineResource()?.name || "",
   openMaps: () => openOfflineMapManagerFromSettings("manage"),
   showWorkbenchTab,
-  openAirport: async (ident, slot) => {
-    await loadAirportIntoPanel(ident, slot, { activate: true, focusMap: true });
+  openAirport: async ident => {
+    elements.manualInput.value = ident;
+    await loadAirportIntoPanel(ident, "manual", { activate: true, focusMap: true });
     showWorkbenchTab("airport");
   },
   searchAirports: async query => {
@@ -17905,34 +17825,22 @@ flightLog = createFlightLog({
     };
   },
   matchTrackToPlan: async ({ departure, arrival, points, current }) => {
-    const inputs = [elements.departureInput, elements.arrivalInput, elements.routeInput];
-    const draft = inputs.map(input => input?.value);
+    document.querySelector('#globalToastHost [data-channel="log-match"]')?.remove();
     const controller = beginRouteOperation(t("track.operation"));
     try {
       const payload = await fetchJson("/api/route/track-match", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ departure, arrival, track_points: points }),
+        body: matchBody({ departure, arrival }, points),
         signal: controller.signal,
       });
       throwIfAborted(controller.signal);
-      if (!current() || inputs.some((input, index) => input?.value !== draft[index])) {
-        showGlobalToast(t("log.matchCancelled"), "warning");
+      if (!current() || !controller.ownsPlan()) {
+        showGlobalToast(t("log.matchCancelled"), "warning", { channel: "log-match" });
         return null;
       }
-      if (state.currentRoutePayload && !state.preTrackMatchRoutePayload) {
-        state.preTrackMatchRoutePayload = cloneJSON(state.currentRoutePayload);
-        state.preTrackMatchAirports = cloneJSON(state.currentRouteAirports);
-        state.preTrackMatchRouteLayerKind = state.currentRouteLayerKind;
-      }
-      if (elements.departureInput) elements.departureInput.value = departure;
-      if (elements.arrivalInput) elements.arrivalInput.value = arrival;
-      state.selectedRunways.departure = "ALL";
-      state.selectedRunways.arrival = "ALL";
       await applyRoutePayload(payload, departure, arrival, {
-        signal: controller.signal,
-        trackMatch: true,
-        routeLayerKind: "route",
+        signal: controller.signal, current, trackMatch: true, review: true, routeLayerKind: "route",
       });
       const message = t("query.matched", {
         message: currentLanguage() === "zh-Hans" && payload.message
@@ -17940,7 +17848,7 @@ flightLog = createFlightLog({
           : t("track.importMatchedFallback"),
         distance: Math.round(payload.distance_nm || 0),
       });
-      setStatus(message, false, "success");
+      setStatus(message, false, "success", { toast: false });
       return payload;
     } finally {
       endRouteOperation(controller);
@@ -17956,13 +17864,15 @@ flightLog = createFlightLog({
   comparison: () => {
     const payload = state.fr24TrackPayload;
     if (!payload || payload.planned) return [];
-    return normalizedFR24TrackPoints(payload.track_points).map(p => ({
-      lat: p.lat, lon: normalizeLongitude(p.lon), time: p.timestamp,
+    return payload.track_points.map(p => ({
+      lat: p.lat, lon: p.lon, time: p.timestamp, segment: p.segment, breakBefore: p.breakBefore,
       altitudeM: Number.isFinite(p.altitude_ft) ? p.altitude_ft * 0.3048 : null,
     }));
   },
-  review: enabled => {
-    if (Boolean(logOverlayOverrides) === enabled) return;
+  review: (enabled, footprints = false) => {
+    const mapNode = map.getContainer();
+    if (Boolean(logOverlayOverrides) === enabled && mapNode.hasAttribute("data-footprints") === footprints) return;
+    mapNode.toggleAttribute("data-footprints", footprints);
     logOverlayOverrides = enabled ? { route: false, manualRoute: false, fr24: false, procedures: false } : null;
     applyMapOverlayVisibility();
     invalidateNavLayout();
@@ -17977,6 +17887,28 @@ flightLog = createFlightLog({
   },
 });
 
+installSettingsShortcuts(openOfflineMapManagerFromSettings);
+setupReset({
+  trigger: elements.resetAllSettingsButton,
+  t,
+  recording: () => flightLog?.recording(),
+  estimates: () => ({
+    map: state.mapCacheStatus && formatBytes(state.mapCacheStatus.size_bytes),
+    fr24: state.fr24CacheStatus && t("settings.atMost", { size: formatBytes(state.fr24CacheStatus.size_bytes) }),
+  }),
+  domains: {
+    map: resetOnlineCache,
+    fr24: resetTrackCache,
+    preferences: resetPreferences,
+    connection: resetConnections,
+    log: async () => {
+      if (!await flightLog.resetSettings()) return false;
+      for (const key of LOCAL_SETTING_KEYS) if (key.startsWith("simnavLog")) localStorage.removeItem(key);
+      return true;
+    },
+  },
+});
+
 registerSettingsPage({
   elements,
   t,
@@ -17988,7 +17920,6 @@ registerSettingsPage({
   refreshOfflineMapStatus,
   refreshMapCacheStatus,
   clearMapCache,
-  resetAllSettingsAndCaches,
   applyThemeMode,
   applyDarkMapEnabled,
   applyLanguageMode,
@@ -18000,8 +17931,8 @@ registerSettingsPage({
   applyOnlineMapProvider,
   applyOfflineVectorStyle,
   applyOfflineRelief,
-  setStatus,
-  setErrorStatus,
+  setStatus: notifyWorkbench,
+  setErrorStatus: error => showGlobalToast(localizedErrorMessage(error?.message || error), "error"),
   applyTelemetryUdpConfig: configureTelemetryUdp,
   clearTelemetryTrail: clearActiveTelemetryTrail,
   refreshTelemetryState: refreshTelemetrySettingsState,
@@ -18050,6 +17981,58 @@ elements.sidebarExpandButton?.addEventListener("click", () => {
   scheduleFR24ProfileChartResize(260);
   scheduleCalculateRender(260);
 });
+const landscapeChoice = document.getElementById("phoneLandscape");
+let phonePanelPreference = readLocalStorageValue("simnavPhoneLayout");
+function setPhonePanels(mode) {
+  phonePanelPreference = mode;
+  // Below ~188 physical px, the 24vw detail strip cannot fit five tabs.
+  // Use the long edge so rotating the phone preserves the same preference.
+  const root = document.documentElement;
+  const scale = parseFloat(getComputedStyle(root).getPropertyValue("--ui-zoom-scale")) || 1;
+  const compact = Math.max(screen.width, screen.height) * Math.min(1, scale) <= 780;
+  const next = mode === "single" || (mode !== "three" && compact) ? "single" : "three";
+  if (root.dataset.phonePanels === next) return false;
+  landscapeChoice.value = next;
+  root.dataset.phonePanels = next;
+  return true;
+}
+setPhonePanels(phonePanelPreference);
+landscapeChoice.addEventListener("change", () => {
+  setPhonePanels(landscapeChoice.value);
+  writeLocalStorageValue("simnavPhoneLayout", landscapeChoice.value);
+  reconcileWorkbenchTabsForLayoutTransition();
+  syncLogPage();
+  scheduleDetailLayoutSync(state.activeDetailTab);
+  requestAnimationFrame(() => invalidateMapSizeWithoutDrift({ animate: false, pan: false }));
+});
+
+for (const tab of document.querySelectorAll('[role="tab"]')) {
+  const panel = tab.dataset.detailTab
+    ? document.querySelector(`[data-detail-panel="${tab.dataset.detailTab}"]`)
+    : tab.dataset.airportSlot && document.getElementById(tab.dataset.airportSlot + "AirportDetails");
+  if (!panel) continue;
+  tab.setAttribute("aria-controls", panel.id);
+  panel.setAttribute("role", "tabpanel");
+  panel.setAttribute("aria-labelledby", tab.id);
+}
+
+document.addEventListener("keydown", event => {
+  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+  const control = event.target.closest?.('button[role="tab"], button[role="radio"], .mobile-bottom-tab');
+  const group = control?.closest('[role="tablist"], [role="radiogroup"], .mobile-bottom-tabs');
+  if (!group) return;
+  const items = Array.from(group.querySelectorAll('button:not(:disabled)')).filter(item => item.getClientRects().length);
+  const index = items.indexOf(control);
+  if (index < 0) return;
+  const next = { Home: 0, End: items.length - 1, ArrowLeft: index - 1, ArrowUp: index - 1,
+    ArrowRight: index + 1, ArrowDown: index + 1 }[event.key];
+  if (next === undefined) return;
+  event.preventDefault();
+  const target = items[(next + items.length) % items.length];
+  target.click();
+  target.focus({ preventScroll: true });
+});
+
 elements.detailModeTabButtons.forEach((button) => {
   button.addEventListener("click", () => {
     if (isPhoneWorkbench() && !logUsesDrawer()) setMobileBottomTab(button.dataset.detailTab);
@@ -18101,7 +18084,8 @@ window.addEventListener("resize", () => {
     announce: false,
     refreshLayout: false,
   });
-  if (mobileLayoutChanged) {
+  const panelModeChanged = isPhoneWorkbench() && !phonePanelPreference && setPhonePanels();
+  if (mobileLayoutChanged || panelModeChanged) {
     reconcileWorkbenchTabsForLayoutTransition();
     syncLogPage();
     document.body.classList.remove("map-expanded", "left-panel-expanded");
@@ -18149,6 +18133,7 @@ window.addEventListener("languagechange", () => {
     applyLanguageMode("system", { persist: false });
   }
 });
+window.navplannerDatabaseProgress = showDatabaseProgress;
 window.navplannerNativeDatabaseSelected = handleNativeDatabaseSelected;
 window.navplannerNativeOfflineMapImported = handleNativeOfflineMapImported;
 window.navplannerNativeAppIconChanged = handleNativeAppIconChanged;
@@ -18160,21 +18145,13 @@ window.__simnavHandleShortcutRoute = async function handleShortcutRoute(dep, arr
   const departure = String(dep || "").trim().toUpperCase();
   const arrival = String(arr || "").trim().toUpperCase();
   if (!departure || !arrival) return false;
-  if (isMobileWorkbenchLayout()) {
-    setMobileBottomTab("plan");
-  }
-  if (elements.departureInput) elements.departureInput.value = departure;
-  if (elements.arrivalInput) elements.arrivalInput.value = arrival;
-  if (elements.routeInput) elements.routeInput.value = "";
-  state.selectedRunways.departure = "ALL";
-  state.selectedRunways.arrival = "ALL";
-  state.lastRouteWasGenerated = false;
-  state.lastGeneratedRouteDisplay = "";
-  await buildRoute({ forceAuto: true });
-  showGlobalToast(
-    tFallback("shortcut.routePlanned", { dep: departure, arr: arrival }, "快捷指令已规划：{dep} → {arr}", "Shortcut planned: {dep} → {arr}"),
-    "success",
-  );
+  const result = await buildRoute({
+    draft: importedPlan({ departure, arrival }), forceAuto: true, imported: true,
+    source: "plan.shortcut",
+    message: t("shortcut.routePlanned", { dep: departure, arr: arrival }),
+  });
+  if (result.status !== "committed") return false;
+  if (isMobileWorkbenchLayout()) setMobileBottomTab("plan");
   return true;
 };
 
@@ -18204,10 +18181,7 @@ window.__simnavImportedFlightPlanFile = function handleNativeImportedFlightPlanF
 };
 
 // Phase 3 UI event listeners
-elements.swapAirportsBtn?.addEventListener("click", () => {
-  swapDepartureAndArrival().catch(setErrorStatus);
-});
-
+elements.routeInput?.addEventListener("input", markPlanEdited);
 elements.routeInput?.addEventListener("input", debounce(() => {
   renderWaypointEditor();
 }, 180));
@@ -18215,6 +18189,10 @@ elements.routeInput?.addEventListener("input", debounce(() => {
 elements.waypointEditorChips?.addEventListener("click", (event) => {
   const btn = event.target instanceof Element ? event.target.closest("[data-wp-action]") : null;
   if (!btn) return;
+  if (elements.waypointEditorChips.dataset.route !== elements.routeInput.value) {
+    renderWaypointEditor();
+    return;
+  }
   const action = btn.dataset.wpAction;
   const index = Number.parseInt(String(btn.dataset.wpIndex || ""), 10);
   if (!Number.isFinite(index)) return;
@@ -18223,7 +18201,6 @@ elements.waypointEditorChips?.addEventListener("click", (event) => {
   else if (action === "remove") removeWaypointEntry(index);
 });
 
-elements.addCustomCoordBtn?.addEventListener("click", addCustomCoordinateWaypoint);
 elements.customCoordInput?.addEventListener("keydown", (event) => {
   if (event.isComposing || event.keyCode === 229) return;
   if (event.key === "Enter") {
@@ -18245,28 +18222,6 @@ elements.waypointAvoidList?.addEventListener("click", (event) => {
   }
 });
 
-document.querySelectorAll("[data-route-export]").forEach((button) => {
-  button.addEventListener("click", () => {
-    handleRouteExportFormat(button.dataset.routeExport).catch(setErrorStatus);
-  });
-});
-
-elements.planImportFlightPlanBtn?.addEventListener("click", () => {
-  handleImportFlightPlan().catch(setErrorStatus);
-});
-
-elements.simbriefImportBtn?.addEventListener("click", () => {
-  importSimBriefOFP().catch(setErrorStatus);
-});
-
-elements.simbriefUsernameInput?.addEventListener("keydown", (event) => {
-  if (event.isComposing || event.keyCode === 229) return;
-  if (event.key === "Enter") {
-    event.preventDefault();
-    importSimBriefOFP().catch(setErrorStatus);
-  }
-});
-
 elements.settingsExportWorkspaceBtn?.addEventListener("click", () => {
   handleRouteExportFormat("simnav").catch(setErrorStatus);
 });
@@ -18280,28 +18235,26 @@ for (const slot of AIRPORT_SLOTS) {
   input.addEventListener("input", () => {
     state.searchSuppressedUntil = 0;
     state.searchRequests.get(input)?.abort();
+    elements[`${slot}Results`].classList.add("hidden");
+    if (returnToAirport !== input) returnToAirport = null;
     state.airportRequests.get(slot)?.abort();
     cancelPendingPointFocus(slot);
     const typed = input.value.trim().toUpperCase();
     const loadedIdent = state[`${slot}Airport`]?.airport_identifier || "";
-    if (slot === "alternate" && !typed && loadedIdent) {
-      clearAirportDetails("alternate");
-      return;
-    }
-    if (typed !== loadedIdent && (state.selectedRunways[slot] !== "ALL" || (state.runwayButtonOptions[slot]?.length || 0) > 1)) {
+    if (typed !== loadedIdent) {
+      if (loadedIdent) clearAirportDetails(slot);
       state.selectedRunways[slot] = "ALL";
       state.runwayButtonOptions[slot] = ["ALL"];
-      if (state.procedureOverview?.slot === slot) {
-        clearProcedureOverview({ announce: false });
-      }
+      if (state.procedureOverview?.slot === slot) clearProcedureOverview({ announce: false });
       renderRunwayButtons(slot);
     }
+    if (slot !== "manual") markPlanEdited();
   });
   input.addEventListener("blur", () => state.searchRequests.get(input)?.abort());
 }
 
 elements.alternateInput?.addEventListener("keydown", (event) => {
-  if (event.isComposing || event.keyCode === 229) return;
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.isComposing || event.keyCode === 229) return;
   if (event.key === "Enter") {
     event.preventDefault();
     const code = elements.alternateInput.value.trim().toUpperCase();
@@ -18324,12 +18277,26 @@ document.addEventListener("keydown", (event) => {
   const active = document.activeElement;
   const isTextEditable = active instanceof Element
     && Boolean(active.closest("input, textarea, [contenteditable='true']"));
+  // Keep native editing and Escape inside the top dialog. In particular,
+  // a background undo must not cancel a candidate that is being reviewed.
+  if (document.querySelector("dialog[open]")) {
+    if (hasPrimaryMod && (key === "Enter" || (!isTextEditable && ["z", "y"].includes(lowerKey)))) {
+      event.preventDefault();
+    }
+    return;
+  }
   const offlineModalOpen = offlineManager.isOpen();
 
   if (key === "Escape") {
     if (offlineModalOpen) {
       event.preventDefault();
       offlineManager.close();
+      return;
+    }
+    if (mapCreditsToggle.getAttribute("aria-expanded") === "true") {
+      event.preventDefault();
+      mapCreditsToggle.setAttribute("aria-expanded", "false");
+      mapCreditsToggle.focus({ preventScroll: true });
       return;
     }
     const openSearch = [elements.departureResults, elements.arrivalResults, elements.alternateResults, elements.manualResults]
@@ -18383,7 +18350,7 @@ document.addEventListener("keydown", (event) => {
 
   if (hasPrimaryMod && key === "Enter") {
     event.preventDefault();
-    buildRoute().catch(setErrorStatus);
+    buildRoute({ review: true }).catch(setErrorStatus);
     return;
   }
 
@@ -18451,6 +18418,9 @@ elements.manualInput.addEventListener("focus", () => {
 // Capture first: Leaflet and the floating controls can stop click bubbling.
 document.addEventListener("click", (event) => {
   const target = event.target instanceof Element ? event.target : null;
+  if (mapCreditsToggle.getAttribute("aria-expanded") === "true" && !target?.closest("#mapCreditsToggle, #mapCredits")) {
+    mapCreditsToggle.setAttribute("aria-expanded", "false");
+  }
   if (!document.getElementById("overlayDensityPopover").hidden && !target?.closest(".map-overlay-density-wrap")) {
     setOverlayDensityOpen(false);
   }
@@ -18461,7 +18431,8 @@ document.addEventListener("click", (event) => {
 
 document.addEventListener("click", (event) => {
   const target = event.target instanceof Element ? event.target : null;
-  if (!target?.closest(".search-wrap")) {
+  if (!target?.closest(".search-wrap, #airportEmpty")) {
+    returnToAirport = null;
     hideSearchResults();
   }
   if (state.telemetryPanelOpen && !target?.closest(".telemetry-floating-control, .telemetry-hud-strip")) {

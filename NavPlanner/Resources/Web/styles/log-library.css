@@ -82,10 +82,19 @@
 
 .log-lib-filter-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
+}
+
+.log-lib-filter-row .log-clear-year {
+  margin: 0;
+  color: var(--accent);
+  border-color: var(--log-teal-border);
+  background: var(--log-teal-soft);
+  font-variant-numeric: tabular-nums;
 }
 
 .log-lib-filter-pills {
@@ -219,9 +228,25 @@ html[data-theme="day"] .log-flight-route {
   flex-shrink: 0;
 }
 
+.log-selection-review summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 700;
+  padding-block: 5px;
+}
+
+.log-selection-list {
+  display: grid;
+  gap: 7px;
+  max-height: 12rem;
+  overflow: auto;
+  padding: 6px;
+  border-left: 2px solid var(--surface-line);
+}
+
 .log-flight-actions {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: auto auto repeat(2, minmax(0, 1fr));
   gap: 6px;
   align-items: center;
   padding-top: 6px;
@@ -380,11 +405,9 @@ html[data-theme="day"] .log-lib-card {
 @container (max-width: 260px) {
   .log-flight-card, .log-lib-card { padding: 7px; }
   .log-flight-actions {
-    grid-template-columns: 34px repeat(2, minmax(0, 1fr));
+    grid-template-columns: 34px auto repeat(2, minmax(0, 1fr));
     gap: 4px;
   }
-  /* The card itself is the open action in a narrow landscape panel. */
-  .log-flight-actions .log-open-again { display: none; }
   #logSection .log-flight-actions .log-lib-btn:not(.log-star-btn) {
     min-width: 0;
     padding-inline: 2px;

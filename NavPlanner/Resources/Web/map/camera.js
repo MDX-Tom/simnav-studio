@@ -284,17 +284,81 @@ export function installZoomInput(map, options, eventPoint, suppressPopup) {
   });
 }
 
+export function popupInsets(map) {
+  const style = getComputedStyle(map.getContainer());
+  const top = parseFloat(style.getPropertyValue("--popup-top-inset")) || 8;
+  return { autoPanPaddingTopLeft: [8, top], autoPanPaddingBottomRight: [8, 8] };
+}
+
+// Leaflet's transformed mapPane is a stacking context below the corner
+// controls. Keep its original popup pane and anchoring, but put the pane
+// alongside the controls so they cannot intercept a tap through a popup.
+export function installPopupLayout(map) {
+  const root = map.getContainer();
+  const pane = map.getPane("popupPane");
+  const parent = map.getPane("mapPane");
+  root.append(pane);
+
+  map.on("popupopen", ({ popup }) => {
+    const element = popup.getElement();
+    let limits;
+    // Leaflet pans to the pin on open. Once the user moves, constrain
+    // only the card, never the camera. No DOM measurements on drag frames.
+    const sync = () => {
+      const offset = L.DomUtil.getPosition(parent);
+      const anchor = L.DomUtil.getPosition(element).add(offset);
+      const x = anchor.x + popup._containerLeft;
+      const y = anchor.y - popup._containerBottom - limits.height;
+      const dx = Math.max(limits.left, Math.min(x, limits.right)) - x;
+      const dy = Math.max(limits.top, Math.min(y, limits.bottom)) - y;
+      pane.classList.toggle("is-inset", Math.abs(dx) > 1 || Math.abs(dy) > 1);
+      L.DomUtil.setPosition(pane, offset.add([dx, dy]));
+    };
+    const measure = () => {
+      if (!popup.isOpen()) return;
+      // popup.update() would discard hydrated airport details and scroll.
+      const width = element.offsetWidth;
+      if (width !== popup._containerWidth) {
+        popup._containerWidth = width;
+        popup._updatePosition();
+      }
+      const height = element.offsetHeight + parseFloat(getComputedStyle(element).marginBottom);
+      const top = popupInsets(map).autoPanPaddingTopLeft[1];
+      const left = Math.min(60, Math.max(8, (root.clientWidth - width) / 2));
+      limits = { height, left, top, right: root.clientWidth - width - left, bottom: root.clientHeight - height - 8 };
+      sync();
+    };
+    const zoom = () => pane.classList.add("leaflet-zoom-anim");
+    const reset = () => pane.classList.remove("leaflet-zoom-anim");
+    measure();
+    map.on("move", sync);
+    map.on("zoomanim", zoom);
+    map.on("zoomend", reset);
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    observer.observe(root);
+    popup.once("remove", () => {
+      observer.disconnect();
+      map.off("move", sync);
+      map.off("zoomanim", zoom);
+      map.off("zoomend", reset);
+      pane.classList.remove("leaflet-zoom-anim", "is-inset");
+    });
+  });
+}
+
 // Leaflet clips Canvas and SVG paths (planned route, procedure, track and
 // hit areas) to their last idle viewport. Move the cached surface with the
 // pane until the buffer is nearly exhausted, then reclip *before* it enters
 // the screen. No per-feature work on an ordinary drag frame.
 export function installPathBuffer(map) {
   const renderers = new Set();
+  let settleTimer;
   map.on("layeradd", ({ layer }) => {
     if (layer instanceof L.Renderer && layer._onZoomEnd && layer._update) renderers.add(layer);
   });
   map.on("layerremove", ({ layer }) => renderers.delete(layer));
-  map.on("move", () => {
+  function updateBuffers(settled) {
     if (!renderers.size || map._animatingZoom) return;
     const zoom = map.getZoom();
     const size = map.getSize();
@@ -309,11 +373,21 @@ export function installPathBuffer(map) {
       const delta = map.project(renderer._center, zoom).subtract(center);
       const padding = renderer.options?.padding ?? 0.1;
       const radius = (0.5 + padding) * scale;
-      if (scale <= 1.5 && scale >= 0.67
+      if (!settled && scale <= 1.5 && scale >= 0.67
           && Math.abs(delta.x) <= size.x * (radius - 0.5) - 4
           && Math.abs(delta.y) <= size.y * (radius - 0.5) - 4) continue;
       if (zoom !== renderer._zoom) renderer._onZoomEnd();
       renderer._update();
     }
+  }
+  map.on("move", event => {
+    updateBuffers(false);
+    if (!renderers.size || (!event.pinch && !map.dragging.moving())) return;
+    // An uninterrupted pan only translates the padded surface. Once the
+    // pointer rests, reclip and reproject exactly as on release, including
+    // constant-radius route markers and fractional camera origins.
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(() => updateBuffers(true), 100);
   });
+  map.on("moveend unload", () => clearTimeout(settleTimer));
 }
